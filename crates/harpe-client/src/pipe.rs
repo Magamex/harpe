@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use crossterm::terminal;
 use serde_json::{json, Value};
 use tokio::io::BufReader;
 
@@ -78,6 +79,20 @@ pub fn request(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
 }
 
+/// Size reported by the controlling terminal, with a safe fallback for pipes
+/// and non-interactive callers (tests, scripts, CI).
+pub fn terminal_size() -> (u16, u16) {
+    terminal::size().unwrap_or((80, 24))
+}
+
+fn resolve_size(
+    cols: Option<u16>,
+    rows: Option<u16>,
+    fallback: (u16, u16),
+) -> (u16, u16) {
+    (cols.unwrap_or(fallback.0), rows.unwrap_or(fallback.1))
+}
+
 pub async fn list(pipe: &str) -> Result<()> {
     let mut client = Client::open_retry(pipe, 40).await?;
     let response = client.request(request("session.list", json!({}))).await?;
@@ -85,7 +100,13 @@ pub async fn list(pipe: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn new(pipe: &str, command: &[String], cols: u16, rows: u16) -> Result<()> {
+pub async fn new(
+    pipe: &str,
+    command: &[String],
+    cols: Option<u16>,
+    rows: Option<u16>,
+) -> Result<()> {
+    let (cols, rows) = resolve_size(cols, rows, terminal_size());
     let mut client = Client::open_retry(pipe, 40).await?;
     let response = client
         .request(request(
@@ -114,4 +135,21 @@ pub async fn shutdown(pipe: &str) -> Result<()> {
     let response = client.request(json!({ "method": "shutdown" })).await?;
     println!("{response}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_dimensions_use_terminal_size() {
+        assert_eq!(resolve_size(None, None, (132, 43)), (132, 43));
+        assert_eq!(resolve_size(Some(90), None, (132, 43)), (90, 43));
+        assert_eq!(resolve_size(None, Some(12), (132, 43)), (132, 12));
+    }
+
+    #[test]
+    fn explicit_dimensions_win() {
+        assert_eq!(resolve_size(Some(90), Some(12), (132, 43)), (90, 12));
+    }
 }

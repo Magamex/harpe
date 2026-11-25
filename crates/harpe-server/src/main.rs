@@ -25,10 +25,10 @@ enum Command {
     New {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
         pipe: String,
-        #[arg(long, default_value_t = 80)]
-        cols: u16,
-        #[arg(long, default_value_t = 24)]
-        rows: u16,
+        #[arg(long)]
+        cols: Option<u16>,
+        #[arg(long)]
+        rows: Option<u16>,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },

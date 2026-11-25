@@ -33,6 +33,16 @@ enum Dispatch {
     Attach(SessionInfo, u64, Vec<u8>, u64, UnboundedChunkReceiver),
 }
 
+/// Sends one whole JSON frame while holding the pipe writer lock, so two
+/// senders can never interleave bytes on the same stream.
+async fn send_locked<W>(writer: &Arc<Mutex<W>>, value: &Value) -> Result<()>
+where
+    W: AsyncWrite + Unpin,
+{
+    let mut writer = writer.lock().await;
+    protocol::send(&mut *writer, value).await
+}
+
 /// Runs the daemon until CTRL+C or a `shutdown` request from any client.
 #[cfg(windows)]
 pub async fn run(pipe: &str) -> Result<()> {
@@ -170,7 +180,9 @@ async fn handle_client<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut reader = BufReader::new(stream);
+    let (read_half, write_half) = tokio::io::split(stream);
+    let writer = Arc::new(Mutex::new(write_half));
+    let mut reader = BufReader::new(read_half);
     let mut line = String::new();
     let mut attached: Option<AttachState> = None;
 
@@ -190,7 +202,7 @@ where
                             "data": protocol::b64_encode(&chunk.data),
                             "offset": chunk.offset,
                         });
-                        protocol::send(reader.get_mut(), &event).await?;
+                        send_locked(&writer, &event).await?;
                     }
                     Some(_) => {}
                     None => state.rx = None,
@@ -217,13 +229,13 @@ where
                         }
                         "detach" => break,
                         "shutdown" => {
-                            protocol::send(reader.get_mut(), &protocol::ok()).await?;
+                            send_locked(&writer, &protocol::ok()).await?;
                             let _ = shutdown_signal.send(());
                             break;
                         }
                         _ => {
                             let error = protocol::error("unknown message in streaming mode");
-                            protocol::send(reader.get_mut(), &error).await?;
+                            send_locked(&writer, &error).await?;
                         }
                     }
                 }
@@ -242,23 +254,23 @@ where
                         continue;
                     };
                     if protocol::method(&message) == Some("shutdown") {
-                        protocol::send(reader.get_mut(), &protocol::ok()).await?;
+                        send_locked(&writer, &protocol::ok()).await?;
                         let _ = shutdown_signal.send(());
                         break;
                     }
                     match dispatch(&message, &manager) {
                         Ok(Dispatch::Response(response)) => {
-                            protocol::send(reader.get_mut(), &response).await?
+                            send_locked(&writer, &response).await?
                         }
                         Ok(Dispatch::Attach(info, sub, snapshot, next_offset, rx)) => {
-                            protocol::send(reader.get_mut(), &protocol::ok()).await?;
+                            send_locked(&writer, &protocol::ok()).await?;
                             if !snapshot.is_empty() {
                                 let event = json!({
                                     "event": "output",
                                     "data": protocol::b64_encode(&snapshot),
                                     "offset": 0,
                                 });
-                                protocol::send(reader.get_mut(), &event).await?;
+                                send_locked(&writer, &event).await?;
                             }
                             attached = Some(AttachState {
                                 id: info.id,
@@ -269,7 +281,7 @@ where
                         }
                         Err(error) => {
                             let response = protocol::error(format!("{error:#}"));
-                            protocol::send(reader.get_mut(), &response).await?
+                            send_locked(&writer, &response).await?
                         }
                     }
                 }
@@ -369,7 +381,55 @@ fn size_fields(params: &Value) -> Result<(u16, u16)> {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Context;
+
     use super::*;
+
+    #[tokio::test]
+    async fn locked_writer_does_not_interleave_messages() -> Result<()> {
+        const MESSAGES: usize = 8;
+
+        // A one-byte pipe forces `write_all` to yield between bytes, so any
+        // unlocked concurrent sender would interleave two JSON frames.
+        let (client_io, server_io) = tokio::io::duplex(1);
+        let writer = Arc::new(Mutex::new(server_io));
+
+        let mut senders = Vec::new();
+        for sequence in 0..MESSAGES {
+            let writer = Arc::clone(&writer);
+            senders.push(tokio::spawn(async move {
+                send_locked(&writer, &json!({ "event": "output", "seq": sequence })).await
+            }));
+        }
+
+        let reader = tokio::spawn(async move {
+            let mut reader = BufReader::new(client_io);
+            let mut messages = Vec::new();
+            for _ in 0..MESSAGES {
+                let mut line = String::new();
+                protocol::receive(&mut reader, &mut line)
+                    .await?
+                    .context("missing JSON frame")?;
+                messages.push(
+                    protocol::parse_line(&line)?.context("invalid JSON frame")?,
+                );
+            }
+            Ok::<_, anyhow::Error>(messages)
+        });
+
+        let mut messages = tokio::time::timeout(Duration::from_secs(10), reader).await???;
+        for sender in senders {
+            tokio::time::timeout(Duration::from_secs(10), sender).await???;
+        }
+
+        messages.sort_by_key(|message| message["seq"].as_u64().unwrap_or_default());
+        assert_eq!(messages.len(), MESSAGES);
+        for (expected, message) in messages.iter().enumerate() {
+            assert_eq!(message["event"], "output");
+            assert_eq!(message["seq"], expected as u64);
+        }
+        Ok(())
+    }
 
     #[test]
     fn dispatch_reports_unknown_methods() {
