@@ -1,1 +1,6 @@
-﻿// harpe-server — pendiente de implementación
+﻿//! Persistent PTY sessions and the local control daemon.
+
+pub mod client;
+pub mod daemon;
+pub mod protocol;
+pub mod session;

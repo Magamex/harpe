@@ -1,0 +1,390 @@
+//! Daemon that accepts concurrent pipe clients and keeps sessions alive when
+//! a client disconnects.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
+use tokio::sync::{broadcast, Mutex};
+
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::{NamedPipeServer, PipeMode, ServerOptions};
+#[cfg(unix)]
+use tokio::net::UnixListener;
+
+use crate::protocol;
+use crate::session::{OutputChunk, SessionInfo, SessionManager};
+
+const MAX_INSTANCES: usize = 64;
+
+struct AttachState {
+    id: String,
+    sub: u64,
+    next_offset: u64,
+    rx: Option<UnboundedChunkReceiver>,
+}
+
+type UnboundedChunkReceiver = tokio::sync::mpsc::UnboundedReceiver<OutputChunk>;
+
+enum Dispatch {
+    Response(Value),
+    Attach(SessionInfo, u64, Vec<u8>, u64, UnboundedChunkReceiver),
+}
+
+/// Runs the daemon until CTRL+C or a `shutdown` request from any client.
+#[cfg(windows)]
+pub async fn run(pipe: &str) -> Result<()> {
+    let manager = SessionManager::default();
+    let (shutdown_tx, _) = broadcast::channel::<()>(8);
+    let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(Vec::new()));
+
+    let mut server = create_server(pipe, true)?;
+    eprintln!("harpe-server listening on {pipe}");
+
+    let mut shutdown_accept = shutdown_tx.subscribe();
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                eprintln!("harpe-server: CTRL+C");
+                break;
+            }
+            signal = shutdown_accept.recv() => match signal {
+                Ok(()) => {
+                    eprintln!("harpe-server: shutdown requested");
+                    break;
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            connected = server.connect() => {
+                connected.with_context(|| format!("connect on {pipe}"))?;
+                let client = server;
+                let mgr = manager.clone();
+                let shutdown = shutdown_tx.subscribe();
+                let shutdown_signal = shutdown_tx.clone();
+                let handle = tokio::spawn(async move {
+                    if let Err(error) =
+                        handle_client(client, mgr, shutdown, shutdown_signal).await
+                    {
+                        eprintln!("harpe-server: client disconnected: {error:#}");
+                    }
+                });
+                let mut tasks = tasks.lock().await;
+                tasks.retain(|task| !task.is_finished());
+                tasks.push(handle);
+                drop(tasks);
+
+                server = create_server(pipe, false)?;
+            }
+        }
+    }
+
+    drop(server);
+    let _ = shutdown_tx.send(());
+    for task in tasks.lock().await.drain(..) {
+        task.abort();
+    }
+    manager.clear();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    eprintln!("harpe-server: clean exit");
+    Ok(())
+}
+
+#[cfg(unix)]
+pub async fn run(pipe: &str) -> Result<()> {
+    let manager = SessionManager::default();
+    let (shutdown_tx, _) = broadcast::channel::<()>(8);
+    let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(Vec::new()));
+
+    let path = protocol::socket_path(pipe);
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path)
+        .with_context(|| format!("bind socket {}", path.display()))?;
+    eprintln!("harpe-server listening on {pipe}");
+
+    let mut shutdown_accept = shutdown_tx.subscribe();
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                eprintln!("harpe-server: CTRL+C");
+                break;
+            }
+            signal = shutdown_accept.recv() => match signal {
+                Ok(()) => {
+                    eprintln!("harpe-server: shutdown requested");
+                    break;
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            accepted = listener.accept() => {
+                let (client, _) = accepted.context("accept client")?;
+                let mgr = manager.clone();
+                let shutdown = shutdown_tx.subscribe();
+                let shutdown_signal = shutdown_tx.clone();
+                let handle = tokio::spawn(async move {
+                    if let Err(error) =
+                        handle_client(client, mgr, shutdown, shutdown_signal).await
+                    {
+                        eprintln!("harpe-server: client disconnected: {error:#}");
+                    }
+                });
+                let mut tasks = tasks.lock().await;
+                tasks.retain(|task| !task.is_finished());
+                tasks.push(handle);
+            }
+        }
+    }
+
+    let _ = shutdown_tx.send(());
+    for task in tasks.lock().await.drain(..) {
+        task.abort();
+    }
+    manager.clear();
+    let _ = std::fs::remove_file(&path);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    eprintln!("harpe-server: clean exit");
+    Ok(())
+}
+
+#[cfg(windows)]
+fn create_server(pipe: &str, first: bool) -> Result<NamedPipeServer> {
+    let mut options = ServerOptions::new();
+    options
+        .first_pipe_instance(first)
+        .max_instances(MAX_INSTANCES)
+        .pipe_mode(PipeMode::Byte);
+    options.create(pipe).with_context(|| format!("create pipe {pipe}"))
+}
+
+async fn handle_client<S>(
+    stream: S,
+    manager: SessionManager,
+    mut shutdown: broadcast::Receiver<()>,
+    shutdown_signal: broadcast::Sender<()>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    let mut attached: Option<AttachState> = None;
+
+    loop {
+        line.clear();
+        if let Some(state) = attached.as_mut() {
+            tokio::select! {
+                chunk = async {
+                    match state.rx.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending::<Option<OutputChunk>>().await,
+                    }
+                } => match chunk {
+                    Some(chunk) if chunk.offset >= state.next_offset => {
+                        let event = json!({
+                            "event": "output",
+                            "data": protocol::b64_encode(&chunk.data),
+                            "offset": chunk.offset,
+                        });
+                        protocol::send(reader.get_mut(), &event).await?;
+                    }
+                    Some(_) => {}
+                    None => state.rx = None,
+                },
+                read = reader.read_line(&mut line) => {
+                    if read? == 0 {
+                        break;
+                    }
+                    let Some(message) = protocol::parse_line(&line)? else {
+                        continue;
+                    };
+                    match protocol::kind(&message).unwrap_or("") {
+                        "input" => {
+                            let data = protocol::b64_decode(string_field(&message, "data"))?;
+                            if let Some(session) = manager.get(&state.id) {
+                                session.write_input(data)?;
+                            }
+                        }
+                        "resize" => {
+                            let (cols, rows) = size_fields(&message)?;
+                            if let Some(session) = manager.get(&state.id) {
+                                session.resize(cols, rows)?;
+                            }
+                        }
+                        "detach" => break,
+                        "shutdown" => {
+                            protocol::send(reader.get_mut(), &protocol::ok()).await?;
+                            let _ = shutdown_signal.send(());
+                            break;
+                        }
+                        _ => {
+                            let error = protocol::error("unknown message in streaming mode");
+                            protocol::send(reader.get_mut(), &error).await?;
+                        }
+                    }
+                }
+                signal = shutdown.recv() => match signal {
+                    Ok(()) | Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                },
+            }
+        } else {
+            tokio::select! {
+                read = reader.read_line(&mut line) => {
+                    if read? == 0 {
+                        break;
+                    }
+                    let Some(message) = protocol::parse_line(&line)? else {
+                        continue;
+                    };
+                    if protocol::method(&message) == Some("shutdown") {
+                        protocol::send(reader.get_mut(), &protocol::ok()).await?;
+                        let _ = shutdown_signal.send(());
+                        break;
+                    }
+                    match dispatch(&message, &manager) {
+                        Ok(Dispatch::Response(response)) => {
+                            protocol::send(reader.get_mut(), &response).await?
+                        }
+                        Ok(Dispatch::Attach(info, sub, snapshot, next_offset, rx)) => {
+                            protocol::send(reader.get_mut(), &protocol::ok()).await?;
+                            if !snapshot.is_empty() {
+                                let event = json!({
+                                    "event": "output",
+                                    "data": protocol::b64_encode(&snapshot),
+                                    "offset": 0,
+                                });
+                                protocol::send(reader.get_mut(), &event).await?;
+                            }
+                            attached = Some(AttachState {
+                                id: info.id,
+                                sub,
+                                next_offset,
+                                rx: Some(rx),
+                            });
+                        }
+                        Err(error) => {
+                            let response = protocol::error(format!("{error:#}"));
+                            protocol::send(reader.get_mut(), &response).await?
+                        }
+                    }
+                }
+                signal = shutdown.recv() => match signal {
+                    Ok(()) | Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                },
+            }
+        }
+    }
+
+    if let Some(state) = attached {
+        if let Some(session) = manager.get(&state.id) {
+            session.detach(state.sub);
+        }
+    }
+    Ok(())
+}
+
+fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
+    let params = protocol::params(message);
+    match protocol::method(message).unwrap_or("") {
+        "ping" => Ok(Dispatch::Response(json!({
+            "ok": true,
+            "sessions": manager.list().len(),
+            "pid": std::process::id(),
+        }))),
+        "session.list" => Ok(Dispatch::Response(serde_json::to_value(manager.list())?)),
+        "session.create" => {
+            let command: Vec<String> = serde_json::from_value(
+                params.get("command").cloned().unwrap_or_else(|| json!([])),
+            )?;
+            let (cols, rows) = size_fields(&params)?;
+            let info = manager.create(command, cols, rows)?;
+            Ok(Dispatch::Response(serde_json::to_value(info)?))
+        }
+        "session.attach" => {
+            let id = required_id(&params)?;
+            let session = manager.get(&id).context("session not found")?;
+            let (sub, snapshot, next_offset, rx) = session.attach()?;
+            Ok(Dispatch::Attach(
+                session.info(&id),
+                sub,
+                snapshot,
+                next_offset,
+                rx,
+            ))
+        }
+        "session.resize" => {
+            let id = required_id(&params)?;
+            let (cols, rows) = size_fields(&params)?;
+            let session = manager.get(&id).context("session not found")?;
+            session.resize(cols, rows)?;
+            Ok(Dispatch::Response(protocol::ok()))
+        }
+        "session.close" => {
+            let id = required_id(&params)?;
+            Ok(Dispatch::Response(json!({ "ok": manager.close(&id) })))
+        }
+        "session.stats" => {
+            let id = required_id(&params)?;
+            let session = manager.get(&id).context("session not found")?;
+            Ok(Dispatch::Response(serde_json::to_value(session.stats())?))
+        }
+        method => Ok(Dispatch::Response(protocol::error(format!(
+            "unknown method: {method}"
+        )))),
+    }
+}
+
+fn required_id(params: &Value) -> Result<String> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .context("missing id")?;
+    Ok(id.to_owned())
+}
+
+fn string_field<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn size_fields(params: &Value) -> Result<(u16, u16)> {
+    let limit = u64::from(u16::MAX);
+    let cols = params
+        .get("cols")
+        .and_then(Value::as_u64)
+        .unwrap_or(80)
+        .min(limit) as u16;
+    let rows = params
+        .get("rows")
+        .and_then(Value::as_u64)
+        .unwrap_or(24)
+        .min(limit) as u16;
+    Ok((cols, rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_reports_unknown_methods() {
+        let manager = SessionManager::default();
+        let Dispatch::Response(response) =
+            dispatch(&json!({ "method": "session.unknown" }), &manager).unwrap()
+        else {
+            panic!("expected a response");
+        };
+        assert_eq!(response["ok"], false);
+    }
+
+    #[test]
+    fn size_fields_are_bounded() {
+        let params = json!({ "cols": 100_000, "rows": 0 });
+        assert_eq!(size_fields(&params).unwrap(), (u16::MAX, 0));
+    }
+}
