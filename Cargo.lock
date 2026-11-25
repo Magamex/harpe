@@ -697,6 +697,18 @@ dependencies = [
 [[package]]
 name = "harpe-tui"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "crossterm 0.28.1",
+ "harpe-emulator",
+ "harpe-pty",
+ "harpe-server",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "hashbrown"

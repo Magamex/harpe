@@ -1,0 +1,392 @@
+//! Snapshot-to-ratatui rendering with a dedicated crossterm 0.28 backend.
+
+use std::io::{self, BufWriter, Write};
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use crossterm::cursor::{Hide, MoveTo, Show};
+use crossterm::queue;
+use crossterm::style::{
+    Attribute, Color as Cc, Print, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
+};
+use crossterm::terminal::{Clear, ClearType as CcClear};
+use harpe_emulator::{Paint, ScreenSnapshot};
+use ratatui::backend::{Backend, ClearType, WindowSize};
+use ratatui::buffer::Cell;
+use ratatui::layout::{Position, Size};
+use ratatui::style::{Color as Rc, Modifier};
+use ratatui::{Frame, Terminal};
+use serde::Serialize;
+
+/// Minimal ratatui backend that talks only to crossterm 0.28.
+///
+/// Ratatui 0.30 ships its own crossterm backend, but that backend tracks a
+/// different crossterm version. Harpe reads events with 0.28, so drawing with
+/// an explicitly versioned backend avoids mixing two protocol implementations.
+pub struct Crossterm28Backend<W: Write> {
+    writer: BufWriter<W>,
+    cursor: Position,
+}
+
+impl<W: Write> Crossterm28Backend<W> {
+    pub fn new(writer: W) -> Self {
+        Self {
+            writer: BufWriter::new(writer),
+            cursor: Position::default(),
+        }
+    }
+}
+
+impl<W: Write> Backend for Crossterm28Backend<W> {
+    type Error = io::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a Cell)>,
+    {
+        for (x, y, cell) in content {
+            queue!(
+                self.writer,
+                MoveTo(x, y),
+                ResetColor,
+                SetAttribute(Attribute::Reset)
+            )?;
+            queue!(
+                self.writer,
+                SetForegroundColor(to_crossterm(cell.fg)),
+                SetBackgroundColor(to_crossterm(cell.bg))
+            )?;
+            let mut attributes = Vec::new();
+            if cell.modifier.contains(Modifier::BOLD) {
+                attributes.push(Attribute::Bold);
+            }
+            if cell.modifier.contains(Modifier::DIM) {
+                attributes.push(Attribute::Dim);
+            }
+            if cell.modifier.contains(Modifier::ITALIC) {
+                attributes.push(Attribute::Italic);
+            }
+            if cell.modifier.contains(Modifier::UNDERLINED) {
+                attributes.push(Attribute::Underlined);
+            }
+            if cell.modifier.contains(Modifier::SLOW_BLINK) {
+                attributes.push(Attribute::SlowBlink);
+            }
+            if cell.modifier.contains(Modifier::RAPID_BLINK) {
+                attributes.push(Attribute::RapidBlink);
+            }
+            if cell.modifier.contains(Modifier::REVERSED) {
+                attributes.push(Attribute::Reverse);
+            }
+            if cell.modifier.contains(Modifier::CROSSED_OUT) {
+                attributes.push(Attribute::CrossedOut);
+            }
+            for attribute in attributes {
+                queue!(self.writer, SetAttribute(attribute))?;
+            }
+            queue!(self.writer, Print(cell.symbol().to_owned()))?;
+            self.cursor = Position { x, y };
+        }
+        Ok(())
+    }
+
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        queue!(self.writer, Hide)
+    }
+
+    fn show_cursor(&mut self) -> io::Result<()> {
+        queue!(self.writer, Show)
+    }
+
+    fn get_cursor_position(&mut self) -> io::Result<Position> {
+        Ok(self.cursor)
+    }
+
+    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+        self.cursor = position.into();
+        queue!(self.writer, MoveTo(self.cursor.x, self.cursor.y))
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        queue!(self.writer, Clear(CcClear::All))
+    }
+
+    fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
+        let region = match clear_type {
+            ClearType::All => CcClear::All,
+            ClearType::AfterCursor => CcClear::FromCursorDown,
+            ClearType::BeforeCursor => CcClear::FromCursorUp,
+            ClearType::CurrentLine => CcClear::CurrentLine,
+            ClearType::UntilNewLine => CcClear::UntilNewLine,
+        };
+        queue!(self.writer, Clear(region))
+    }
+
+    fn size(&self) -> io::Result<Size> {
+        let (width, height) = crossterm::terminal::size()?;
+        Ok(Size { width, height })
+    }
+
+    fn window_size(&mut self) -> io::Result<WindowSize> {
+        let (width, height) = crossterm::terminal::size()?;
+        Ok(WindowSize {
+            columns_rows: Size { width, height },
+            pixels: Size::default(),
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+fn to_crossterm(color: Rc) -> Cc {
+    let index = match color {
+        Rc::Reset => return Cc::Reset,
+        Rc::Black => 0,
+        Rc::Red => 1,
+        Rc::Green => 2,
+        Rc::Yellow => 3,
+        Rc::Blue => 4,
+        Rc::Magenta => 5,
+        Rc::Cyan => 6,
+        Rc::Gray => 7,
+        Rc::DarkGray => 8,
+        Rc::LightRed => 9,
+        Rc::LightGreen => 10,
+        Rc::LightYellow => 11,
+        Rc::LightBlue => 12,
+        Rc::LightMagenta => 13,
+        Rc::LightCyan => 14,
+        Rc::White => 15,
+        Rc::Indexed(index) => return Cc::AnsiValue(index),
+        Rc::Rgb(red, green, blue) => return Cc::Rgb { r: red, g: green, b: blue },
+    };
+    Cc::AnsiValue(index)
+}
+
+/// Converts an emulator color into a ratatui color.
+pub fn paint_to_ratatui(paint: Paint) -> Rc {
+    match paint {
+        Paint::Reset => Rc::Reset,
+        Paint::Indexed(index) => Rc::Indexed(index),
+        Paint::Rgb(red, green, blue) => Rc::Rgb(red, green, blue),
+    }
+}
+
+/// Copies a snapshot into the current ratatui frame, cell by cell.
+pub fn paint_frame(frame: &mut Frame, snapshot: &ScreenSnapshot) {
+    let buffer = frame.buffer_mut();
+    let area = buffer.area;
+
+    for row in 0..snapshot.rows.min(area.height) {
+        for col in 0..snapshot.cols.min(area.width) {
+            let Some(source) = snapshot
+                .cells
+                .get(row as usize * snapshot.cols as usize + col as usize)
+            else {
+                break;
+            };
+            let mut cell = Cell::default();
+            cell.set_symbol(&source.text);
+            cell.fg = paint_to_ratatui(source.fg);
+            cell.bg = paint_to_ratatui(source.bg);
+
+            let flags = source.flags;
+            let mut modifier = Modifier::empty();
+            if flags.bold {
+                modifier |= Modifier::BOLD;
+            }
+            if flags.dim {
+                modifier |= Modifier::DIM;
+            }
+            if flags.italic {
+                modifier |= Modifier::ITALIC;
+            }
+            if flags.underline || flags.double_underline {
+                modifier |= Modifier::UNDERLINED;
+            }
+            if flags.blink {
+                modifier |= Modifier::SLOW_BLINK;
+            }
+            if flags.reverse {
+                modifier |= Modifier::REVERSED;
+            }
+            if flags.strike {
+                modifier |= Modifier::CROSSED_OUT;
+            }
+            cell.modifier = modifier;
+            buffer[(col, row)] = cell;
+        }
+    }
+
+    if snapshot.cursor.visible && area.width > 0 && area.height > 0 {
+        frame.set_cursor_position(Position {
+            x: snapshot.cursor.col.min(area.width.saturating_sub(1)),
+            y: snapshot.cursor.row.min(area.height.saturating_sub(1)),
+        });
+    }
+}
+
+/// Counters collected by [`Renderer`].
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct RenderStats {
+    pub frames_drawn: u64,
+    pub frames_skipped_unchanged: u64,
+    pub frames_skipped_fps: u64,
+    pub frame_ms_total: f64,
+    pub frame_ms_max: f64,
+}
+
+/// Wraps a ratatui `Terminal` with an FPS cap and a snapshot-version cache.
+pub struct Renderer<B: Backend> {
+    terminal: Terminal<B>,
+    last_version: Option<u64>,
+    last_draw: Option<Instant>,
+    min_interval: Duration,
+}
+
+/// Buffer access for backends used in comparisons and tests.
+pub trait BackendBuffer {
+    fn buffer_ref(&self) -> &ratatui::buffer::Buffer;
+}
+
+impl BackendBuffer for ratatui::backend::TestBackend {
+    fn buffer_ref(&self) -> &ratatui::buffer::Buffer {
+        self.buffer()
+    }
+}
+
+impl<B: Backend + BackendBuffer> Renderer<B> {
+    pub fn buffer(&self) -> &ratatui::buffer::Buffer {
+        self.terminal.backend().buffer_ref()
+    }
+}
+
+impl<B: Backend> Renderer<B>
+where
+    B::Error: Send + Sync + 'static,
+{
+    pub fn new(backend: B, fps: u16) -> Result<Self> {
+        let mut terminal = Terminal::new(backend)?;
+        terminal.hide_cursor()?;
+        Ok(Self {
+            terminal,
+            last_version: None,
+            last_draw: None,
+            min_interval: Duration::from_micros(1_000_000 / fps.max(1) as u64),
+        })
+    }
+
+    /// Draws only when the snapshot version changed and the FPS cap allows it.
+    pub fn draw_if_changed(
+        &mut self,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+    ) -> Result<bool> {
+        self.draw_inner(snapshot, stats, true)
+    }
+
+    /// Final draw: respects the version cache but ignores the FPS cap.
+    pub fn draw_now(
+        &mut self,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+    ) -> Result<bool> {
+        self.draw_inner(snapshot, stats, false)
+    }
+
+    pub fn terminal_mut(&mut self) -> &mut Terminal<B> {
+        &mut self.terminal
+    }
+
+    fn draw_inner(
+        &mut self,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+        respect_fps: bool,
+    ) -> Result<bool> {
+        if self.last_version == Some(snapshot.version) {
+            stats.frames_skipped_unchanged += 1;
+            return Ok(false);
+        }
+
+        let now = Instant::now();
+        if respect_fps {
+            if let Some(previous) = self.last_draw {
+                if now.duration_since(previous) < self.min_interval {
+                    stats.frames_skipped_fps += 1;
+                    return Ok(false);
+                }
+            }
+        }
+
+        let started = Instant::now();
+        self.terminal.draw(|frame| paint_frame(frame, snapshot))?;
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+        stats.frames_drawn += 1;
+        stats.frame_ms_total += elapsed_ms;
+        if elapsed_ms > stats.frame_ms_max {
+            stats.frame_ms_max = elapsed_ms;
+        }
+        self.last_version = Some(snapshot.version);
+        self.last_draw = Some(now);
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harpe_emulator::Emulator;
+    use ratatui::backend::TestBackend;
+
+    #[test]
+    fn renderer_no_redibuja_sin_cambios() {
+        let mut emulator = Emulator::new(10, 3, 10);
+        emulator.process(b"x").unwrap();
+        let snapshot = emulator.snapshot();
+
+        let mut renderer = Renderer::new(TestBackend::new(10, 3), 10_000).unwrap();
+        let mut stats = RenderStats::default();
+        assert!(renderer.draw_if_changed(&snapshot, &mut stats).unwrap());
+        assert!(!renderer.draw_if_changed(&snapshot, &mut stats).unwrap());
+        assert_eq!(stats.frames_drawn, 1);
+        assert_eq!(stats.frames_skipped_unchanged, 1);
+    }
+
+    #[test]
+    fn draw_now_ignorea_el_tope_de_fps() {
+        let mut emulator = Emulator::new(10, 3, 10);
+        emulator.process(b"A").unwrap();
+        let first = emulator.snapshot();
+
+        let mut renderer = Renderer::new(TestBackend::new(10, 3), 1).unwrap();
+        let mut stats = RenderStats::default();
+        assert!(renderer.draw_if_changed(&first, &mut stats).unwrap());
+
+        emulator.process(b"\x1b[HB").unwrap();
+        let last = emulator.snapshot();
+        assert!(!renderer.draw_if_changed(&last, &mut stats).unwrap());
+        assert!(stats.frames_skipped_fps >= 1);
+        assert!(renderer.draw_now(&last, &mut stats).unwrap());
+        assert_eq!(renderer.buffer()[(0, 0)].symbol(), "B");
+    }
+
+    #[test]
+    fn paint_frame_maps_cells_and_colors() {
+        let mut emulator = Emulator::new(10, 3, 10);
+        emulator.process(b"\x1b[1;31mR\x1b[0m").unwrap();
+        let snapshot = emulator.snapshot();
+
+        let mut renderer = Renderer::new(TestBackend::new(10, 3), 60).unwrap();
+        let mut stats = RenderStats::default();
+        renderer.draw_now(&snapshot, &mut stats).unwrap();
+
+        let cell = &renderer.buffer()[(0, 0)];
+        assert_eq!(cell.symbol(), "R");
+        assert_eq!(cell.fg, Rc::Indexed(1));
+        assert!(cell.modifier.contains(Modifier::BOLD));
+    }
+}
