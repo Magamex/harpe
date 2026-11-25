@@ -12,7 +12,7 @@ use harpe_pty::PtySession;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// Maximum number of complete lines retained per session.
-pub const SCROLLBACK_LIMIT: usize = 10_000;
+pub use harpe_client::SCROLLBACK_LIMIT;
 const WORKER_POLL: Duration = Duration::from_millis(2);
 const DRAIN_WINDOW: Duration = Duration::from_millis(5);
 const EXIT_DRAIN: Duration = Duration::from_millis(300);

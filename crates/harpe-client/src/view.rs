@@ -1,0 +1,219 @@
+//! Attached viewer: terminal lifecycle and the daemon-side interactive loop.
+
+use std::io::{self, Write};
+use std::sync::Once;
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use crossterm::cursor::{SetCursorStyle, Show};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event as CtEvent, KeyCode, KeyModifiers,
+};
+use crossterm::execute;
+use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use harpe_emulator::{CursorShape, CursorStyle, Emulator};
+// The recording codec is the canonical base64 representation on the wire;
+// `tests/server_conformance.rs` checks it matches `crate::protocol`.
+use harpe_pty::recording::{b64_decode, b64_encode};
+use serde_json::{json, Value};
+
+use crate::input::{
+    focus_to_bytes, is_exit_key, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes,
+};
+use crate::pipe::{request, Client};
+use crate::render::{CrosstermBackend, RenderStats, Renderer};
+use crate::SCROLLBACK_LIMIT;
+
+/// Restores raw mode, mouse capture, alternate screen and cursor shape.
+pub fn restore_terminal() {
+    let mut stdout = io::stdout();
+    let _ = terminal::disable_raw_mode();
+    let _ = execute!(
+        stdout,
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        SetCursorStyle::DefaultUserShape,
+        Show
+    );
+    let _ = stdout.flush();
+}
+
+/// Restores the terminal on every exit path via `Drop`.
+pub struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        restore_terminal();
+    }
+}
+
+/// Installs a one-shot panic hook that restores the terminal before reporting.
+pub fn install_panic_restore() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            restore_terminal();
+            previous(info);
+        }));
+    });
+}
+
+/// Maps an emulator cursor style to a crossterm command.
+pub fn cursor_command(style: CursorStyle) -> SetCursorStyle {
+    match (style.shape, style.blinking) {
+        (CursorShape::Block, true) => SetCursorStyle::BlinkingBlock,
+        (CursorShape::Block, false) => SetCursorStyle::SteadyBlock,
+        (CursorShape::Underline, true) => SetCursorStyle::BlinkingUnderScore,
+        (CursorShape::Underline, false) => SetCursorStyle::SteadyUnderScore,
+        (CursorShape::Bar, true) => SetCursorStyle::BlinkingBar,
+        (CursorShape::Bar, false) => SetCursorStyle::SteadyBar,
+        _ => SetCursorStyle::DefaultUserShape,
+    }
+}
+
+/// Attaches to a session and runs the full-screen viewer. Detaching with
+/// Ctrl+Shift+Q leaves the session running on the daemon.
+pub async fn attach_view(pipe: &str, id: &str, cols: u16, rows: u16, fps: u16) -> Result<()> {
+    install_panic_restore();
+    terminal::enable_raw_mode().context("enable raw mode")?;
+    let mut stdout = io::stdout();
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        SetCursorStyle::DefaultUserShape
+    )
+    .context("enter alternate screen")?;
+    let _guard = TerminalGuard;
+
+    let mut client = Client::open(pipe).await?;
+    let response = client
+        .request(request("session.attach", json!({ "id": id })))
+        .await?;
+    if response.get("ok") != Some(&Value::Bool(true)) {
+        bail!("session.attach failed: {response}");
+    }
+
+    let mut emulator = Emulator::new(cols, rows, SCROLLBACK_LIMIT);
+    let backend = CrosstermBackend::new(io::stdout());
+    let mut renderer = Renderer::new(backend, fps)?;
+    let mut render_stats = RenderStats::default();
+    let mut last_style = emulator.snapshot().cursor.style;
+    let started = Instant::now();
+    let mut first_output_ms = 0u128;
+    let mut detach_requested = false;
+
+    loop {
+        match tokio::time::timeout(Duration::from_millis(16), client.next_event()).await {
+            Ok(Ok(Some(event))) => {
+                if let Some(data) = event.get("data").and_then(Value::as_str) {
+                    let bytes = b64_decode(data)?;
+                    if first_output_ms == 0 {
+                        first_output_ms = started.elapsed().as_millis();
+                    }
+                    emulator.process(&bytes)?;
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(error)) => return Err(error),
+            Err(_) => {}
+        }
+
+        while event::poll(Duration::ZERO)? {
+            let input_event = event::read()?;
+            match input_event {
+                CtEvent::Key(key) => {
+                    if is_exit_key(key) {
+                        detach_requested = true;
+                        break;
+                    }
+                    let modes = emulator.snapshot().modes;
+                    if key.modifiers.contains(KeyModifiers::SHIFT)
+                        && !modes.alt_screen
+                        && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+                    {
+                        if key.code == KeyCode::PageUp {
+                            emulator.scroll_page_up();
+                        } else {
+                            emulator.scroll_page_down();
+                        }
+                        continue;
+                    }
+                    if !emulator.snapshot().scrollback.at_bottom() && !is_ignored(key) {
+                        emulator.scroll_bottom();
+                    }
+                    let bytes = key_to_bytes(key, modes);
+                    if !bytes.is_empty() {
+                        client
+                            .send_event(json!({
+                                "event": "input",
+                                "data": b64_encode(&bytes),
+                            }))
+                            .await?;
+                    }
+                }
+                CtEvent::Paste(text) => {
+                    let bytes = paste_to_bytes(&text, emulator.snapshot().modes);
+                    if !bytes.is_empty() {
+                        client
+                            .send_event(json!({
+                                "event": "input",
+                                "data": b64_encode(&bytes),
+                            }))
+                            .await?;
+                    }
+                }
+                CtEvent::Mouse(mouse) => {
+                    let bytes = mouse_to_bytes(mouse, emulator.snapshot().modes);
+                    if !bytes.is_empty() {
+                        client
+                            .send_event(json!({
+                                "event": "input",
+                                "data": b64_encode(&bytes),
+                            }))
+                            .await?;
+                    }
+                }
+                CtEvent::FocusGained | CtEvent::FocusLost => {
+                    let gained = matches!(input_event, CtEvent::FocusGained);
+                    let bytes = focus_to_bytes(gained, emulator.snapshot().modes);
+                    if !bytes.is_empty() {
+                        client
+                            .send_event(json!({
+                                "event": "input",
+                                "data": b64_encode(&bytes),
+                            }))
+                            .await?;
+                    }
+                }
+                CtEvent::Resize(width, height) => {
+                    emulator.resize(width, height);
+                    let _ = client
+                        .send_event(json!({
+                            "event": "resize",
+                            "cols": width,
+                            "rows": height,
+                        }))
+                        .await;
+                }
+            }
+        }
+        if detach_requested {
+            break;
+        }
+
+        let snapshot = emulator.snapshot();
+        if snapshot.cursor.style != last_style {
+            execute!(io::stdout(), cursor_command(snapshot.cursor.style))?;
+            last_style = snapshot.cursor.style;
+        }
+        renderer.draw_if_changed(&snapshot, &mut render_stats)?;
+    }
+
+    if detach_requested {
+        let _ = client.send_event(json!({ "event": "detach" })).await;
+    }
+    eprintln!("viewer detached after {first_output_ms} ms to first output");
+    Ok(())
+}

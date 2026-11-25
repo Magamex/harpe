@@ -1,0 +1,117 @@
+//! Pipe client: control commands plus an attached interactive viewer.
+
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use tokio::io::BufReader;
+
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::ClientOptions;
+#[cfg(unix)]
+use tokio::net::UnixStream;
+
+use crate::protocol;
+
+#[cfg(windows)]
+type PipeStream = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+type PipeStream = UnixStream;
+
+/// One connection to the daemon. A single connection handles either request/
+/// response messages or the event stream after `session.attach`.
+pub struct Client {
+    reader: BufReader<PipeStream>,
+}
+
+impl Client {
+    pub async fn open(pipe: &str) -> Result<Self> {
+        #[cfg(windows)]
+        let stream = ClientOptions::new()
+            .open(pipe)
+            .with_context(|| format!("open pipe {pipe}"))?;
+        #[cfg(unix)]
+        let stream = UnixStream::connect(protocol::socket_path(pipe))
+            .await
+            .with_context(|| format!("connect to {pipe}"))?;
+        Ok(Self {
+            reader: BufReader::new(stream),
+        })
+    }
+
+    /// Opens with short retries so callers can start the daemon first.
+    pub async fn open_retry(pipe: &str, tries: u32) -> Result<Self> {
+        if tries == 0 {
+            bail!("connection attempts must be greater than zero");
+        }
+        for attempt in 1..=tries {
+            match Self::open(pipe).await {
+                Ok(client) => return Ok(client),
+                Err(error) if attempt == tries => {
+                    return Err(error).context(format!("cannot reach daemon at {pipe}"));
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        unreachable!("the last attempt always returns")
+    }
+
+    pub async fn request(&mut self, request: Value) -> Result<Value> {
+        protocol::send(self.reader.get_mut(), &request).await?;
+        let mut buffer = String::new();
+        protocol::receive(&mut self.reader, &mut buffer)
+            .await?
+            .context("pipe closed before a response arrived")
+    }
+
+    pub async fn send_event(&mut self, event: Value) -> Result<()> {
+        protocol::send(self.reader.get_mut(), &event).await
+    }
+
+    pub async fn next_event(&mut self) -> Result<Option<Value>> {
+        let mut buffer = String::new();
+        protocol::receive(&mut self.reader, &mut buffer).await
+    }
+}
+
+pub fn request(method: &str, params: Value) -> Value {
+    json!({ "method": method, "params": params })
+}
+
+pub async fn list(pipe: &str) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client.request(request("session.list", json!({}))).await?;
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    Ok(())
+}
+
+pub async fn new(pipe: &str, command: &[String], cols: u16, rows: u16) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client
+        .request(request(
+            "session.create",
+            json!({ "command": command, "cols": cols, "rows": rows }),
+        ))
+        .await?;
+    if let Some(error) = response.get("error") {
+        bail!("session.create failed: {error}");
+    }
+    println!("{response}");
+    Ok(())
+}
+
+pub async fn stats(pipe: &str, id: &str) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client
+        .request(request("session.stats", json!({ "id": id })))
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    Ok(())
+}
+
+pub async fn shutdown(pipe: &str) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client.request(json!({ "method": "shutdown" })).await?;
+    println!("{response}");
+    Ok(())
+}

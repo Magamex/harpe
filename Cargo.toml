@@ -4,6 +4,7 @@ members = [
     "crates/harpe-pty",
     "crates/harpe-detector",
     "crates/harpe-server",
+    "crates/harpe-client",
     "crates/harpe-tui",
 ]
 resolver = "2"

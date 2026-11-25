@@ -12,6 +12,8 @@ path = "src/main.rs"
 # Workspace crates: MIT OR Apache-2.0.
 harpe-emulator = { path = "../harpe-emulator" }
 harpe-pty = { path = "../harpe-pty" }
+# Shared pipe client, input, render and attached viewer (MIT OR Apache-2.0).
+harpe-client = { path = "../harpe-client" }
 # tokio 1.x is MIT (workspace dependency).
 tokio = { workspace = true }
 # serde 1.x is MIT OR Apache-2.0 (workspace dependency).
