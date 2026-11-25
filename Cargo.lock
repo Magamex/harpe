@@ -649,6 +649,14 @@ dependencies = [
 [[package]]
 name = "harpe-detector"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "harpe-emulator",
+ "harpe-pty",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "harpe-emulator"

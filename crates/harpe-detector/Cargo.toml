@@ -3,3 +3,21 @@ name    = "harpe-detector"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+# harpe-emulator is MIT OR Apache-2.0 (workspace crate).
+harpe-emulator = { path = "../harpe-emulator" }
+# harpe-pty is MIT OR Apache-2.0 (workspace crate).
+harpe-pty = { path = "../harpe-pty" }
+# anyhow 1.x is MIT OR Apache-2.0 (workspace dependency).
+anyhow = { workspace = true }
+# serde 1.x is MIT OR Apache-2.0 (workspace dependency).
+serde = { workspace = true }
+# serde_json 1.x is MIT OR Apache-2.0 (workspace dependency).
+serde_json = { workspace = true }
+# clap 4.x is MIT OR Apache-2.0 (workspace dependency).
+clap = { workspace = true }
+
+[[bin]]
+name = "harpe-detector"
+path = "src/bin/run.rs"

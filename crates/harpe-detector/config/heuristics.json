@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "permission_prompt",
+      "state": "WaitingPermission",
+      "priority": 90,
+      "source": "documented: section 13.3 of base document and V2 catalog; not observed in fixtures",
+      "description": "Permission prompt visible (Allow/Permission)",
+      "text": { "any": ["Allow", "Permission"], "case_insensitive": true },
+      "screen": {}
+    },
+    {
+      "id": "working_cancel_hint",
+      "state": "Working",
+      "priority": 60,
+      "source": "fixtures/opencode_tui_v2.jsonl idx=45 t_ms=4832 and idx=1138 t_ms=20009: 'esc interrupt' line next to spinner",
+      "description": "Animated spinner with 'esc interrupt' hint in TUI",
+      "text": { "any": ["esc interrupt"] },
+      "screen": {}
+    },
+    {
+      "id": "working_cli_build",
+      "state": "Working",
+      "priority": 55,
+      "source": "fixtures/opencode_run2.jsonl idx=4 t_ms=2118 and fixtures/opencode_long.jsonl idx=4 t_ms=1995: '> build · big-pickle'",
+      "description": "Build indicator in CLI mode, no alternate screen",
+      "text": { "any": ["build · big-pickle"], "case_insensitive": true },
+      "screen": { "alt_screen": false }
+    },
+    {
+      "id": "done_tui_idle",
+      "state": "Done",
+      "priority": 40,
+      "source": "fixtures/opencode_tui_v2.jsonl idx=1352 t_ms=22001 and fixtures/opencode_tui_smoke.jsonl idx=29 t_ms=4190: 'ctrl+p commands' without 'esc interrupt'",
+      "description": "TUI in alternate screen with input prompt and no active cancellation",
+      "text": { "all": ["ctrl+p commands"], "none": ["esc interrupt"] },
+      "screen": { "alt_screen": true }
+    },
+    {
+      "id": "done_cli_prompt",
+      "state": "Done",
+      "priority": 20,
+      "source": "test 3 requirement: visible input cursor and no spinner; non_empty guard to avoid marking empty startup",
+      "description": "Visible input cursor, text on screen, no working markers",
+      "text": { "non_empty": true, "none": ["esc interrupt", "build · big-pickle", "▣", "■", "⬝"], "case_insensitive": true },
+      "screen": { "cursor_visible": true, "alt_screen": false }
+    }
+  ]
+}
