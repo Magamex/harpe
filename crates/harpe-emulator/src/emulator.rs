@@ -1,0 +1,322 @@
+//! Private adapter around `alacritty_terminal`.
+//!
+//! Only this module imports the backend. Everything crossing its boundary is
+//! converted into the owned types declared at the crate root.
+
+use std::sync::{Arc, Mutex};
+
+use alacritty_terminal::{
+    event::{Event, EventListener},
+    grid::{Dimensions, Grid, Scroll},
+    index::{Column, Line, Point},
+    term::{
+        cell::{Cell, Flags as CellBit},
+        Config, Term, TermMode,
+    },
+    vte::ansi::{
+        Color as VteColor, CursorShape as VteCursorShape, CursorStyle as VteCursorStyle,
+        NamedColor, Processor, Rgb,
+    },
+};
+use anyhow::Result;
+
+use crate::{
+    CellFlags, Cursor, CursorShape, CursorStyle, Modes, Paint, ScreenCell, ScreenSnapshot,
+    Scrollback,
+};
+
+/// Captures OSC title changes without exposing the backend's event type.
+#[derive(Clone, Default)]
+struct TitleSink {
+    slot: Arc<Mutex<Option<String>>>,
+}
+
+impl TitleSink {
+    fn get(&self) -> Option<String> {
+        self.slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn set(&self, title: Option<String>) {
+        *self
+            .slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = title;
+    }
+}
+
+impl EventListener for TitleSink {
+    fn send_event(&self, event: Event) {
+        match event {
+            Event::Title(title) => self.set(Some(title)),
+            Event::ResetTitle => self.set(None),
+            _ => {}
+        }
+    }
+}
+
+/// Dimensions handed to the backend. History size comes from `Config`.
+#[derive(Clone, Copy)]
+struct Viewport {
+    cols: u16,
+    rows: u16,
+}
+
+impl Viewport {
+    fn clamped(cols: u16, rows: u16) -> Self {
+        Self {
+            cols: cols.max(1),
+            rows: rows.max(1),
+        }
+    }
+}
+
+impl Dimensions for Viewport {
+    fn total_lines(&self) -> usize {
+        usize::from(self.rows)
+    }
+
+    fn screen_lines(&self) -> usize {
+        usize::from(self.rows)
+    }
+
+    fn columns(&self) -> usize {
+        usize::from(self.cols)
+    }
+}
+
+/// Stateful terminal emulator with a snapshot-based read API.
+///
+/// The parser is kept across calls so escape sequences split across PTY reads
+/// are handled correctly.
+pub struct Emulator {
+    term: Term<TitleSink>,
+    processor: Processor,
+    title: TitleSink,
+    cols: u16,
+    rows: u16,
+    bytes_processed: u64,
+    version: u64,
+}
+
+impl Emulator {
+    /// Creates an emulator with at least one row and one column.
+    pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
+        let viewport = Viewport::clamped(cols, rows);
+        let title = TitleSink::default();
+
+        let config = Config {
+            scrolling_history: scrollback_lines,
+            ..Config::default()
+        };
+
+        Self {
+            term: Term::new(config, &viewport, title.clone()),
+            processor: Processor::new(),
+            title,
+            cols: viewport.cols,
+            rows: viewport.rows,
+            bytes_processed: 0,
+            version: 0,
+        }
+    }
+
+    /// Feeds raw PTY output to the parser.
+    ///
+    /// The current backend cannot fail here; `Result` keeps this API stable.
+    pub fn process(&mut self, bytes: &[u8]) -> Result<()> {
+        self.bytes_processed = self.bytes_processed.saturating_add(bytes.len() as u64);
+        self.processor.advance(&mut self.term, bytes);
+        self.touch();
+        Ok(())
+    }
+
+    /// Resizes the visible grid, keeping the scrollback intact.
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        let viewport = Viewport::clamped(cols, rows);
+        self.cols = viewport.cols;
+        self.rows = viewport.rows;
+        self.term.resize(viewport);
+        self.touch();
+    }
+
+    pub fn scroll_page_up(&mut self) {
+        self.scroll(Scroll::PageUp);
+    }
+
+    pub fn scroll_page_down(&mut self) {
+        self.scroll(Scroll::PageDown);
+    }
+
+    pub fn scroll_bottom(&mut self) {
+        self.scroll(Scroll::Bottom);
+    }
+
+    /// Builds an owned snapshot that does not borrow emulator state.
+    pub fn snapshot(&self) -> ScreenSnapshot {
+        let grid = self.term.grid();
+        let cols = grid.columns().min(usize::from(u16::MAX));
+        let rows = grid.screen_lines().min(usize::from(u16::MAX));
+        let mode = self.term.mode();
+
+        ScreenSnapshot {
+            cols: self.cols,
+            rows: self.rows,
+            cells: collect_cells(grid, cols, rows),
+            cursor: read_cursor(grid, mode, self.term.cursor_style(), cols, rows),
+            modes: read_modes(mode),
+            title: self.title.get(),
+            scrollback: Scrollback {
+                total_lines: grid.history_size(),
+                display_offset: grid.display_offset(),
+            },
+            bytes_processed: self.bytes_processed,
+            version: self.version,
+        }
+    }
+
+    fn scroll(&mut self, direction: Scroll) {
+        self.term.scroll_display(direction);
+        self.touch();
+    }
+
+    fn touch(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+}
+
+fn collect_cells(grid: &Grid<Cell>, cols: usize, rows: usize) -> Vec<ScreenCell> {
+    let mut cells = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        for column in 0..cols {
+            let cell = &grid[Point::new(Line(row as i32), Column(column))];
+            cells.push(read_cell(cell));
+        }
+    }
+    cells
+}
+
+fn read_cell(cell: &Cell) -> ScreenCell {
+    let bits = cell.flags;
+    let wide = bits.contains(CellBit::WIDE_CHAR);
+    let wide_spacer =
+        bits.intersects(CellBit::WIDE_CHAR_SPACER | CellBit::LEADING_WIDE_CHAR_SPACER);
+
+    let mut text = cell.c.to_string();
+    if text.is_empty() || text == "\t" || text.as_bytes() == [0] {
+        text = " ".to_owned();
+    }
+    if let Some(combining) = cell.zerowidth() {
+        for mark in combining {
+            text.push(*mark);
+        }
+    }
+    if wide_spacer {
+        text = " ".to_owned();
+    }
+
+    ScreenCell {
+        text,
+        fg: paint(cell.fg),
+        bg: paint(cell.bg),
+        flags: CellFlags {
+            bold: bits.contains(CellBit::BOLD),
+            dim: bits.contains(CellBit::DIM),
+            italic: bits.contains(CellBit::ITALIC),
+            underline: bits.intersects(CellBit::ALL_UNDERLINES),
+            double_underline: bits.contains(CellBit::DOUBLE_UNDERLINE),
+            reverse: bits.contains(CellBit::INVERSE),
+            blink: false,
+            strike: bits.contains(CellBit::STRIKEOUT),
+            wide,
+            wide_spacer,
+        },
+        width: if wide {
+            2
+        } else if wide_spacer {
+            0
+        } else {
+            1
+        },
+    }
+}
+
+fn read_cursor(
+    grid: &Grid<Cell>,
+    mode: &TermMode,
+    style: VteCursorStyle,
+    cols: usize,
+    rows: usize,
+) -> Cursor {
+    let point = grid.cursor.point;
+    let row = usize::try_from(point.line.0)
+        .unwrap_or(0)
+        .min(rows.saturating_sub(1));
+    let col = point.column.0.min(cols.saturating_sub(1));
+
+    Cursor {
+        row: row as u16,
+        col: col as u16,
+        visible: mode.contains(TermMode::SHOW_CURSOR),
+        style: CursorStyle {
+            shape: map_cursor_shape(style.shape),
+            blinking: style.blinking,
+        },
+    }
+}
+
+fn read_modes(mode: &TermMode) -> Modes {
+    Modes {
+        app_cursor: mode.contains(TermMode::APP_CURSOR),
+        bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+        focus: mode.contains(TermMode::FOCUS_IN_OUT),
+        alt_screen: mode.contains(TermMode::ALT_SCREEN),
+        mouse_click: mode.contains(TermMode::MOUSE_REPORT_CLICK),
+        mouse_drag: mode.contains(TermMode::MOUSE_DRAG),
+        mouse_motion: mode.contains(TermMode::MOUSE_MOTION),
+        sgr_mouse: mode.contains(TermMode::SGR_MOUSE),
+    }
+}
+
+fn map_cursor_shape(shape: VteCursorShape) -> CursorShape {
+    match shape {
+        VteCursorShape::Block => CursorShape::Block,
+        VteCursorShape::Underline => CursorShape::Underline,
+        VteCursorShape::Beam => CursorShape::Bar,
+        VteCursorShape::HollowBlock => CursorShape::HollowBlock,
+        VteCursorShape::Hidden => CursorShape::Hidden,
+    }
+}
+
+/// Converts a backend color into a plain Harpe value.
+fn paint(color: VteColor) -> Paint {
+    match color {
+        VteColor::Spec(Rgb { r, g, b }) => Paint::Rgb(r, g, b),
+        VteColor::Indexed(index) => Paint::Indexed(index),
+        VteColor::Named(name) => match name {
+            NamedColor::Foreground
+            | NamedColor::BrightForeground
+            | NamedColor::DimForeground
+            | NamedColor::Background
+            | NamedColor::Cursor => Paint::Reset,
+            NamedColor::Black | NamedColor::DimBlack => Paint::Indexed(0),
+            NamedColor::Red | NamedColor::DimRed => Paint::Indexed(1),
+            NamedColor::Green | NamedColor::DimGreen => Paint::Indexed(2),
+            NamedColor::Yellow | NamedColor::DimYellow => Paint::Indexed(3),
+            NamedColor::Blue | NamedColor::DimBlue => Paint::Indexed(4),
+            NamedColor::Magenta | NamedColor::DimMagenta => Paint::Indexed(5),
+            NamedColor::Cyan | NamedColor::DimCyan => Paint::Indexed(6),
+            NamedColor::White | NamedColor::DimWhite => Paint::Indexed(7),
+            NamedColor::BrightBlack => Paint::Indexed(8),
+            NamedColor::BrightRed => Paint::Indexed(9),
+            NamedColor::BrightGreen => Paint::Indexed(10),
+            NamedColor::BrightYellow => Paint::Indexed(11),
+            NamedColor::BrightBlue => Paint::Indexed(12),
+            NamedColor::BrightMagenta => Paint::Indexed(13),
+            NamedColor::BrightCyan => Paint::Indexed(14),
+            NamedColor::BrightWhite => Paint::Indexed(15),
+        },
+    }
+}

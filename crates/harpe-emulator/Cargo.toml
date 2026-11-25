@@ -3,3 +3,10 @@ name    = "harpe-emulator"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+# alacritty_terminal 0.26.0 is Apache-2.0 (crates.io, checked 2026-11-25).
+# The published crate is used as-is: no fork, no patched source.
+alacritty_terminal = "0.26"
+# anyhow 1.x is MIT OR Apache-2.0 (workspace dependency).
+anyhow.workspace = true
