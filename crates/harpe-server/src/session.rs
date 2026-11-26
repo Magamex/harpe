@@ -13,6 +13,8 @@ use harpe_detector::state::AgentState;
 use harpe_pty::PtySession;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::resources::ResourceUsage;
+
 /// Maximum number of complete lines retained per session.
 pub use harpe_client::SCROLLBACK_LIMIT;
 const WORKER_POLL: Duration = Duration::from_millis(2);
@@ -93,6 +95,10 @@ struct SessionInner {
     /// Fed with every PTY chunk; bounded by the detector's own scrollback.
     detector: Detector,
     state: AgentState,
+    /// Root of the process tree sampled for resource usage.
+    pid: Option<u32>,
+    /// Latest sample from `resources::spawn_sampler`, not read on demand.
+    usage: ResourceUsage,
 }
 
 /// A PTY plus the state shared by all of its attached clients.
@@ -117,6 +123,12 @@ pub struct SessionInfo {
     pub lines: usize,
     pub bytes: usize,
     pub limit_lines: usize,
+    /// OS PID of the PTY child. Older daemons omit it.
+    #[serde(default)]
+    pub pid: Option<u32>,
+    /// Latest sampled memory, CPU and descendant count. Older daemons omit it.
+    #[serde(default)]
+    pub usage: ResourceUsage,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -127,12 +139,15 @@ pub struct SessionStats {
     pub alive: bool,
     pub subscribers: usize,
     pub limit_lines: usize,
+    pub pid: Option<u32>,
+    pub usage: ResourceUsage,
 }
 
 impl Session {
     /// Starts the child PTY, a worker thread and the async output forwarder.
     pub fn spawn(id: &str, command: Vec<String>, cols: u16, rows: u16) -> Result<Self> {
         let pty = PtySession::spawn(&command, cols, rows).context("spawn PTY")?;
+        let pid = pty.process_id();
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
         let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<OutputChunk>();
         let alive = Arc::new(AtomicBool::new(true));
@@ -155,6 +170,8 @@ impl Session {
                 worker_tx: cmd_tx,
                 detector: Detector::with_default_config(cols.max(1), rows.max(1)),
                 state: AgentState::Unknown,
+                pid,
+                usage: ResourceUsage::default(),
             })),
             alive,
         };
@@ -231,6 +248,8 @@ impl Session {
             lines: inner.scrollback.lines(),
             bytes: inner.scrollback.bytes(),
             limit_lines: SCROLLBACK_LIMIT,
+            pid: inner.pid,
+            usage: inner.usage,
         }
     }
 
@@ -243,7 +262,15 @@ impl Session {
             alive: self.alive.load(Ordering::Acquire),
             subscribers: inner.subscribers.len(),
             limit_lines: SCROLLBACK_LIMIT,
+            pid: inner.pid,
+            usage: inner.usage,
         }
+    }
+
+    /// Stores the latest process-tree sample. Called by the daemon sampler,
+    /// never by a client, so `session.list` stays a cheap read.
+    pub fn set_usage(&self, usage: ResourceUsage) {
+        lock(&self.inner).usage = usage;
     }
 
     pub fn close(&self) {
@@ -451,6 +478,8 @@ mod tests {
             worker_tx,
             detector: Detector::with_default_config(80, 24),
             state: AgentState::Unknown,
+            pid: Some(1),
+            usage: ResourceUsage::default(),
         };
 
         assert_eq!(inner.state, AgentState::Unknown);

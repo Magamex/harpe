@@ -61,6 +61,9 @@ enum Command {
         /// Tab group: [workspace/][name:]id1,id2. Repeat for more tabs.
         #[arg(long = "tab")]
         tabs: Vec<String>,
+        /// Tmux-pure mode: no agent states or notices, just panes and resources.
+        #[arg(long)]
+        plain: bool,
         /// Session ids; when omitted, every live session is attached.
         #[arg(trailing_var_arg = true)]
         ids: Vec<String>,
@@ -160,12 +163,13 @@ async fn main() -> Result<()> {
             prefix,
             layout,
             tabs,
+            plain,
             ids,
         } => {
             let prefix = Prefix::parse(&prefix)?;
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
             let specs = resolve_tabs(&pipe, tabs, ids).await?;
-            run_mux(&pipe, specs, layout, prefix, fps).await
+            run_mux(&pipe, specs, layout, prefix, fps, plain).await
         }
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,

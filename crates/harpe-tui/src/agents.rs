@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -15,7 +16,7 @@ use ratatui::Frame;
 const MAX_NOTICES: usize = 8;
 
 /// One agent in the sidebar, derived from a daemon session.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentRow {
     pub id: String,
     pub label: String,
@@ -26,6 +27,8 @@ pub struct AgentRow {
     pub lines: usize,
     pub bytes: usize,
     pub limit: usize,
+    pub pid: Option<u32>,
+    pub usage: ResourceUsage,
 }
 
 impl AgentRow {
@@ -40,6 +43,8 @@ impl AgentRow {
             lines: info.lines,
             bytes: info.bytes,
             limit: info.limit_lines,
+            pid: info.pid,
+            usage: info.usage,
         }
     }
 }
@@ -135,7 +140,7 @@ pub fn state_icon(state: &str) -> &'static str {
     }
 }
 
-pub fn format_bytes(bytes: usize) -> String {
+pub fn format_bytes(bytes: u64) -> String {
     const KIB: f64 = 1024.0;
     let value = bytes as f64;
     if value < KIB {
@@ -145,6 +150,21 @@ pub fn format_bytes(bytes: usize) -> String {
     } else {
         format!("{:.1} MiB", value / (KIB * KIB))
     }
+}
+
+/// Process-tree summary for the agents view. CPU is a sum and may exceed 100%
+/// on multicore machines; that is why it is labelled, not normalised.
+pub fn format_resources(usage: &ResourceUsage) -> String {
+    let cpu = if usage.cpu_percent.is_finite() {
+        usage.cpu_percent.max(0.0)
+    } else {
+        0.0
+    };
+    format!(
+        "{} · {cpu:.1}% · {}p",
+        format_bytes(usage.memory_bytes),
+        usage.children
+    )
 }
 
 /// Renders the sidebar, the selected agent's detail and the notice strip.
@@ -183,7 +203,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                     "   {} · {} lines · {}",
                     row.state,
                     row.lines,
-                    format_bytes(row.bytes)
+                    format_bytes(row.bytes as u64)
                 ),
                 Style::default().fg(Color::DarkGray),
             )]);
@@ -204,6 +224,11 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             Line::from(format!("id: {}", row.id)),
             Line::from(format!("command: {}", row.command)),
             Line::from(format!("state: {}", row.state)),
+            Line::from(format!("resources: {}", format_resources(&row.usage))),
+            Line::from(format!(
+                "pid: {}",
+                row.pid.map_or("?".to_owned(), |pid| pid.to_string())
+            )),
             Line::from(format!(
                 "needs decision: {}",
                 if row.needs_decision { "yes" } else { "no" }
@@ -212,7 +237,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                 "scrollback: {}/{} lines · {}",
                 row.lines,
                 row.limit,
-                format_bytes(row.bytes)
+                format_bytes(row.bytes as u64)
             )),
             Line::from(format!("alive: {}", if row.alive { "yes" } else { "no" })),
         ],

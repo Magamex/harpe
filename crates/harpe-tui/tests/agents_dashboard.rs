@@ -1,6 +1,7 @@
 //! Contracts for the agent sidebar: state mapping, edge-triggered decisions,
 //! bounded selection and a render that shows the information an operator needs.
 
+use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
 use ratatui::backend::TestBackend;
@@ -18,6 +19,12 @@ fn info(id: &str, command: &[&str], state: &str, needs_decision: bool) -> Sessio
         lines: 42,
         bytes: 2_048,
         limit_lines: 10_000,
+        pid: Some(4242),
+        usage: ResourceUsage {
+            memory_bytes: 20_971_520,
+            cpu_percent: 3.5,
+            children: 2,
+        },
     }
 }
 
@@ -48,6 +55,18 @@ fn sessions_become_rows_with_bounded_resources() {
     assert_eq!(dashboard.rows[0].limit, 10_000);
     assert_eq!(notices.len(), 1, "a blocked agent is announced once");
     assert_eq!(notices[0].id, "s2");
+}
+
+#[test]
+fn rows_expose_the_sampled_process_tree() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "Working", false)]);
+    let row = dashboard.selected().unwrap();
+
+    assert_eq!(row.pid, Some(4242));
+    assert_eq!(row.usage.memory_bytes, 20_971_520);
+    assert_eq!(row.usage.cpu_percent, 3.5);
+    assert_eq!(row.usage.children, 2);
 }
 
 #[test]
@@ -112,5 +131,8 @@ fn render_shows_sidebar_detail_and_notice() {
     assert!(text.contains("WaitingPermission"), "{text}");
     assert!(text.contains("necesita decision"), "{text}");
     assert!(text.contains("2.0 KiB"), "{text}");
+    assert!(text.contains("20.0 MiB"), "{text}");
+    assert!(text.contains("3.5%"), "{text}");
+    assert!(text.contains("2p"), "{text}");
     assert!(text.contains("s2"), "{text}");
 }

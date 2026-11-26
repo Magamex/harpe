@@ -48,6 +48,9 @@ where
 pub async fn run(pipe: &str) -> Result<()> {
     let manager = SessionManager::default();
     let (shutdown_tx, _) = broadcast::channel::<()>(8);
+    // One sampler for the whole daemon: reading every process once a second is
+    // cheap, while reading it from every `session.list` caller would not be.
+    let sampler = crate::resources::spawn_sampler(manager.clone(), shutdown_tx.subscribe());
     let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
 
     let mut server = create_server(pipe, true)?;
@@ -93,6 +96,7 @@ pub async fn run(pipe: &str) -> Result<()> {
 
     drop(server);
     let _ = shutdown_tx.send(());
+    sampler.abort();
     for task in tasks.lock().await.drain(..) {
         task.abort();
     }
@@ -106,6 +110,9 @@ pub async fn run(pipe: &str) -> Result<()> {
 pub async fn run(pipe: &str) -> Result<()> {
     let manager = SessionManager::default();
     let (shutdown_tx, _) = broadcast::channel::<()>(8);
+    // One sampler for the whole daemon: reading every process once a second is
+    // cheap, while reading it from every `session.list` caller would not be.
+    let sampler = crate::resources::spawn_sampler(manager.clone(), shutdown_tx.subscribe());
     let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
 
     let path = protocol::socket_path(pipe);
@@ -149,6 +156,7 @@ pub async fn run(pipe: &str) -> Result<()> {
     }
 
     let _ = shutdown_tx.send(());
+    sampler.abort();
     for task in tasks.lock().await.drain(..) {
         task.abort();
     }

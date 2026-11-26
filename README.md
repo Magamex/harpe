@@ -35,7 +35,8 @@ Para supervisar todas las sesiones, usar la vista de agentes:
 .\target\release\harpe.exe agents
 ```
 
-Muestra estado detectado, si necesita decisión y el scrollback usado/límite por
+Muestra estado detectado, si necesita decisión, el scrollback usado/límite y un
+resumen de recursos del árbol de procesos (memoria, CPU sumada e hijos) por
 agente. `↑/↓` o `j/k` seleccionan, clic en la lista selecciona, `Enter` adjunta
 a la sesión elegida y `q` sale. La notificación aparece cuando un agente pasa a
 esperar una decisión; avisar de nuevo requiere una nueva transición.
@@ -54,7 +55,24 @@ prefijo: `Espacio` cambia el layout (`even-horizontal`, `even-vertical`,
 enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el tamaño del panel
 (mínimo 40x24) y el viewport sigue al cursor, así que no se pierde lo escrito en
 paneles angostos. `Done` significa "idle esperando input": esas sesiones sí se
-redimensionan; solo `Closed` conserva su último frame.
+redimensionan; solo un proceso muerto conserva su último frame.
+
+Cada título de panel incluye su panel de recursos compacto: memoria del child y
+sus descendientes, CPU sumada (puede superar 100% en multicore) y cantidad de
+hijos, p. ej. `90.0 MiB · 12% · 3p`. El daemon toma una muestra por segundo; el
+mismo dato aparece en el detalle de `harpe agents` y en `harpe server stats`.
+No se lee texto de prompts ni se envía información fuera de la máquina.
+
+Para usarlo como terminal pura, sin estados de agente:
+
+```powershell
+.\target\release\harpe.exe mux --plain
+```
+
+`--plain` quita el icono de estado de los títulos y la columna de estado del
+picker, pero conserva paneles, tabs, workspaces, foco, mouse, layouts, resize,
+pegado y el panel de recursos. No cambia el daemon ni la vista `agents`. Ver
+`docs/decisions/0014`.
 
 Para separar trabajos en pestañas y workspaces (solo en el cliente, sin tocar el
 daemon):
@@ -95,16 +113,20 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\attach.ps1                        # adjunta a la última sesión
 .\scripts\agents.ps1                        # vista de agentes
 .\scripts\mux.ps1                           # multiplexor de paneles
+.\scripts\verify-mvp14.ps1                  # verificación interactiva en pipe privado
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```
 
 `new.ps1` acepta `-Command` (por defecto `cmd.exe /c opencode`) como tokens
 separados o como una sola cadena entre comillas; `attach.ps1` acepta `-Id`, y
-todos aceptan `-Pipe` para usar un pipe propio. Los archivos
+todos aceptan `-Pipe` para usar un pipe propio. `mux.ps1` también acepta
+`-Plain` para el modo tmux puro. Los archivos
 temporales (`id`, `pid`, logs) van en `target/`, ignorado por git. `smoke.ps1` y
 `soak.ps1` son no interactivos y usan pipes privados: no tocan el daemon del
-pipe por defecto. `mux.ps1` acepta `-Ids`, `-Layout`, `-Prefix`, `-Fps` y un
+pipe por defecto. Lo mismo hace `verify-mvp14.ps1`: crea dos sesiones OpenCode
+en un pipe privado, abre el mux normal y luego con `-Plain`, y apaga sólo ese
+daemon al terminar. `mux.ps1` acepta `-Ids`, `-Layout`, `-Prefix`, `-Fps` y un
 array `-Tab` (separado por comas; PowerShell no permite repetir `-Tab`), por
 ejemplo:
 

@@ -5,6 +5,7 @@ param(
     [int]$Fps = 60,
     # PowerShell 5.1 cannot repeat -Tab; pass an array: -Tab 'a:aaa','b:bbb'.
     [string[]]$Tab = @(),
+    [switch]$Plain,
     [switch]$Rebuild,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Ids = @()
@@ -24,6 +25,7 @@ $pipe = Resolve-Pipe $Pipe
 Assert-Daemon $harpe $pipe
 $arguments = @('mux', '--pipe', $pipe, '--layout', $Layout, '--prefix', $Prefix, '--fps', $Fps)
 foreach ($group in $Tab) { $arguments += @('--tab', $group) }
+if ($Plain) { $arguments += '--plain' }
 $arguments += $Ids
 
 & $harpe @arguments

@@ -91,5 +91,14 @@ pestañas, paneles y botones: el hover no cambia nada. El modelo de workspaces
 es mutable sólo en el cliente; el protocolo del daemon no cambia. Pendiente de
 verificación interactiva con OpenCode y de revisión humana antes de commitear.
 
+Sexto slice del MVP implementado: cierre del MVP con modo tmux puro y panel de
+recursos por panel (`docs/decisions/0014`). `harpe mux --plain` oculta estados
+del agente sin tocar paneles, foco, layouts ni resize; el resize ya depende de
+`alive` y no del detector. El daemon muestrea una vez por segundo el árbol de
+procesos de cada PTY y expone `pid`/`usage` en `session.list` y `session.stats`;
+cada título del mux y el detalle de `harpe agents` muestran memoria, CPU sumada
+e hijos. Pendiente de verificación interactiva con OpenCode y de revisión humana
+antes de commitear.
+
 Siguiente slice del MVP: flujo propio de la sección 5 del documento base,
 diseñado para la fase 2.

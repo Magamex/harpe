@@ -1,0 +1,69 @@
+//! Contracts for tmux-pure mode: the same panes, without agent awareness.
+
+use harpe_server::resources::ResourceUsage;
+use harpe_tui::mux_run::{pane_title, resource_summary, visible_state};
+
+fn title(plain: bool) -> String {
+    pane_title(
+        "aaa",
+        0,
+        0,
+        Some("WaitingPermission"),
+        "tiled",
+        80,
+        24,
+        0,
+        plain,
+    )
+}
+
+#[test]
+fn plain_panes_hide_the_agent_state() {
+    let normal = title(false);
+    let plain = title(true);
+
+    assert!(normal.contains('!'), "{normal}");
+    assert!(!plain.contains('!'), "{plain}");
+    assert!(plain.contains("aaa"), "{plain}");
+    assert!(plain.contains("tiled"), "{plain}");
+    assert!(plain.contains("80x24"), "{plain}");
+}
+
+#[test]
+fn plain_panes_keep_focus_and_scroll_markers() {
+    let title = pane_title(
+        "bbb",
+        1,
+        1,
+        Some("Working"),
+        "even-horizontal",
+        40,
+        24,
+        7,
+        true,
+    );
+
+    assert!(title.starts_with(" > bbb "), "{title}");
+    assert!(title.contains("+7"), "{title}");
+    assert!(!title.contains('*'), "{title}");
+}
+
+#[test]
+fn plain_mode_also_hides_the_picker_state() {
+    assert_eq!(visible_state(true, Some("WaitingPermission")), "");
+    assert_eq!(
+        visible_state(false, Some("WaitingPermission")),
+        "WaitingPermission"
+    );
+}
+
+#[test]
+fn resource_summary_is_compact_and_honest() {
+    let usage = ResourceUsage {
+        memory_bytes: 94_371_840,
+        cpu_percent: 12.0,
+        children: 3,
+    };
+    assert_eq!(resource_summary(&usage), "90.0 MiB · 12% · 3p");
+    assert_eq!(resource_summary(&ResourceUsage::default()), "0 B · 0% · 0p");
+}

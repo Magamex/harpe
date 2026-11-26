@@ -155,6 +155,11 @@ impl PtySession {
         (self.cols, self.rows)
     }
 
+    /// OS process id of the child behind the PTY, when the platform exposes it.
+    pub fn process_id(&self) -> Option<u32> {
+        self.child.process_id()
+    }
+
     /// Whether the reader thread reached the end of its loop.
     pub fn reader_done(&self) -> bool {
         self.reader_done.load(Ordering::Acquire)

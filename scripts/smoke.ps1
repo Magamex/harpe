@@ -49,12 +49,25 @@ try {
     Check ($session.lines -ge 1) 'scrollback has lines'
     Check ($session.bytes -gt 0) 'output bytes counted'
     Check ($session.limit_lines -eq 10000) 'scrollback limit exposed'
+    Check ($null -ne $session.PSObject.Properties['pid']) 'session pid exposed'
+    Check ($null -ne $session.PSObject.Properties['usage']) 'resource snapshot exposed'
+
+    for ($i = 0; $i -lt 20; $i++) {
+        $listed = & $harpe server list --pipe $pipe | ConvertFrom-Json
+        $session = $listed | Where-Object { $_.id -eq $id } | Select-Object -First 1
+        if ($session.usage.memory_bytes -gt 0) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    Check ($session.usage.memory_bytes -gt 0) 'resource sampler reports memory'
 
     & $harpe agents --help 2>$null | Out-Null
     Check ($LASTEXITCODE -eq 0) 'harpe agents --help'
 
     & $harpe mux --help 2>$null | Out-Null
     Check ($LASTEXITCODE -eq 0) 'harpe mux --help'
+
+    & $harpe mux --plain --help 2>$null | Out-Null
+    Check ($LASTEXITCODE -eq 0) 'harpe mux --plain --help'
 } catch {
     Write-Host "FAIL  exception: $($_.Exception.Message)"
     $script:failures++

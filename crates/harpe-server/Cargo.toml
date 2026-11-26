@@ -22,3 +22,5 @@ serde_json = { workspace = true }
 anyhow = { workspace = true }
 # uuid 1.x is Apache-2.0 OR MIT (workspace dependency).
 uuid = { workspace = true }
+# sysinfo 0.40 is MIT; reads the process tree behind each PTY (no telemetry).
+sysinfo = "0.40"

@@ -12,6 +12,7 @@ use crossterm::event::{
 use harpe_client::pipe::{request, Client};
 use harpe_emulator::{Emulator, ScreenSnapshot};
 use harpe_pty::recording::{b64_decode, b64_encode};
+use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -20,7 +21,7 @@ use ratatui::Terminal;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
-use crate::agents::state_icon;
+use crate::agents::{format_bytes, state_icon};
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
@@ -111,11 +112,17 @@ fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
     *notice = Some((text.into(), Instant::now()));
 }
 
-fn picker_entries(sessions: &[SessionInfo]) -> Vec<PickerEntry> {
+fn picker_entries(sessions: &[SessionInfo], plain: bool) -> Vec<PickerEntry> {
     sessions
         .iter()
         .filter(|info| info.alive)
-        .map(|info| PickerEntry::new(info.id.clone(), info.command.join(" "), info.state.clone()))
+        .map(|info| {
+            PickerEntry::new(
+                info.id.clone(),
+                info.command.join(" "),
+                visible_state(plain, Some(&info.state)),
+            )
+        })
         .collect()
 }
 
@@ -124,6 +131,7 @@ async fn open_picker(
     mode: PickerMode,
     infos: &mut HashMap<String, SessionInfo>,
     states: &mut HashMap<String, String>,
+    plain: bool,
 ) -> Result<Option<Picker>> {
     let sessions = fetch_sessions(control).await?;
     *infos = sessions
@@ -135,7 +143,7 @@ async fn open_picker(
         .iter()
         .map(|info| (info.id.clone(), info.state.clone()))
         .collect();
-    let entries = picker_entries(&sessions);
+    let entries = picker_entries(&sessions, plain);
     if entries.is_empty() {
         return Ok(None);
     }
@@ -149,8 +157,9 @@ async fn open_picker_or_notice(
     states: &mut HashMap<String, String>,
     picker: &mut Option<Picker>,
     notice: &mut Option<(String, Instant)>,
+    plain: bool,
 ) -> Result<()> {
-    match open_picker(control, mode, infos, states).await? {
+    match open_picker(control, mode, infos, states, plain).await? {
         Some(active) => *picker = Some(active),
         None => set_notice(notice, "sin sesiones"),
     }
@@ -182,6 +191,7 @@ pub async fn run_mux(
     layout: LayoutMode,
     mut prefix: Prefix,
     fps: u16,
+    plain: bool,
 ) -> Result<()> {
     let mut tree = Workspaces::from_specs(specs)?;
     for workspace in &mut tree.workspaces {
@@ -261,10 +271,14 @@ pub async fn run_mux(
                 .request(request("session.list", json!({})))
                 .await
                 .context("poll session.list")?;
-            if let Ok(infos) = serde_json::from_value::<Vec<SessionInfo>>(response) {
-                states = infos
+            if let Ok(next) = serde_json::from_value::<Vec<SessionInfo>>(response) {
+                infos = next
                     .into_iter()
-                    .map(|info| (info.id, info.state))
+                    .map(|info| (info.id.clone(), info))
+                    .collect();
+                states = infos
+                    .iter()
+                    .map(|(id, info)| (id.clone(), info.state.clone()))
                     .collect();
             }
             last_state_poll = Some(now);
@@ -396,6 +410,7 @@ pub async fn run_mux(
                                 &mut states,
                                 &mut picker,
                                 &mut notice,
+                                plain,
                             )
                             .await?;
                         }
@@ -407,6 +422,7 @@ pub async fn run_mux(
                                 &mut states,
                                 &mut picker,
                                 &mut notice,
+                                plain,
                             )
                             .await?;
                         }
@@ -468,6 +484,7 @@ pub async fn run_mux(
                                     &mut states,
                                     &mut picker,
                                     &mut notice,
+                                    plain,
                                 )
                                 .await?;
                                 continue;
@@ -549,7 +566,7 @@ pub async fn run_mux(
         let rects = tree.tab().state.rects(body);
         for (index, (pane, rect)) in panes.iter_mut().zip(&rects).enumerate() {
             let inner = pane_area(*rect);
-            if should_resize(states.get(&metas[index].id).map(String::as_str)) {
+            if should_resize(infos.get(&metas[index].id).map(|info| info.alive)) {
                 let (width, height) = pty_size(*rect, (cols, rows));
                 if pane.cols != width || pane.rows != height {
                     // The emulator must use the same geometry as the child:
@@ -630,21 +647,24 @@ pub async fn run_mux(
                         );
                     }
                     let meta = &metas[index];
-                    let agent_state = states.get(&meta.id).map(String::as_str).unwrap_or("?");
-                    let scroll = if pane.scroll_x == 0 {
-                        String::new()
-                    } else {
-                        format!(" +{}", pane.scroll_x)
-                    };
+                    let usage = infos
+                        .get(&meta.id)
+                        .map(|info| info.usage)
+                        .unwrap_or_default();
                     let title = format!(
-                        " {} {} {} · {} · {}x{}{} ",
-                        if index == focused { ">" } else { " " },
-                        meta.label,
-                        state_icon(agent_state),
-                        layout.as_str(),
-                        pane.cols,
-                        pane.rows,
-                        scroll
+                        "{}{} ",
+                        pane_title(
+                            &meta.label,
+                            index,
+                            focused,
+                            states.get(&meta.id).map(String::as_str),
+                            layout.as_str(),
+                            pane.cols,
+                            pane.rows,
+                            pane.scroll_x,
+                            plain,
+                        ),
+                        resource_summary(&usage),
                     );
                     let border = if index == focused {
                         Style::default().fg(Color::Cyan)
@@ -706,12 +726,17 @@ pub async fn run_mux(
                         } else {
                             Style::default()
                         };
-                        let line = format!(
-                            "{marker} {} · {} · {}",
-                            entry.id,
-                            entry.label,
-                            state_icon(&entry.state)
-                        );
+                        let state = visible_state(plain, Some(&entry.state));
+                        let line = if state.is_empty() {
+                            format!("{marker} {} · {}", entry.id, entry.label)
+                        } else {
+                            format!(
+                                "{marker} {} · {} · {}",
+                                entry.id,
+                                entry.label,
+                                state_icon(state)
+                            )
+                        };
                         frame.render_widget(
                             Paragraph::new(line).style(style),
                             Rect::new(rect.x + 1, y, rect.width.saturating_sub(2), 1),
@@ -838,8 +863,66 @@ fn pane_timeout(count: usize) -> Duration {
 
 /// `Done` is the detector's "idle, waiting for input" state: the process is
 /// alive and must still be resized. Only a dead child keeps its last frame.
-fn should_resize(state: Option<&str>) -> bool {
-    state != Some("Closed")
+/// The decision uses `alive`, not the detector state, so `--plain` can resize
+/// the same way without subscribing to agent awareness.
+fn should_resize(alive: Option<bool>) -> bool {
+    alive != Some(false)
+}
+
+/// In tmux-pure mode no agent state reaches the screen: titles, picker rows
+/// and notices must not depend on the detector.
+pub fn visible_state(plain: bool, state: Option<&str>) -> &str {
+    if plain {
+        ""
+    } else {
+        state.unwrap_or("?")
+    }
+}
+
+/// Pane title shared by interactive rendering and contract tests. Tmux-pure
+/// mode keeps focus, layout, geometry and scroll markers, and drops only the
+/// state icon.
+// Keeping the formatter flat makes the render call and the contracts read the
+// same way; grouping nine values in a struct would hide that correspondence.
+#[allow(clippy::too_many_arguments)]
+pub fn pane_title(
+    label: &str,
+    index: usize,
+    focused: usize,
+    state: Option<&str>,
+    layout: &str,
+    cols: u16,
+    rows: u16,
+    scroll_x: u16,
+    plain: bool,
+) -> String {
+    let marker = if index == focused { ">" } else { " " };
+    let icon = if plain {
+        String::new()
+    } else {
+        format!(" {}", state_icon(state.unwrap_or("?")))
+    };
+    let scroll = if scroll_x == 0 {
+        String::new()
+    } else {
+        format!(" +{scroll_x}")
+    };
+    format!(" {marker} {label}{icon} · {layout} · {cols}x{rows}{scroll} ")
+}
+
+/// Compact per-pane resource panel. CPU is a sum over the process tree and can
+/// exceed 100%; the suffix `p` is the number of descendant processes.
+pub fn resource_summary(usage: &ResourceUsage) -> String {
+    let cpu = if usage.cpu_percent.is_finite() {
+        usage.cpu_percent.max(0.0)
+    } else {
+        0.0
+    };
+    format!(
+        "{} · {cpu:.0}% · {}p",
+        format_bytes(usage.memory_bytes),
+        usage.children
+    )
 }
 
 /// Drawable area of a bordered pane.
@@ -1072,10 +1155,8 @@ mod tests {
     #[test]
     fn done_es_idle_y_tambien_se_redimensiona() {
         assert!(should_resize(None));
-        assert!(should_resize(Some("Unknown")));
-        assert!(should_resize(Some("Working")));
-        assert!(should_resize(Some("Done")));
-        assert!(!should_resize(Some("Closed")));
+        assert!(should_resize(Some(true)));
+        assert!(!should_resize(Some(false)));
     }
 
     #[test]
