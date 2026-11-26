@@ -12,6 +12,28 @@ fn command(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
 }
 
+fn shell_command(script: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        command(&["cmd.exe", "/c", script])
+    }
+    #[cfg(not(windows))]
+    {
+        command(&["/bin/sh", "-c", script])
+    }
+}
+
+fn sleep_command() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        shell_command("ping -n 30 127.0.0.1 >nul")
+    }
+    #[cfg(not(windows))]
+    {
+        shell_command("sleep 30")
+    }
+}
+
 fn wait_for(session: &PtySession, marker: &[u8]) -> Vec<u8> {
     let mut output = Vec::new();
     let deadline = Instant::now() + OUTPUT_TIMEOUT;
@@ -44,8 +66,7 @@ fn temp_recording_path(label: &str) -> PathBuf {
 
 #[test]
 fn test_spawn_echo() {
-    let mut session =
-        PtySession::spawn(&command(&["cmd.exe", "/c", "echo PTY_OK"]), COLS, ROWS).unwrap();
+    let mut session = PtySession::spawn(&shell_command("echo PTY_OK"), COLS, ROWS).unwrap();
 
     let output = wait_for(&session, b"PTY_OK");
     let text = String::from_utf8_lossy(&output);
@@ -57,8 +78,7 @@ fn test_spawn_echo() {
 
 #[test]
 fn test_resize() {
-    let mut session =
-        PtySession::spawn(&command(&["cmd.exe", "/c", "echo R"]), COLS, ROWS).unwrap();
+    let mut session = PtySession::spawn(&shell_command("echo R"), COLS, ROWS).unwrap();
 
     session.resize(120, 40).unwrap();
     assert_eq!(session.size(), (120, 40));
@@ -68,12 +88,7 @@ fn test_resize() {
 
 #[test]
 fn test_kill_timeout() {
-    let mut session = PtySession::spawn(
-        &command(&["cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul"]),
-        COLS,
-        ROWS,
-    )
-    .unwrap();
+    let mut session = PtySession::spawn(&sleep_command(), COLS, ROWS).unwrap();
 
     let started = Instant::now();
     session.kill();
@@ -122,7 +137,7 @@ fn test_recording_roundtrip() {
             t_ms: 0,
             cols: COLS,
             rows: ROWS,
-            command: command(&["cmd.exe", "/c", "echo hi"]),
+            command: shell_command("echo hi"),
         },
         Event::Output {
             t_ms: 12,

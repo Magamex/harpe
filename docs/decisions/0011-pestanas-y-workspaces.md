@@ -1,7 +1,7 @@
 # 0011 — Pestañas y workspaces en el cliente del multiplexor
 
 Fecha: 2026-11-26
-Estado: aceptado (implementado; verificación interactiva pendiente)
+Estado: aceptado (implementado y verificado interactivamente)
 
 ## Contexto
 
@@ -76,13 +76,10 @@ multiplicar conexiones.
   con el flag `--tab` nuevo.
 - `scripts\check.ps1 -NoBuild`: `CHECK OK` con el target aislado.
 
-## Verificación pendiente
-
-- `scripts\mux.ps1 -Tab 'ws1/repo:<id>,<id>','ws2/tests:<id>'` con dos
-  workspaces y OpenCode real:
-  cambiar de tab y de workspace con prefijo y con clic, escribir, pegar,
-  redimensionar, mantener foco, verificar que el tab oculto no siga emitiendo
-  output en la terminal y que `Ctrl+Shift+Q` desadjunte desde cualquier tab.
+- Verificación interactiva con OpenCode real y dos workspaces: cambio de tab y
+  de workspace con prefijo y con clic en la barra, prompt, `Esc`, flechas,
+  pegado, resize, foco y `Ctrl+Shift+Q` desde cualquier tab. Confirmada por el
+  usuario el 26/11/2026.
 
 ## Consecuencias
 

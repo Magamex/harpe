@@ -42,9 +42,8 @@ El documento base del proyecto está en D:\test\spike1-v2\AGENTS.md (borrador v0
 
 ## Fase actual
 
-Los seis crates ya están implementados en el workspace (ver tabla). Hay dos
-binarios: `harped` (daemon y CLI de control) y `harpe` (visor, replay y CLI de
-control).
+Los seis crates ya están implementados en el workspace (ver tabla). Hay un solo
+binario: `harpe`, con el daemon y la CLI de control bajo `harpe server`.
 
 Fase 0 cerrada en Windows salvo un ítem:
 - Prueba 1 (emulación): alacritty_terminal elegido; prototipo interactivo verificado,
@@ -76,9 +75,13 @@ Tercer slice del MVP terminado: pestañas y workspaces en el cliente del
 multiplexor (`docs/decisions/0011`). `harpe mux --tab` agrupa sesiones por CLI;
 `Prefijo+t/T` cambia de pestaña, `Prefijo+w/W` de workspace y la barra superior
 permite elegir con el mouse. Solo el tab activo mantiene conexiones y buffers;
-cada tab recuerda su foco y layout. Modelo puro y contratos cubiertos por tests;
-falta la verificación interactiva con OpenCode.
+cada tab recuerda su foco y layout. Verificación interactiva hecha con OpenCode
+(tabs, workspaces, clic en la barra y `Ctrl+Shift+Q`).
 
-Siguiente slice del MVP: unificar en un solo binario y agregar CI en Windows,
-macOS y Linux. El flujo propio de la sección 5 del documento base queda para la
-fase 2.
+Cuarto slice del MVP terminado: binario único `harpe` (`harpe server serve`
+reemplaza a `harped serve`) y CI en Windows, macOS y Linux
+(`docs/decisions/0012`). Las pruebas de integración portátiles usan `cmd.exe`
+en Windows y `/bin/sh` en Unix.
+
+Siguiente slice del MVP: flujo propio de la sección 5 del documento base,
+diseñado para la fase 2.

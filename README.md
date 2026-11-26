@@ -14,15 +14,16 @@ OpenCode ya quedó
 verificado (prompt, Esc, flechas, pegado, resize, foco, clic y Ctrl+Shift+Q).
 Seguimos con el MVP fase 1: ya está la vista de agentes con estados del
 detector, notificaciones y recursos acotados, y el multiplexor con paneles,
-prefijo, mouse y ciclo de layouts. No apto para uso en producción.
+pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
+un único binario, `harpe`. No apto para uso en producción.
 
 ## Inicio rápido (Windows)
 
 En una terminal, iniciar el daemon; en otra, crear una sesión y adjuntar:
 
 ```powershell
-.\target\release\harped.exe serve
-.\target\release\harped.exe new -- cmd.exe /c opencode
+.\target\release\harpe.exe server serve
+.\target\release\harpe.exe server new -- cmd.exe /c opencode
 .\target\release\harpe.exe server attach <id>
 ```
 
@@ -103,6 +104,9 @@ ejemplo:
 Si se define `CARGO_TARGET_DIR`, los scripts toman los binarios de ahí (pero siguen
 guardando el estado en `target/`). `mux.ps1` y `agents.ps1` comprueban que el
 daemon esté vivo; si no, piden ejecutar `start.ps1` primero.
+
+La CI ejecuta formato, clippy, tests y build de release en Windows, macOS y
+Linux (`.github/workflows/ci.yml`).
 
 Para ver el detalle de decisiones de arquitectura, ver `docs/decisions/`.
 

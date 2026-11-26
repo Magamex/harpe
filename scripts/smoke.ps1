@@ -6,7 +6,6 @@ param(
 # Non-interactive verification on a private pipe: never touches the user's daemon.
 . (Join-Path $PSScriptRoot 'lib.ps1')
 
-$harped = Get-Binary 'harped' -Rebuild:$Rebuild
 $harpe = Get-Binary 'harpe' -Rebuild:$Rebuild
 $suffix = [guid]::NewGuid().ToString('N')
 $pipe = "\\.\pipe\harpe-smoke-$suffix"
@@ -27,8 +26,8 @@ function Check {
 try {
     Write-Host "smoke on $pipe"
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-    $proc = Start-Process -FilePath $harped `
-        -ArgumentList @('serve', '--pipe', $pipe) `
+    $proc = Start-Process -FilePath $harpe `
+        -ArgumentList @('server', 'serve', '--pipe', $pipe) `
         -PassThru -WindowStyle Hidden `
         -RedirectStandardError $log
     Check (Wait-Daemon $harpe $pipe) 'daemon responds'

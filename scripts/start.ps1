@@ -4,10 +4,9 @@ param(
     [switch]$Force
 )
 
-# Starts harped in the background and waits until the pipe responds.
+# Starts the unified harpe daemon in the background and waits for the pipe.
 . (Join-Path $PSScriptRoot 'lib.ps1')
 
-$harped = Get-Binary 'harped' -Rebuild:$Rebuild
 $harpe = Get-Binary 'harpe' -Rebuild:$Rebuild
 $pipe = Resolve-Pipe $Pipe
 
@@ -22,8 +21,8 @@ if (Test-Daemon $harpe $pipe) {
 }
 
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-$proc = Start-Process -FilePath $harped `
-    -ArgumentList @('serve', '--pipe', $pipe) `
+$proc = Start-Process -FilePath $harpe `
+    -ArgumentList @('server', 'serve', '--pipe', $pipe) `
     -PassThru -WindowStyle Hidden `
     -RedirectStandardError $LogFile
 Set-Content -Path $PidFile -Value $proc.Id -NoNewline

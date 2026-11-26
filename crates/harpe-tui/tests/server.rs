@@ -1,7 +1,12 @@
-//! End-to-end tests against a real `harped` process.
+//! End-to-end tests against a real `harpe server serve` process.
+//!
+//! The daemon is now a subcommand of the single `harpe` binary; this suite
+//! lives in harpe-tui so `CARGO_BIN_EXE_harpe` is available. Shell commands are
+//! built per platform so the same tests run in Windows, macOS and Linux CI.
 
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, ensure, Context, Result};
 use harpe_server::client::{request, Client};
@@ -9,34 +14,61 @@ use harpe_server::protocol;
 use harpe_server::session::SCROLLBACK_LIMIT;
 use serde_json::{json, Value};
 use tokio::time::Instant;
-use uuid::Uuid;
 
 struct Daemon {
     pipe: String,
     child: Child,
+    // Windows refuses concurrent first_pipe_instance creations in some runs.
+    _lock: MutexGuard<'static, ()>,
+}
+
+static DAEMON_LOCK: Mutex<()> = Mutex::new(());
+
+fn shell_command(script: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec!["cmd.exe".into(), "/c".into(), script.into()]
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/bin/sh".into(), "-c".into(), script.into()]
+    }
+}
+
+fn unique_pipe() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!(r"\\.\pipe\harpe-test-{}-{nanos}", std::process::id())
 }
 
 impl Daemon {
     async fn start() -> Result<Self> {
-        let pipe = format!(r"\\.\pipe\harpe-test-{}", Uuid::new_v4());
-        let child = Command::new(env!("CARGO_BIN_EXE_harped"))
-            .arg("serve")
-            .arg("--pipe")
-            .arg(&pipe)
+        let lock = DAEMON_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let pipe = unique_pipe();
+        let child = Command::new(env!("CARGO_BIN_EXE_harpe"))
+            .args(["server", "serve", "--pipe", &pipe])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
-            .context("spawn harped")?;
-        Ok(Self { pipe, child })
+            .context("spawn harpe server serve")?;
+        Ok(Self {
+            pipe,
+            child,
+            _lock: lock,
+        })
     }
 
     async fn stop(&mut self) -> Result<()> {
-        let mut client = Client::open_retry(&self.pipe, 40).await?;
+        let mut client = Client::open_retry(&self.pipe, 60).await?;
         let response = client.request(json!({ "method": "shutdown" })).await?;
         ensure!(response["ok"] == true, "shutdown failed: {response}");
-        let status = self.child.wait().context("wait for harped")?;
-        ensure!(status.success(), "harped exited with {status}");
+        let status = self.child.wait().context("wait for daemon")?;
+        ensure!(status.success(), "daemon exited with {status}");
         Ok(())
     }
 }
@@ -48,7 +80,7 @@ impl Drop for Daemon {
     }
 }
 
-async fn create_session(client: &mut Client, command: &[&str]) -> Result<String> {
+async fn create_session(client: &mut Client, command: &[String]) -> Result<String> {
     let response = client
         .request(request(
             "session.create",
@@ -93,6 +125,36 @@ async fn wait_for_output(client: &mut Client, needle: &str, timeout: Duration) -
     }
 }
 
+#[test]
+fn unified_binary_exposes_every_subcommand() {
+    let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
+        .arg("--help")
+        .output()
+        .expect("run harpe --help");
+    assert!(output.status.success(), "harpe --help failed");
+    let help = String::from_utf8_lossy(&output.stdout);
+    for name in ["view", "replay", "agents", "mux", "server"] {
+        assert!(help.contains(name), "missing {name} in --help: {help}");
+    }
+    assert!(
+        !help.contains("harped"),
+        "daemon must not be a separate CLI"
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
+        .args(["server", "--help"])
+        .output()
+        .expect("run harpe server --help");
+    assert!(output.status.success(), "harpe server --help failed");
+    let help = String::from_utf8_lossy(&output.stdout);
+    for name in ["serve", "list", "new", "attach", "stats", "shutdown"] {
+        assert!(
+            help.contains(name),
+            "missing {name} in server --help: {help}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn test_ping() -> Result<()> {
     let mut daemon = Daemon::start().await?;
@@ -109,7 +171,7 @@ async fn test_ping() -> Result<()> {
 async fn test_session_lifecycle() -> Result<()> {
     let mut daemon = Daemon::start().await?;
     let mut client = Client::open_retry(&daemon.pipe, 60).await?;
-    let id = create_session(&mut client, &["cmd.exe", "/c", "echo HELLO"]).await?;
+    let id = create_session(&mut client, &shell_command("echo HELLO")).await?;
 
     let attached = client
         .request(request("session.attach", json!({ "id": id })))
@@ -136,7 +198,7 @@ async fn test_session_lifecycle() -> Result<()> {
 async fn test_reconnect() -> Result<()> {
     let mut daemon = Daemon::start().await?;
     let mut client = Client::open_retry(&daemon.pipe, 60).await?;
-    let id = create_session(&mut client, &["cmd.exe", "/c", "echo HELLO"]).await?;
+    let id = create_session(&mut client, &shell_command("echo HELLO")).await?;
 
     let started = Instant::now();
     let attached = client
@@ -184,7 +246,7 @@ async fn test_reconnect() -> Result<()> {
 async fn test_session_survives_client_drop() -> Result<()> {
     let mut daemon = Daemon::start().await?;
     let mut client = Client::open_retry(&daemon.pipe, 60).await?;
-    let id = create_session(&mut client, &["cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul"]).await?;
+    let id = create_session(&mut client, &shell_command("sleep 30")).await?;
 
     let attached = client
         .request(request("session.attach", json!({ "id": id })))
@@ -214,11 +276,12 @@ async fn test_session_survives_client_drop() -> Result<()> {
 async fn test_scrollback_cap() -> Result<()> {
     let mut daemon = Daemon::start().await?;
     let mut client = Client::open_retry(&daemon.pipe, 60).await?;
-    let id = create_session(
-        &mut client,
-        &["cmd.exe", "/c", "for /L %i in (1,1,12000) do @echo LINE_%i"],
-    )
-    .await?;
+    let flood = if cfg!(windows) {
+        "for /L %i in (1,1,12000) do @echo LINE_%i"
+    } else {
+        "i=1; while [ $i -le 12000 ]; do echo LINE_$i; i=$((i+1)); done"
+    };
+    let id = create_session(&mut client, &shell_command(flood)).await?;
 
     let deadline = Instant::now() + Duration::from_secs(20);
     let lines = loop {

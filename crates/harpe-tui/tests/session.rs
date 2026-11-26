@@ -13,10 +13,32 @@ fn command(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
+fn shell_command(script: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        command(&["cmd.exe", "/c", script])
+    }
+    #[cfg(not(windows))]
+    {
+        command(&["/bin/sh", "-c", script])
+    }
+}
+
+fn sleep_command() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        shell_command("ping -n 30 127.0.0.1 >nul")
+    }
+    #[cfg(not(windows))]
+    {
+        shell_command("sleep 30")
+    }
+}
+
 #[test]
 fn test_spawn_and_exit() {
     let mut session = ViewSession::spawn(
-        &command(&["cmd.exe", "/c", "echo TUI_OK"]),
+        &shell_command("echo TUI_OK"),
         80,
         24,
         100,
@@ -47,7 +69,7 @@ fn test_spawn_and_exit() {
 #[test]
 fn test_resize() {
     let mut session = ViewSession::spawn(
-        &command(&["cmd.exe", "/c", "echo R"]),
+        &shell_command("echo R"),
         80,
         24,
         100,
@@ -63,15 +85,8 @@ fn test_resize() {
 
 #[test]
 fn test_kill_timeout() {
-    let mut session = ViewSession::spawn(
-        &command(&["cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul"]),
-        80,
-        24,
-        100,
-        60,
-        TestBackend::new(80, 24),
-    )
-    .unwrap();
+    let mut session =
+        ViewSession::spawn(&sleep_command(), 80, 24, 100, 60, TestBackend::new(80, 24)).unwrap();
 
     session.pty.kill();
     let started = Instant::now();

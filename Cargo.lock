@@ -698,14 +698,10 @@ name = "harpe-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64",
- "clap",
- "crossterm 0.28.1",
  "harpe-client",
  "harpe-detector",
  "harpe-emulator",
  "harpe-pty",
- "ratatui",
  "serde",
  "serde_json",
  "tokio",

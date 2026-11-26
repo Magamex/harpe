@@ -9,7 +9,6 @@ param(
 # liveness and monotonic byte counters; never touches the user's daemon.
 . (Join-Path $PSScriptRoot 'lib.ps1')
 
-$harped = Get-Binary 'harped' -Rebuild:$Rebuild
 $harpe = Get-Binary 'harpe' -Rebuild:$Rebuild
 $suffix = [guid]::NewGuid().ToString('N')
 $pipe = "\\.\pipe\harpe-soak-$suffix"
@@ -29,8 +28,8 @@ function Write-Sample {
 try {
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
     Set-Content -Path $csv -Value 'time,phase,detail,elapsed_s'
-    $proc = Start-Process -FilePath $harped `
-        -ArgumentList @('serve', '--pipe', $pipe) `
+    $proc = Start-Process -FilePath $harpe `
+        -ArgumentList @('server', 'serve', '--pipe', $pipe) `
         -PassThru -WindowStyle Hidden `
         -RedirectStandardError $log
     if (-not (Wait-Daemon $harpe $pipe)) { throw 'daemon did not start' }
