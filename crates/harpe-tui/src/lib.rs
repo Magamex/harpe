@@ -6,6 +6,7 @@ pub mod input;
 pub mod layout;
 pub mod mux;
 pub mod mux_run;
+pub mod picker;
 pub mod render;
 pub mod run;
 pub mod session;

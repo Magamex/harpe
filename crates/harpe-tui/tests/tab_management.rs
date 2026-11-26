@@ -1,0 +1,202 @@
+//! Contracts for interactive tab creation, closing and session picking.
+
+use anyhow::Result;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
+use harpe_tui::layout::LayoutMode;
+use harpe_tui::mux::{is_primary_click, MuxAction, Prefix};
+use harpe_tui::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
+use harpe_tui::workspaces::{parse_tab_spec, topbar_controls, topbar_hit, TopbarHit, Workspaces};
+use ratatui::layout::Rect;
+
+fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(code, modifiers)
+}
+
+fn tree() -> Result<Workspaces> {
+    Workspaces::from_specs(vec![
+        parse_tab_spec("repo:aaa,bbb", 1)?,
+        parse_tab_spec("tests:ccc", 2)?,
+        parse_tab_spec("otro/docs:ddd", 3)?,
+    ])
+}
+
+#[test]
+fn add_tab_creates_a_named_tab_and_selects_it() -> Result<()> {
+    let mut tree = tree()?;
+    tree.add_tab(vec!["eee".into(), "fff".into()], LayoutMode::EvenVertical)?;
+
+    assert_eq!(tree.workspaces[0].tabs.len(), 3);
+    assert_eq!(tree.workspaces[0].active, 2);
+    assert_eq!(tree.active_ids(), vec!["eee", "fff"]);
+    assert_eq!(tree.tab().name, "tab3");
+    assert_eq!(tree.tab().state.layout, LayoutMode::EvenVertical);
+    Ok(())
+}
+
+#[test]
+fn add_ids_to_active_tab_skips_duplicates() -> Result<()> {
+    let mut tree = tree()?;
+    assert_eq!(
+        tree.add_ids_to_active_tab(vec!["aaa".into(), "eee".into()]),
+        1
+    );
+    assert_eq!(tree.active_ids(), vec!["aaa", "bbb", "eee"]);
+    assert_eq!(tree.add_ids_to_active_tab(vec!["eee".into()]), 0);
+    Ok(())
+}
+
+#[test]
+fn close_active_tab_falls_back_to_a_neighbor() -> Result<()> {
+    let mut tree = tree()?;
+    tree.close_active_tab()?;
+    assert_eq!(tree.active_ids(), vec!["ccc"]);
+    assert_eq!(tree.workspaces.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn closing_the_last_tab_of_a_workspace_removes_the_workspace() -> Result<()> {
+    let mut tree = tree()?;
+    tree.next_workspace(); // otro/docs
+    tree.close_active_tab()?;
+
+    assert_eq!(tree.workspaces.len(), 1);
+    assert_eq!(tree.active, 0);
+    assert_eq!(tree.active_ids(), vec!["aaa", "bbb"]);
+    Ok(())
+}
+
+#[test]
+fn the_last_tab_cannot_be_closed() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?])?;
+    assert!(tree.close_active_tab().is_err());
+    assert_eq!(tree.active_ids(), vec!["aaa"]);
+    Ok(())
+}
+
+#[test]
+fn topbar_buttons_are_separate_from_tab_clicks() -> Result<()> {
+    let tree = tree()?;
+    let labels = tree.tab_labels();
+    let area = Rect::new(0, 0, 80, 24);
+
+    assert_eq!(
+        topbar_controls(area),
+        (
+            Rect::new(46, 0, 12, 1),
+            Rect::new(58, 0, 12, 1),
+            Rect::new(70, 0, 10, 1),
+        )
+    );
+    assert_eq!(topbar_hit(0, 0, area, &labels), Some(TopbarHit::Tab(0)));
+    assert_eq!(topbar_hit(46, 0, area, &labels), Some(TopbarHit::NewTab));
+    assert_eq!(topbar_hit(57, 0, area, &labels), Some(TopbarHit::NewTab));
+    assert_eq!(topbar_hit(58, 0, area, &labels), Some(TopbarHit::CloseTab));
+    assert_eq!(topbar_hit(69, 0, area, &labels), Some(TopbarHit::CloseTab));
+    assert_eq!(topbar_hit(70, 0, area, &labels), None);
+    assert_eq!(topbar_hit(46, 1, area, &labels), None);
+    Ok(())
+}
+
+#[test]
+fn only_a_left_press_activates_controls() {
+    assert!(is_primary_click(MouseEventKind::Down(MouseButton::Left)));
+    assert!(!is_primary_click(MouseEventKind::Moved));
+    assert!(!is_primary_click(MouseEventKind::Up(MouseButton::Left)));
+    assert!(!is_primary_click(MouseEventKind::Down(MouseButton::Right)));
+    assert!(!is_primary_click(MouseEventKind::ScrollDown));
+}
+
+fn entries() -> Vec<PickerEntry> {
+    vec![
+        PickerEntry::new("aaa", "cmd.exe /c opencode", "Working"),
+        PickerEntry::new("bbb", "cmd.exe /c opencode", "Done"),
+        PickerEntry::new("ccc", "cmd.exe /c opencode", "Working"),
+    ]
+}
+
+#[test]
+fn picker_supports_multi_select_and_cursor_fallback() {
+    let mut picker = Picker::new(PickerMode::NewTab, entries());
+    assert_eq!(picker.ids(), vec!["aaa"]);
+
+    picker.move_cursor(1);
+    picker.toggle();
+    picker.move_cursor(1);
+    picker.toggle();
+    assert_eq!(picker.ids(), vec!["bbb", "ccc"]);
+
+    picker.toggle();
+    assert_eq!(picker.ids(), vec!["bbb"]);
+}
+
+#[test]
+fn picker_navigation_wraps_and_escape_clears() {
+    let mut picker = Picker::new(PickerMode::AddToTab, entries());
+    picker.move_cursor(-1);
+    assert_eq!(picker.ids(), vec!["ccc"]);
+    picker.move_cursor(1);
+    assert_eq!(picker.ids(), vec!["aaa"]);
+
+    picker.dismiss();
+    assert!(picker.ids().is_empty());
+}
+
+#[test]
+fn picker_keys_confirm_or_cancel() {
+    let mut picker = Picker::new(PickerMode::NewTab, entries());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Down, KeyModifiers::NONE)),
+        PickerInput::None
+    );
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char(' '), KeyModifiers::NONE)),
+        PickerInput::None
+    );
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Enter, KeyModifiers::NONE)),
+        PickerInput::Confirm(vec!["bbb".into()])
+    );
+
+    let mut picker = Picker::new(PickerMode::NewTab, entries());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Esc, KeyModifiers::NONE)),
+        PickerInput::Cancel
+    );
+    assert!(picker.is_dismissed());
+}
+
+#[test]
+fn picker_rows_are_clickable_inside_the_overlay() {
+    let area = Rect::new(0, 0, 100, 40);
+    let rect = picker_rect(area);
+    assert_eq!(rect, Rect::new(15, 13, 70, 14));
+    assert_eq!(picker_row_at(20, rect.y + 1, rect, 3), Some(0));
+    assert_eq!(picker_row_at(20, rect.y + 3, rect, 3), Some(2));
+    assert_eq!(picker_row_at(20, rect.y + 4, rect, 3), None);
+    assert_eq!(picker_row_at(rect.right(), rect.y + 1, rect, 3), None);
+}
+
+#[test]
+fn prefix_opens_new_add_and_close_tab_actions() {
+    let mut prefix = Prefix::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    let prefix_key = key(KeyCode::Char('b'), KeyModifiers::CONTROL);
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('c'), KeyModifiers::NONE)),
+        MuxAction::NewTab
+    );
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('a'), KeyModifiers::NONE)),
+        MuxAction::AddToTab
+    );
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('x'), KeyModifiers::NONE)),
+        MuxAction::CloseTab
+    );
+}

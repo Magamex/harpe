@@ -15,7 +15,7 @@ use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::session::SessionInfo;
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Terminal;
 use serde_json::{json, Value};
 use tokio::time::timeout;
@@ -23,10 +23,14 @@ use tokio::time::timeout;
 use crate::agents::state_icon;
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
-use crate::mux::{MuxAction, MuxState, Prefix};
+use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
+use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
-use crate::workspaces::{parse_tab_spec, tab_at, tab_bar_width, tab_ranges, TabSpec, Workspaces};
+use crate::workspaces::{
+    parse_tab_spec, tab_bar_width, tab_ranges, topbar_controls, topbar_hit, TabSpec, TopbarHit,
+    Workspaces, CLOSE_TAB_LABEL, NEW_TAB_LABEL,
+};
 
 const EVENT_TIMEOUT: Duration = Duration::from_millis(8);
 const STATE_POLL: Duration = Duration::from_secs(1);
@@ -93,6 +97,84 @@ pub async fn resolve_tabs(
     Ok(vec![parse_tab_spec(&ids.join(","), 1)?])
 }
 
+/// Fresh snapshot for the picker. The control connection is a plain request
+/// client, so this does not disturb the attached output streams.
+async fn fetch_sessions(client: &mut Client) -> Result<Vec<SessionInfo>> {
+    let response = client
+        .request(request("session.list", json!({})))
+        .await
+        .context("poll session.list")?;
+    serde_json::from_value(response).context("invalid session.list response")
+}
+
+fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
+    *notice = Some((text.into(), Instant::now()));
+}
+
+fn picker_entries(sessions: &[SessionInfo]) -> Vec<PickerEntry> {
+    sessions
+        .iter()
+        .filter(|info| info.alive)
+        .map(|info| PickerEntry::new(info.id.clone(), info.command.join(" "), info.state.clone()))
+        .collect()
+}
+
+async fn open_picker(
+    control: &mut Client,
+    mode: PickerMode,
+    infos: &mut HashMap<String, SessionInfo>,
+    states: &mut HashMap<String, String>,
+) -> Result<Option<Picker>> {
+    let sessions = fetch_sessions(control).await?;
+    *infos = sessions
+        .iter()
+        .cloned()
+        .map(|info| (info.id.clone(), info))
+        .collect();
+    *states = sessions
+        .iter()
+        .map(|info| (info.id.clone(), info.state.clone()))
+        .collect();
+    let entries = picker_entries(&sessions);
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Picker::new(mode, entries)))
+}
+
+async fn open_picker_or_notice(
+    control: &mut Client,
+    mode: PickerMode,
+    infos: &mut HashMap<String, SessionInfo>,
+    states: &mut HashMap<String, String>,
+    picker: &mut Option<Picker>,
+    notice: &mut Option<(String, Instant)>,
+) -> Result<()> {
+    match open_picker(control, mode, infos, states).await? {
+        Some(active) => *picker = Some(active),
+        None => set_notice(notice, "sin sesiones"),
+    }
+    Ok(())
+}
+
+async fn close_tab(
+    tree: &mut Workspaces,
+    panes: &mut Vec<Pane>,
+    pipe: &str,
+    infos: &HashMap<String, SessionInfo>,
+    (cols, rows): (u16, u16),
+    terminal_focused: bool,
+    notice: &mut Option<(String, Instant)>,
+) -> Result<()> {
+    match tree.close_active_tab() {
+        Ok(()) => reattach_active(panes, tree, pipe, infos, (cols, rows), terminal_focused).await,
+        Err(_) => {
+            set_notice(notice, "queda un tab");
+            Ok(())
+        }
+    }
+}
+
 /// Runs a full-screen multiplexor until the prefix quit/detach action.
 pub async fn run_mux(
     pipe: &str,
@@ -122,11 +204,12 @@ pub async fn run_mux(
         .request(request("session.list", json!({})))
         .await
         .context("poll session.list")?;
-    let infos: HashMap<String, SessionInfo> = serde_json::from_value::<Vec<SessionInfo>>(response)
-        .context("invalid session.list response")?
-        .into_iter()
-        .map(|info| (info.id.clone(), info))
-        .collect();
+    let mut infos: HashMap<String, SessionInfo> =
+        serde_json::from_value::<Vec<SessionInfo>>(response)
+            .context("invalid session.list response")?
+            .into_iter()
+            .map(|info| (info.id.clone(), info))
+            .collect();
     let mut states: HashMap<String, String> = infos
         .iter()
         .map(|(id, info)| (id.clone(), info.state.clone()))
@@ -135,6 +218,8 @@ pub async fn run_mux(
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
     let mut terminal_focused = true;
+    let mut picker: Option<Picker> = None;
+    let mut notice: Option<(String, Instant)> = None;
 
     // Only the active tab is attached. Hidden tabs keep no connection and no
     // emulator, so N tabs do not multiply the daemon's broadcast work or the
@@ -199,6 +284,44 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if picker.is_some() {
+                        let (handled, mode) = {
+                            let active = picker.as_mut().expect("picker checked above");
+                            (active.handle_key(key), active.mode)
+                        };
+                        match handled {
+                            PickerInput::None => {}
+                            PickerInput::Cancel => picker = None,
+                            PickerInput::Confirm(ids) => {
+                                picker = None;
+                                if ids.is_empty() {
+                                    set_notice(&mut notice, "sin selección");
+                                } else {
+                                    match mode {
+                                        PickerMode::NewTab => {
+                                            let layout = tree.tab().state.layout;
+                                            tree.add_tab(ids, layout)?;
+                                            set_notice(&mut notice, "tab creado");
+                                        }
+                                        PickerMode::AddToTab => {
+                                            let added = tree.add_ids_to_active_tab(ids);
+                                            set_notice(&mut notice, format!("{added} agregadas"));
+                                        }
+                                    }
+                                    reattach_active(
+                                        &mut panes,
+                                        &mut tree,
+                                        pipe,
+                                        &infos,
+                                        (cols, rows),
+                                        terminal_focused,
+                                    )
+                                    .await?;
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let action = prefix.handle(key);
                     match action {
                         MuxAction::PassThrough => {
@@ -265,6 +388,40 @@ pub async fn run_mux(
                             )
                             .await?;
                         }
+                        MuxAction::NewTab => {
+                            open_picker_or_notice(
+                                &mut control,
+                                PickerMode::NewTab,
+                                &mut infos,
+                                &mut states,
+                                &mut picker,
+                                &mut notice,
+                            )
+                            .await?;
+                        }
+                        MuxAction::AddToTab => {
+                            open_picker_or_notice(
+                                &mut control,
+                                PickerMode::AddToTab,
+                                &mut infos,
+                                &mut states,
+                                &mut picker,
+                                &mut notice,
+                            )
+                            .await?;
+                        }
+                        MuxAction::CloseTab => {
+                            close_tab(
+                                &mut tree,
+                                &mut panes,
+                                pipe,
+                                &infos,
+                                (cols, rows),
+                                terminal_focused,
+                                &mut notice,
+                            )
+                            .await?;
+                        }
                         MuxAction::Detach | MuxAction::Quit => return Ok(()),
                         MuxAction::Ignored => {}
                     }
@@ -273,31 +430,87 @@ pub async fn run_mux(
                 CtEvent::Mouse(mouse) => {
                     let size = terminal.size()?;
                     let area = Rect::new(0, 0, size.width, size.height);
-                    if let Some(index) = tab_at(mouse.column, mouse.row, area, &tree.tab_labels()) {
-                        tree.select_tab(index);
-                        reattach_active(
-                            &mut panes,
-                            &mut tree,
-                            pipe,
-                            &infos,
-                            (cols, rows),
-                            terminal_focused,
-                        )
-                        .await?;
-                    } else {
-                        let body = body_area(area);
-                        let rects = tree.tab().state.rects(body);
-                        let index = tree
-                            .tab()
+                    let click = is_primary_click(mouse.kind);
+
+                    if let Some(active) = picker.as_mut() {
+                        if click {
+                            let rect = picker_rect(area);
+                            if let Some(row) =
+                                picker_row_at(mouse.column, mouse.row, rect, active.entries.len())
+                            {
+                                active.cursor = row;
+                                active.toggle();
+                            }
+                        }
+                        continue;
+                    }
+
+                    if click {
+                        match topbar_hit(mouse.column, mouse.row, area, &tree.tab_labels()) {
+                            Some(TopbarHit::Tab(index)) => {
+                                tree.select_tab(index);
+                                reattach_active(
+                                    &mut panes,
+                                    &mut tree,
+                                    pipe,
+                                    &infos,
+                                    (cols, rows),
+                                    terminal_focused,
+                                )
+                                .await?;
+                                continue;
+                            }
+                            Some(TopbarHit::NewTab) => {
+                                open_picker_or_notice(
+                                    &mut control,
+                                    PickerMode::NewTab,
+                                    &mut infos,
+                                    &mut states,
+                                    &mut picker,
+                                    &mut notice,
+                                )
+                                .await?;
+                                continue;
+                            }
+                            Some(TopbarHit::CloseTab) => {
+                                close_tab(
+                                    &mut tree,
+                                    &mut panes,
+                                    pipe,
+                                    &infos,
+                                    (cols, rows),
+                                    terminal_focused,
+                                    &mut notice,
+                                )
+                                .await?;
+                                continue;
+                            }
+                            None => {}
+                        }
+                    }
+
+                    // Hover and other mouse kinds never change focus. They are
+                    // still forwarded to the focused pane so scroll works there.
+                    let body = body_area(area);
+                    let rects = tree.tab().state.rects(body);
+                    let index = if click {
+                        tree.tab()
                             .state
                             .pane_at(mouse.column, mouse.row, body)
-                            .unwrap_or(tree.tab().state.focused);
+                            .unwrap_or(tree.tab().state.focused)
+                    } else {
+                        tree.tab().state.focused
+                    };
+                    if click {
                         focus_pane(&mut panes, &mut tree, index, terminal_focused).await?;
-                        // The child sees coordinates relative to its own pane.
-                        send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
                     }
+                    // The child sees coordinates relative to its own pane.
+                    send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
                 }
                 CtEvent::Paste(text) => {
+                    if picker.is_some() {
+                        continue;
+                    }
                     let focused = tree.tab().state.focused;
                     let bytes = paste_to_bytes(&text, panes[focused].snapshot.modes);
                     if !bytes.is_empty() {
@@ -372,12 +585,18 @@ pub async fn run_mux(
 
         if last_frame.elapsed() >= frame_interval {
             let tab_ranges = tab_ranges(&labels, tab_bar_width(area));
-            let workspace_label = tree.workspace_label();
+            let (plus, close, ws) = topbar_controls(area);
+            let right_label = notice
+                .as_ref()
+                .filter(|(_, when)| when.elapsed() < Duration::from_secs(4))
+                .map(|(text, _)| text.clone())
+                .unwrap_or_else(|| tree.workspace_label());
             terminal.draw(|frame| {
-                let buffer = frame.buffer_mut();
-                for x in area.x..area.x.saturating_add(area.width) {
-                    buffer[(x, area.y)].set_symbol(" ");
-                }
+                let blank = " ".repeat(usize::from(area.width));
+                frame.render_widget(
+                    Paragraph::new(blank),
+                    Rect::new(area.x, area.y, area.width, 1),
+                );
                 for (index, label) in labels.iter().enumerate() {
                     let Some(&(start, end)) = tab_ranges.get(index) else {
                         continue;
@@ -392,16 +611,12 @@ pub async fn run_mux(
                         Rect::new(area.x + start, area.y, end - start, 1),
                     );
                 }
-                let ws_width = area.width.min(12);
-                frame.render_widget(
-                    Paragraph::new(workspace_label).alignment(Alignment::Right),
-                    Rect::new(
-                        area.x + area.width.saturating_sub(ws_width),
-                        area.y,
-                        ws_width,
-                        1,
-                    ),
-                );
+                let button_style = Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD);
+                frame.render_widget(Paragraph::new(NEW_TAB_LABEL).style(button_style), plus);
+                frame.render_widget(Paragraph::new(CLOSE_TAB_LABEL).style(button_style), close);
+                frame.render_widget(Paragraph::new(right_label).alignment(Alignment::Right), ws);
 
                 for (index, (pane, rect)) in panes.iter().zip(&rects).enumerate() {
                     let inner = pane_area(*rect);
@@ -447,18 +662,75 @@ pub async fn run_mux(
                 // The visible cursor is the focused pane's, at its viewport
                 // position. Never clamp it to the pane edge: that would draw a
                 // caret over text that has nothing to do with the child.
-                if let Some(rect) = rects.get(focused) {
-                    let pane = &panes[focused];
-                    let inner = pane_area(*rect);
-                    if let Some(position) =
-                        viewport_cursor(&pane.snapshot, (pane.scroll_x, pane.scroll_y))
-                    {
-                        if position.x < inner.width && position.y < inner.height {
-                            frame.set_cursor_position(Position {
-                                x: inner.x + position.x,
-                                y: inner.y + position.y,
-                            });
+                if picker.is_none() {
+                    if let Some(rect) = rects.get(focused) {
+                        let pane = &panes[focused];
+                        let inner = pane_area(*rect);
+                        if let Some(position) =
+                            viewport_cursor(&pane.snapshot, (pane.scroll_x, pane.scroll_y))
+                        {
+                            if position.x < inner.width && position.y < inner.height {
+                                frame.set_cursor_position(Position {
+                                    x: inner.x + position.x,
+                                    y: inner.y + position.y,
+                                });
+                            }
                         }
+                    }
+                }
+
+                if let Some(active) = picker.as_ref() {
+                    let rect = picker_rect(area);
+                    frame.render_widget(Clear, rect);
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(active.mode.title()),
+                        rect,
+                    );
+                    let rows = usize::from(rect.height.saturating_sub(2));
+                    for (index, entry) in active.entries.iter().take(rows).enumerate() {
+                        let y = rect.y.saturating_add(1).saturating_add(index as u16);
+                        let marker = if active.selected.contains(&entry.id) {
+                            "●"
+                        } else if index == active.cursor {
+                            ">"
+                        } else {
+                            " "
+                        };
+                        let style = if index == active.cursor {
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::REVERSED)
+                        } else {
+                            Style::default()
+                        };
+                        let line = format!(
+                            "{marker} {} · {} · {}",
+                            entry.id,
+                            entry.label,
+                            state_icon(&entry.state)
+                        );
+                        frame.render_widget(
+                            Paragraph::new(line).style(style),
+                            Rect::new(rect.x + 1, y, rect.width.saturating_sub(2), 1),
+                        );
+                    }
+                    if rect.height >= 3 {
+                        frame.render_widget(
+                            Paragraph::new(
+                                "↑↓ mover · espacio selecciona · Enter confirma · Esc cancela",
+                            )
+                            .alignment(Alignment::Center)
+                            .style(Style::default().fg(Color::Gray)),
+                            Rect::new(
+                                rect.x + 1,
+                                rect.y + rect.height - 1,
+                                rect.width.saturating_sub(2),
+                                1,
+                            ),
+                        );
                     }
                 }
             })?;

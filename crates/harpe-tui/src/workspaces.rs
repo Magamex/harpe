@@ -8,11 +8,16 @@
 use anyhow::{bail, Result};
 use ratatui::layout::Rect;
 
+use crate::layout::LayoutMode;
 use crate::mux::{MuxState, PaneMeta};
 
 const DEFAULT_WORKSPACE: &str = "workspace1";
-/// Columns reserved on the right of the tab bar for the workspace indicator.
-const WORKSPACE_LABEL_WIDTH: u16 = 12;
+/// Columns reserved on the right of the tab bar for both buttons and the
+/// workspace indicator. Labels are 11 and 12 cells, plus a small gap.
+const TOPBAR_RIGHT_WIDTH: u16 = 34;
+const BUTTON_WIDTH: u16 = 12;
+pub const NEW_TAB_LABEL: &str = " [+] nuevo ";
+pub const CLOSE_TAB_LABEL: &str = " [x] cerrar ";
 
 /// One `--tab` argument: `[workspace/][name:]id1,id2,...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,14 +92,7 @@ impl Workspaces {
                     });
                     workspaces.len() - 1
                 });
-            let metas = spec
-                .ids
-                .iter()
-                .map(|id| PaneMeta {
-                    id: id.clone(),
-                    label: id.chars().take(8).collect(),
-                })
-                .collect();
+            let metas = pane_metas(&spec.ids);
             workspaces[index].tabs.push(Tab {
                 name: spec.name,
                 state: MuxState::new(metas),
@@ -124,6 +122,64 @@ impl Workspaces {
             .iter()
             .map(|pane| pane.id.clone())
             .collect()
+    }
+
+    /// Adds a tab to the active workspace and selects it. Names are generated
+    /// locally; the daemon never sees tabs.
+    pub fn add_tab(&mut self, ids: Vec<String>, layout: LayoutMode) -> Result<()> {
+        if ids.is_empty() {
+            bail!("a tab needs at least one session id");
+        }
+        let workspace = &mut self.workspaces[self.active];
+        let mut number = workspace.tabs.len() + 1;
+        loop {
+            let name = format!("tab{number}");
+            if !workspace.tabs.iter().any(|tab| tab.name == name) {
+                let mut state = MuxState::new(pane_metas(&ids));
+                state.layout = layout;
+                workspace.tabs.push(Tab { name, state });
+                workspace.active = workspace.tabs.len() - 1;
+                return Ok(());
+            }
+            number += 1;
+        }
+    }
+
+    /// Adds sessions to the active tab, ignoring ids it already owns.
+    pub fn add_ids_to_active_tab(&mut self, ids: Vec<String>) -> usize {
+        let tab = self.tab_mut();
+        let existing: Vec<String> = tab.state.panes.iter().map(|pane| pane.id.clone()).collect();
+        let mut added = 0;
+        for id in ids {
+            if id.is_empty() || existing.contains(&id) {
+                continue;
+            }
+            tab.state.panes.push(PaneMeta {
+                label: id.chars().take(8).collect(),
+                id,
+            });
+            added += 1;
+        }
+        added
+    }
+
+    /// Closes the active tab. The last tab is kept so the tree always has a
+    /// visible pane; daemon sessions are never killed here.
+    pub fn close_active_tab(&mut self) -> Result<()> {
+        let index = self.active;
+        let is_last_tab = self.workspaces.len() == 1 && self.workspaces[index].tabs.len() == 1;
+        if is_last_tab {
+            bail!("no se puede cerrar el último tab");
+        }
+        let workspace = &mut self.workspaces[index];
+        workspace.tabs.remove(workspace.active);
+        if workspace.tabs.is_empty() {
+            self.workspaces.remove(index);
+            self.active = self.active.min(self.workspaces.len() - 1);
+        }
+        let workspace = &mut self.workspaces[self.active];
+        workspace.active = workspace.active.min(workspace.tabs.len() - 1);
+        Ok(())
     }
 
     pub fn next_tab(&mut self) {
@@ -169,6 +225,15 @@ impl Workspaces {
     }
 }
 
+fn pane_metas(ids: &[String]) -> Vec<PaneMeta> {
+    ids.iter()
+        .map(|id| PaneMeta {
+            id: id.clone(),
+            label: id.chars().take(8).collect(),
+        })
+        .collect()
+}
+
 fn wrap(index: isize, len: usize) -> usize {
     if len == 0 {
         return 0;
@@ -176,9 +241,30 @@ fn wrap(index: isize, len: usize) -> usize {
     index.rem_euclid(len as isize) as usize
 }
 
-/// Space available for tabs on the top bar; the rest shows the workspace.
+/// A clickable element of the top bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopbarHit {
+    Tab(usize),
+    NewTab,
+    CloseTab,
+}
+
+/// Space available for tabs on the top bar; the rest has the two buttons and
+/// the workspace indicator.
 pub fn tab_bar_width(area: Rect) -> u16 {
-    area.width.saturating_sub(WORKSPACE_LABEL_WIDTH)
+    area.width.saturating_sub(TOPBAR_RIGHT_WIDTH)
+}
+
+/// Rects for the `+`, `×` and workspace label, in that order.
+pub fn topbar_controls(area: Rect) -> (Rect, Rect, Rect) {
+    let start = area.right().saturating_sub(TOPBAR_RIGHT_WIDTH);
+    let width = area.right().saturating_sub(start);
+    let button = BUTTON_WIDTH.min(width);
+    let plus = Rect::new(start, area.y, button, 1);
+    let close = Rect::new(start.saturating_add(button), area.y, button, 1);
+    let ws_start = start.saturating_add(button.saturating_mul(2));
+    let ws = Rect::new(ws_start, area.y, area.right().saturating_sub(ws_start), 1);
+    (plus, close, ws)
 }
 
 /// Horizontal ranges of the labels drawn on the tab bar.
@@ -200,13 +286,29 @@ pub fn tab_ranges(labels: &[String], width: u16) -> Vec<(u16, u16)> {
     ranges
 }
 
-/// Click on the tab bar selects a tab; any other row belongs to a pane.
-pub fn tab_at(x: u16, y: u16, area: Rect, labels: &[String]) -> Option<usize> {
+/// Click on the top bar selects a tab or one of the management buttons.
+pub fn topbar_hit(x: u16, y: u16, area: Rect, labels: &[String]) -> Option<TopbarHit> {
     if y != area.y || x < area.x {
         return None;
+    }
+    let (plus, close, _) = topbar_controls(area);
+    if x >= plus.x && x < plus.x.saturating_add(plus.width) {
+        return Some(TopbarHit::NewTab);
+    }
+    if x >= close.x && x < close.x.saturating_add(close.width) {
+        return Some(TopbarHit::CloseTab);
     }
     let local = x - area.x;
     tab_ranges(labels, tab_bar_width(area))
         .iter()
         .position(|(start, end)| local >= *start && local < *end)
+        .map(TopbarHit::Tab)
+}
+
+/// Click on a tab label selects it; buttons and other rows do not.
+pub fn tab_at(x: u16, y: u16, area: Rect, labels: &[String]) -> Option<usize> {
+    match topbar_hit(x, y, area, labels) {
+        Some(TopbarHit::Tab(index)) => Some(index),
+        _ => None,
+    }
 }

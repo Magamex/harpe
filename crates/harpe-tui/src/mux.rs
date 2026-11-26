@@ -4,7 +4,7 @@
 //! or a daemon. The interactive loop only feeds crossterm events into it.
 
 use anyhow::{bail, Context, Result};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 
 use crate::layout::{compute_layout, LayoutMode};
@@ -26,9 +26,23 @@ pub enum MuxAction {
     /// Prefix + w/W: next/previous workspace.
     NextWorkspace,
     PrevWorkspace,
+    /// Prefix + c: open the picker to create a tab from live sessions.
+    NewTab,
+    /// Prefix + a: add sessions from the picker to the active tab.
+    AddToTab,
+    /// Prefix + x: close the active tab without killing its sessions.
+    CloseTab,
     /// Ctrl+Shift+Q: leave the pane and return to the agent view.
     Detach,
     Quit,
+}
+
+/// Only a left press activates tabs, buttons, the picker and pane focus.
+/// Hovering, releasing and scrolling must never change mux state: the terminal
+/// sends mouse-move events while the pointer crosses the top bar or another
+/// pane, and treating those as clicks made the controls fire accidentally.
+pub fn is_primary_click(kind: MouseEventKind) -> bool {
+    matches!(kind, MouseEventKind::Down(MouseButton::Left))
 }
 
 /// tmux-style prefix state machine. `Ctrl+B` is the default, but any key and
@@ -97,6 +111,9 @@ impl Prefix {
                     MuxAction::PrevWorkspace
                 }
                 KeyCode::Char('w' | 'W') => MuxAction::NextWorkspace,
+                KeyCode::Char('c') => MuxAction::NewTab,
+                KeyCode::Char('a') => MuxAction::AddToTab,
+                KeyCode::Char('x') => MuxAction::CloseTab,
                 KeyCode::Char('d') => MuxAction::Detach,
                 KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
                 KeyCode::Char(digit) if digit.is_ascii_digit() => {

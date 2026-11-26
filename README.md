@@ -71,6 +71,17 @@ ocultas se desadjuntan al cambiar y vuelven a conectarse al volver. Si no se
 pasan `--tab`, todo sigue funcionando como un único tab con los ids dados (o
 con todas las sesiones vivas). Ver `docs/decisions/0011`.
 
+La gestión de tabs ya no requiere reiniciar: en la barra superior, el botón
+`[+] nuevo` crea un tab con las sesiones que elijas y `[x] cerrar` cierra el tab
+activo. Con el prefijo armado, `c` y `x` hacen lo mismo, y `a` agrega sesiones
+al tab actual. Sólo el clic izquierdo activa estos controles: pasar el mouse
+por encima no cambia de pestaña, de panel ni cierra nada. El picker muestra
+sólo las sesiones vivas: `↑/↓` o `j/k` mueven, Espacio o clic alternan la
+selección (varias a la vez), `Enter` confirma y `Esc` cancela. Cerrar un tab
+sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
+cerrar y los tabs creados en vivo no se persisten entre ejecuciones. Ver
+`docs/decisions/0013`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el

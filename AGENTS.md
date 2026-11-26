@@ -83,5 +83,13 @@ reemplaza a `harped serve`) y CI en Windows, macOS y Linux
 (`docs/decisions/0012`). Las pruebas de integración portátiles usan `cmd.exe`
 en Windows y `/bin/sh` en Unix.
 
+Quinto slice del MVP implementado: gestión interactiva de tabs en el multiplexor
+(`docs/decisions/0013`). Los botones rotulados `[+] nuevo` y `[x] cerrar` crean
+un tab desde un picker de sesiones vivas y cierran el activo sin matar sesiones;
+`Prefijo+c/a/x` son los equivalentes de teclado. Sólo el clic izquierdo activa
+pestañas, paneles y botones: el hover no cambia nada. El modelo de workspaces
+es mutable sólo en el cliente; el protocolo del daemon no cambia. Pendiente de
+verificación interactiva con OpenCode y de revisión humana antes de commitear.
+
 Siguiente slice del MVP: flujo propio de la sección 5 del documento base,
 diseñado para la fase 2.
