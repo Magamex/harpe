@@ -38,16 +38,31 @@ pub async fn send<W: AsyncWriteExt + Unpin>(writer: &mut W, value: &Value) -> Re
 }
 
 /// Reads one message. Returns `None` on EOF and skips blank lines.
+///
+/// Uses `read_until` instead of `read_line` because the latter is not cancel
+/// safe: a timeout in the viewer loop would discard the bytes already read.
+/// The caller must reuse the same `buf` across calls so a partial frame is
+/// completed on the next read. Completed frames are removed from `buf`.
 pub async fn receive<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
-    buf: &mut String,
+    buf: &mut Vec<u8>,
 ) -> Result<Option<Value>> {
     loop {
-        buf.clear();
-        if reader.read_line(buf).await? == 0 {
-            return Ok(None);
+        if reader.read_until(b'\n', buf).await? == 0 {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            let text = String::from_utf8(std::mem::take(buf))
+                .context("invalid UTF-8 in JSON message")?;
+            return parse_line(&text);
         }
-        if let Some(value) = parse_line(buf)? {
+        if !buf.ends_with(b"\n") {
+            // Partial frame: keep it in `buf` and wait for the rest.
+            continue;
+        }
+        let text =
+            String::from_utf8(std::mem::take(buf)).context("invalid UTF-8 in JSON message")?;
+        if let Some(value) = parse_line(&text)? {
             return Ok(Some(value));
         }
     }
@@ -101,6 +116,42 @@ mod tests {
         assert_eq!(encoded, "aGFycGU=");
         assert_eq!(b64_decode(&encoded).unwrap(), b"harpe");
         assert!(b64_decode("not base64!").is_err());
+    }
+
+    #[tokio::test]
+    async fn partial_line_survives_a_cancelled_read() {
+        use std::time::Duration;
+        use tokio::io::{duplex, AsyncWriteExt};
+
+        let message = serde_json::json!({
+            "event": "output",
+            "data": "gICAgA==",
+            "offset": 1412581,
+        });
+        let mut wire = serde_json::to_vec(&message).unwrap();
+        wire.push(b'\n');
+        let split = wire.len() / 2;
+
+        let (mut writer, stream) = duplex(4096);
+        let mut reader = tokio::io::BufReader::new(stream);
+        let sender = tokio::spawn(async move {
+            writer.write_all(&wire[..split]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            writer.write_all(&wire[split..]).await.unwrap();
+        });
+
+        // The viewer cancels a read with a short timeout. Reusing the buffer
+        // must keep the beginning of the frame, or parsing starts mid-base64.
+        let mut line = Vec::new();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), receive(&mut reader, &mut line))
+                .await
+                .is_err()
+        );
+
+        let value = receive(&mut reader, &mut line).await.unwrap().unwrap();
+        assert_eq!(value, message);
+        sender.await.unwrap();
     }
 
     #[test]

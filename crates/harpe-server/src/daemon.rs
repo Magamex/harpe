@@ -183,11 +183,12 @@ where
     let (read_half, write_half) = tokio::io::split(stream);
     let writer = Arc::new(Mutex::new(write_half));
     let mut reader = BufReader::new(read_half);
-    let mut line = String::new();
+    // `read_until` is cancel safe: a pending frame survives another select
+    // branch winning the race, so the buffer must persist across iterations.
+    let mut line = Vec::new();
     let mut attached: Option<AttachState> = None;
 
     loop {
-        line.clear();
         if let Some(state) = attached.as_mut() {
             tokio::select! {
                 chunk = async {
@@ -207,11 +208,15 @@ where
                     Some(_) => {}
                     None => state.rx = None,
                 },
-                read = reader.read_line(&mut line) => {
+                read = reader.read_until(b'\n', &mut line) => {
                     if read? == 0 {
                         break;
                     }
-                    let Some(message) = protocol::parse_line(&line)? else {
+                    if !line.ends_with(b"\n") {
+                        continue;
+                    }
+                    let text = String::from_utf8(std::mem::take(&mut line))?;
+                    let Some(message) = protocol::parse_line(&text)? else {
                         continue;
                     };
                     match protocol::kind(&message).unwrap_or("") {
@@ -246,11 +251,15 @@ where
             }
         } else {
             tokio::select! {
-                read = reader.read_line(&mut line) => {
+                read = reader.read_until(b'\n', &mut line) => {
                     if read? == 0 {
                         break;
                     }
-                    let Some(message) = protocol::parse_line(&line)? else {
+                    if !line.ends_with(b"\n") {
+                        continue;
+                    }
+                    let text = String::from_utf8(std::mem::take(&mut line))?;
+                    let Some(message) = protocol::parse_line(&text)? else {
                         continue;
                     };
                     if protocol::method(&message) == Some("shutdown") {
@@ -405,14 +414,12 @@ mod tests {
         let reader = tokio::spawn(async move {
             let mut reader = BufReader::new(client_io);
             let mut messages = Vec::new();
+            let mut line = Vec::new();
             for _ in 0..MESSAGES {
-                let mut line = String::new();
-                protocol::receive(&mut reader, &mut line)
+                let message = protocol::receive(&mut reader, &mut line)
                     .await?
                     .context("missing JSON frame")?;
-                messages.push(
-                    protocol::parse_line(&line)?.context("invalid JSON frame")?,
-                );
+                messages.push(message);
             }
             Ok::<_, anyhow::Error>(messages)
         });

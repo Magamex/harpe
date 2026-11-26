@@ -23,6 +23,8 @@ type PipeStream = UnixStream;
 /// response messages or the event stream after `session.attach`.
 pub struct Client {
     reader: BufReader<PipeStream>,
+    /// Partial frame retained across cancelled reads in `next_event`.
+    pending: Vec<u8>,
 }
 
 impl Client {
@@ -37,6 +39,7 @@ impl Client {
             .with_context(|| format!("connect to {pipe}"))?;
         Ok(Self {
             reader: BufReader::new(stream),
+            pending: Vec::new(),
         })
     }
 
@@ -59,7 +62,7 @@ impl Client {
 
     pub async fn request(&mut self, request: Value) -> Result<Value> {
         protocol::send(self.reader.get_mut(), &request).await?;
-        let mut buffer = String::new();
+        let mut buffer = Vec::new();
         protocol::receive(&mut self.reader, &mut buffer)
             .await?
             .context("pipe closed before a response arrived")
@@ -70,8 +73,10 @@ impl Client {
     }
 
     pub async fn next_event(&mut self) -> Result<Option<Value>> {
-        let mut buffer = String::new();
-        protocol::receive(&mut self.reader, &mut buffer).await
+        // `attach_view` wraps this call in a short timeout. `read_until` is
+        // cancel safe, but the partial frame must live in the client so the
+        // next call can complete it.
+        protocol::receive(&mut self.reader, &mut self.pending).await
     }
 }
 
