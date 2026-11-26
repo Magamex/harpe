@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use harpe_detector::detector::Detector;
+use harpe_detector::state::AgentState;
 use harpe_pty::PtySession;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -79,7 +81,6 @@ impl Scrollback {
     }
 }
 
-#[derive(Debug)]
 struct SessionInner {
     command: Vec<String>,
     cols: u16,
@@ -89,6 +90,9 @@ struct SessionInner {
     subscribers: HashMap<u64, UnboundedSender<OutputChunk>>,
     next_sub: u64,
     worker_tx: Sender<WorkerCmd>,
+    /// Fed with every PTY chunk; bounded by the detector's own scrollback.
+    detector: Detector,
+    state: AgentState,
 }
 
 /// A PTY plus the state shared by all of its attached clients.
@@ -98,13 +102,21 @@ pub struct Session {
     alive: Arc<AtomicBool>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionInfo {
     pub id: String,
     pub command: Vec<String>,
     pub alive: bool,
     pub cols: u16,
     pub rows: u16,
+    /// `AgentState::as_str()`, so the wire format stays plain JSON.
+    pub state: String,
+    /// True only while the agent waits for a human decision.
+    pub needs_decision: bool,
+    /// Bounded scrollback usage, for the sidebar's resource column.
+    pub lines: usize,
+    pub bytes: usize,
+    pub limit_lines: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -141,6 +153,8 @@ impl Session {
                 subscribers: HashMap::new(),
                 next_sub: 1,
                 worker_tx: cmd_tx,
+                detector: Detector::with_default_config(cols.max(1), rows.max(1)),
+                state: AgentState::Unknown,
             })),
             alive,
         };
@@ -153,10 +167,7 @@ impl Session {
     async fn forward(self, mut rx: UnboundedReceiver<OutputChunk>) {
         while let Some(chunk) = rx.recv().await {
             let mut inner = lock(&self.inner);
-            inner.scrollback.push(chunk.offset, &chunk.data);
-            inner.total_bytes = inner
-                .total_bytes
-                .max(chunk.offset + chunk.data.len() as u64);
+            observe_chunk(&mut inner, &chunk);
             let dead: Vec<u64> = inner
                 .subscribers
                 .iter_mut()
@@ -166,6 +177,9 @@ impl Session {
                 inner.subscribers.remove(&sub);
             }
         }
+        let mut inner = lock(&self.inner);
+        inner.detector.mark_closed();
+        inner.state = inner.detector.state();
     }
 
     /// Registers a subscriber and returns its id, a scrollback snapshot, the
@@ -196,9 +210,11 @@ impl Session {
         let mut inner = lock(&self.inner);
         inner.cols = cols.max(1);
         inner.rows = rows.max(1);
+        let (cols, rows) = (inner.cols, inner.rows);
+        inner.detector.resize(cols, rows);
         inner
             .worker_tx
-            .send(WorkerCmd::Resize(inner.cols, inner.rows))
+            .send(WorkerCmd::Resize(cols, rows))
             .context("PTY worker is closed")
     }
 
@@ -210,6 +226,11 @@ impl Session {
             alive: self.alive.load(Ordering::Acquire),
             cols: inner.cols,
             rows: inner.rows,
+            state: inner.state.as_str().to_owned(),
+            needs_decision: inner.state == AgentState::WaitingPermission,
+            lines: inner.scrollback.lines(),
+            bytes: inner.scrollback.bytes(),
+            limit_lines: SCROLLBACK_LIMIT,
         }
     }
 
@@ -234,12 +255,30 @@ impl Session {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Keeps scrollback and agent state derived from the same PTY bytes.
+fn observe_chunk(inner: &mut SessionInner, chunk: &OutputChunk) {
+    inner.scrollback.push(chunk.offset, &chunk.data);
+    inner.total_bytes = inner
+        .total_bytes
+        .max(chunk.offset + chunk.data.len() as u64);
+    inner.detector.feed_bytes(&chunk.data);
+    inner.state = inner.detector.state();
 }
 
 fn publish_chunk(tx: &UnboundedSender<OutputChunk>, offset: &mut u64, bytes: Vec<u8>) -> bool {
     let len = bytes.len() as u64;
-    if tx.send(OutputChunk { offset: *offset, data: bytes }).is_err() {
+    if tx
+        .send(OutputChunk {
+            offset: *offset,
+            data: bytes,
+        })
+        .is_err()
+    {
         return false;
     }
     *offset += len;
@@ -396,5 +435,44 @@ mod tests {
         scrollback.push(3, b"defghi");
         assert_eq!(scrollback.bytes(), 9);
         assert_eq!(&scrollback.data, b"abcdefghi");
+    }
+
+    #[test]
+    fn detector_follows_output_and_marks_closed() {
+        let (worker_tx, _worker_rx) = mpsc::channel();
+        let mut inner = SessionInner {
+            command: vec!["opencode".to_owned()],
+            cols: 80,
+            rows: 24,
+            scrollback: Scrollback::default(),
+            total_bytes: 0,
+            subscribers: HashMap::new(),
+            next_sub: 1,
+            worker_tx,
+            detector: Detector::with_default_config(80, 24),
+            state: AgentState::Unknown,
+        };
+
+        assert_eq!(inner.state, AgentState::Unknown);
+        observe_chunk(
+            &mut inner,
+            &OutputChunk {
+                offset: 0,
+                data: b"esc interrupt".to_vec(),
+            },
+        );
+        assert_eq!(inner.state, AgentState::Working);
+        observe_chunk(
+            &mut inner,
+            &OutputChunk {
+                offset: 13,
+                data: b" Allow?".to_vec(),
+            },
+        );
+        assert_eq!(inner.state, AgentState::WaitingPermission);
+
+        inner.detector.mark_closed();
+        inner.state = inner.detector.state();
+        assert_eq!(inner.state, AgentState::Closed);
     }
 }

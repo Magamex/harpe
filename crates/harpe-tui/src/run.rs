@@ -5,18 +5,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use crossterm::cursor::{SetCursorStyle, Show};
-use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event as CtEvent, KeyEventKind, MouseButton,
+    MouseEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use harpe_client::pipe::{request, Client};
 use harpe_emulator::{CellFlags, CursorShape, CursorStyle, Emulator, ScreenSnapshot};
 use harpe_pty::recording::{b64_decode, read_jsonl, Event as RecordingEvent};
+use harpe_server::session::SessionInfo;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
 use ratatui::style::{Color as Rc, Modifier};
+use ratatui::Terminal;
 use serde::Serialize;
+use serde_json::json;
 
+use crate::agents::{render_dashboard, AgentDashboard};
 use crate::render::{paint_to_ratatui, BackendBuffer, Crossterm28Backend, Renderer};
 use crate::session::{PumpOutcome, ViewSession, ViewStats};
 
@@ -73,7 +81,7 @@ fn restore_terminal() {
     let _ = stdout.flush();
 }
 
-struct TerminalGuard;
+pub(crate) struct TerminalGuard;
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
@@ -81,7 +89,7 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn install_panic_restore() {
+pub(crate) fn install_panic_restore() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let previous = std::panic::take_hook();
@@ -101,6 +109,94 @@ fn cursor_command(style: CursorStyle) -> SetCursorStyle {
         (CursorShape::Bar, true) => SetCursorStyle::BlinkingBar,
         (CursorShape::Bar, false) => SetCursorStyle::SteadyBar,
         _ => SetCursorStyle::DefaultUserShape,
+    }
+}
+
+enum DashboardExit {
+    Quit,
+    Attach(String),
+}
+
+pub(crate) fn enter_dashboard_terminal() -> Result<()> {
+    terminal::enable_raw_mode().context("enable raw mode")?;
+    let mut stdout = io::stdout();
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        SetCursorStyle::DefaultUserShape
+    )
+    .context("enter alternate screen")?;
+    stdout.flush().context("flush terminal setup")?;
+    Ok(())
+}
+
+/// Live agent sidebar, driven by `session.list` polling. The terminal is
+/// restored before attaching so `attach_view` owns it exclusively.
+pub async fn run_agents(pipe: &str, interval: Duration) -> Result<()> {
+    install_panic_restore();
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let (cols, rows) = harpe_client::pipe::terminal_size();
+    loop {
+        enter_dashboard_terminal()?;
+        let outcome = dashboard_screen(&mut client, interval).await;
+        restore_terminal();
+        match outcome? {
+            DashboardExit::Quit => break,
+            DashboardExit::Attach(id) => {
+                harpe_client::view::attach_view(pipe, &id, cols, rows, 60).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn dashboard_screen(client: &mut Client, interval: Duration) -> Result<DashboardExit> {
+    let backend = Crossterm28Backend::new(io::stdout());
+    let mut terminal = Terminal::new(backend)?;
+    let mut dashboard = AgentDashboard::default();
+
+    loop {
+        let response = client
+            .request(request("session.list", json!({})))
+            .await
+            .context("poll session.list")?;
+        if response.get("error").is_some() {
+            bail!("session.list failed: {response}");
+        }
+        let infos: Vec<SessionInfo> =
+            serde_json::from_value(response).context("invalid session.list response")?;
+        dashboard.update(&infos);
+        terminal.draw(|frame| render_dashboard(frame, frame.area(), &dashboard))?;
+
+        if event::poll(interval)? {
+            match event::read()? {
+                CtEvent::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+                    crossterm::event::KeyCode::Char('q') | crossterm::event::KeyCode::Esc => {
+                        return Ok(DashboardExit::Quit)
+                    }
+                    crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+                        dashboard.select_relative(-1)
+                    }
+                    crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+                        dashboard.select_relative(1)
+                    }
+                    crossterm::event::KeyCode::Enter => {
+                        if let Some(row) = dashboard.selected() {
+                            return Ok(DashboardExit::Attach(row.id.clone()));
+                        }
+                    }
+                    _ => {}
+                },
+                CtEvent::Mouse(mouse)
+                    if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                        && mouse.column < 37 =>
+                {
+                    dashboard.select_at(usize::from(mouse.row.saturating_sub(1) / 2));
+                }
+                _ => {}
+            }
+        }
     }
 }
 

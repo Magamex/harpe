@@ -46,7 +46,7 @@ Los seis crates ya están implementados en el workspace (ver tabla). Hay dos
 binarios: `harped` (daemon y CLI de control) y `harpe` (visor, replay y CLI de
 control).
 
-Fase 0 cerrada en Windows salvo dos ítems:
+Fase 0 cerrada en Windows salvo un ítem:
 - Prueba 1 (emulación): alacritty_terminal elegido; prototipo interactivo verificado,
   incluido pegado y resize en el attach con OpenCode real (26/11/2026).
 - Prueba 2 (servidor persistente): reconexión <1 s; PTY vivos al matar el cliente;
@@ -55,10 +55,23 @@ Fase 0 cerrada en Windows salvo dos ítems:
 - Prueba 3 (detector de estado): heurísticas configurables; 100% in-sample.
   Pendiente: captura independiente con PTY y eventos alineados.
 - Prueba 6 (hooks): OpenCode V1 y V2 cubiertos; Claude Code y Codex pendientes.
-- Pendiente: prueba de resistencia de 1 h (memoria, reconexión y cero pérdidas).
+- Prueba de resistencia de 1 h cerrada: `SOAK OK`, 28 MB estables, contadores
+  monotonicos y cero pérdidas (`scripts/soak.ps1`, 26/11/2026).
 
-Siguiente: MVP fase 1. Convertir el visor de una sola sesión en un multiplexor
-con paneles, pestañas y workspaces; atajos con prefijo, mouse y ciclo de layouts;
-integrar el detector para estados y notificaciones; unificar en un solo binario
-y agregar CI en Windows, macOS y Linux. El flujo propio de la sección 5 del
-documento base queda para la fase 2.
+MVP fase 1 en curso, primer slice terminado: `harpe agents` muestra la vista de
+agentes con estados del detector, notificaciones al quedar bloqueado y
+scrollback usado/límite (`docs/decisions/0009`). El daemon lleva un detector por
+sesión y lo expone en `session.list`.
+
+Segundo slice del MVP terminado: `harpe mux` muestra un panel por sesión con
+prefijo (`Ctrl+B` por defecto), mouse, foco y ciclo de cinco layouts
+(`docs/decisions/0010`). Cada panel tiene su propia conexión y emulador acotado;
+el PTY sigue el tamaño del panel (mínimo 40x24), el viewport sigue al cursor y
+el resize se aplica también a sesiones `Done` (idle, no terminadas).
+Verificación interactiva completa en dos paneles OpenCode: prompt, `Esc`,
+flechas, pegado, resize, foco por clic y prefijo, y `Ctrl+Shift+Q`. Escritura en
+vivo en ambos paneles sin deformación.
+
+Siguiente slice del MVP: pestañas/workspaces sobre el multiplexor; después
+unificar en un solo binario y agregar CI en Windows, macOS y Linux. El flujo
+propio de la sección 5 del documento base queda para la fase 2.

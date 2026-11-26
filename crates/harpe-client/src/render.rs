@@ -15,7 +15,7 @@ use crossterm::terminal::{Clear, ClearType as CcClear};
 use harpe_emulator::{Paint, ScreenSnapshot};
 use ratatui::backend::{Backend, ClearType, WindowSize};
 use ratatui::buffer::Cell;
-use ratatui::layout::{Position, Size};
+use ratatui::layout::{Position, Rect, Size};
 use ratatui::style::{Color as Rc, Modifier};
 use ratatui::{Frame, Terminal};
 use serde::Serialize;
@@ -165,7 +165,13 @@ fn to_crossterm(color: Rc) -> Cc {
         Rc::LightCyan => 14,
         Rc::White => 15,
         Rc::Indexed(index) => return Cc::AnsiValue(index),
-        Rc::Rgb(red, green, blue) => return Cc::Rgb { r: red, g: green, b: blue },
+        Rc::Rgb(red, green, blue) => {
+            return Cc::Rgb {
+                r: red,
+                g: green,
+                b: blue,
+            }
+        }
     };
     Cc::AnsiValue(index)
 }
@@ -179,13 +185,17 @@ pub fn paint_to_ratatui(paint: Paint) -> Rc {
     }
 }
 
-/// Copies a snapshot into the current ratatui frame, cell by cell.
-pub fn paint_frame(frame: &mut Frame, snapshot: &ScreenSnapshot) {
+/// Copies a snapshot into a rectangle of the current frame, cell by cell.
+///
+/// The snapshot is clipped to `area`, so a pane can be smaller than the PTY
+/// that produced it. Cells outside `area` are left untouched.
+pub fn paint_frame_area(frame: &mut Frame, area: Rect, snapshot: &ScreenSnapshot) {
     let buffer = frame.buffer_mut();
-    let area = buffer.area;
+    let rows = snapshot.rows.min(area.height);
+    let cols = snapshot.cols.min(area.width);
 
-    for row in 0..snapshot.rows.min(area.height) {
-        for col in 0..snapshot.cols.min(area.width) {
+    for row in 0..rows {
+        for col in 0..cols {
             let Some(source) = snapshot
                 .cells
                 .get(row as usize * snapshot.cols as usize + col as usize)
@@ -221,16 +231,106 @@ pub fn paint_frame(frame: &mut Frame, snapshot: &ScreenSnapshot) {
                 modifier |= Modifier::CROSSED_OUT;
             }
             cell.modifier = modifier;
-            buffer[(col, row)] = cell;
+            buffer[(area.x + col, area.y + row)] = cell;
         }
     }
 
     if snapshot.cursor.visible && area.width > 0 && area.height > 0 {
         frame.set_cursor_position(Position {
-            x: snapshot.cursor.col.min(area.width.saturating_sub(1)),
-            y: snapshot.cursor.row.min(area.height.saturating_sub(1)),
+            x: area.x + snapshot.cursor.col.min(area.width.saturating_sub(1)),
+            y: area.y + snapshot.cursor.row.min(area.height.saturating_sub(1)),
         });
     }
+}
+
+/// Copies a snapshot into the whole frame, cell by cell.
+pub fn paint_frame(frame: &mut Frame, snapshot: &ScreenSnapshot) {
+    let area = frame.area();
+    paint_frame_area(frame, area, snapshot);
+}
+
+/// Paints a pane-sized viewport of a snapshot.
+///
+/// `offset` is the snapshot cell shown at the viewport's top-left corner and
+/// `live` is the size of the child PTY. Old scrollback can be wider than the
+/// PTY after a resize; limiting the view to `live` keeps stale columns hidden.
+/// The whole `area` is cleared first, so a scroll or a resize cannot leave
+/// previous cells behind.
+pub fn paint_frame_area_viewport(
+    frame: &mut Frame,
+    area: Rect,
+    snapshot: &ScreenSnapshot,
+    offset: (u16, u16),
+    live: (u16, u16),
+) {
+    let buffer = frame.buffer_mut();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            buffer[(area.x + x, area.y + y)] = Cell::default();
+        }
+    }
+
+    let cols = area
+        .width
+        .min(live.0)
+        .min(snapshot.cols.saturating_sub(offset.0));
+    let rows = area
+        .height
+        .min(live.1)
+        .min(snapshot.rows.saturating_sub(offset.1));
+
+    for row in 0..rows {
+        for col in 0..cols {
+            let index =
+                (offset.1 + row) as usize * snapshot.cols as usize + (offset.0 + col) as usize;
+            let Some(source) = snapshot.cells.get(index) else {
+                break;
+            };
+            let mut cell = Cell::default();
+            cell.set_symbol(&source.text);
+            cell.fg = paint_to_ratatui(source.fg);
+            cell.bg = paint_to_ratatui(source.bg);
+
+            let flags = source.flags;
+            let mut modifier = Modifier::empty();
+            if flags.bold {
+                modifier |= Modifier::BOLD;
+            }
+            if flags.dim {
+                modifier |= Modifier::DIM;
+            }
+            if flags.italic {
+                modifier |= Modifier::ITALIC;
+            }
+            if flags.underline || flags.double_underline {
+                modifier |= Modifier::UNDERLINED;
+            }
+            if flags.blink {
+                modifier |= Modifier::SLOW_BLINK;
+            }
+            if flags.reverse {
+                modifier |= Modifier::REVERSED;
+            }
+            if flags.strike {
+                modifier |= Modifier::CROSSED_OUT;
+            }
+            cell.modifier = modifier;
+            buffer[(area.x + col, area.y + row)] = cell;
+        }
+    }
+}
+
+/// Cursor coordinates relative to a viewport. `None` means the cursor is not
+/// visible or the offset has not caught up with it yet; callers must not clamp
+/// it to the edge, because that would draw a cursor over unrelated text.
+pub fn viewport_cursor(snapshot: &ScreenSnapshot, offset: (u16, u16)) -> Option<Position> {
+    if !snapshot.cursor.visible {
+        return None;
+    }
+    Some(Position {
+        x: snapshot.cursor.col.checked_sub(offset.0)?,
+        y: snapshot.cursor.row.checked_sub(offset.1)?,
+    })
 }
 
 /// Counters collected by [`Renderer`].
@@ -293,11 +393,7 @@ where
     }
 
     /// Final draw: respects the version cache but ignores the FPS cap.
-    pub fn draw_now(
-        &mut self,
-        snapshot: &ScreenSnapshot,
-        stats: &mut RenderStats,
-    ) -> Result<bool> {
+    pub fn draw_now(&mut self, snapshot: &ScreenSnapshot, stats: &mut RenderStats) -> Result<bool> {
         self.draw_inner(snapshot, stats, false)
     }
 
@@ -393,5 +489,97 @@ mod tests {
         assert_eq!(cell.symbol(), "R");
         assert_eq!(cell.fg, Rc::Indexed(1));
         assert!(cell.modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn paint_frame_area_offsets_and_clips_a_snapshot() {
+        let mut emulator = Emulator::new(4, 2, 10);
+        emulator.process(b"ABCD").unwrap();
+        let snapshot = emulator.snapshot();
+
+        let mut renderer = Renderer::new(TestBackend::new(10, 5), 60).unwrap();
+        let mut stats = RenderStats::default();
+        renderer
+            .terminal_mut()
+            .draw(|frame| paint_frame_area(frame, Rect::new(2, 1, 4, 2), &snapshot))
+            .unwrap();
+        let _ = &mut stats;
+
+        assert_eq!(renderer.buffer()[(2, 1)].symbol(), "A");
+        assert_eq!(renderer.buffer()[(5, 1)].symbol(), "D");
+        assert_eq!(renderer.buffer()[(0, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn paint_frame_area_clips_when_snapshot_is_larger_than_panel() {
+        let mut emulator = Emulator::new(10, 4, 10);
+        emulator.process(b"0123456789").unwrap();
+        let snapshot = emulator.snapshot();
+
+        let mut renderer = Renderer::new(TestBackend::new(10, 4), 60).unwrap();
+        renderer
+            .terminal_mut()
+            .draw(|frame| paint_frame_area(frame, Rect::new(0, 0, 4, 2), &snapshot))
+            .unwrap();
+
+        assert_eq!(renderer.buffer()[(3, 0)].symbol(), "3");
+        assert_eq!(renderer.buffer()[(4, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn viewport_muestra_la_zona_solicitada_y_limpia_el_resto() {
+        let mut emulator = Emulator::new(10, 3, 10);
+        emulator.process(b"0123456789").unwrap();
+        let snapshot = emulator.snapshot();
+
+        let mut renderer = Renderer::new(TestBackend::new(6, 2), 60).unwrap();
+        renderer
+            .terminal_mut()
+            .draw(|frame| {
+                paint_frame_area_viewport(frame, Rect::new(0, 0, 4, 2), &snapshot, (5, 0), (10, 3))
+            })
+            .unwrap();
+
+        assert_eq!(renderer.buffer()[(0, 0)].symbol(), "5");
+        assert_eq!(renderer.buffer()[(3, 0)].symbol(), "8");
+        assert_eq!(renderer.buffer()[(4, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn viewport_no_muestra_columnas_viejas_fuera_del_pty_vivo() {
+        let mut emulator = Emulator::new(80, 3, 10);
+        emulator.process(b"ABCD").unwrap();
+        let snapshot = emulator.snapshot();
+
+        let mut renderer = Renderer::new(TestBackend::new(4, 2), 60).unwrap();
+        renderer
+            .terminal_mut()
+            .draw(|frame| {
+                paint_frame_area_viewport(frame, Rect::new(0, 0, 4, 2), &snapshot, (0, 0), (4, 3))
+            })
+            .unwrap();
+
+        // Only the live 4-column PTY is drawn; the rest of the wide grid is
+        // stale scrollback from before the resize.
+        assert_eq!(renderer.buffer()[(0, 0)].symbol(), "A");
+        assert_eq!(renderer.buffer()[(3, 0)].symbol(), "D");
+    }
+
+    #[test]
+    fn viewport_cursor_es_relativo_al_desplazamiento() {
+        let mut emulator = Emulator::new(10, 3, 10);
+        emulator.process(b"ABCDEFGH").unwrap();
+        let snapshot = emulator.snapshot();
+        assert_eq!(snapshot.cursor.col, 8);
+
+        assert_eq!(
+            viewport_cursor(&snapshot, (0, 0)),
+            Some(Position { x: 8, y: 0 })
+        );
+        assert_eq!(
+            viewport_cursor(&snapshot, (4, 0)),
+            Some(Position { x: 4, y: 0 })
+        );
+        assert_eq!(viewport_cursor(&snapshot, (9, 0)), None);
     }
 }

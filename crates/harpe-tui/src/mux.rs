@@ -1,0 +1,181 @@
+//! Prefix-key control layer and pane focus state for the multiplexor.
+//!
+//! Everything here is pure so the input model can be tested without a terminal
+//! or a daemon. The interactive loop only feeds crossterm events into it.
+
+use anyhow::{bail, Context, Result};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+
+use crate::layout::{compute_layout, LayoutMode};
+
+/// What the prefix layer decided to do with a keystroke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuxAction {
+    /// Send the key to the focused pane unchanged.
+    PassThrough,
+    /// Key consumed by the control layer with no visible action.
+    Ignored,
+    FocusNext,
+    FocusPrev,
+    FocusIndex(usize),
+    CycleLayout,
+    /// Ctrl+Shift+Q: leave the pane and return to the agent view.
+    Detach,
+    Quit,
+}
+
+/// tmux-style prefix state machine. `Ctrl+B` is the default, but any key and
+/// modifier combination can be supplied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prefix {
+    key: KeyCode,
+    modifiers: KeyModifiers,
+    armed: bool,
+}
+
+impl Prefix {
+    pub fn new(key: KeyCode, modifiers: KeyModifiers) -> Self {
+        Self {
+            key,
+            modifiers,
+            armed: false,
+        }
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.armed
+    }
+
+    /// Parses `ctrl-b`, `ctrl+a`, `alt-x`, etc. The default in the CLI is
+    /// `ctrl-b`; any other prefix is user configuration, never a global file.
+    pub fn parse(spec: &str) -> Result<Self> {
+        let spec = spec.trim().to_ascii_lowercase();
+        let (modifiers, tail) = if let Some(tail) = spec
+            .strip_prefix("ctrl-")
+            .or_else(|| spec.strip_prefix("ctrl+"))
+        {
+            (KeyModifiers::CONTROL, tail)
+        } else if let Some(tail) = spec
+            .strip_prefix("alt-")
+            .or_else(|| spec.strip_prefix("alt+"))
+        {
+            (KeyModifiers::ALT, tail)
+        } else {
+            bail!("prefix must look like ctrl-b or alt-x, got {spec:?}");
+        };
+        let key = tail
+            .chars()
+            .next()
+            .context("prefix needs a key after the modifier")?;
+        Ok(Self::new(KeyCode::Char(key), modifiers))
+    }
+
+    pub fn handle(&mut self, key: KeyEvent) -> MuxAction {
+        let matches_prefix = key.code == self.key && key.modifiers.contains(self.modifiers);
+
+        if self.armed {
+            self.armed = false;
+            if matches_prefix {
+                return MuxAction::PassThrough;
+            }
+            return match key.code {
+                KeyCode::Char(' ') | KeyCode::Enter => MuxAction::CycleLayout,
+                KeyCode::Char('n') | KeyCode::Down | KeyCode::Right => MuxAction::FocusNext,
+                KeyCode::Char('p') | KeyCode::Up | KeyCode::Left => MuxAction::FocusPrev,
+                KeyCode::Char('d') => MuxAction::Detach,
+                KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
+                KeyCode::Char(digit) if digit.is_ascii_digit() => {
+                    MuxAction::FocusIndex((digit as u8 - b'0') as usize)
+                }
+                _ => MuxAction::Ignored,
+            };
+        }
+
+        if matches_prefix {
+            self.armed = true;
+            return MuxAction::Ignored;
+        }
+
+        if is_detach_chord(key) {
+            MuxAction::Detach
+        } else {
+            MuxAction::PassThrough
+        }
+    }
+}
+
+fn is_detach_chord(key: KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char('q' | 'Q'))
+        && key
+            .modifiers
+            .contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+}
+
+/// Identity shown in a pane's title bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneMeta {
+    pub id: String,
+    pub label: String,
+}
+
+/// Observable multiplexor state: which panes exist, which one has focus and
+/// which layout is active.
+#[derive(Debug)]
+pub struct MuxState {
+    pub panes: Vec<PaneMeta>,
+    pub focused: usize,
+    pub layout: LayoutMode,
+}
+
+impl MuxState {
+    pub fn new(panes: Vec<PaneMeta>) -> Self {
+        Self {
+            panes,
+            focused: 0,
+            layout: LayoutMode::default(),
+        }
+    }
+
+    /// Focus is clamped: moving past the first or last pane is a no-op.
+    pub fn focus_relative(&mut self, delta: isize) {
+        if self.panes.is_empty() {
+            self.focused = 0;
+            return;
+        }
+        let next = self.focused as isize + delta;
+        self.focused = next.clamp(0, self.panes.len() as isize - 1) as usize;
+    }
+
+    pub fn focus_index(&mut self, index: usize) {
+        if !self.panes.is_empty() {
+            self.focused = index.min(self.panes.len() - 1);
+        }
+    }
+
+    pub fn cycle_layout(&mut self) {
+        self.layout = self.layout.next();
+    }
+
+    pub fn rects(&self, area: Rect) -> Vec<Rect> {
+        compute_layout(self.layout, area, self.panes.len())
+    }
+
+    /// Maps a terminal coordinate to a pane index, or `None` if it is outside
+    /// every pane.
+    pub fn pane_at(&self, x: u16, y: u16, area: Rect) -> Option<usize> {
+        if x < area.x
+            || y < area.y
+            || x >= area.x.saturating_add(area.width)
+            || y >= area.y.saturating_add(area.height)
+        {
+            return None;
+        }
+        self.rects(area).iter().position(|rect| {
+            x >= rect.x
+                && y >= rect.y
+                && x < rect.x.saturating_add(rect.width)
+                && y < rect.y.saturating_add(rect.height)
+        })
+    }
+}

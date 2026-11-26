@@ -90,11 +90,7 @@ pub fn terminal_size() -> (u16, u16) {
     terminal::size().unwrap_or((80, 24))
 }
 
-fn resolve_size(
-    cols: Option<u16>,
-    rows: Option<u16>,
-    fallback: (u16, u16),
-) -> (u16, u16) {
+fn resolve_size(cols: Option<u16>, rows: Option<u16>, fallback: (u16, u16)) -> (u16, u16) {
     (cols.unwrap_or(fallback.0), rows.unwrap_or(fallback.1))
 }
 

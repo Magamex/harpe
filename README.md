@@ -8,10 +8,13 @@ y salida, vista de agentes), con un flujo de trabajo propio nativo de la termina
 
 ## Estado
 
-Fase 0 cerrada en Windows salvo la prueba de resistencia de 1 h y la captura
-independiente del detector. El attach interactivo con OpenCode ya quedó
+Fase 0 cerrada en Windows salvo la captura independiente del detector; la
+prueba de resistencia de 1 h terminó con `SOAK OK`. El attach interactivo con
+OpenCode ya quedó
 verificado (prompt, Esc, flechas, pegado, resize, foco, clic y Ctrl+Shift+Q).
-Seguimos con el MVP fase 1. No apto para uso en producción.
+Seguimos con el MVP fase 1: ya está la vista de agentes con estados del
+detector, notificaciones y recursos acotados, y el multiplexor con paneles,
+prefijo, mouse y ciclo de layouts. No apto para uso en producción.
 
 ## Inicio rápido (Windows)
 
@@ -23,8 +26,63 @@ En una terminal, iniciar el daemon; en otra, crear una sesión y adjuntar:
 .\target\release\harpe.exe server attach <id>
 ```
 
-`Ctrl+Shift+Q` desadjunta y deja la sesión viva en el daemon. Para ver el
-detalle de decisiones de arquitectura, ver `docs/decisions/`.
+`Ctrl+Shift+Q` desadjunta y deja la sesión viva en el daemon.
+
+Para supervisar todas las sesiones, usar la vista de agentes:
+
+```powershell
+.\target\release\harpe.exe agents
+```
+
+Muestra estado detectado, si necesita decisión y el scrollback usado/límite por
+agente. `↑/↓` o `j/k` seleccionan, clic en la lista selecciona, `Enter` adjunta
+a la sesión elegida y `q` sale. La notificación aparece cuando un agente pasa a
+esperar una decisión; avisar de nuevo requiere una nueva transición.
+
+Para ver agentes en paneles simultáneos:
+
+```powershell
+.\target\release\harpe.exe mux
+```
+
+Abre un panel por sesión viva (o pasá ids como argumentos). `Ctrl+B` arma el
+prefijo: `Espacio` cambia el layout (`even-horizontal`, `even-vertical`,
+`main-horizontal`, `main-vertical`, `tiled`), `n`/`p` o `↑`/`↓` mueven el foco,
+`0..9` elige panel, `d` y `q` salen. El clic selecciona panel y
+`Ctrl+Shift+Q` desadjunta desde cualquier panel. El prefijo se repite para
+enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el tamaño del panel
+(mínimo 40x24) y el viewport sigue al cursor, así que no se pierde lo escrito en
+paneles angostos. `Done` significa "idle esperando input": esas sesiones sí se
+redimensionan; solo `Closed` conserva su último frame.
+
+## Scripts de prueba (Windows)
+
+Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
+binario; `-Rebuild` fuerza la compilación):
+
+```powershell
+.\scripts\check.ps1                         # tests + clippy + build release
+.\scripts\smoke.ps1                         # verificación completa en pipe privado
+.\scripts\start.ps1                         # daemon en background
+.\scripts\new.ps1                           # sesión con opencode; guarda el id
+.\scripts\attach.ps1                        # adjunta a la última sesión
+.\scripts\agents.ps1                        # vista de agentes
+.\scripts\mux.ps1                           # multiplexor de paneles
+.\scripts\stop.ps1                          # shutdown graceful
+.\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
+```
+
+`new.ps1` acepta `-Command` (por defecto `cmd.exe /c opencode`) como tokens
+separados o como una sola cadena entre comillas; `attach.ps1` acepta `-Id`, y
+todos aceptan `-Pipe` para usar un pipe propio. Los archivos
+temporales (`id`, `pid`, logs) van en `target/`, ignorado por git. `smoke.ps1` y
+`soak.ps1` son no interactivos y usan pipes privados: no tocan el daemon del
+pipe por defecto. `mux.ps1` acepta `-Ids`, `-Layout`, `-Prefix` y `-Fps`. Si se
+define `CARGO_TARGET_DIR`, los scripts toman los binarios de ahí (pero siguen
+guardando el estado en `target/`). `mux.ps1` y `agents.ps1` comprueban que el
+daemon esté vivo; si no, piden ejecutar `start.ps1` primero.
+
+Para ver el detalle de decisiones de arquitectura, ver `docs/decisions/`.
 
 ## Licencia
 

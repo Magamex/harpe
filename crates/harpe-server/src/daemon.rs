@@ -48,8 +48,7 @@ where
 pub async fn run(pipe: &str) -> Result<()> {
     let manager = SessionManager::default();
     let (shutdown_tx, _) = broadcast::channel::<()>(8);
-    let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
-        Arc::new(Mutex::new(Vec::new()));
+    let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
 
     let mut server = create_server(pipe, true)?;
     eprintln!("harpe-server listening on {pipe}");
@@ -107,13 +106,12 @@ pub async fn run(pipe: &str) -> Result<()> {
 pub async fn run(pipe: &str) -> Result<()> {
     let manager = SessionManager::default();
     let (shutdown_tx, _) = broadcast::channel::<()>(8);
-    let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
-        Arc::new(Mutex::new(Vec::new()));
+    let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
 
     let path = protocol::socket_path(pipe);
     let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path)
-        .with_context(|| format!("bind socket {}", path.display()))?;
+    let listener =
+        UnixListener::bind(&path).with_context(|| format!("bind socket {}", path.display()))?;
     eprintln!("harpe-server listening on {pipe}");
 
     let mut shutdown_accept = shutdown_tx.subscribe();
@@ -168,7 +166,9 @@ fn create_server(pipe: &str, first: bool) -> Result<NamedPipeServer> {
         .first_pipe_instance(first)
         .max_instances(MAX_INSTANCES)
         .pipe_mode(PipeMode::Byte);
-    options.create(pipe).with_context(|| format!("create pipe {pipe}"))
+    options
+        .create(pipe)
+        .with_context(|| format!("create pipe {pipe}"))
 }
 
 async fn handle_client<S>(

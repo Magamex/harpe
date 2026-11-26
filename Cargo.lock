@@ -702,6 +702,7 @@ dependencies = [
  "clap",
  "crossterm 0.28.1",
  "harpe-client",
+ "harpe-detector",
  "harpe-emulator",
  "harpe-pty",
  "ratatui",

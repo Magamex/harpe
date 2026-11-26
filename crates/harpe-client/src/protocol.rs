@@ -52,8 +52,8 @@ pub async fn receive<R: AsyncBufReadExt + Unpin>(
             if buf.is_empty() {
                 return Ok(None);
             }
-            let text = String::from_utf8(std::mem::take(buf))
-                .context("invalid UTF-8 in JSON message")?;
+            let text =
+                String::from_utf8(std::mem::take(buf)).context("invalid UTF-8 in JSON message")?;
             return parse_line(&text);
         }
         if !buf.ends_with(b"\n") {
@@ -74,8 +74,8 @@ pub fn parse_line(buf: &str) -> Result<Option<Value>> {
     if text.is_empty() {
         return Ok(None);
     }
-    let value = serde_json::from_str(text)
-        .with_context(|| format!("invalid JSON message: {text}"))?;
+    let value =
+        serde_json::from_str(text).with_context(|| format!("invalid JSON message: {text}"))?;
     Ok(Some(value))
 }
 

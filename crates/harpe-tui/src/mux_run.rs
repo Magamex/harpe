@@ -1,0 +1,641 @@
+//! Interactive multiplexor: one daemon connection per pane, one ratatui frame
+//! for all of them. Pure decisions live in `layout` and `mux`; only I/O is here.
+
+use std::collections::HashMap;
+use std::io;
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use crossterm::event::{
+    self, Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent,
+};
+use harpe_client::pipe::{request, Client};
+use harpe_emulator::{Emulator, ScreenSnapshot};
+use harpe_pty::recording::{b64_decode, b64_encode};
+use harpe_server::session::SessionInfo;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::widgets::{Block, Borders};
+use ratatui::Terminal;
+use serde_json::{json, Value};
+use tokio::time::timeout;
+
+use crate::agents::state_icon;
+use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
+use crate::layout::LayoutMode;
+use crate::mux::{MuxAction, MuxState, PaneMeta, Prefix};
+use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
+use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
+
+const EVENT_TIMEOUT: Duration = Duration::from_millis(8);
+const STATE_POLL: Duration = Duration::from_secs(1);
+const SCROLLBACK: usize = 10_000;
+/// The PTY follows the pane size instead of keeping a full-terminal grid: a
+/// wide PTY clipped into a narrow pane shows half a TUI and hides what you
+/// type. Very narrow panes still get a usable floor and scroll horizontally.
+const MIN_PTY_COLS: u16 = 40;
+const MIN_PTY_ROWS: u16 = 24;
+
+struct Pane {
+    client: Client,
+    emu: Emulator,
+    snapshot: ScreenSnapshot,
+    /// Last size sent to the PTY. The local emulator is resized to match, so
+    /// ANSI clears and wraps are decoded with the child's geometry.
+    cols: u16,
+    rows: u16,
+    /// Viewport origin inside the emulator grid, following the cursor.
+    scroll_x: u16,
+    scroll_y: u16,
+}
+
+/// Resolves explicit ids, or takes every live session when none was given.
+pub async fn resolve_ids(pipe: &str, ids: Vec<String>) -> Result<Vec<String>> {
+    if !ids.is_empty() {
+        return Ok(ids);
+    }
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client
+        .request(request("session.list", json!({})))
+        .await
+        .context("poll session.list")?;
+    let infos: Vec<SessionInfo> =
+        serde_json::from_value(response).context("invalid session.list response")?;
+    let live: Vec<String> = infos
+        .into_iter()
+        .filter(|info| info.alive)
+        .map(|info| info.id)
+        .collect();
+    if live.is_empty() {
+        bail!("no hay sesiones vivas; crea una con scripts\\new.ps1");
+    }
+    Ok(live)
+}
+
+/// Runs a full-screen multiplexor until the prefix quit/detach action.
+pub async fn run_mux(
+    pipe: &str,
+    ids: Vec<String>,
+    layout: LayoutMode,
+    mut prefix: Prefix,
+    fps: u16,
+) -> Result<()> {
+    if ids.is_empty() {
+        bail!("no sessions to attach");
+    }
+
+    install_panic_restore();
+    enter_dashboard_terminal()?;
+    let _guard = TerminalGuard;
+
+    let (mut cols, mut rows) = harpe_client::pipe::terminal_size();
+    let metas: Vec<PaneMeta> = ids
+        .iter()
+        .map(|id| PaneMeta {
+            id: id.clone(),
+            label: id.chars().take(8).collect(),
+        })
+        .collect();
+    let mut state = MuxState::new(metas);
+    state.layout = layout;
+
+    // A separate control connection polls agent states; attached connections
+    // only carry the output stream plus input/resize frames. It also gives us
+    // the size each PTY had before the mux clipped it into a pane.
+    let mut control = Client::open(pipe).await?;
+    let response = control
+        .request(request("session.list", json!({})))
+        .await
+        .context("poll session.list")?;
+    let infos: HashMap<String, SessionInfo> = serde_json::from_value::<Vec<SessionInfo>>(response)
+        .context("invalid session.list response")?
+        .into_iter()
+        .map(|info| (info.id.clone(), info))
+        .collect();
+    let mut states: HashMap<String, String> = infos
+        .iter()
+        .map(|(id, info)| (id.clone(), info.state.clone()))
+        .collect();
+    let mut last_state_poll = Some(Instant::now());
+    // crossterm can report a spurious FocusLost. Any real input means the
+    // terminal is focused again, so re-announce it before forwarding keys.
+    let mut terminal_focused = true;
+
+    // Each pane owns its connection: the daemon broadcasts output to every
+    // subscriber, and each connection carries only input for its own session.
+    let mut panes = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let mut client = Client::open(pipe).await?;
+        let response = client
+            .request(request("session.attach", json!({ "id": id })))
+            .await?;
+        if response.get("ok") != Some(&Value::Bool(true)) {
+            bail!("session.attach failed for {id}: {response}");
+        }
+        let (session_cols, session_rows) = infos
+            .get(id)
+            .map(|info| (info.cols, info.rows))
+            .unwrap_or((cols, rows));
+        // Start at the session's own size so the first snapshot is decoded
+        // with the geometry that produced it. The first frame resizes both the
+        // PTY and this emulator to the pane.
+        let emu = Emulator::new(session_cols.max(1), session_rows.max(1), SCROLLBACK);
+        let snapshot = emu.snapshot();
+        panes.push(Pane {
+            client,
+            emu,
+            snapshot,
+            cols: session_cols,
+            rows: session_rows,
+            scroll_x: 0,
+            scroll_y: 0,
+        });
+    }
+
+    // The first pane starts focused; announce it once the child has enabled
+    // focus reporting (also handled when mode 1004 arrives later).
+    send_focus(&mut panes[0], true).await?;
+
+    let backend = Crossterm28Backend::new(io::stdout());
+    let mut terminal = Terminal::new(backend)?;
+    let frame_interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
+    let mut last_frame = Instant::now();
+
+    loop {
+        // Every pane gets its own slice of the budget. With a single shared
+        // deadline an idle first pane consumed all 8 ms and later panes were
+        // never polled; their output only appeared after the first pane had
+        // activity and returned early.
+        let per_pane = pane_timeout(panes.len());
+        for (index, pane) in panes.iter_mut().enumerate() {
+            match timeout(per_pane, pane.client.next_event()).await {
+                Ok(Ok(Some(event))) => {
+                    let focus_mode_started = feed_event(pane, event)?;
+                    // When a child enables mode 1004 after attach, it needs an
+                    // immediate focus state or it keeps ignoring keystrokes.
+                    if focus_mode_started {
+                        send_focus(pane, terminal_focused && index == state.focused).await?;
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => return Err(error),
+                Err(_) => {}
+            }
+        }
+
+        let now = Instant::now();
+        if last_state_poll.is_none_or(|when| now.duration_since(when) >= STATE_POLL) {
+            let response = control
+                .request(request("session.list", json!({})))
+                .await
+                .context("poll session.list")?;
+            if let Ok(infos) = serde_json::from_value::<Vec<SessionInfo>>(response) {
+                states = infos
+                    .into_iter()
+                    .map(|info| (info.id, info.state))
+                    .collect();
+            }
+            last_state_poll = Some(now);
+        }
+
+        while event::poll(Duration::ZERO)? {
+            let input = event::read()?;
+            // Real input implies terminal focus even if crossterm delivered a
+            // spurious FocusLost just before it.
+            if matches!(
+                input,
+                CtEvent::Key(_) | CtEvent::Mouse(_) | CtEvent::Paste(_)
+            ) && !terminal_focused
+            {
+                terminal_focused = true;
+                send_focus(&mut panes[state.focused], true).await?;
+            }
+            match input {
+                CtEvent::Key(key) if key.kind == KeyEventKind::Press => match prefix.handle(key) {
+                    MuxAction::PassThrough => send_key(&mut panes[state.focused], key).await?,
+                    MuxAction::FocusNext => {
+                        let next = (state.focused as isize + 1).clamp(0, panes.len() as isize - 1)
+                            as usize;
+                        set_focus(&mut panes, &mut state, next, terminal_focused).await?;
+                    }
+                    MuxAction::FocusPrev => {
+                        let next = (state.focused as isize - 1).clamp(0, panes.len() as isize - 1)
+                            as usize;
+                        set_focus(&mut panes, &mut state, next, terminal_focused).await?;
+                    }
+                    MuxAction::FocusIndex(index) => {
+                        set_focus(&mut panes, &mut state, index, terminal_focused).await?;
+                    }
+                    MuxAction::CycleLayout => state.cycle_layout(),
+                    MuxAction::Detach | MuxAction::Quit => return Ok(()),
+                    MuxAction::Ignored => {}
+                },
+                CtEvent::Key(_) => {}
+                CtEvent::Mouse(mouse) => {
+                    let size = terminal.size()?;
+                    let area = Rect::new(0, 0, size.width, size.height);
+                    let rects = state.rects(area);
+                    let index = state
+                        .pane_at(mouse.column, mouse.row, area)
+                        .unwrap_or(state.focused);
+                    set_focus(&mut panes, &mut state, index, terminal_focused).await?;
+                    // The child sees coordinates relative to its own pane.
+                    send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
+                }
+                CtEvent::Paste(text) => {
+                    let bytes = paste_to_bytes(&text, panes[state.focused].snapshot.modes);
+                    if !bytes.is_empty() {
+                        panes[state.focused]
+                            .client
+                            .send_event(json!({
+                                "event": "input",
+                                "data": b64_encode(&bytes),
+                            }))
+                            .await?;
+                    }
+                }
+                CtEvent::FocusGained => {
+                    terminal_focused = true;
+                    send_focus(&mut panes[state.focused], true).await?;
+                }
+                CtEvent::FocusLost => {
+                    terminal_focused = false;
+                    send_focus(&mut panes[state.focused], false).await?;
+                }
+                CtEvent::Resize(width, height) => {
+                    cols = width;
+                    rows = height;
+                }
+            }
+        }
+
+        let size = terminal.size()?;
+        let area = Rect::new(0, 0, size.width, size.height);
+        let rects = state.rects(area);
+        for (index, (pane, rect)) in panes.iter_mut().zip(&rects).enumerate() {
+            let inner = pane_area(*rect);
+            if should_resize(states.get(&state.panes[index].id).map(String::as_str)) {
+                let (width, height) = pty_size(*rect, (cols, rows));
+                if pane.cols != width || pane.rows != height {
+                    // The emulator must use the same geometry as the child:
+                    // with a 204-column grid decoding an 89-column redraw,
+                    // line clears and wraps land in the wrong place. Only a
+                    // closed session keeps its original grid and last frame.
+                    pane.cols = width;
+                    pane.rows = height;
+                    pane.emu.resize(width, height);
+                    pane.snapshot = pane.emu.snapshot();
+                    pane.scroll_x = 0;
+                    pane.scroll_y = 0;
+                    pane.client
+                        .send_event(json!({
+                            "event": "resize",
+                            "cols": width,
+                            "rows": height,
+                        }))
+                        .await?;
+                }
+            }
+            if inner.width > 0 && inner.height > 0 {
+                let (x, y) = viewport_offset(
+                    (pane.snapshot.cursor.col, pane.snapshot.cursor.row),
+                    (inner.width, inner.height),
+                    (pane.cols, pane.rows),
+                    (pane.scroll_x, pane.scroll_y),
+                );
+                pane.scroll_x = x;
+                pane.scroll_y = y;
+            }
+        }
+
+        if last_frame.elapsed() >= frame_interval {
+            terminal.draw(|frame| {
+                for (index, (pane, rect)) in panes.iter().zip(&rects).enumerate() {
+                    let inner = pane_area(*rect);
+                    if inner.width > 0 && inner.height > 0 {
+                        paint_frame_area_viewport(
+                            frame,
+                            inner,
+                            &pane.snapshot,
+                            (pane.scroll_x, pane.scroll_y),
+                            (pane.cols, pane.rows),
+                        );
+                    }
+                    let meta = &state.panes[index];
+                    let agent_state = states.get(&meta.id).map(String::as_str).unwrap_or("?");
+                    let scroll = if pane.scroll_x == 0 {
+                        String::new()
+                    } else {
+                        format!(" +{}", pane.scroll_x)
+                    };
+                    let title = format!(
+                        " {} {} {} · {} · {}x{}{} ",
+                        if index == state.focused { ">" } else { " " },
+                        meta.label,
+                        state_icon(agent_state),
+                        state.layout.as_str(),
+                        pane.cols,
+                        pane.rows,
+                        scroll
+                    );
+                    let border = if index == state.focused {
+                        Style::default().fg(Color::Cyan)
+                    } else {
+                        Style::default()
+                    };
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .title(title)
+                            .border_style(border),
+                        *rect,
+                    );
+                }
+                // The visible cursor is the focused pane's, at its viewport
+                // position. Never clamp it to the pane edge: that would draw a
+                // caret over text that has nothing to do with the child.
+                if let Some(rect) = rects.get(state.focused) {
+                    let pane = &panes[state.focused];
+                    let inner = pane_area(*rect);
+                    if let Some(position) =
+                        viewport_cursor(&pane.snapshot, (pane.scroll_x, pane.scroll_y))
+                    {
+                        if position.x < inner.width && position.y < inner.height {
+                            frame.set_cursor_position(Position {
+                                x: inner.x + position.x,
+                                y: inner.y + position.y,
+                            });
+                        }
+                    }
+                }
+            })?;
+            last_frame = Instant::now();
+        }
+    }
+}
+
+/// Per-pane polling slice. Keeps the total idle cost near `EVENT_TIMEOUT`
+/// while guaranteeing that every pane is actually polled each iteration.
+fn pane_timeout(count: usize) -> Duration {
+    EVENT_TIMEOUT
+        .checked_div(count.max(1) as u32)
+        .unwrap_or(EVENT_TIMEOUT)
+        .max(Duration::from_millis(1))
+}
+
+/// `Done` is the detector's "idle, waiting for input" state: the process is
+/// alive and must still be resized. Only a dead child keeps its last frame.
+fn should_resize(state: Option<&str>) -> bool {
+    state != Some("Closed")
+}
+
+/// Drawable area of a bordered pane.
+fn pane_area(rect: Rect) -> Rect {
+    Rect::new(
+        rect.x + 1,
+        rect.y + 1,
+        rect.width.saturating_sub(2),
+        rect.height.saturating_sub(2),
+    )
+}
+
+/// Mouse coordinates as the child expects them: relative to its own pane.
+fn local_mouse(event: MouseEvent, rects: &[Rect], index: usize) -> MouseEvent {
+    let inner = rects
+        .get(index)
+        .map(|rect| pane_area(*rect))
+        .unwrap_or_else(|| Rect::new(0, 0, 1, 1));
+    MouseEvent {
+        kind: event.kind,
+        column: event.column.saturating_sub(inner.x),
+        row: event.row.saturating_sub(inner.y),
+        modifiers: event.modifiers,
+    }
+}
+
+/// Viewport origin that keeps the child's cursor visible without scrolling
+/// past the live PTY area. The offset moves only when the cursor leaves the
+/// window, so typing one character does not jump the whole screen.
+fn viewport_offset(
+    cursor: (u16, u16),
+    view: (u16, u16),
+    live: (u16, u16),
+    current: (u16, u16),
+) -> (u16, u16) {
+    let (view_w, view_h) = view;
+    let x = axis_offset(cursor.0, view_w, live.0, current.0);
+    let y = axis_offset(cursor.1, view_h, live.1, current.1);
+    (x, y)
+}
+
+fn axis_offset(cursor: u16, view: u16, live: u16, current: u16) -> u16 {
+    if view == 0 || live == 0 {
+        return 0;
+    }
+    let cursor = cursor.min(live - 1);
+    let max = live.saturating_sub(view);
+    let next = if cursor < current {
+        cursor
+    } else if cursor >= current.saturating_add(view) {
+        cursor.saturating_sub(view - 1)
+    } else {
+        current
+    };
+    next.min(max)
+}
+
+/// Size advertised to a live child. Narrow panes clip the viewport instead of
+/// forcing the TUI to redraw at an unreadable width.
+fn pty_size(rect: Rect, terminal: (u16, u16)) -> (u16, u16) {
+    let width = rect
+        .width
+        .saturating_sub(2)
+        .max(1)
+        .max(MIN_PTY_COLS)
+        .min(terminal.0);
+    let height = rect
+        .height
+        .saturating_sub(2)
+        .max(1)
+        .max(MIN_PTY_ROWS)
+        .min(terminal.1);
+    (width, height)
+}
+
+/// Returns true when this chunk turned focus reporting (mode 1004) on.
+fn feed_event(pane: &mut Pane, event: Value) -> Result<bool> {
+    let focus_was_enabled = pane.snapshot.modes.focus;
+    if let Some(data) = event.get("data").and_then(Value::as_str) {
+        let bytes = b64_decode(data)?;
+        pane.emu.process(&bytes)?;
+        pane.snapshot = pane.emu.snapshot();
+    }
+    Ok(!focus_was_enabled && pane.snapshot.modes.focus)
+}
+
+async fn send_bytes(pane: &mut Pane, bytes: Vec<u8>) -> Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    pane.client
+        .send_event(json!({
+            "event": "input",
+            "data": b64_encode(&bytes),
+        }))
+        .await
+}
+
+/// Reports focus to a pane only when the child requested mode 1004.
+async fn send_focus(pane: &mut Pane, gained: bool) -> Result<()> {
+    let bytes = focus_to_bytes(gained, pane.snapshot.modes);
+    send_bytes(pane, bytes).await
+}
+
+/// Moves mux focus and tells both PTYs about the change. Without the focus
+/// sequences a TUI that enabled mode 1004 keeps ignoring keys on the new pane.
+/// A terminal without focus must not claim a pane is focused.
+async fn set_focus(
+    panes: &mut [Pane],
+    state: &mut MuxState,
+    index: usize,
+    terminal_focused: bool,
+) -> Result<()> {
+    if panes.is_empty() {
+        return Ok(());
+    }
+    let old = state.focused;
+    let next = index.min(panes.len() - 1);
+    if next == old {
+        return Ok(());
+    }
+    state.focused = next;
+
+    let lost = focus_to_bytes(false, panes[old].snapshot.modes);
+    let gained = if terminal_focused {
+        focus_to_bytes(true, panes[next].snapshot.modes)
+    } else {
+        Vec::new()
+    };
+    send_bytes(&mut panes[old], lost).await?;
+    send_bytes(&mut panes[next], gained).await
+}
+
+async fn send_key(pane: &mut Pane, key: KeyEvent) -> Result<()> {
+    let modes = pane.snapshot.modes;
+    if key.modifiers.contains(KeyModifiers::SHIFT)
+        && !modes.alt_screen
+        && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+    {
+        if key.code == KeyCode::PageUp {
+            pane.emu.scroll_page_up();
+        } else {
+            pane.emu.scroll_page_down();
+        }
+        pane.snapshot = pane.emu.snapshot();
+        return Ok(());
+    }
+    if !pane.snapshot.scrollback.at_bottom() && !is_ignored(key) {
+        pane.emu.scroll_bottom();
+        pane.snapshot = pane.emu.snapshot();
+    }
+    let bytes = key_to_bytes(key, modes);
+    if !bytes.is_empty() {
+        pane.client
+            .send_event(json!({
+                "event": "input",
+                "data": b64_encode(&bytes),
+            }))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn send_mouse(pane: &mut Pane, mouse: crossterm::event::MouseEvent) -> Result<()> {
+    let bytes = mouse_to_bytes(mouse, pane.snapshot.modes);
+    if !bytes.is_empty() {
+        pane.client
+            .send_event(json!({
+                "event": "input",
+                "data": b64_encode(&bytes),
+            }))
+            .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{MouseButton, MouseEventKind};
+
+    #[test]
+    fn narrow_panes_keep_a_readable_minimum_pty() {
+        assert_eq!(pty_size(Rect::new(0, 0, 20, 10), (200, 50)), (40, 24));
+        assert_eq!(pty_size(Rect::new(0, 0, 120, 50), (200, 50)), (118, 48));
+        assert_eq!(pty_size(Rect::new(0, 0, 40, 20), (60, 20)), (40, 20));
+    }
+
+    #[test]
+    fn el_emulador_debe_seguir_el_ancho_del_redraw() {
+        let mut emu = Emulator::new(204, 47, SCROLLBACK);
+        emu.process(b"X").unwrap();
+        emu.resize(89, 41);
+        // Column 89 exists in the child's grid but wraps in a 204-column one.
+        emu.process(b"\x1b[1;89HZ").unwrap();
+        let snapshot = emu.snapshot();
+        assert_eq!(snapshot.cols, 89);
+        assert_eq!(snapshot.cursor.col, 88);
+        assert_eq!(snapshot.cursor.row, 0);
+    }
+
+    #[test]
+    fn todos_los_paneles_tienen_presupuesto_de_lectura() {
+        assert_eq!(pane_timeout(1), Duration::from_millis(8));
+        assert_eq!(pane_timeout(2), Duration::from_millis(4));
+        assert_eq!(pane_timeout(4), Duration::from_millis(2));
+        assert_eq!(pane_timeout(100), Duration::from_millis(1));
+    }
+
+    #[test]
+    fn el_click_se_traduce_a_coordenadas_del_panel() {
+        let rects = vec![Rect::new(0, 0, 40, 20), Rect::new(40, 0, 40, 20)];
+        let event = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 55,
+            row: 9,
+            modifiers: KeyModifiers::NONE,
+        };
+        let local = local_mouse(event, &rects, 1);
+        assert_eq!(local.column, 14);
+        assert_eq!(local.row, 8);
+    }
+
+    #[test]
+    fn done_es_idle_y_tambien_se_redimensiona() {
+        assert!(should_resize(None));
+        assert!(should_resize(Some("Unknown")));
+        assert!(should_resize(Some("Working")));
+        assert!(should_resize(Some("Done")));
+        assert!(!should_resize(Some("Closed")));
+    }
+
+    #[test]
+    fn viewport_sigue_al_cursor_y_no_se_pasa_del_pty() {
+        // Cursor beyond the pane width: scroll just enough to reveal it.
+        assert_eq!(viewport_offset((45, 5), (39, 22), (80, 24), (0, 0)), (7, 0));
+        // One more character scrolls by one column, not a whole screen.
+        assert_eq!(viewport_offset((46, 5), (39, 22), (80, 24), (7, 0)), (8, 0));
+        // Moving back to the left follows immediately.
+        assert_eq!(viewport_offset((3, 5), (39, 22), (80, 24), (8, 0)), (3, 0));
+        // Clamped at the live PTY edge and at the bottom.
+        assert_eq!(
+            viewport_offset((79, 23), (39, 22), (80, 24), (0, 0)),
+            (41, 2)
+        );
+        // A viewport bigger than the PTY never scrolls.
+        assert_eq!(
+            viewport_offset((39, 10), (80, 24), (40, 24), (0, 0)),
+            (0, 0)
+        );
+    }
+}

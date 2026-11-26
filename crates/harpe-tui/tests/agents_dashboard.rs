@@ -1,0 +1,116 @@
+//! Contracts for the agent sidebar: state mapping, edge-triggered decisions,
+//! bounded selection and a render that shows the information an operator needs.
+
+use harpe_server::session::SessionInfo;
+use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+
+fn info(id: &str, command: &[&str], state: &str, needs_decision: bool) -> SessionInfo {
+    SessionInfo {
+        id: id.to_owned(),
+        command: command.iter().map(|text| (*text).to_owned()).collect(),
+        alive: true,
+        cols: 120,
+        rows: 40,
+        state: state.to_owned(),
+        needs_decision,
+        lines: 42,
+        bytes: 2_048,
+        limit_lines: 10_000,
+    }
+}
+
+fn flat(terminal: &Terminal<TestBackend>) -> String {
+    let buffer = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            out.push_str(buffer[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn sessions_become_rows_with_bounded_resources() {
+    let mut dashboard = AgentDashboard::default();
+    let notices = dashboard.update(&[
+        info("s1", &["cmd.exe", "/c", "opencode"], "Working", false),
+        info("s2", &["opencode"], "WaitingPermission", true),
+    ]);
+
+    assert_eq!(dashboard.rows.len(), 2);
+    assert_eq!(dashboard.rows[0].label, "opencode");
+    assert_eq!(dashboard.rows[0].state, "Working");
+    assert_eq!(dashboard.rows[0].lines, 42);
+    assert_eq!(dashboard.rows[0].limit, 10_000);
+    assert_eq!(notices.len(), 1, "a blocked agent is announced once");
+    assert_eq!(notices[0].id, "s2");
+}
+
+#[test]
+fn decision_notice_is_edge_triggered() {
+    let mut dashboard = AgentDashboard::default();
+    let blocked = [info("s1", &["opencode"], "WaitingPermission", true)];
+
+    assert_eq!(dashboard.update(&blocked).len(), 1);
+    assert!(dashboard.update(&blocked).is_empty());
+
+    let working = [info("s1", &["opencode"], "Working", false)];
+    assert!(dashboard.update(&working).is_empty());
+    assert_eq!(dashboard.update(&blocked).len(), 1);
+}
+
+#[test]
+fn selection_survives_updates_and_mouse_clicks() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[
+        info("s1", &["opencode"], "Working", false),
+        info("s2", &["codex"], "Done", false),
+        info("s3", &["claude"], "Error", false),
+    ]);
+
+    assert_eq!(dashboard.selected().unwrap().id, "s1");
+    dashboard.select_relative(1);
+    assert_eq!(dashboard.selected().unwrap().id, "s2");
+    dashboard.select_at(2);
+    dashboard.select_relative(5);
+    assert_eq!(dashboard.selected().unwrap().id, "s3");
+
+    dashboard.update(&[info("s9", &["opencode"], "Working", false)]);
+    assert_eq!(dashboard.selected().unwrap().id, "s9");
+    dashboard.select_relative(-5);
+    assert_eq!(dashboard.selected().unwrap().id, "s9");
+}
+
+#[test]
+fn bytes_are_human_readable() {
+    assert_eq!(format_bytes(512), "512 B");
+    assert_eq!(format_bytes(2_048), "2.0 KiB");
+    assert_eq!(format_bytes(5_242_880), "5.0 MiB");
+}
+
+#[test]
+fn render_shows_sidebar_detail_and_notice() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[
+        info("s1", &["cmd.exe", "/c", "opencode"], "Working", false),
+        info("s2", &["opencode"], "WaitingPermission", true),
+    ]);
+    dashboard.select_at(1);
+
+    let mut terminal = Terminal::new(TestBackend::new(72, 18)).unwrap();
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+
+    let text = flat(&terminal);
+    assert!(text.contains("Agentes"), "{text}");
+    assert!(text.contains("opencode"), "{text}");
+    assert!(text.contains("WaitingPermission"), "{text}");
+    assert!(text.contains("necesita decision"), "{text}");
+    assert!(text.contains("2.0 KiB"), "{text}");
+    assert!(text.contains("s2"), "{text}");
+}

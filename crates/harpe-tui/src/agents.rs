@@ -1,0 +1,246 @@
+//! Agent sidebar: state-aware list, decision notices and bounded resources.
+//!
+//! Pure model and rendering live here so the dashboard can be tested with a
+//! `TestBackend`; the interactive loop in `run::run_agents` only drives it.
+
+use std::collections::HashSet;
+
+use harpe_server::session::SessionInfo;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
+use ratatui::Frame;
+
+const MAX_NOTICES: usize = 8;
+
+/// One agent in the sidebar, derived from a daemon session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentRow {
+    pub id: String,
+    pub label: String,
+    pub command: String,
+    pub state: String,
+    pub needs_decision: bool,
+    pub alive: bool,
+    pub lines: usize,
+    pub bytes: usize,
+    pub limit: usize,
+}
+
+impl AgentRow {
+    pub fn from_info(info: &SessionInfo) -> Self {
+        Self {
+            id: info.id.clone(),
+            label: label(&info.command, &info.id),
+            command: info.command.join(" "),
+            state: info.state.clone(),
+            needs_decision: info.needs_decision,
+            alive: info.alive,
+            lines: info.lines,
+            bytes: info.bytes,
+            limit: info.limit_lines,
+        }
+    }
+}
+
+/// A decision notice is emitted only when an agent *enters* the blocked state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub id: String,
+    pub label: String,
+}
+
+/// Observable dashboard state. `blocked` is private so notices stay edge
+/// triggered no matter how often the daemon is polled.
+#[derive(Debug, Default)]
+pub struct AgentDashboard {
+    pub rows: Vec<AgentRow>,
+    pub selected: usize,
+    pub notices: Vec<Notice>,
+    blocked: HashSet<String>,
+}
+
+impl AgentDashboard {
+    /// Replaces the session snapshot and returns newly blocked agents.
+    pub fn update(&mut self, infos: &[SessionInfo]) -> Vec<Notice> {
+        self.rows = infos.iter().map(AgentRow::from_info).collect();
+        if self.selected >= self.rows.len() {
+            self.selected = self.rows.len().saturating_sub(1);
+        }
+
+        let blocked: HashSet<String> = self
+            .rows
+            .iter()
+            .filter(|row| row.needs_decision)
+            .map(|row| row.id.clone())
+            .collect();
+        let mut fresh = Vec::new();
+        for row in &self.rows {
+            if row.needs_decision && !self.blocked.contains(&row.id) {
+                let notice = Notice {
+                    id: row.id.clone(),
+                    label: row.label.clone(),
+                };
+                self.notices.push(notice.clone());
+                fresh.push(notice);
+            }
+        }
+        while self.notices.len() > MAX_NOTICES {
+            self.notices.remove(0);
+        }
+        self.blocked = blocked;
+        fresh
+    }
+
+    pub fn select_relative(&mut self, delta: isize) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+            return;
+        }
+        let next = self.selected as isize + delta;
+        self.selected = next.clamp(0, self.rows.len() as isize - 1) as usize;
+    }
+
+    pub fn select_at(&mut self, index: usize) {
+        if index < self.rows.len() {
+            self.selected = index;
+        }
+    }
+
+    pub fn selected(&self) -> Option<&AgentRow> {
+        self.rows.get(self.selected)
+    }
+}
+
+fn label(command: &[String], id: &str) -> String {
+    command
+        .iter()
+        .rev()
+        .find(|word| !word.starts_with('/') && !word.starts_with('-'))
+        .cloned()
+        .unwrap_or_else(|| id.chars().take(8).collect())
+}
+
+/// Single-glyph state indicator, safe in a one-cell-wide grid.
+pub fn state_icon(state: &str) -> &'static str {
+    match state {
+        "Working" => "*",
+        "Retrying" => "~",
+        "Done" => "+",
+        "WaitingPermission" => "!",
+        "Error" => "x",
+        "Closed" => "-",
+        _ => ".",
+    }
+}
+
+pub fn format_bytes(bytes: usize) -> String {
+    const KIB: f64 = 1024.0;
+    let value = bytes as f64;
+    if value < KIB {
+        format!("{bytes} B")
+    } else if value < KIB * KIB {
+        format!("{:.1} KiB", value / KIB)
+    } else {
+        format!("{:.1} MiB", value / (KIB * KIB))
+    }
+}
+
+/// Renders the sidebar, the selected agent's detail and the notice strip.
+pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboard) {
+    let [sidebar, rest] =
+        Layout::horizontal([Constraint::Length(36), Constraint::Min(24)]).areas(area);
+    let [detail, notices] =
+        Layout::vertical([Constraint::Min(6), Constraint::Length(5)]).areas(rest);
+
+    let items: Vec<ListItem> = dashboard
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let selected = index == dashboard.selected;
+            let icon = if row.needs_decision {
+                "!"
+            } else {
+                state_icon(&row.state)
+            };
+            let style = if selected {
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::REVERSED)
+            } else if row.needs_decision {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            };
+            let head = Line::from(vec![
+                Span::styled(format!(" {icon} "), style),
+                Span::styled(row.label.clone(), style),
+            ]);
+            let meta = Line::from(vec![Span::styled(
+                format!(
+                    "   {} · {} lines · {}",
+                    row.state,
+                    row.lines,
+                    format_bytes(row.bytes)
+                ),
+                Style::default().fg(Color::DarkGray),
+            )]);
+            ListItem::new(vec![head, meta]).style(style)
+        })
+        .collect();
+
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Agentes ")
+            .title_bottom(" up/down select · enter attach · q quit "),
+    );
+    frame.render_widget(list, sidebar);
+
+    let detail_lines = match dashboard.selected() {
+        Some(row) => vec![
+            Line::from(format!("id: {}", row.id)),
+            Line::from(format!("command: {}", row.command)),
+            Line::from(format!("state: {}", row.state)),
+            Line::from(format!(
+                "needs decision: {}",
+                if row.needs_decision { "yes" } else { "no" }
+            )),
+            Line::from(format!(
+                "scrollback: {}/{} lines · {}",
+                row.lines,
+                row.limit,
+                format_bytes(row.bytes)
+            )),
+            Line::from(format!("alive: {}", if row.alive { "yes" } else { "no" })),
+        ],
+        None => vec![Line::from("No hay sesiones en el daemon.")],
+    };
+    frame.render_widget(
+        Paragraph::new(detail_lines)
+            .block(Block::default().borders(Borders::ALL).title(" Detalle ")),
+        detail,
+    );
+
+    let notice_lines: Vec<Line> = if dashboard.notices.is_empty() {
+        vec![Line::from("Sin notificaciones pendientes.")]
+    } else {
+        dashboard
+            .notices
+            .iter()
+            .rev()
+            .take(3)
+            .map(|notice| Line::from(format!("! {} necesita decision", notice.label)))
+            .collect()
+    };
+    frame.render_widget(
+        Paragraph::new(notice_lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Notificaciones "),
+        ),
+        notices,
+    );
+}

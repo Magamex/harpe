@@ -1,4 +1,4 @@
-﻿//! Native PTY sessions with an output reader thread.
+//! Native PTY sessions with an output reader thread.
 //!
 //! `PtySession` owns the child process, the PTY master and a background thread
 //! that forwards bytes through an mpsc channel. Shutdown is always bounded:
@@ -64,10 +64,7 @@ impl PtySession {
         let child = pair.slave.spawn_command(builder).context("spawn child")?;
         drop(pair.slave);
 
-        let reader = pair
-            .master
-            .try_clone_reader()
-            .context("clone PTY reader")?;
+        let reader = pair.master.try_clone_reader().context("clone PTY reader")?;
         let writer = Arc::new(Mutex::new(
             pair.master.take_writer().context("take PTY writer")?,
         ));
@@ -222,7 +219,9 @@ pub fn write_recording(path: &Path, events: &[Event]) -> Result<()> {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn elapsed_ms(started_at: Instant) -> u64 {

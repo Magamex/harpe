@@ -36,7 +36,10 @@ fn temp_recording_path(label: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    std::env::temp_dir().join(format!("harpe-pty-{label}-{}-{nanos}.jsonl", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "harpe-pty-{label}-{}-{nanos}.jsonl",
+        std::process::id()
+    ))
 }
 
 #[test]

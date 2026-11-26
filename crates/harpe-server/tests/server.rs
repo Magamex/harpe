@@ -66,11 +66,7 @@ async fn create_session(client: &mut Client, command: &[&str]) -> Result<String>
     Ok(id.to_owned())
 }
 
-async fn wait_for_output(
-    client: &mut Client,
-    needle: &str,
-    timeout: Duration,
-) -> Result<String> {
+async fn wait_for_output(client: &mut Client, needle: &str, timeout: Duration) -> Result<String> {
     let deadline = Instant::now() + timeout;
     let mut collected = String::new();
 
@@ -130,9 +126,7 @@ async fn test_session_lifecycle() -> Result<()> {
         .await?;
     assert_eq!(closed["ok"], true);
 
-    let listed = client
-        .request(request("session.list", json!({})))
-        .await?;
+    let listed = client.request(request("session.list", json!({}))).await?;
     assert_eq!(listed.as_array().map(Vec::len), Some(0));
 
     daemon.stop().await
@@ -166,7 +160,10 @@ async fn test_reconnect() -> Result<()> {
     assert_eq!(attached["ok"], true);
     let restored = wait_for_output(&mut client, "HELLO", Duration::from_secs(5)).await?;
     let reconnect_latency = started_again.elapsed();
-    assert!(restored.contains("HELLO"), "scrollback was lost: {restored:?}");
+    assert!(
+        restored.contains("HELLO"),
+        "scrollback was lost: {restored:?}"
+    );
     assert!(
         reconnect_latency < Duration::from_secs(1),
         "reconnect took {reconnect_latency:?}"
@@ -187,11 +184,7 @@ async fn test_reconnect() -> Result<()> {
 async fn test_session_survives_client_drop() -> Result<()> {
     let mut daemon = Daemon::start().await?;
     let mut client = Client::open_retry(&daemon.pipe, 60).await?;
-    let id = create_session(
-        &mut client,
-        &["cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul"],
-    )
-    .await?;
+    let id = create_session(&mut client, &["cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul"]).await?;
 
     let attached = client
         .request(request("session.attach", json!({ "id": id })))
@@ -200,9 +193,7 @@ async fn test_session_survives_client_drop() -> Result<()> {
     drop(client);
 
     let mut client = Client::open_retry(&daemon.pipe, 60).await?;
-    let listed = client
-        .request(request("session.list", json!({})))
-        .await?;
+    let listed = client.request(request("session.list", json!({}))).await?;
     let sessions = listed.as_array().expect("session.list must be an array");
     let session = sessions
         .iter()
@@ -225,11 +216,7 @@ async fn test_scrollback_cap() -> Result<()> {
     let mut client = Client::open_retry(&daemon.pipe, 60).await?;
     let id = create_session(
         &mut client,
-        &[
-            "cmd.exe",
-            "/c",
-            "for /L %i in (1,1,12000) do @echo LINE_%i",
-        ],
+        &["cmd.exe", "/c", "for /L %i in (1,1,12000) do @echo LINE_%i"],
     )
     .await?;
 

@@ -6,7 +6,10 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use harpe_server::{client, daemon, protocol};
 
-use harpe_tui::run::{run, run_replay, ViewOptions};
+use harpe_tui::layout::LayoutMode;
+use harpe_tui::mux::Prefix;
+use harpe_tui::mux_run::{resolve_ids, run_mux};
+use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
 
 #[derive(Parser, Debug)]
 #[command(name = "harpe", about = "Harpe terminal viewer and control CLI")]
@@ -37,6 +40,27 @@ enum Command {
         out: Option<PathBuf>,
         #[arg(long)]
         stats: Option<PathBuf>,
+    },
+    /// Live agent sidebar with states, notices and bounded resources.
+    Agents {
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        #[arg(long, default_value_t = 250)]
+        interval_ms: u64,
+    },
+    /// Full-screen multiplexor: one pane per session, prefix-key control.
+    Mux {
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        #[arg(long, default_value_t = 60)]
+        fps: u16,
+        #[arg(long, default_value = "ctrl-b")]
+        prefix: String,
+        #[arg(long, default_value = "even-horizontal")]
+        layout: String,
+        /// Session ids; when omitted, every live session is attached.
+        #[arg(trailing_var_arg = true)]
+        ids: Vec<String>,
     },
     /// Control the persistent session daemon.
     Server {
@@ -120,14 +144,24 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Replay { input, out, stats } => {
-            let report = run_replay(
-                &input,
-                out.as_deref(),
-                stats.as_deref(),
-                1,
-            )?;
+            let report = run_replay(&input, out.as_deref(), stats.as_deref(), 1)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
+        }
+        Command::Agents { pipe, interval_ms } => {
+            run_agents(&pipe, std::time::Duration::from_millis(interval_ms)).await
+        }
+        Command::Mux {
+            pipe,
+            fps,
+            prefix,
+            layout,
+            ids,
+        } => {
+            let prefix = Prefix::parse(&prefix)?;
+            let layout = LayoutMode::parse(&layout).unwrap_or_default();
+            let ids = resolve_ids(&pipe, ids).await?;
+            run_mux(&pipe, ids, layout, prefix, fps).await
         }
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,

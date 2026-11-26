@@ -21,7 +21,9 @@ pub fn is_exit_key(key: KeyEvent) -> bool {
         return false;
     }
     matches!(key.code, KeyCode::Char('q' | 'Q'))
-        && key.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+        && key
+            .modifiers
+            .contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
 }
 
 /// Events that must not be forwarded: releases would duplicate actions on
@@ -262,7 +264,11 @@ mod tests {
             (key(KeyCode::Home, KeyModifiers::NONE), normal, "\x1b[H"),
             (key(KeyCode::End, KeyModifiers::NONE), normal, "\x1b[F"),
             (key(KeyCode::PageUp, KeyModifiers::NONE), normal, "\x1b[5~"),
-            (key(KeyCode::PageDown, KeyModifiers::NONE), normal, "\x1b[6~"),
+            (
+                key(KeyCode::PageDown, KeyModifiers::NONE),
+                normal,
+                "\x1b[6~",
+            ),
             (key(KeyCode::Delete, KeyModifiers::NONE), normal, "\x1b[3~"),
             (key(KeyCode::F(1), KeyModifiers::NONE), normal, "\x1bOP"),
             (key(KeyCode::F(4), KeyModifiers::NONE), normal, "\x1bOS"),
@@ -280,11 +286,19 @@ mod tests {
         check(&[
             (key(KeyCode::Up, KeyModifiers::NONE), app_cursor, "\x1bOA"),
             (key(KeyCode::Down, KeyModifiers::NONE), app_cursor, "\x1bOB"),
-            (key(KeyCode::Right, KeyModifiers::NONE), app_cursor, "\x1bOC"),
+            (
+                key(KeyCode::Right, KeyModifiers::NONE),
+                app_cursor,
+                "\x1bOC",
+            ),
             (key(KeyCode::Left, KeyModifiers::NONE), app_cursor, "\x1bOD"),
             (key(KeyCode::Home, KeyModifiers::NONE), app_cursor, "\x1bOH"),
             (key(KeyCode::End, KeyModifiers::NONE), app_cursor, "\x1bOF"),
-            (key(KeyCode::Up, KeyModifiers::SHIFT), app_cursor, "\x1b[1;2A"),
+            (
+                key(KeyCode::Up, KeyModifiers::SHIFT),
+                app_cursor,
+                "\x1b[1;2A",
+            ),
             (
                 key(KeyCode::PageUp, KeyModifiers::ALT),
                 Modes::default(),
@@ -311,7 +325,10 @@ mod tests {
                 "\x1bx",
             ),
             (
-                key(KeyCode::Char('x'), KeyModifiers::ALT | KeyModifiers::CONTROL),
+                key(
+                    KeyCode::Char('x'),
+                    KeyModifiers::ALT | KeyModifiers::CONTROL,
+                ),
                 Modes::default(),
                 "\x1b\u{18}",
             ),
@@ -395,7 +412,11 @@ mod server_compat_tests {
             (key(KeyCode::F(5), KeyModifiers::NONE), "\x1b[15~"),
         ];
         for (event, expected) in cases {
-            assert_eq!(key_to_bytes(event, normal), expected.as_bytes(), "{event:?}");
+            assert_eq!(
+                key_to_bytes(event, normal),
+                expected.as_bytes(),
+                "{event:?}"
+            );
         }
     }
 
@@ -414,7 +435,10 @@ mod server_compat_tests {
             b"\x1b[1;2A"
         );
         assert_eq!(
-            key_to_bytes(key(KeyCode::Char('a'), KeyModifiers::CONTROL), Modes::default()),
+            key_to_bytes(
+                key(KeyCode::Char('a'), KeyModifiers::CONTROL),
+                Modes::default()
+            ),
             b"\x01"
         );
         assert_eq!(
@@ -425,7 +449,10 @@ mod server_compat_tests {
 
     #[test]
     fn detach_chord_is_reserved() {
-        let chord = key(KeyCode::Char('q'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        let chord = key(
+            KeyCode::Char('q'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
         assert!(is_exit_key(chord));
         assert!(key_to_bytes(chord, Modes::default()).is_empty());
         assert_eq!(DETACH_HINT, EXIT_HINT);
