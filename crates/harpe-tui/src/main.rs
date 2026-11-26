@@ -8,7 +8,7 @@ use harpe_server::{client, daemon, protocol};
 
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
-use harpe_tui::mux_run::{resolve_ids, run_mux};
+use harpe_tui::mux_run::{resolve_tabs, run_mux};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
 
 #[derive(Parser, Debug)]
@@ -58,6 +58,9 @@ enum Command {
         prefix: String,
         #[arg(long, default_value = "even-horizontal")]
         layout: String,
+        /// Tab group: [workspace/][name:]id1,id2. Repeat for more tabs.
+        #[arg(long = "tab")]
+        tabs: Vec<String>,
         /// Session ids; when omitted, every live session is attached.
         #[arg(trailing_var_arg = true)]
         ids: Vec<String>,
@@ -156,12 +159,13 @@ async fn main() -> Result<()> {
             fps,
             prefix,
             layout,
+            tabs,
             ids,
         } => {
             let prefix = Prefix::parse(&prefix)?;
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
-            let ids = resolve_ids(&pipe, ids).await?;
-            run_mux(&pipe, ids, layout, prefix, fps).await
+            let specs = resolve_tabs(&pipe, tabs, ids).await?;
+            run_mux(&pipe, specs, layout, prefix, fps).await
         }
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,

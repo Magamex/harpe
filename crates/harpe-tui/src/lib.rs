@@ -9,3 +9,4 @@ pub mod mux_run;
 pub mod render;
 pub mod run;
 pub mod session;
+pub mod workspaces;

@@ -55,6 +55,21 @@ enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el tamaño del panel
 paneles angostos. `Done` significa "idle esperando input": esas sesiones sí se
 redimensionan; solo `Closed` conserva su último frame.
 
+Para separar trabajos en pestañas y workspaces (solo en el cliente, sin tocar el
+daemon):
+
+```powershell
+.\target\release\harpe.exe mux --tab 'proyecto/repo:aaa,bbb' --tab 'proyecto/tests:ccc' --tab 'otro/docs:ddd'
+```
+
+Cada `--tab` es `[workspace/][nombre:]id1,id2,...` y se puede repetir. Con el
+prefijo armado, `t`/`T` cambia de pestaña y `w`/`W` de workspace (ambos con
+wrap); también se puede hacer clic en la barra superior. Cada pestaña recuerda
+su foco y su layout. Solo la pestaña activa mantiene conexiones y buffers: las
+ocultas se desadjuntan al cambiar y vuelven a conectarse al volver. Si no se
+pasan `--tab`, todo sigue funcionando como un único tab con los ids dados (o
+con todas las sesiones vivas). Ver `docs/decisions/0011`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -77,8 +92,15 @@ separados o como una sola cadena entre comillas; `attach.ps1` acepta `-Id`, y
 todos aceptan `-Pipe` para usar un pipe propio. Los archivos
 temporales (`id`, `pid`, logs) van en `target/`, ignorado por git. `smoke.ps1` y
 `soak.ps1` son no interactivos y usan pipes privados: no tocan el daemon del
-pipe por defecto. `mux.ps1` acepta `-Ids`, `-Layout`, `-Prefix` y `-Fps`. Si se
-define `CARGO_TARGET_DIR`, los scripts toman los binarios de ahí (pero siguen
+pipe por defecto. `mux.ps1` acepta `-Ids`, `-Layout`, `-Prefix`, `-Fps` y un
+array `-Tab` (separado por comas; PowerShell no permite repetir `-Tab`), por
+ejemplo:
+
+```powershell
+.\scripts\mux.ps1 -Tab 'proyecto/repo:aaa,bbb','proyecto/tests:ccc'
+```
+
+Si se define `CARGO_TARGET_DIR`, los scripts toman los binarios de ahí (pero siguen
 guardando el estado en `target/`). `mux.ps1` y `agents.ps1` comprueban que el
 daemon esté vivo; si no, piden ejecutar `start.ps1` primero.
 

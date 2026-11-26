@@ -72,6 +72,13 @@ Verificación interactiva completa en dos paneles OpenCode: prompt, `Esc`,
 flechas, pegado, resize, foco por clic y prefijo, y `Ctrl+Shift+Q`. Escritura en
 vivo en ambos paneles sin deformación.
 
-Siguiente slice del MVP: pestañas/workspaces sobre el multiplexor; después
-unificar en un solo binario y agregar CI en Windows, macOS y Linux. El flujo
-propio de la sección 5 del documento base queda para la fase 2.
+Tercer slice del MVP terminado: pestañas y workspaces en el cliente del
+multiplexor (`docs/decisions/0011`). `harpe mux --tab` agrupa sesiones por CLI;
+`Prefijo+t/T` cambia de pestaña, `Prefijo+w/W` de workspace y la barra superior
+permite elegir con el mouse. Solo el tab activo mantiene conexiones y buffers;
+cada tab recuerda su foco y layout. Modelo puro y contratos cubiertos por tests;
+falta la verificación interactiva con OpenCode.
+
+Siguiente slice del MVP: unificar en un solo binario y agregar CI en Windows,
+macOS y Linux. El flujo propio de la sección 5 del documento base queda para la
+fase 2.

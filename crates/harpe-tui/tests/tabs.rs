@@ -1,0 +1,143 @@
+//! Contracts for client-side tabs and workspaces over the mux.
+
+use anyhow::Result;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use harpe_tui::mux::{MuxAction, Prefix};
+use harpe_tui::mux_run::resolve_tabs;
+use harpe_tui::workspaces::{parse_tab_spec, tab_at, tab_ranges, Workspaces};
+use ratatui::layout::Rect;
+
+fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(code, modifiers)
+}
+
+#[test]
+fn tab_spec_defaults_to_one_workspace_and_numbered_tab() -> Result<()> {
+    let spec = parse_tab_spec("aaa,bbb", 1)?;
+    assert_eq!(spec.workspace, "workspace1");
+    assert_eq!(spec.name, "tab1");
+    assert_eq!(spec.ids, vec!["aaa", "bbb"]);
+    Ok(())
+}
+
+#[test]
+fn tab_spec_accepts_named_tab_and_workspace() -> Result<()> {
+    let spec = parse_tab_spec("proyecto/repo:aaa, bbb", 3)?;
+    assert_eq!(spec.workspace, "proyecto");
+    assert_eq!(spec.name, "repo");
+    assert_eq!(spec.ids, vec!["aaa", "bbb"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn tab_groups_and_flat_ids_are_mutually_exclusive() {
+    // No daemon is needed: the conflict is rejected before any connection.
+    let result = resolve_tabs("unused", vec!["aaa,bbb".into()], vec!["ccc".into()]).await;
+    assert!(result.is_err());
+}
+
+#[test]
+fn tab_spec_without_session_ids_is_rejected() {
+    assert!(parse_tab_spec("", 1).is_err());
+    assert!(parse_tab_spec("repo:", 1).is_err());
+}
+
+#[test]
+fn workspaces_group_tabs_and_cycle_with_wrap() -> Result<()> {
+    let specs = vec![
+        parse_tab_spec("aaa,bbb", 1)?,
+        parse_tab_spec("ccc", 2)?,
+        parse_tab_spec("ws2/ddd", 3)?,
+    ];
+    let mut tree = Workspaces::from_specs(specs)?;
+    assert_eq!(tree.workspaces.len(), 2);
+    assert_eq!(tree.workspaces[0].tabs.len(), 2);
+    assert_eq!(tree.workspaces[1].tabs.len(), 1);
+    assert_eq!(tree.active_ids(), vec!["aaa", "bbb"]);
+
+    tree.next_tab();
+    assert_eq!(tree.active_ids(), vec!["ccc"]);
+    tree.next_tab();
+    assert_eq!(tree.active_ids(), vec!["aaa", "bbb"]);
+    tree.prev_tab();
+    assert_eq!(tree.active_ids(), vec!["ccc"]);
+
+    tree.next_workspace();
+    assert_eq!(tree.active_ids(), vec!["ddd"]);
+    tree.prev_workspace();
+    assert_eq!(tree.active_ids(), vec!["ccc"]);
+    Ok(())
+}
+
+#[test]
+fn each_tab_keeps_its_own_focus_and_layout() -> Result<()> {
+    let specs = vec![parse_tab_spec("aaa,bbb", 1)?, parse_tab_spec("ccc,ddd", 2)?];
+    let mut tree = Workspaces::from_specs(specs)?;
+    tree.tab_mut().state.focus_relative(1);
+    tree.tab_mut().state.cycle_layout();
+    assert_eq!(tree.tab().state.focused, 1);
+
+    tree.next_tab();
+    assert_eq!(tree.tab().state.focused, 0);
+    let layout = tree.tab().state.layout;
+    tree.prev_tab();
+    assert_ne!(tree.tab().state.layout, layout);
+    Ok(())
+}
+
+#[test]
+fn tab_bar_click_maps_to_the_visible_tab() -> Result<()> {
+    let specs = vec![
+        parse_tab_spec("repo:aaa", 1)?,
+        parse_tab_spec("test:bbb", 2)?,
+        parse_tab_spec("docs:ccc", 3)?,
+    ];
+    let tree = Workspaces::from_specs(specs)?;
+    let labels = tree.tab_labels();
+    let area = Rect::new(0, 0, 80, 24);
+    let ranges = tab_ranges(&labels, 70);
+    assert_eq!(ranges.len(), 3);
+
+    for (index, (start, end)) in ranges.iter().enumerate() {
+        assert_eq!(tab_at(*start, 0, area, &labels), Some(index));
+        assert_eq!(tab_at(end - 1, 0, area, &labels), Some(index));
+    }
+    assert_eq!(tab_at(u16::MAX, 0, area, &labels), None);
+    assert_eq!(tab_at(2, 1, area, &labels), None);
+    Ok(())
+}
+
+#[test]
+fn prefix_switches_tabs_and_workspaces() {
+    let mut prefix = Prefix::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    let prefix_key = key(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('t'), KeyModifiers::NONE)),
+        MuxAction::NextTab
+    );
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('T'), KeyModifiers::SHIFT)),
+        MuxAction::PrevTab
+    );
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('t'), KeyModifiers::SHIFT)),
+        MuxAction::PrevTab
+    );
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('w'), KeyModifiers::NONE)),
+        MuxAction::NextWorkspace
+    );
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('W'), KeyModifiers::SHIFT)),
+        MuxAction::PrevWorkspace
+    );
+}

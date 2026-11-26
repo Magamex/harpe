@@ -13,9 +13,9 @@ use harpe_client::pipe::{request, Client};
 use harpe_emulator::{Emulator, ScreenSnapshot};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::session::SessionInfo;
-use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Style};
-use ratatui::widgets::{Block, Borders};
+use ratatui::layout::{Alignment, Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Terminal;
 use serde_json::{json, Value};
 use tokio::time::timeout;
@@ -23,9 +23,10 @@ use tokio::time::timeout;
 use crate::agents::state_icon;
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
-use crate::mux::{MuxAction, MuxState, PaneMeta, Prefix};
+use crate::mux::{MuxAction, MuxState, Prefix};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
+use crate::workspaces::{parse_tab_spec, tab_at, tab_bar_width, tab_ranges, TabSpec, Workspaces};
 
 const EVENT_TIMEOUT: Duration = Duration::from_millis(8);
 const STATE_POLL: Duration = Duration::from_secs(1);
@@ -72,16 +73,39 @@ pub async fn resolve_ids(pipe: &str, ids: Vec<String>) -> Result<Vec<String>> {
     Ok(live)
 }
 
+/// Turns `--tab` arguments (or the legacy flat id list) into tab groups.
+pub async fn resolve_tabs(
+    pipe: &str,
+    tab_args: Vec<String>,
+    ids: Vec<String>,
+) -> Result<Vec<TabSpec>> {
+    if !tab_args.is_empty() {
+        if !ids.is_empty() {
+            bail!("use either --tab groups or session ids, not both");
+        }
+        return tab_args
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| parse_tab_spec(spec, index + 1))
+            .collect();
+    }
+    let ids = resolve_ids(pipe, ids).await?;
+    Ok(vec![parse_tab_spec(&ids.join(","), 1)?])
+}
+
 /// Runs a full-screen multiplexor until the prefix quit/detach action.
 pub async fn run_mux(
     pipe: &str,
-    ids: Vec<String>,
+    specs: Vec<TabSpec>,
     layout: LayoutMode,
     mut prefix: Prefix,
     fps: u16,
 ) -> Result<()> {
-    if ids.is_empty() {
-        bail!("no sessions to attach");
+    let mut tree = Workspaces::from_specs(specs)?;
+    for workspace in &mut tree.workspaces {
+        for tab in &mut workspace.tabs {
+            tab.state.layout = layout;
+        }
     }
 
     install_panic_restore();
@@ -89,15 +113,6 @@ pub async fn run_mux(
     let _guard = TerminalGuard;
 
     let (mut cols, mut rows) = harpe_client::pipe::terminal_size();
-    let metas: Vec<PaneMeta> = ids
-        .iter()
-        .map(|id| PaneMeta {
-            id: id.clone(),
-            label: id.chars().take(8).collect(),
-        })
-        .collect();
-    let mut state = MuxState::new(metas);
-    state.layout = layout;
 
     // A separate control connection polls agent states; attached connections
     // only carry the output stream plus input/resize frames. It also gives us
@@ -121,40 +136,11 @@ pub async fn run_mux(
     // terminal is focused again, so re-announce it before forwarding keys.
     let mut terminal_focused = true;
 
-    // Each pane owns its connection: the daemon broadcasts output to every
-    // subscriber, and each connection carries only input for its own session.
-    let mut panes = Vec::with_capacity(ids.len());
-    for id in &ids {
-        let mut client = Client::open(pipe).await?;
-        let response = client
-            .request(request("session.attach", json!({ "id": id })))
-            .await?;
-        if response.get("ok") != Some(&Value::Bool(true)) {
-            bail!("session.attach failed for {id}: {response}");
-        }
-        let (session_cols, session_rows) = infos
-            .get(id)
-            .map(|info| (info.cols, info.rows))
-            .unwrap_or((cols, rows));
-        // Start at the session's own size so the first snapshot is decoded
-        // with the geometry that produced it. The first frame resizes both the
-        // PTY and this emulator to the pane.
-        let emu = Emulator::new(session_cols.max(1), session_rows.max(1), SCROLLBACK);
-        let snapshot = emu.snapshot();
-        panes.push(Pane {
-            client,
-            emu,
-            snapshot,
-            cols: session_cols,
-            rows: session_rows,
-            scroll_x: 0,
-            scroll_y: 0,
-        });
-    }
-
-    // The first pane starts focused; announce it once the child has enabled
-    // focus reporting (also handled when mode 1004 arrives later).
-    send_focus(&mut panes[0], true).await?;
+    // Only the active tab is attached. Hidden tabs keep no connection and no
+    // emulator, so N tabs do not multiply the daemon's broadcast work or the
+    // client's scrollback buffers.
+    let mut panes = attach_tab(pipe, &tree, &infos, (cols, rows)).await?;
+    send_focus(&mut panes[tree.tab().state.focused], true).await?;
 
     let backend = Crossterm28Backend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
@@ -174,7 +160,8 @@ pub async fn run_mux(
                     // When a child enables mode 1004 after attach, it needs an
                     // immediate focus state or it keeps ignoring keystrokes.
                     if focus_mode_started {
-                        send_focus(pane, terminal_focused && index == state.focused).await?;
+                        send_focus(pane, terminal_focused && index == tree.tab().state.focused)
+                            .await?;
                     }
                 }
                 Ok(Ok(None)) => {}
@@ -208,44 +195,113 @@ pub async fn run_mux(
             ) && !terminal_focused
             {
                 terminal_focused = true;
-                send_focus(&mut panes[state.focused], true).await?;
+                send_focus(&mut panes[tree.tab().state.focused], true).await?;
             }
             match input {
-                CtEvent::Key(key) if key.kind == KeyEventKind::Press => match prefix.handle(key) {
-                    MuxAction::PassThrough => send_key(&mut panes[state.focused], key).await?,
-                    MuxAction::FocusNext => {
-                        let next = (state.focused as isize + 1).clamp(0, panes.len() as isize - 1)
-                            as usize;
-                        set_focus(&mut panes, &mut state, next, terminal_focused).await?;
+                CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    let action = prefix.handle(key);
+                    match action {
+                        MuxAction::PassThrough => {
+                            send_key(&mut panes[tree.tab().state.focused], key).await?
+                        }
+                        MuxAction::FocusNext | MuxAction::FocusPrev => {
+                            let delta = if action == MuxAction::FocusNext {
+                                1
+                            } else {
+                                -1
+                            };
+                            let index = (tree.tab().state.focused as isize + delta).max(0) as usize;
+                            focus_pane(&mut panes, &mut tree, index, terminal_focused).await?;
+                        }
+                        MuxAction::FocusIndex(index) => {
+                            focus_pane(&mut panes, &mut tree, index, terminal_focused).await?;
+                        }
+                        MuxAction::CycleLayout => tree.tab_mut().state.cycle_layout(),
+                        MuxAction::NextTab => {
+                            tree.next_tab();
+                            reattach_active(
+                                &mut panes,
+                                &mut tree,
+                                pipe,
+                                &infos,
+                                (cols, rows),
+                                terminal_focused,
+                            )
+                            .await?;
+                        }
+                        MuxAction::PrevTab => {
+                            tree.prev_tab();
+                            reattach_active(
+                                &mut panes,
+                                &mut tree,
+                                pipe,
+                                &infos,
+                                (cols, rows),
+                                terminal_focused,
+                            )
+                            .await?;
+                        }
+                        MuxAction::NextWorkspace => {
+                            tree.next_workspace();
+                            reattach_active(
+                                &mut panes,
+                                &mut tree,
+                                pipe,
+                                &infos,
+                                (cols, rows),
+                                terminal_focused,
+                            )
+                            .await?;
+                        }
+                        MuxAction::PrevWorkspace => {
+                            tree.prev_workspace();
+                            reattach_active(
+                                &mut panes,
+                                &mut tree,
+                                pipe,
+                                &infos,
+                                (cols, rows),
+                                terminal_focused,
+                            )
+                            .await?;
+                        }
+                        MuxAction::Detach | MuxAction::Quit => return Ok(()),
+                        MuxAction::Ignored => {}
                     }
-                    MuxAction::FocusPrev => {
-                        let next = (state.focused as isize - 1).clamp(0, panes.len() as isize - 1)
-                            as usize;
-                        set_focus(&mut panes, &mut state, next, terminal_focused).await?;
-                    }
-                    MuxAction::FocusIndex(index) => {
-                        set_focus(&mut panes, &mut state, index, terminal_focused).await?;
-                    }
-                    MuxAction::CycleLayout => state.cycle_layout(),
-                    MuxAction::Detach | MuxAction::Quit => return Ok(()),
-                    MuxAction::Ignored => {}
-                },
+                }
                 CtEvent::Key(_) => {}
                 CtEvent::Mouse(mouse) => {
                     let size = terminal.size()?;
                     let area = Rect::new(0, 0, size.width, size.height);
-                    let rects = state.rects(area);
-                    let index = state
-                        .pane_at(mouse.column, mouse.row, area)
-                        .unwrap_or(state.focused);
-                    set_focus(&mut panes, &mut state, index, terminal_focused).await?;
-                    // The child sees coordinates relative to its own pane.
-                    send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
+                    if let Some(index) = tab_at(mouse.column, mouse.row, area, &tree.tab_labels()) {
+                        tree.select_tab(index);
+                        reattach_active(
+                            &mut panes,
+                            &mut tree,
+                            pipe,
+                            &infos,
+                            (cols, rows),
+                            terminal_focused,
+                        )
+                        .await?;
+                    } else {
+                        let body = body_area(area);
+                        let rects = tree.tab().state.rects(body);
+                        let index = tree
+                            .tab()
+                            .state
+                            .pane_at(mouse.column, mouse.row, body)
+                            .unwrap_or(tree.tab().state.focused);
+                        focus_pane(&mut panes, &mut tree, index, terminal_focused).await?;
+                        // The child sees coordinates relative to its own pane.
+                        send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
+                    }
                 }
                 CtEvent::Paste(text) => {
-                    let bytes = paste_to_bytes(&text, panes[state.focused].snapshot.modes);
+                    let focused = tree.tab().state.focused;
+                    let bytes = paste_to_bytes(&text, panes[focused].snapshot.modes);
                     if !bytes.is_empty() {
-                        panes[state.focused]
+                        panes[focused]
                             .client
                             .send_event(json!({
                                 "event": "input",
@@ -256,11 +312,11 @@ pub async fn run_mux(
                 }
                 CtEvent::FocusGained => {
                     terminal_focused = true;
-                    send_focus(&mut panes[state.focused], true).await?;
+                    send_focus(&mut panes[tree.tab().state.focused], true).await?;
                 }
                 CtEvent::FocusLost => {
                     terminal_focused = false;
-                    send_focus(&mut panes[state.focused], false).await?;
+                    send_focus(&mut panes[tree.tab().state.focused], false).await?;
                 }
                 CtEvent::Resize(width, height) => {
                     cols = width;
@@ -271,10 +327,16 @@ pub async fn run_mux(
 
         let size = terminal.size()?;
         let area = Rect::new(0, 0, size.width, size.height);
-        let rects = state.rects(area);
+        let body = body_area(area);
+        let labels = tree.tab_labels();
+        let focused = tree.tab().state.focused;
+        let active_tab = tree.workspaces[tree.active].active;
+        let layout = tree.tab().state.layout;
+        let metas = &tree.tab().state.panes;
+        let rects = tree.tab().state.rects(body);
         for (index, (pane, rect)) in panes.iter_mut().zip(&rects).enumerate() {
             let inner = pane_area(*rect);
-            if should_resize(states.get(&state.panes[index].id).map(String::as_str)) {
+            if should_resize(states.get(&metas[index].id).map(String::as_str)) {
                 let (width, height) = pty_size(*rect, (cols, rows));
                 if pane.cols != width || pane.rows != height {
                     // The emulator must use the same geometry as the child:
@@ -309,7 +371,38 @@ pub async fn run_mux(
         }
 
         if last_frame.elapsed() >= frame_interval {
+            let tab_ranges = tab_ranges(&labels, tab_bar_width(area));
+            let workspace_label = tree.workspace_label();
             terminal.draw(|frame| {
+                let buffer = frame.buffer_mut();
+                for x in area.x..area.x.saturating_add(area.width) {
+                    buffer[(x, area.y)].set_symbol(" ");
+                }
+                for (index, label) in labels.iter().enumerate() {
+                    let Some(&(start, end)) = tab_ranges.get(index) else {
+                        continue;
+                    };
+                    let style = if index == active_tab {
+                        Style::default().add_modifier(Modifier::REVERSED)
+                    } else {
+                        Style::default()
+                    };
+                    frame.render_widget(
+                        Paragraph::new(label.clone()).style(style),
+                        Rect::new(area.x + start, area.y, end - start, 1),
+                    );
+                }
+                let ws_width = area.width.min(12);
+                frame.render_widget(
+                    Paragraph::new(workspace_label).alignment(Alignment::Right),
+                    Rect::new(
+                        area.x + area.width.saturating_sub(ws_width),
+                        area.y,
+                        ws_width,
+                        1,
+                    ),
+                );
+
                 for (index, (pane, rect)) in panes.iter().zip(&rects).enumerate() {
                     let inner = pane_area(*rect);
                     if inner.width > 0 && inner.height > 0 {
@@ -321,7 +414,7 @@ pub async fn run_mux(
                             (pane.cols, pane.rows),
                         );
                     }
-                    let meta = &state.panes[index];
+                    let meta = &metas[index];
                     let agent_state = states.get(&meta.id).map(String::as_str).unwrap_or("?");
                     let scroll = if pane.scroll_x == 0 {
                         String::new()
@@ -330,15 +423,15 @@ pub async fn run_mux(
                     };
                     let title = format!(
                         " {} {} {} · {} · {}x{}{} ",
-                        if index == state.focused { ">" } else { " " },
+                        if index == focused { ">" } else { " " },
                         meta.label,
                         state_icon(agent_state),
-                        state.layout.as_str(),
+                        layout.as_str(),
                         pane.cols,
                         pane.rows,
                         scroll
                     );
-                    let border = if index == state.focused {
+                    let border = if index == focused {
                         Style::default().fg(Color::Cyan)
                     } else {
                         Style::default()
@@ -354,8 +447,8 @@ pub async fn run_mux(
                 // The visible cursor is the focused pane's, at its viewport
                 // position. Never clamp it to the pane edge: that would draw a
                 // caret over text that has nothing to do with the child.
-                if let Some(rect) = rects.get(state.focused) {
-                    let pane = &panes[state.focused];
+                if let Some(rect) = rects.get(focused) {
+                    let pane = &panes[focused];
                     let inner = pane_area(*rect);
                     if let Some(position) =
                         viewport_cursor(&pane.snapshot, (pane.scroll_x, pane.scroll_y))
@@ -372,6 +465,94 @@ pub async fn run_mux(
             last_frame = Instant::now();
         }
     }
+}
+
+/// The first terminal row is the tab bar; panes only use the rows below it.
+fn body_area(area: Rect) -> Rect {
+    Rect::new(
+        area.x,
+        area.y.saturating_add(1),
+        area.width,
+        area.height.saturating_sub(1),
+    )
+}
+
+/// Attaches exactly the active tab's panes. Hidden tabs keep no connection and
+/// no emulator, so they do not accumulate scrollback or daemon subscribers.
+async fn attach_tab(
+    pipe: &str,
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    (cols, rows): (u16, u16),
+) -> Result<Vec<Pane>> {
+    let mut panes = Vec::with_capacity(tree.tab().state.panes.len());
+    for id in tree.active_ids() {
+        let mut client = Client::open(pipe).await?;
+        let response = client
+            .request(request("session.attach", json!({ "id": id })))
+            .await?;
+        if response.get("ok") != Some(&Value::Bool(true)) {
+            bail!("session.attach failed for {id}: {response}");
+        }
+        let (session_cols, session_rows) = infos
+            .get(&id)
+            .map(|info| (info.cols, info.rows))
+            .unwrap_or((cols, rows));
+        // Start at the session's own size so the first snapshot is decoded
+        // with the geometry that produced it. The first frame resizes both the
+        // PTY and this emulator to the pane.
+        let emu = Emulator::new(session_cols.max(1), session_rows.max(1), SCROLLBACK);
+        let snapshot = emu.snapshot();
+        panes.push(Pane {
+            client,
+            emu,
+            snapshot,
+            cols: session_cols,
+            rows: session_rows,
+            scroll_x: 0,
+            scroll_y: 0,
+        });
+    }
+    Ok(panes)
+}
+
+/// Promptly releases the daemon subscribers before dropping their clients.
+async fn detach_panes(panes: &mut Vec<Pane>) {
+    for pane in panes.iter_mut() {
+        let _ = pane.client.send_event(json!({ "event": "detach" })).await;
+    }
+    panes.clear();
+}
+
+async fn reattach_active(
+    panes: &mut Vec<Pane>,
+    tree: &mut Workspaces,
+    pipe: &str,
+    infos: &HashMap<String, SessionInfo>,
+    (cols, rows): (u16, u16),
+    terminal_focused: bool,
+) -> Result<()> {
+    detach_panes(panes).await;
+    *panes = attach_tab(pipe, tree, infos, (cols, rows)).await?;
+    let focused = tree
+        .tab_mut()
+        .state
+        .focused
+        .min(panes.len().saturating_sub(1));
+    tree.tab_mut().state.focused = focused;
+    if let Some(pane) = panes.get_mut(focused) {
+        send_focus(pane, terminal_focused).await?;
+    }
+    Ok(())
+}
+
+async fn focus_pane(
+    panes: &mut [Pane],
+    tree: &mut Workspaces,
+    index: usize,
+    terminal_focused: bool,
+) -> Result<()> {
+    set_focus(panes, &mut tree.tab_mut().state, index, terminal_focused).await
 }
 
 /// Per-pane polling slice. Keeps the total idle cost near `EVENT_TIMEOUT`
@@ -608,6 +789,12 @@ mod tests {
         let local = local_mouse(event, &rects, 1);
         assert_eq!(local.column, 14);
         assert_eq!(local.row, 8);
+    }
+
+    #[test]
+    fn la_barra_de_pestanas_no_quita_espacio_a_los_paneles() {
+        assert_eq!(body_area(Rect::new(0, 0, 80, 24)), Rect::new(0, 1, 80, 23));
+        assert_eq!(body_area(Rect::new(0, 0, 80, 1)), Rect::new(0, 1, 80, 0));
     }
 
     #[test]

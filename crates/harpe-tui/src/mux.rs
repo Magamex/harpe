@@ -20,6 +20,12 @@ pub enum MuxAction {
     FocusPrev,
     FocusIndex(usize),
     CycleLayout,
+    /// Prefix + t/T: next/previous tab in the active workspace.
+    NextTab,
+    PrevTab,
+    /// Prefix + w/W: next/previous workspace.
+    NextWorkspace,
+    PrevWorkspace,
     /// Ctrl+Shift+Q: leave the pane and return to the agent view.
     Detach,
     Quit,
@@ -83,6 +89,14 @@ impl Prefix {
                 KeyCode::Char(' ') | KeyCode::Enter => MuxAction::CycleLayout,
                 KeyCode::Char('n') | KeyCode::Down | KeyCode::Right => MuxAction::FocusNext,
                 KeyCode::Char('p') | KeyCode::Up | KeyCode::Left => MuxAction::FocusPrev,
+                KeyCode::Char('t' | 'T') if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    MuxAction::PrevTab
+                }
+                KeyCode::Char('t' | 'T') => MuxAction::NextTab,
+                KeyCode::Char('w' | 'W') if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    MuxAction::PrevWorkspace
+                }
+                KeyCode::Char('w' | 'W') => MuxAction::NextWorkspace,
                 KeyCode::Char('d') => MuxAction::Detach,
                 KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
                 KeyCode::Char(digit) if digit.is_ascii_digit() => {
