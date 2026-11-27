@@ -254,6 +254,16 @@ todavía no guarda tokens por panel. Sin modelo, hooks ni configuración global.
 Verificación automática en verde; pendiente de revisión humana antes de
 commitear.
 
-Siguiente pieza candidata: tokens por panel en el mux, sin filtrarlos en la
-vista pública, con distinción entre paneles propios y ajenos y confirmación
-antes de teclear en un panel ajeno.
+Decimoquinto slice del flujo propio implementado: tokens por panel en el mux
+(`docs/decisions/0029`). `harpe mux --token ID=TOKEN` acepta tokens repetibles
+que viven sólo en memoria; `session.list` añade un flag `delegated` no secreto
+y sigue sin exponer tokens. Los paneles delegados sin token se omiten con un
+aviso y los que tienen token se marcan como ajenos: la primera tecla, pegado o
+clic se descarta y abre un aviso `y/N` que habilita el panel sólo durante esa
+ejecución del mux. Las sesiones humanas no cambian. Sin daemon nuevo, hooks,
+configuración global ni llamadas a modelo. Verificación automática en verde;
+pendiente de comprobación interactiva con OpenCode y de revisión humana antes
+de commitear.
+
+Siguiente paso: verificación interactiva con OpenCode y revisión humana de este
+slice.

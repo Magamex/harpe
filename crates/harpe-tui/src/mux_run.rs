@@ -27,6 +27,7 @@ use crate::agents::{format_bytes, state_icon};
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
+use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
@@ -114,6 +115,83 @@ fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
     *notice = Some((text.into(), Instant::now()));
 }
 
+/// A delegated panel cannot be attached without its token. Drop it from the
+/// picker and from every tab instead of letting `session.attach` fail later.
+fn attachable(info: &SessionInfo, tokens: &Tokens) -> bool {
+    info.alive && (!info.delegated || tokens.contains_key(&info.id))
+}
+
+/// Prune unattachable panels while keeping each tab's focus in range.
+fn prune_unattachable(
+    tree: &mut Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
+) -> usize {
+    let mut removed = 0;
+    for workspace in &mut tree.workspaces {
+        for tab in &mut workspace.tabs {
+            let before = tab.state.panes.len();
+            tab.state.panes.retain(|meta| {
+                infos
+                    .get(&meta.id)
+                    .is_none_or(|info| attachable(info, tokens))
+            });
+            removed += before.saturating_sub(tab.state.panes.len());
+            if tab.state.focused >= tab.state.panes.len() {
+                tab.state.focused = tab.state.panes.len().saturating_sub(1);
+            }
+        }
+    }
+    removed
+}
+
+/// Gate one user event. A delegated panel with a token asks once and drops the
+/// triggering keystroke; without a token it was pruned before attach.
+fn gate_input(
+    trust: &PanelTrust,
+    id: &str,
+    tokens: &Tokens,
+    pending: &mut Option<String>,
+    notice: &mut Option<(String, Instant)>,
+) -> bool {
+    match trust.decision(id, tokens.contains_key(id)) {
+        InputDecision::Allow => true,
+        InputDecision::Confirm => {
+            *pending = Some(id.to_owned());
+            false
+        }
+        InputDecision::NoToken => {
+            set_notice(notice, "panel delegado sin token");
+            false
+        }
+    }
+}
+
+/// Shift+PageUp/Down scrolls the local emulator only, so it never needs a
+/// foreign-panel confirmation.
+fn key_reaches_pty(key: KeyEvent, pane: &Pane) -> bool {
+    let modes = pane.snapshot.modes;
+    if key.modifiers.contains(KeyModifiers::SHIFT)
+        && !modes.alt_screen
+        && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+    {
+        return false;
+    }
+    !key_to_bytes(key, modes).is_empty()
+}
+
+/// Small centred overlay for the foreign-panel question.
+fn confirm_rect(area: Rect) -> Rect {
+    let width = area.width.min(64);
+    let height = area.height.min(5);
+    Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    )
+}
+
 /// Decides the next mode for `Prefijo+f`. Turning the flow off remembers the
 /// panel's previous mode for this session; turning it back on restores that
 /// mode, not always the inherited project profile.
@@ -179,10 +257,10 @@ fn flow_label(config: Option<&ProfileConfig>, cost: &CostReport, id: &str) -> St
     }
 }
 
-fn picker_entries(sessions: &[SessionInfo], plain: bool) -> Vec<PickerEntry> {
+fn picker_entries(sessions: &[SessionInfo], plain: bool, tokens: &Tokens) -> Vec<PickerEntry> {
     sessions
         .iter()
-        .filter(|info| info.alive)
+        .filter(|info| attachable(info, tokens))
         .map(|info| {
             PickerEntry::new(
                 info.id.clone(),
@@ -199,6 +277,7 @@ async fn open_picker(
     infos: &mut HashMap<String, SessionInfo>,
     states: &mut HashMap<String, String>,
     plain: bool,
+    tokens: &Tokens,
 ) -> Result<Option<Picker>> {
     let sessions = fetch_sessions(control).await?;
     *infos = sessions
@@ -210,13 +289,14 @@ async fn open_picker(
         .iter()
         .map(|info| (info.id.clone(), info.state.clone()))
         .collect();
-    let entries = picker_entries(&sessions, plain);
+    let entries = picker_entries(&sessions, plain, tokens);
     if entries.is_empty() {
         return Ok(None);
     }
     Ok(Some(Picker::new(mode, entries)))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn open_picker_or_notice(
     control: &mut Client,
     mode: PickerMode,
@@ -225,25 +305,39 @@ async fn open_picker_or_notice(
     picker: &mut Option<Picker>,
     notice: &mut Option<(String, Instant)>,
     plain: bool,
+    tokens: &Tokens,
 ) -> Result<()> {
-    match open_picker(control, mode, infos, states, plain).await? {
+    match open_picker(control, mode, infos, states, plain, tokens).await? {
         Some(active) => *picker = Some(active),
         None => set_notice(notice, "sin sesiones"),
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn close_tab(
     tree: &mut Workspaces,
     panes: &mut Vec<Pane>,
     pipe: &str,
     infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
     (cols, rows): (u16, u16),
     terminal_focused: bool,
     notice: &mut Option<(String, Instant)>,
 ) -> Result<()> {
     match tree.close_active_tab() {
-        Ok(()) => reattach_active(panes, tree, pipe, infos, (cols, rows), terminal_focused).await,
+        Ok(()) => {
+            reattach_active(
+                panes,
+                tree,
+                pipe,
+                infos,
+                tokens,
+                (cols, rows),
+                terminal_focused,
+            )
+            .await
+        }
         Err(_) => {
             set_notice(notice, "queda un tab");
             Ok(())
@@ -252,6 +346,7 @@ async fn close_tab(
 }
 
 /// Runs a full-screen multiplexor until the prefix quit/detach action.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_mux(
     pipe: &str,
     specs: Vec<TabSpec>,
@@ -260,6 +355,7 @@ pub async fn run_mux(
     fps: u16,
     plain: bool,
     profile_dir: PathBuf,
+    tokens: &Tokens,
 ) -> Result<()> {
     let (mut profile_config, mut profile_error) = match ProfileConfig::load(&profile_dir) {
         Ok(config) => (Some(config), None),
@@ -300,6 +396,12 @@ pub async fn run_mux(
         .iter()
         .map(|(id, info)| (id.clone(), info.state.clone()))
         .collect();
+    let mut trust = PanelTrust::new(&infos);
+    let dropped = prune_unattachable(&mut tree, &infos, tokens);
+    if tree.active_ids().is_empty() {
+        bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
+    }
+    let mut pending_confirm: Option<String> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -309,11 +411,17 @@ pub async fn run_mux(
     if let Some(error) = profile_error.take() {
         set_notice(&mut notice, error);
     }
+    if dropped > 0 {
+        set_notice(
+            &mut notice,
+            format!("{dropped} paneles delegados sin token: omitidos"),
+        );
+    }
 
     // Only the active tab is attached. Hidden tabs keep no connection and no
     // emulator, so N tabs do not multiply the daemon's broadcast work or the
     // client's scrollback buffers.
-    let mut panes = attach_tab(pipe, &tree, &infos, (cols, rows)).await?;
+    let mut panes = attach_tab(pipe, &tree, &infos, tokens, (cols, rows)).await?;
     send_focus(&mut panes[tree.tab().state.focused], true).await?;
 
     let backend = Crossterm28Backend::new(io::stdout());
@@ -359,6 +467,7 @@ pub async fn run_mux(
                     .iter()
                     .map(|(id, info)| (id.clone(), info.state.clone()))
                     .collect();
+                trust.observe(&infos);
             }
             last_state_poll = Some(now);
         }
@@ -377,6 +486,16 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if let Some(id) = pending_confirm.take() {
+                        match key.code {
+                            KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
+                                trust.confirm(&id);
+                                set_notice(&mut notice, "panel ajeno habilitado");
+                            }
+                            _ => set_notice(&mut notice, "tecla descartada"),
+                        }
+                        continue;
+                    }
                     if picker.is_some() {
                         let (handled, mode) = {
                             let active = picker.as_mut().expect("picker checked above");
@@ -387,6 +506,12 @@ pub async fn run_mux(
                             PickerInput::Cancel => picker = None,
                             PickerInput::Confirm(ids) => {
                                 picker = None;
+                                let ids: Vec<String> = ids
+                                    .into_iter()
+                                    .filter(|id| {
+                                        infos.get(id).is_none_or(|info| attachable(info, tokens))
+                                    })
+                                    .collect();
                                 if ids.is_empty() {
                                     set_notice(&mut notice, "sin selección");
                                 } else {
@@ -406,6 +531,7 @@ pub async fn run_mux(
                                         &mut tree,
                                         pipe,
                                         &infos,
+                                        tokens,
                                         (cols, rows),
                                         terminal_focused,
                                     )
@@ -418,7 +544,20 @@ pub async fn run_mux(
                     let action = prefix.handle(key);
                     match action {
                         MuxAction::PassThrough => {
-                            send_key(&mut panes[tree.tab().state.focused], key).await?
+                            let focused = tree.tab().state.focused;
+                            if key_reaches_pty(key, &panes[focused]) {
+                                let id = tree.tab().state.panes[focused].id.clone();
+                                if !gate_input(
+                                    &trust,
+                                    &id,
+                                    tokens,
+                                    &mut pending_confirm,
+                                    &mut notice,
+                                ) {
+                                    continue;
+                                }
+                            }
+                            send_key(&mut panes[focused], key).await?
                         }
                         MuxAction::FocusNext | MuxAction::FocusPrev => {
                             let delta = if action == MuxAction::FocusNext {
@@ -440,6 +579,7 @@ pub async fn run_mux(
                                 &mut tree,
                                 pipe,
                                 &infos,
+                                tokens,
                                 (cols, rows),
                                 terminal_focused,
                             )
@@ -452,6 +592,7 @@ pub async fn run_mux(
                                 &mut tree,
                                 pipe,
                                 &infos,
+                                tokens,
                                 (cols, rows),
                                 terminal_focused,
                             )
@@ -464,6 +605,7 @@ pub async fn run_mux(
                                 &mut tree,
                                 pipe,
                                 &infos,
+                                tokens,
                                 (cols, rows),
                                 terminal_focused,
                             )
@@ -476,6 +618,7 @@ pub async fn run_mux(
                                 &mut tree,
                                 pipe,
                                 &infos,
+                                tokens,
                                 (cols, rows),
                                 terminal_focused,
                             )
@@ -490,6 +633,7 @@ pub async fn run_mux(
                                 &mut picker,
                                 &mut notice,
                                 plain,
+                                tokens,
                             )
                             .await?;
                         }
@@ -502,6 +646,7 @@ pub async fn run_mux(
                                 &mut picker,
                                 &mut notice,
                                 plain,
+                                tokens,
                             )
                             .await?;
                         }
@@ -511,6 +656,7 @@ pub async fn run_mux(
                                 &mut panes,
                                 pipe,
                                 &infos,
+                                tokens,
                                 (cols, rows),
                                 terminal_focused,
                                 &mut notice,
@@ -560,6 +706,9 @@ pub async fn run_mux(
                 }
                 CtEvent::Key(_) => {}
                 CtEvent::Mouse(mouse) => {
+                    if pending_confirm.is_some() {
+                        continue;
+                    }
                     let size = terminal.size()?;
                     let area = Rect::new(0, 0, size.width, size.height);
                     let click = is_primary_click(mouse.kind);
@@ -586,6 +735,7 @@ pub async fn run_mux(
                                     &mut tree,
                                     pipe,
                                     &infos,
+                                    tokens,
                                     (cols, rows),
                                     terminal_focused,
                                 )
@@ -601,6 +751,7 @@ pub async fn run_mux(
                                     &mut picker,
                                     &mut notice,
                                     plain,
+                                    tokens,
                                 )
                                 .await?;
                                 continue;
@@ -611,6 +762,7 @@ pub async fn run_mux(
                                     &mut panes,
                                     pipe,
                                     &infos,
+                                    tokens,
                                     (cols, rows),
                                     terminal_focused,
                                     &mut notice,
@@ -637,16 +789,24 @@ pub async fn run_mux(
                     if click {
                         focus_pane(&mut panes, &mut tree, index, terminal_focused).await?;
                     }
+                    let id = tree.tab().state.panes[index].id.clone();
+                    if !gate_input(&trust, &id, tokens, &mut pending_confirm, &mut notice) {
+                        continue;
+                    }
                     // The child sees coordinates relative to its own pane.
                     send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
                 }
                 CtEvent::Paste(text) => {
-                    if picker.is_some() {
+                    if picker.is_some() || pending_confirm.is_some() {
                         continue;
                     }
                     let focused = tree.tab().state.focused;
                     let bytes = paste_to_bytes(&text, panes[focused].snapshot.modes);
                     if !bytes.is_empty() {
+                        let id = tree.tab().state.panes[focused].id.clone();
+                        if !gate_input(&trust, &id, tokens, &mut pending_confirm, &mut notice) {
+                            continue;
+                        }
                         panes[focused]
                             .client
                             .send_event(json!({
@@ -767,10 +927,11 @@ pub async fn run_mux(
                         .get(&meta.id)
                         .map(|info| info.usage)
                         .unwrap_or_default();
+                    let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
                     let title = format!(
                         "{}{} f:{} ",
                         pane_title(
-                            &meta.label,
+                            &label,
                             index,
                             focused,
                             states.get(&meta.id).map(String::as_str),
@@ -799,7 +960,7 @@ pub async fn run_mux(
                 // The visible cursor is the focused pane's, at its viewport
                 // position. Never clamp it to the pane edge: that would draw a
                 // caret over text that has nothing to do with the child.
-                if picker.is_none() {
+                if picker.is_none() && pending_confirm.is_none() {
                     if let Some(rect) = rects.get(focused) {
                         let pane = &panes[focused];
                         let inner = pane_area(*rect);
@@ -875,6 +1036,23 @@ pub async fn run_mux(
                         );
                     }
                 }
+
+                if let Some(id) = pending_confirm.as_deref() {
+                    let rect = confirm_rect(area);
+                    frame.render_widget(Clear, rect);
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Yellow))
+                            .title(" panel ajeno "),
+                        rect,
+                    );
+                    let question = format!("Teclear en {id}? y/N · sólo esta sesión");
+                    frame.render_widget(
+                        Paragraph::new(question).style(Style::default().fg(Color::Yellow)),
+                        Rect::new(rect.x + 1, rect.y + 1, rect.width.saturating_sub(2), 1),
+                    );
+                }
             })?;
             last_frame = Instant::now();
         }
@@ -897,13 +1075,17 @@ async fn attach_tab(
     pipe: &str,
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
     (cols, rows): (u16, u16),
 ) -> Result<Vec<Pane>> {
     let mut panes = Vec::with_capacity(tree.tab().state.panes.len());
     for id in tree.active_ids() {
         let mut client = Client::open(pipe).await?;
         let response = client
-            .request(request("session.attach", json!({ "id": id })))
+            .request(request(
+                "session.attach",
+                json!({ "id": id, "token": tokens.get(&id) }),
+            ))
             .await?;
         if response.get("ok") != Some(&Value::Bool(true)) {
             bail!("session.attach failed for {id}: {response}");
@@ -943,11 +1125,12 @@ async fn reattach_active(
     tree: &mut Workspaces,
     pipe: &str,
     infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
     (cols, rows): (u16, u16),
     terminal_focused: bool,
 ) -> Result<()> {
     detach_panes(panes).await;
-    *panes = attach_tab(pipe, tree, infos, (cols, rows)).await?;
+    *panes = attach_tab(pipe, tree, infos, tokens, (cols, rows)).await?;
     let focused = tree
         .tab_mut()
         .state
@@ -1326,5 +1509,100 @@ mod tests {
             viewport_offset((39, 10), (80, 24), (40, 24), (0, 0)),
             (0, 0)
         );
+    }
+
+    fn session_info(id: &str, delegated: bool) -> SessionInfo {
+        SessionInfo {
+            id: id.to_owned(),
+            command: vec!["opencode".to_owned()],
+            alive: true,
+            cols: 80,
+            rows: 24,
+            state: "working".to_owned(),
+            needs_decision: false,
+            lines: 0,
+            bytes: 0,
+            limit_lines: 10_000,
+            pid: None,
+            usage: Default::default(),
+            delegated,
+        }
+    }
+
+    #[test]
+    fn unattachable_delegated_panels_are_pruned_and_focus_stays_valid() {
+        let infos: HashMap<String, SessionInfo> = HashMap::from([
+            ("humano".to_owned(), "h".to_owned()),
+            ("sin-token".to_owned(), String::new()),
+            ("con-token".to_owned(), "t".to_owned()),
+        ])
+        .into_keys()
+        .map(|id| (id.clone(), session_info(&id, id != "humano")))
+        .collect();
+        let tokens = HashMap::from([("con-token".to_owned(), "t".to_owned())]);
+        let mut tree = Workspaces::from_specs(vec![TabSpec {
+            workspace: "w".to_owned(),
+            name: "tab1".to_owned(),
+            ids: vec![
+                "humano".to_owned(),
+                "sin-token".to_owned(),
+                "con-token".to_owned(),
+            ],
+        }])
+        .unwrap();
+        tree.tab_mut().state.focused = 2;
+
+        assert_eq!(prune_unattachable(&mut tree, &infos, &tokens), 1);
+        assert_eq!(tree.active_ids(), ["humano", "con-token"]);
+        assert_eq!(tree.tab().state.focused, 1);
+    }
+
+    #[test]
+    fn the_picker_only_offers_delegated_panels_with_a_token() {
+        let sessions = vec![
+            session_info("humano", false),
+            session_info("sin-token", true),
+            session_info("con-token", true),
+        ];
+        let tokens = HashMap::from([("con-token".to_owned(), "t".to_owned())]);
+        let entries = picker_entries(&sessions, false, &tokens);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["humano", "con-token"]
+        );
+    }
+
+    #[test]
+    fn the_first_key_to_a_foreign_panel_is_dropped_and_confirmed_once() {
+        let mut trust = PanelTrust::new(&HashMap::from([(
+            "ajeno".to_owned(),
+            session_info("ajeno", true),
+        )]));
+        let tokens = HashMap::from([("ajeno".to_owned(), "t".to_owned())]);
+        let mut pending = None;
+        let mut notice = None;
+
+        assert!(!gate_input(
+            &trust,
+            "ajeno",
+            &tokens,
+            &mut pending,
+            &mut notice
+        ));
+        assert_eq!(pending.as_deref(), Some("ajeno"));
+
+        trust.confirm("ajeno");
+        pending = None; // the main loop consumed the `y` before confirming
+        assert!(gate_input(
+            &trust,
+            "ajeno",
+            &tokens,
+            &mut pending,
+            &mut notice
+        ));
+        assert!(pending.is_none());
     }
 }

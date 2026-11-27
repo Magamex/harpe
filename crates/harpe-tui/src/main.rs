@@ -28,6 +28,7 @@ use harpe_workflow::derive;
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
+use harpe_tui::panel_trust::parse_token_bindings;
 use harpe_tui::review::{observe as observe_review, ReviewStatus};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
 use harpe_tui::workflow::observe_for;
@@ -88,6 +89,11 @@ enum Command {
         /// Tab group: [workspace/][name:]id1,id2. Repeat for more tabs.
         #[arg(long = "tab")]
         tabs: Vec<String>,
+        /// Scoped token for a delegated panel: ID=TOKEN. Repeatable; tokens
+        /// stay in memory and never appear in session.list. Put it before any
+        /// trailing session ids.
+        #[arg(long = "token", value_name = "ID=TOKEN")]
+        tokens: Vec<String>,
         /// Tmux-pure mode: no agent states or notices, just panes and resources.
         #[arg(long)]
         plain: bool,
@@ -711,14 +717,28 @@ async fn main() -> Result<()> {
             prefix,
             layout,
             tabs,
+            tokens: token_args,
             plain,
             profile_dir,
             ids,
         } => {
+            // Validate before connecting or entering raw mode: a malformed
+            // token must fail as a normal CLI error, not leave the TUI half up.
+            let tokens = parse_token_bindings(&token_args)?;
             let prefix = Prefix::parse(&prefix)?;
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
             let specs = resolve_tabs(&pipe, tabs, ids).await?;
-            run_mux(&pipe, specs, layout, prefix, fps, plain, profile_dir).await
+            run_mux(
+                &pipe,
+                specs,
+                layout,
+                prefix,
+                fps,
+                plain,
+                profile_dir,
+                &tokens,
+            )
+            .await
         }
         Command::Memory { dir, command } => {
             let store = MemoryStore::new(dir);

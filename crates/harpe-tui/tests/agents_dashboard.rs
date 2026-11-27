@@ -29,6 +29,7 @@ fn info(id: &str, command: &[&str], state: &str, needs_decision: bool) -> Sessio
             cpu_percent: 3.5,
             children: 2,
         },
+        delegated: false,
     }
 }
 

@@ -1,7 +1,7 @@
 //! Persistent sessions: one PTY worker thread, bounded scrollback and
 //! independent subscribers that survive client disconnects.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -131,6 +131,10 @@ pub struct SessionInfo {
     /// Latest sampled memory, CPU and descendant count. Older daemons omit it.
     #[serde(default)]
     pub usage: ResourceUsage,
+    /// True for a panel launched by delegation. Clients can treat it as
+    /// foreign without ever receiving a token in this public view.
+    #[serde(default)]
+    pub delegated: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -263,6 +267,7 @@ impl Session {
             limit_lines: SCROLLBACK_LIMIT,
             pid: inner.pid,
             usage: inner.usage,
+            delegated: false,
         }
     }
 
@@ -530,8 +535,19 @@ impl SessionManager {
     }
 
     pub fn list(&self) -> Vec<SessionInfo> {
+        // Take the delegated ids first: a panel creation holds this lock while
+        // it locks `sessions`, so nesting them here in the other order could
+        // deadlock.
+        let delegated: HashSet<String> = lock(&self.delegations).keys().cloned().collect();
         let sessions = lock(&self.sessions);
-        let mut infos: Vec<_> = sessions.iter().map(|(id, s)| s.info(id)).collect();
+        let mut infos: Vec<_> = sessions
+            .iter()
+            .map(|(id, session)| {
+                let mut info = session.info(id);
+                info.delegated = delegated.contains(id);
+                info
+            })
+            .collect();
         infos.sort_by(|a, b| a.id.cmp(&b.id));
         infos
     }

@@ -268,6 +268,20 @@ async fn a_delegated_panel_uses_the_worktree_and_a_scoped_token() -> Result<()> 
         "session.list leaked the panel token"
     );
     assert!(wire.contains(&id));
+    let entries = listed.as_array().context("session.list is not an array")?;
+    let panel_info = entries
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .context("delegated panel missing from session.list")?;
+    let parent_info = entries
+        .iter()
+        .find(|entry| entry["id"] == parent)
+        .context("parent missing from session.list")?;
+    assert_eq!(panel_info["delegated"], true, "delegated flag missing");
+    assert_eq!(
+        parent_info["delegated"], false,
+        "a human session is not delegated"
+    );
 
     let denied = client
         .request(request("session.attach", json!({ "id": id })))

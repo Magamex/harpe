@@ -100,6 +100,18 @@ sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
 cerrar y los tabs creados en vivo no se persisten entre ejecuciones. Ver
 `docs/decisions/0013`.
 
+Los paneles delegados también pueden entrar al mux. Pasa cada token devuelto
+una sola vez por `harpe server delegate` con `--token ID=TOKEN` (repetible) antes
+de los ids finales; el token queda sólo en memoria y nunca aparece en
+`session.list`. Los paneles delegados sin token se omiten con un aviso. Todo
+panel delegado se marca como ajeno: la primera tecla, pegado o clic se descarta y
+abre un aviso `y/N`; al aceptar queda habilitado sólo durante esa ejecución del
+mux. Las sesiones humanas siguen igual. Ver `docs/decisions/0029`.
+
+```powershell
+.\target\release\harpe.exe mux --token panel-1=abc --tab 'work:panel-1,humano'
+```
+
 ## Memoria de proyecto
 
 El flujo propio arranca con decisiones, convenciones y aprendizajes guardados
@@ -392,8 +404,9 @@ harpe server close <id> --token <token> --approve
 
 El daemon comprueba el motivo, que el handoff esté acotado y llegue al comando,
 el SHA-256 del candidato, los guardarraíles del worktree y los límites de dos
-niveles y dos paneles por tarea. El mux todavía no guarda tokens por panel;
-ver `docs/decisions/0028`.
+niveles y dos paneles por tarea. El mux acepta esos tokens con `--token
+ID=TOKEN` y pide confirmación antes de teclear en un panel ajeno; ver
+`docs/decisions/0028` y `docs/decisions/0029`.
 
 ## Scripts de prueba (Windows)
 
