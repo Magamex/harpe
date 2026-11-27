@@ -113,6 +113,14 @@ enum Command {
         #[command(subcommand)]
         command: InstructionCommand,
     },
+    /// Read-only guardrail diagnosis and the declared deny-list.
+    Guard {
+        /// Repository root used as the boundary; defaults to the working dir.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[command(subcommand)]
+        command: GuardCommand,
+    },
     /// Deterministic workflow state derived from files (read-only).
     Workflow {
         /// Root with `tasks/` and `receipts/`; no global config is written.
@@ -268,7 +276,24 @@ enum InstructionCommand {
         /// Replace a block edited by hand (foreign blocks are never touched).
         #[arg(long)]
         force: bool,
+        /// Acknowledge a deliberate destination outside the repository.
+        #[arg(long)]
+        allow_outside: bool,
     },
+}
+
+#[derive(Subcommand, Debug)]
+enum GuardCommand {
+    /// Check destinations without writing anything; prints JSON.
+    Check {
+        #[arg(long = "file")]
+        files: Vec<PathBuf>,
+        /// Acknowledge a deliberate write outside the repository.
+        #[arg(long)]
+        allow_outside: bool,
+    },
+    /// Print the declared deny-list as JSON.
+    Rules,
 }
 
 #[derive(Subcommand, Debug)]
@@ -573,8 +598,11 @@ async fn main() -> Result<()> {
                     file,
                     apply,
                     force,
+                    allow_outside,
                 } => {
                     let target = resolve_target(&agent, file.as_deref())?;
+                    let repo = std::env::current_dir()?;
+                    harpe_guard::require_safe(&repo, &target, allow_outside)?;
                     let entries = store.list()?;
                     let text = digest(&entries, &context, harpe_instructions::MAX_DIGEST_CHARS);
                     let block = render_block(&text, &context);
@@ -588,6 +616,9 @@ async fn main() -> Result<()> {
                     };
                     let result = apply_block(&existing, &block, force)?;
                     if apply {
+                        if let Some(backup) = harpe_guard::backup(&target)? {
+                            eprintln!("backup previo en {}", backup.display());
+                        }
                         let name = target
                             .file_name()
                             .and_then(|name| name.to_str())
@@ -609,6 +640,20 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Command::Guard { repo, command } => match command {
+            GuardCommand::Check {
+                files,
+                allow_outside,
+            } => {
+                let report = harpe_guard::diagnose(&repo, &files, allow_outside)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                Ok(())
+            }
+            GuardCommand::Rules => {
+                println!("{}", serde_json::to_string_pretty(&harpe_guard::rules())?);
+                Ok(())
+            }
+        },
         Command::Workflow { dir, command } => match command {
             WorkflowCommand::State => {
                 let inputs = observe(&dir);

@@ -152,8 +152,15 @@ escribe un bloque delimitado y con sello en el archivo que lee el agente, sólo
 con `--apply`, y detecta bloques ajenos sin pisarlos. Única convención
 verificada: OpenCode V2 lee `AGENTS.md`; los demás agentes requieren `--file`.
 No hay hooks, configuración global ni cambios en el daemon o el protocolo. Las
-skills quedan fuera: no hay convención verificada. Pendiente de revisión humana
-antes de commitear.
+skills quedan fuera: no hay convención verificada. Verificado y commiteado en
+`8aac57f`.
+
+Séptimo slice del flujo propio implementado: guardarraíles
+(`docs/decisions/0021`). Nueva crate `harpe-guard` con denegación declarada de
+rutas sensibles, límite del repositorio con `--allow-outside` explícito, un
+backup preservado antes de sobrescribir configuración y `harpe guard check` de
+solo lectura. Aplicado a `harpe instructions install`. Sin daemon, protocolo,
+hooks ni configuración global. Pendiente de revisión humana antes de commitear.
 
 Siguiente slice: skills con convención verificada. La revisión por niveles y la
 delegación siguen para después, según la sección 5.5 del documento base.

@@ -103,7 +103,7 @@ try {
 
     Write-AgentFile "# Proyecto`n`nTexto del usuario.`n"
     $before = Read-AgentFile
-    $dryArgs = @('instructions', '--dir', $dir, 'install', '--file', $agents, '--context', 'rust')
+    $dryArgs = @('instructions', '--dir', $dir, 'install', '--file', $agents, '--context', 'rust', '--allow-outside')
     $dryText = Run-Text $dryArgs
     Check ($dryText -match '<!-- harpe:instructions:start [0-9a-f]{12} -->') 'dry run prints the resulting file'
     Check ((Read-AgentFile) -eq $before) 'dry run does not write the file'
@@ -113,7 +113,11 @@ try {
     Check ($installed -match '<!-- harpe:instructions:start [0-9a-f]{12} -->') 'install writes a delimited block'
     Check ($installed.StartsWith($before)) 'text before the block is preserved'
     Check ($installed -match 'Texto del usuario.') 'user text survives the install'
+    $backup = $agents + '.harpe-backup'
+    Check (Test-Path $backup) 'a backup was written before the overwrite'
+    Check (([System.IO.File]::ReadAllText($backup, [System.Text.Encoding]::UTF8)) -eq $before) 'the backup holds the pre-install text'
     Check ((Run-Quiet ($dryArgs + @('--apply'))) -eq 0 -and (Read-AgentFile) -eq $installed) 'a second install is idempotent'
+    Check (([System.IO.File]::ReadAllText($backup, [System.Text.Encoding]::UTF8)) -eq $before) 'the first backup is never overwritten'
 
     $edited = $installed -replace 'cargo fmt --all', 'escrito a mano'
     Write-AgentFile $edited
@@ -131,7 +135,7 @@ try {
 
     Check ((Run-Quiet @('instructions', '--dir', $dir, 'install', '--agent', 'claude', '--context', 'rust')) -ne 0) 'unverified agents need an explicit file'
     $claudeFile = Join-Path $work 'CLAUDE.md'
-    Check ((Run-Quiet @('instructions', '--dir', $dir, 'install', '--agent', 'claude', '--file', $claudeFile, '--context', 'rust', '--apply')) -eq 0 -and (Test-Path $claudeFile)) 'an explicit file works for any agent'
+    Check ((Run-Quiet @('instructions', '--dir', $dir, 'install', '--agent', 'claude', '--file', $claudeFile, '--context', 'rust', '--apply', '--allow-outside')) -eq 0 -and (Test-Path $claudeFile)) 'an explicit file works for any agent'
 
     $headAfter = & git -C $RepoRoot rev-parse HEAD
     $agentsHashAfter = (Get-FileHash (Join-Path $RepoRoot 'AGENTS.md') -Algorithm SHA256).Hash

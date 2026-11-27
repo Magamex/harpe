@@ -228,6 +228,21 @@ bloques ajenos y rechaza reemplazar una edición a mano sin `--force`. No se
 instalan hooks ni se toca configuración global. Tampoco hay skills todavía: no
 hay una convención verificada. Ver `docs/decisions/0020`.
 
+### Guardarraíles
+
+`install` rechaza rutas sensibles (`.ssh`, `.git`, `.env`, claves, tokens) y
+cualquier destino fuera del repo salvo confirmación explícita con
+`--allow-outside`. Antes de sobrescribir un archivo existente deja una copia en
+`<archivo>.harpe-backup`; la primera copia nunca se reemplaza.
+
+```powershell
+harpe guard rules                                             # denegaciones declaradas
+harpe guard check --file AGENTS.md --file .ssh/config         # solo lectura, JSON
+harpe guard --repo otra/raiz check --file ../fuera.md --allow-outside
+```
+
+El diagnóstico no crea ni borra archivos. Ver `docs/decisions/0021`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -248,6 +263,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
 .\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
+.\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

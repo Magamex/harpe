@@ -26,6 +26,8 @@ harpe-receipts = { path = "../harpe-receipts" }
 harpe-workflow = { path = "../harpe-workflow" }
 # Hand-editable instruction library and delimited agent blocks (MIT OR Apache-2.0).
 harpe-instructions = { path = "../harpe-instructions" }
+# Sensitive-path denial, backups and read-only diagnosis (MIT OR Apache-2.0).
+harpe-guard = { path = "../harpe-guard" }
 # ratatui 0.30 is MIT (workspace dependency).
 ratatui = { workspace = true }
 # crossterm 0.28 is MIT (workspace dependency).
