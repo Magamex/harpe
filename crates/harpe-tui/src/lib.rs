@@ -1,4 +1,4 @@
-﻿//! Presentation layer for Harpe: input translation, rendering, viewer session
+//! Presentation layer for Harpe: input translation, rendering, viewer session
 //! and the interactive/replay loops.
 
 pub mod agents;
@@ -10,4 +10,5 @@ pub mod picker;
 pub mod render;
 pub mod run;
 pub mod session;
+pub mod workflow;
 pub mod workspaces;

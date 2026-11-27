@@ -27,6 +27,7 @@ use serde_json::json;
 use crate::agents::{render_dashboard, AgentDashboard};
 use crate::render::{paint_to_ratatui, BackendBuffer, Crossterm28Backend, Renderer};
 use crate::session::{PumpOutcome, ViewSession, ViewStats};
+use crate::workflow::observe;
 
 const DEFAULT_SCROLLBACK: usize = 10_000;
 const DEFAULT_FPS: u16 = 60;
@@ -133,13 +134,13 @@ pub(crate) fn enter_dashboard_terminal() -> Result<()> {
 
 /// Live agent sidebar, driven by `session.list` polling. The terminal is
 /// restored before attaching so `attach_view` owns it exclusively.
-pub async fn run_agents(pipe: &str, interval: Duration) -> Result<()> {
+pub async fn run_agents(pipe: &str, interval: Duration, workflow_dir: &Path) -> Result<()> {
     install_panic_restore();
     let mut client = Client::open_retry(pipe, 40).await?;
     let (cols, rows) = harpe_client::pipe::terminal_size();
     loop {
         enter_dashboard_terminal()?;
-        let outcome = dashboard_screen(&mut client, interval).await;
+        let outcome = dashboard_screen(&mut client, interval, workflow_dir).await;
         restore_terminal();
         match outcome? {
             DashboardExit::Quit => break,
@@ -151,7 +152,11 @@ pub async fn run_agents(pipe: &str, interval: Duration) -> Result<()> {
     Ok(())
 }
 
-async fn dashboard_screen(client: &mut Client, interval: Duration) -> Result<DashboardExit> {
+async fn dashboard_screen(
+    client: &mut Client,
+    interval: Duration,
+    workflow_dir: &Path,
+) -> Result<DashboardExit> {
     let backend = Crossterm28Backend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut dashboard = AgentDashboard::default();
@@ -166,7 +171,8 @@ async fn dashboard_screen(client: &mut Client, interval: Duration) -> Result<Das
         }
         let infos: Vec<SessionInfo> =
             serde_json::from_value(response).context("invalid session.list response")?;
-        dashboard.update(&infos);
+        let observations = observe(workflow_dir);
+        dashboard.update_with_workflow(&infos, &observations);
         terminal.draw(|frame| render_dashboard(frame, frame.area(), &dashboard))?;
 
         if event::poll(interval)? {

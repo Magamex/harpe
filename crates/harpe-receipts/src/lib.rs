@@ -243,7 +243,9 @@ impl ReceiptStore {
         Ok(receipt)
     }
 
-    /// All receipts, newest id first.
+    /// All receipts, newest file first. Ids start with a date but end with a
+    /// random suffix, so sorting by id alone would pick an arbitrary receipt
+    /// when several were written the same day.
     pub fn list(&self) -> Result<Vec<Receipt>> {
         if !self.root.exists() {
             return Ok(Vec::new());
@@ -257,7 +259,11 @@ impl ReceiptStore {
                 paths.push(path);
             }
         }
-        paths.sort_by(|a, b| b.cmp(a));
+        paths.sort_by(|a, b| {
+            let a_time = fs::metadata(a).and_then(|meta| meta.modified()).ok();
+            let b_time = fs::metadata(b).and_then(|meta| meta.modified()).ok();
+            b_time.cmp(&a_time).then_with(|| b.cmp(a))
+        });
         let mut receipts = Vec::new();
         for path in paths {
             let raw =

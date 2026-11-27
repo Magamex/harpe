@@ -9,11 +9,13 @@ use harpe_memory::{AddRequest, MemoryStore};
 use harpe_receipts::{ChecksConfig, ReceiptStore};
 use harpe_server::{client, daemon, protocol};
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
+use harpe_workflow::derive;
 
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
+use harpe_tui::workflow::observe;
 
 #[derive(Parser, Debug)]
 #[command(name = "harpe", about = "Harpe terminal viewer and control CLI")]
@@ -51,6 +53,9 @@ enum Command {
         pipe: String,
         #[arg(long, default_value_t = 250)]
         interval_ms: u64,
+        /// Root with `tasks/` and `receipts/`; no global config is written.
+        #[arg(long, default_value = ".harpe")]
+        workflow_dir: PathBuf,
     },
     /// Full-screen multiplexor: one pane per session, prefix-key control.
     Mux {
@@ -95,6 +100,14 @@ enum Command {
         dir: PathBuf,
         #[command(subcommand)]
         command: ReceiptCommand,
+    },
+    /// Deterministic workflow state derived from files (read-only).
+    Workflow {
+        /// Root with `tasks/` and `receipts/`; no global config is written.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: WorkflowCommand,
     },
     /// Control the persistent session daemon.
     Server {
@@ -203,6 +216,12 @@ enum ReceiptCommand {
 }
 
 #[derive(Subcommand, Debug)]
+enum WorkflowCommand {
+    /// Print the state and the rule that produced it, without writing files.
+    State,
+}
+
+#[derive(Subcommand, Debug)]
 enum ServerCommand {
     /// Run the daemon on the local control pipe.
     Serve {
@@ -290,8 +309,17 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
-        Command::Agents { pipe, interval_ms } => {
-            run_agents(&pipe, std::time::Duration::from_millis(interval_ms)).await
+        Command::Agents {
+            pipe,
+            interval_ms,
+            workflow_dir,
+        } => {
+            run_agents(
+                &pipe,
+                std::time::Duration::from_millis(interval_ms),
+                &workflow_dir,
+            )
+            .await
         }
         Command::Mux {
             pipe,
@@ -447,6 +475,24 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Command::Workflow { dir, command } => match command {
+            WorkflowCommand::State => {
+                let inputs = observe(&dir);
+                let decision = derive(&inputs);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "state": decision.state.to_string(),
+                        "rule": decision.rule,
+                        "agent_state": inputs.agent_state,
+                        "open_tasks": inputs.open_tasks,
+                        "decision_pending": inputs.decision_pending,
+                        "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                    }))?
+                );
+                Ok(())
+            }
+        },
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,
             ServerCommand::List { pipe } => client::list(&pipe).await,

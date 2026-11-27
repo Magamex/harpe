@@ -135,6 +135,15 @@ acotado con hash, veredicto, salida y hallazgos. Nadie commitea, pushea ni
 aprueba automáticamente. Sin daemon, protocolo, hooks ni configuración global.
 Pendiente de revisión humana antes de commitear.
 
-Siguiente slice: estados derivados de archivos para la barra lateral. La
-revisión por niveles y la delegación siguen para después, según la sección 5.5
-del documento base.
+Quinto slice del flujo propio implementado: estados derivados de archivos para
+la barra lateral (`docs/decisions/0019`). Nueva crate `harpe-workflow` con cuatro
+estados (`trabajando`, `verificando`, `listo`, `necesita decisión`) y una tabla
+declarada de transiciones; `harpe agents` los deriva de `.harpe/tasks` y
+`.harpe/receipts` más el estado del detector, sin tocar el protocolo ni el
+daemon. `harpe workflow state` es de solo lectura. Las notificaciones siguen
+siendo por flanco. Se ajustó `0018` para ordenar los recibos por fecha de
+escritura y no por id. Pendiente de revisión humana antes de commitear.
+
+Siguiente slice: instrucciones y skills por agente, según la sección 5.3 del
+documento base. La revisión por niveles y la delegación siguen para después,
+según la sección 5.5.

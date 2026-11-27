@@ -22,6 +22,8 @@ harpe-memory = { path = "../harpe-memory" }
 harpe-tasks = { path = "../harpe-tasks" }
 # Verifiable receipts for automatic checks (MIT OR Apache-2.0).
 harpe-receipts = { path = "../harpe-receipts" }
+# Workflow states derived from files and the PTY (MIT OR Apache-2.0).
+harpe-workflow = { path = "../harpe-workflow" }
 # ratatui 0.30 is MIT (workspace dependency).
 ratatui = { workspace = true }
 # crossterm 0.28 is MIT (workspace dependency).

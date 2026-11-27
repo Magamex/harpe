@@ -4,6 +4,7 @@
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
+use harpe_workflow::{WorkflowInputs, WorkflowState};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -80,6 +81,56 @@ fn decision_notice_is_edge_triggered() {
     let working = [info("s1", &["opencode"], "Working", false)];
     assert!(dashboard.update(&working).is_empty());
     assert_eq!(dashboard.update(&blocked).len(), 1);
+}
+
+#[test]
+fn a_file_decision_pages_once_and_is_shown_in_the_detail() {
+    let mut dashboard = AgentDashboard::default();
+    let sessions = [info("s1", &["opencode"], "Working", false)];
+    let observations = WorkflowInputs {
+        decision_pending: true,
+        ..Default::default()
+    };
+
+    assert_eq!(
+        dashboard
+            .update_with_workflow(&sessions, &observations)
+            .len(),
+        1
+    );
+    assert_eq!(dashboard.rows[0].workflow, WorkflowState::NeedsDecision);
+    assert_eq!(dashboard.rows[0].workflow_rule, "decision_pending");
+    assert!(dashboard.rows[0].blocked());
+    assert!(dashboard
+        .update_with_workflow(&sessions, &observations)
+        .is_empty());
+
+    dashboard.select_at(0);
+    let mut terminal = Terminal::new(TestBackend::new(100, 18)).unwrap();
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    let text = flat(&terminal);
+    assert!(text.contains("flujo: necesita decisión"), "{text}");
+    assert!(text.contains("decision_pending"), "{text}");
+    assert!(text.contains("needs decision: yes"), "{text}");
+}
+
+#[test]
+fn a_passing_receipt_turns_an_open_task_into_verifying() {
+    let mut dashboard = AgentDashboard::default();
+    let sessions = [info("s1", &["opencode"], "Working", false)];
+    let observations = WorkflowInputs {
+        open_tasks: 1,
+        latest_receipt_verdict: Some("ok".to_owned()),
+        ..Default::default()
+    };
+
+    assert!(dashboard
+        .update_with_workflow(&sessions, &observations)
+        .is_empty());
+    assert_eq!(dashboard.rows[0].workflow, WorkflowState::Verifying);
+    assert!(!dashboard.rows[0].blocked());
 }
 
 #[test]

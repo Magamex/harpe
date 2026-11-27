@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
+use harpe_workflow::{derive, WorkflowInputs, WorkflowState};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -23,6 +24,9 @@ pub struct AgentRow {
     pub command: String,
     pub state: String,
     pub needs_decision: bool,
+    /// State derived from files plus the detector, with its rule id.
+    pub workflow: WorkflowState,
+    pub workflow_rule: &'static str,
     pub alive: bool,
     pub lines: usize,
     pub bytes: usize,
@@ -39,6 +43,8 @@ impl AgentRow {
             command: info.command.join(" "),
             state: info.state.clone(),
             needs_decision: info.needs_decision,
+            workflow: WorkflowState::Working,
+            workflow_rule: "working",
             alive: info.alive,
             lines: info.lines,
             bytes: info.bytes,
@@ -46,6 +52,12 @@ impl AgentRow {
             pid: info.pid,
             usage: info.usage,
         }
+    }
+
+    /// A file-derived decision pages the operator just like a PTY permission
+    /// prompt does. Either source is enough.
+    pub fn blocked(&self) -> bool {
+        self.needs_decision || self.workflow == WorkflowState::NeedsDecision
     }
 }
 
@@ -67,9 +79,31 @@ pub struct AgentDashboard {
 }
 
 impl AgentDashboard {
-    /// Replaces the session snapshot and returns newly blocked agents.
+    /// Replaces the session snapshot with no file-based evidence.
     pub fn update(&mut self, infos: &[SessionInfo]) -> Vec<Notice> {
-        self.rows = infos.iter().map(AgentRow::from_info).collect();
+        self.update_with_workflow(infos, &WorkflowInputs::default())
+    }
+
+    /// Replaces the session snapshot and derives one workflow state per row.
+    /// Returns newly blocked agents, so notices stay edge-triggered whether
+    /// the decision came from the PTY or from a file.
+    pub fn update_with_workflow(
+        &mut self,
+        infos: &[SessionInfo],
+        observations: &WorkflowInputs,
+    ) -> Vec<Notice> {
+        self.rows = infos
+            .iter()
+            .map(|info| {
+                let mut row = AgentRow::from_info(info);
+                let mut inputs = observations.clone();
+                inputs.agent_state = info.state.clone();
+                let decision = derive(&inputs);
+                row.workflow = decision.state;
+                row.workflow_rule = decision.rule;
+                row
+            })
+            .collect();
         if self.selected >= self.rows.len() {
             self.selected = self.rows.len().saturating_sub(1);
         }
@@ -77,12 +111,12 @@ impl AgentDashboard {
         let blocked: HashSet<String> = self
             .rows
             .iter()
-            .filter(|row| row.needs_decision)
+            .filter(|row| row.blocked())
             .map(|row| row.id.clone())
             .collect();
         let mut fresh = Vec::new();
         for row in &self.rows {
-            if row.needs_decision && !self.blocked.contains(&row.id) {
+            if row.blocked() && !self.blocked.contains(&row.id) {
                 let notice = Notice {
                     id: row.id.clone(),
                     label: row.label.clone(),
@@ -180,7 +214,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
         .enumerate()
         .map(|(index, row)| {
             let selected = index == dashboard.selected;
-            let icon = if row.needs_decision {
+            let icon = if row.blocked() {
                 "!"
             } else {
                 state_icon(&row.state)
@@ -189,7 +223,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::REVERSED)
-            } else if row.needs_decision {
+            } else if row.blocked() {
                 Style::default().fg(Color::Yellow)
             } else {
                 Style::default()
@@ -224,6 +258,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             Line::from(format!("id: {}", row.id)),
             Line::from(format!("command: {}", row.command)),
             Line::from(format!("state: {}", row.state)),
+            Line::from(format!("flujo: {} ({})", row.workflow, row.workflow_rule)),
             Line::from(format!("resources: {}", format_resources(&row.usage))),
             Line::from(format!(
                 "pid: {}",
@@ -231,7 +266,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             )),
             Line::from(format!(
                 "needs decision: {}",
-                if row.needs_decision { "yes" } else { "no" }
+                if row.blocked() { "yes" } else { "no" }
             )),
             Line::from(format!(
                 "scrollback: {}/{} lines · {}",

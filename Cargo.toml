@@ -6,6 +6,7 @@ members = [
     "crates/harpe-memory",
     "crates/harpe-tasks",
     "crates/harpe-receipts",
+    "crates/harpe-workflow",
     "crates/harpe-server",
     "crates/harpe-client",
     "crates/harpe-tui",

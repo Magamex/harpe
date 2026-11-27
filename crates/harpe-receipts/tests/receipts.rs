@@ -189,6 +189,39 @@ fn a_receipt_is_json_that_can_be_listed_and_shown() {
 }
 
 #[test]
+fn the_latest_receipt_is_the_last_one_written_not_the_largest_id() {
+    let dir = TempDir::new("latest");
+    let store = ReceiptStore::new(dir.path());
+    let config = ChecksConfig {
+        checks: Vec::new(),
+        findings: Vec::new(),
+    };
+    let older = store.create(dir.path(), &[], &config, fixed_now()).unwrap();
+    let newer = store.create(dir.path(), &[], &config, fixed_now()).unwrap();
+    let older_path = dir.path().join(format!("{}.json", older.id));
+    let newer_path = dir.path().join(format!("{}.json", newer.id));
+    assert_ne!(older.id, newer.id);
+
+    let past = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&older_path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(past))
+        .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&newer_path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(past + Duration::from_secs(60)))
+        .unwrap();
+
+    let listed = store.list().unwrap();
+    assert_eq!(listed[0].id, newer.id);
+    assert_eq!(listed[1].id, older.id);
+}
+
+#[test]
 fn an_empty_check_list_is_an_explicit_no_op() {
     let dir = TempDir::new("empty");
     let store = ReceiptStore::new(dir.path());

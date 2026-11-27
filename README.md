@@ -187,6 +187,24 @@ antes de escribir. El recibo es informativo: nadie commitea, pushea ni aprueba
 por vos. `--dir`, `--repo`, `--config` y `--path` permiten mover o apagar cada
 pieza. Ver `docs/decisions/0018`.
 
+### Estados derivados
+
+`harpe agents` muestra en el detalle un `flujo: <estado> (<regla>)`: `trabajando`,
+`verificando`, `listo` o `necesita decisión`. El motor decide desde los archivos
+de tareas y recibos más el estado del PTY, sin preguntarle al modelo. Una línea
+`decisión:` en `## Pendiente` o un recibo fallido dispara la misma notificación
+que un permiso pendiente, una sola vez hasta que deje de estar pendiente.
+
+```powershell
+harpe agents --workflow-dir .harpe
+harpe workflow state                 # solo lectura, imprime JSON
+harpe workflow state --dir otra/raiz
+```
+
+Sin directorios `.harpe/tasks` ni `.harpe/receipts` el flujo queda en
+`trabajando` y no notifica nada. No hay daemon, protocolo ni configuración
+global nuevos; ver `docs/decisions/0019`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -205,6 +223,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\memory-inject-check.ps1           # inyección controlada en el arranque
 .\scripts\tasks-check.ps1                   # tareas proporcionales, de extremo a extremo
 .\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
+.\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```
