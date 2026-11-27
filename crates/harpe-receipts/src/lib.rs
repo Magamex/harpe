@@ -87,6 +87,33 @@ pub fn hash_paths(root: &Path, paths: &[String]) -> Result<String> {
     Ok(hex(hasher.finalize()))
 }
 
+/// Candidate files: git's tracked changes plus untracked files, best effort.
+///
+/// Shared with the review motor so both pieces freeze the same candidate.
+/// Paths that no longer exist (deletions) are skipped and explicit paths must
+/// stay inside `repo`. Callers decide what an empty set means.
+pub fn candidate_paths(repo: &Path, extra: &[String]) -> Result<Vec<String>> {
+    let mut paths = extra.to_vec();
+    for args in [
+        &["diff", "--name-only", "HEAD", "--"][..],
+        &["ls-files", "--others", "--exclude-standard"][..],
+    ] {
+        if let Ok(output) = Command::new("git").args(args).current_dir(repo).output() {
+            if output.status.success() {
+                for line in String::from_utf8_lossy(&output.stdout).lines() {
+                    paths.push(line.trim().to_owned());
+                }
+            }
+        }
+    }
+    paths.retain(|path| {
+        !path.is_empty() && ensure_relative(Path::new(path)).is_ok() && repo.join(path).is_file()
+    });
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
 fn ensure_relative(path: &Path) -> Result<()> {
     for component in path.components() {
         match component {

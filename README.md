@@ -311,6 +311,29 @@ cuando el perfil permite inyección. Los contadores leen archivos, no estiman
 tokens ni tiempo. Sin daemon, protocolo, hooks ni configuración global;
 ver `docs/decisions/0024`.
 
+### Revisión por niveles
+
+`harpe review` decide la profundidad de la revisión con un motor determinista:
+no llama a un modelo, no corre checks, no commitea y no escribe archivos. Las
+reglas viven en `.harpe/review.json` (`schema: harpe-review/v1`) y son
+editables; sin el archivo se usan los seis factores de la sección 5.3 del
+documento base (migraciones, autenticación, secretos, contratos, concurrencia y
+ausencia de tests). El nivel más alto que dispare gana:
+
+```powershell
+harpe review rules                                     # reglas efectivas, JSON
+harpe review classify --repo . --path src/auth.rs      # nivel y señales, JSON
+harpe review plan --repo . --path src/auth.rs          # nivel, lentes y checks
+harpe review prompt --repo . --path src/auth.rs        # texto acotado para un revisor
+```
+
+`pasivo` sólo nombra los checks automáticos, `medio` propone una lente y
+`alto` propone dos con un revisor independiente, preferentemente otro modelo.
+El candidato se congela con el mismo SHA-256 que usa `harpe receipts`. El
+prompt marca el contenido del repo como dato, no como instrucción, y está
+acotado. La persona decide si lo usa y con qué modelo; ver
+`docs/decisions/0025`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -334,6 +357,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo
 .\scripts\profile-check.ps1                 # perfiles y derivación, de extremo a extremo
+.\scripts\review-check.ps1                  # revisión por niveles, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

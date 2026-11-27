@@ -12,6 +12,7 @@ use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_profile::{panel_path, CostReport, PanelMode, Profile, ProfileConfig};
 use harpe_receipts::{ChecksConfig, ReceiptStore};
+use harpe_review::ReviewConfig;
 use harpe_server::{client, daemon, protocol};
 use harpe_skills::{
     apply_skill, registry, render_skill, resolve_root, select as select_skills,
@@ -112,6 +113,14 @@ enum Command {
         dir: PathBuf,
         #[command(subcommand)]
         command: ReceiptCommand,
+    },
+    /// Deterministic review depth from hand-editable rules; no model is called.
+    Review {
+        /// Root with `review.json`; no global config is written.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: ReviewCommand,
     },
     /// Hand-editable instruction library and a delimited block for the agent.
     Instructions {
@@ -257,6 +266,47 @@ enum ReceiptCommand {
     List,
     /// Print one receipt as stored JSON.
     Show { id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum ReviewCommand {
+    /// Print the effective rules as JSON; reads nothing else.
+    Rules,
+    /// Classify the candidate without running checks or writing files.
+    Classify {
+        /// Repository root; defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Extra candidate files, relative to --repo.
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        /// Explicit rules file; defaults to <dir>/review.json.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Print the review plan (level, lenses and check names) as JSON.
+    Plan {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Checks file; defaults to <repo>/.harpe/checks.json.
+        #[arg(long)]
+        checks: Option<PathBuf>,
+    },
+    /// Print the bounded prompt for the next review step as plain text.
+    Prompt {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        checks: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -652,7 +702,12 @@ async fn main() -> Result<()> {
                     })?;
                     let config: ChecksConfig = serde_json::from_str(&raw)
                         .with_context(|| format!("parse {}", config_path.display()))?;
-                    let paths = candidate_paths(&repo, &paths)?;
+                    let paths = harpe_receipts::candidate_paths(&repo, &paths)?;
+                    if paths.is_empty() {
+                        bail!(
+                            "no candidate files found; pass --path or run inside a git repository"
+                        );
+                    }
                     let receipt =
                         store.create(&repo, &paths, &config, std::time::SystemTime::now())?;
                     println!("{}", serde_json::to_string_pretty(&receipt)?);
@@ -668,6 +723,51 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Command::Review { dir, command } => match command {
+            ReviewCommand::Rules => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&ReviewConfig::load(&dir)?)?
+                );
+                Ok(())
+            }
+            ReviewCommand::Classify {
+                repo,
+                paths,
+                config,
+            } => {
+                let (paths, config) = review_context(&repo, &paths, config, &dir)?;
+                let assessment = harpe_review::assess(&repo, &paths, &config)?;
+                println!("{}", serde_json::to_string_pretty(&assessment)?);
+                Ok(())
+            }
+            ReviewCommand::Plan {
+                repo,
+                paths,
+                config,
+                checks,
+            } => {
+                let (paths, config) = review_context(&repo, &paths, config, &dir)?;
+                let checks = read_checks(&repo, checks)?;
+                let assessment = harpe_review::assess(&repo, &paths, &config)?;
+                let review = harpe_review::plan(&assessment, &checks);
+                println!("{}", serde_json::to_string_pretty(&review)?);
+                Ok(())
+            }
+            ReviewCommand::Prompt {
+                repo,
+                paths,
+                config,
+                checks,
+            } => {
+                let (paths, config) = review_context(&repo, &paths, config, &dir)?;
+                let checks = read_checks(&repo, checks)?;
+                let assessment = harpe_review::assess(&repo, &paths, &config)?;
+                let review = harpe_review::plan(&assessment, &checks);
+                print!("{}", harpe_review::render_prompt(&review));
+                Ok(())
+            }
+        },
         Command::Instructions { dir, command } => {
             let store = InstructionStore::new(&dir);
             match command {
@@ -986,36 +1086,37 @@ fn save_profile_config(repo: &Path, dir: &Path, config: &ProfileConfig) -> Resul
     Ok(())
 }
 
-/// Candidate files: git's tracked changes plus untracked files, best effort.
-///
-/// The receipt still works without git if the caller passes `--path`. Paths
-/// that no longer exist (deletions) are skipped: a receipt freezes what can be
-/// reviewed now, and a missing file cannot be hashed.
-fn candidate_paths(repo: &Path, extra: &[String]) -> Result<Vec<String>> {
-    let mut paths = extra.to_vec();
-    for args in [
-        &["diff", "--name-only", "HEAD", "--"][..],
-        &["ls-files", "--others", "--exclude-standard"][..],
-    ] {
-        if let Ok(output) = std::process::Command::new("git")
-            .args(args)
-            .current_dir(repo)
-            .output()
-        {
-            if output.status.success() {
-                for line in String::from_utf8_lossy(&output.stdout).lines() {
-                    paths.push(line.trim().to_owned());
-                }
-            }
-        }
-    }
-    paths.retain(|path| !path.is_empty() && repo.join(path).is_file());
-    paths.sort();
-    paths.dedup();
+/// Candidate files, rules and check names for one review command. No check is
+/// executed here: the motor only reads names so the plan can name the next step.
+fn review_context(
+    repo: &Path,
+    extra: &[String],
+    config: Option<PathBuf>,
+    dir: &Path,
+) -> Result<(Vec<String>, ReviewConfig)> {
+    let paths = harpe_receipts::candidate_paths(repo, extra)?;
     if paths.is_empty() {
         bail!("no candidate files found; pass --path or run inside a git repository");
     }
-    Ok(paths)
+    let config = match config {
+        Some(path) => ReviewConfig::read_file(&path)?,
+        None => ReviewConfig::load(dir)?,
+    };
+    Ok((paths, config))
+}
+
+/// Check names are only read for `plan` and `prompt`; `classify` does not need
+/// them and must not fail because an unrelated checks file is malformed.
+fn read_checks(repo: &Path, checks: Option<PathBuf>) -> Result<ChecksConfig> {
+    let path = checks.unwrap_or_else(|| repo.join(".harpe").join("checks.json"));
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(ChecksConfig {
+            checks: Vec::new(),
+            findings: Vec::new(),
+        }),
+        Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+    }
 }
 
 /// Add the bounded memory digest to the command only when asked to.

@@ -2,11 +2,13 @@
 //! configured checks and leave a verifiable, bounded record. Nothing here
 //! commits, pushes or decides for the person.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use harpe_receipts::{
-    bound_output, findings, hash_paths, ChecksConfig, ReceiptStore, MAX_FINDINGS, MAX_OUTPUT,
+    bound_output, candidate_paths, findings, hash_paths, ChecksConfig, ReceiptStore, MAX_FINDINGS,
+    MAX_OUTPUT,
 };
 
 struct TempDir {
@@ -234,6 +236,24 @@ fn an_empty_check_list_is_an_explicit_no_op() {
     assert!(receipt.checks.is_empty());
     assert_eq!(receipt.verdict, "sin checks");
     assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[test]
+fn candidate_paths_keeps_only_existing_files_inside_the_repository() {
+    let dir = TempDir::new("paths");
+    fs::write(dir.path().join("a.rs"), "a").unwrap();
+    fs::create_dir_all(dir.path().join("sub")).unwrap();
+    fs::write(dir.path().join("sub/b.rs"), "b").unwrap();
+    let extra = [
+        "a.rs".to_owned(),
+        "sub/b.rs".to_owned(),
+        "missing.rs".to_owned(),
+        "../secreto".to_owned(),
+        String::new(),
+    ];
+
+    let found = candidate_paths(dir.path(), &extra).unwrap();
+    assert_eq!(found, vec!["a.rs".to_owned(), "sub/b.rs".to_owned()]);
 }
 
 #[test]

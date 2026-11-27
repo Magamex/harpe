@@ -198,5 +198,20 @@ no estiman tokens ni tiempo. Sin daemon, protocolo, hooks ni configuración
 global. Verificación automática en verde; pendiente de revisión humana antes de
 commitear.
 
-Siguiente pieza candidata: revisión por niveles y delegación, postergadas según
-la sección 5.5 del documento base.
+Undécimo slice del flujo propio implementado: revisión por niveles
+(`docs/decisions/0025`). Nueva crate `harpe-review` y CLI `harpe review` con
+`rules`, `classify`, `plan` y `prompt`. Reglas declaradas y editables en
+`.harpe/review.json` (`schema: harpe-review/v1`): seis factores por defecto —
+migraciones, autenticación y secretos en `alto`; contratos, concurrencia y
+ausencia de tests en `medio` — con el nivel más alto ganando. El candidato se
+congela con el mismo SHA-256 que `harpe receipts` y el prompt resultante marca
+el contenido del repo como dato, no como instrucción, con límites de 20
+evidencias, 50 archivos y 4000 caracteres. `pasivo` sólo nombra checks, `medio`
+propone una lente y `alto` dos con revisor independiente. `plan` no ejecuta
+nada: la persona elige modelo y decide. Sin daemon, protocolo, hooks ni
+configuración global. Verificación automática en verde; pendiente de revisión
+humana antes de commitear.
+
+Siguiente pieza candidata: integración visible de la revisión en la barra
+lateral y delegación con motivo, postergadas según la sección 5.5 del documento
+base.

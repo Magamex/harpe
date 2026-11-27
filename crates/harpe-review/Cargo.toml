@@ -1,0 +1,17 @@
+[package]
+name = "harpe-review"
+version.workspace = true
+edition.workspace = true
+# harpe-review itself: MIT OR Apache-2.0 (workspace package license).
+license.workspace = true
+
+[dependencies]
+# Candidate freezing and bounded output already live in harpe-receipts
+# (MIT OR Apache-2.0); reusing them keeps both pieces hash-compatible.
+harpe-receipts = { path = "../harpe-receipts" }
+# anyhow 1.x is MIT OR Apache-2.0 (workspace dependency).
+anyhow = { workspace = true }
+# serde 1.x is MIT OR Apache-2.0 (workspace dependency).
+serde = { workspace = true }
+# serde_json 1.x is MIT (workspace dependency).
+serde_json = { workspace = true }
