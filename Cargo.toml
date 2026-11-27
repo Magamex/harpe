@@ -7,6 +7,7 @@ members = [
     "crates/harpe-tasks",
     "crates/harpe-receipts",
     "crates/harpe-review",
+    "crates/harpe-delegate",
     "crates/harpe-workflow",
     "crates/harpe-instructions",
     "crates/harpe-guard",

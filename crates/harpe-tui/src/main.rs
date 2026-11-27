@@ -3,7 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+use harpe_delegate::{
+    apply as apply_delegation, plan as plan_delegation, reasons as delegation_reasons,
+    remove as remove_delegation, Request as DelegateRequest,
+};
 use harpe_instructions::{
     apply_block, digest, render_block, resolve_target, AddRequest as InstructionRequest,
     InstructionStore,
@@ -125,6 +129,17 @@ enum Command {
         dir: PathBuf,
         #[command(subcommand)]
         command: ReviewCommand,
+    },
+    /// Delegation with a nameable motive: plan and apply an isolated worktree.
+    Delegate {
+        /// Repository root used to freeze the candidate and own the worktree.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Root with `tasks/` and `review.json`; no global config is written.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: DelegateCommand,
     },
     /// Hand-editable instruction library and a delimited block for the agent.
     Instructions {
@@ -310,6 +325,61 @@ enum ReviewCommand {
         config: Option<PathBuf>,
         #[arg(long)]
         checks: Option<PathBuf>,
+    },
+}
+
+/// Shared inputs for every delegation subcommand that needs a plan.
+#[derive(Args, Debug)]
+struct DelegateOptions {
+    /// Task id in `<dir>/tasks`; handoffs point at its file.
+    #[arg(long)]
+    task: Option<String>,
+    /// Explicit motive: `explorar`, `paralelo` or `verificar`.
+    #[arg(long)]
+    reason: Option<String>,
+    /// Destination of the isolated worktree; outside the repo by default.
+    #[arg(long)]
+    worktree: Option<PathBuf>,
+    /// Allow a worktree inside the repo, with the confusion warning.
+    #[arg(long)]
+    allow_inside: bool,
+    /// Current delegation depth; two levels is the hard limit.
+    #[arg(long, default_value_t = 0)]
+    depth: usize,
+    /// Panels already used by this task; two per task is the hard limit.
+    #[arg(long, default_value_t = 0)]
+    panels: usize,
+    /// Extra candidate files, relative to `--repo`.
+    #[arg(long = "path")]
+    paths: Vec<String>,
+}
+
+#[derive(Subcommand, Debug)]
+enum DelegateCommand {
+    /// Print the three declared motives as JSON; reads nothing else.
+    Reasons,
+    /// Print a bounded, read-only delegation plan as JSON.
+    Plan(DelegateOptions),
+    /// Print the bounded handoff prompt; no worktree is created.
+    Prompt(DelegateOptions),
+    /// Check the target and limits without writing anything.
+    Check(DelegateOptions),
+    /// Create the worktree and prompt after explicit approval.
+    Apply {
+        #[command(flatten)]
+        options: DelegateOptions,
+        /// Explicit confirmation; without it nothing is written.
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Remove a managed worktree after explicit approval.
+    Remove {
+        /// Worktree to remove; must be a git worktree of `--repo`.
+        #[arg(long)]
+        worktree: PathBuf,
+        /// Explicit confirmation for a destructive action.
+        #[arg(long)]
+        approve: bool,
     },
 }
 
@@ -777,6 +847,50 @@ async fn main() -> Result<()> {
                 Ok(())
             }
         },
+        Command::Delegate { repo, dir, command } => {
+            let request_for = |options: &DelegateOptions| DelegateRequest {
+                repo: repo.clone(),
+                dir: dir.clone(),
+                task: options.task.clone(),
+                reason: options.reason.clone(),
+                worktree: options.worktree.clone(),
+                allow_inside: options.allow_inside,
+                depth: options.depth,
+                panels: options.panels,
+                paths: options.paths.clone(),
+            };
+            match command {
+                DelegateCommand::Reasons => {
+                    println!("{}", serde_json::to_string_pretty(&delegation_reasons())?);
+                    Ok(())
+                }
+                DelegateCommand::Plan(options) => {
+                    let outcome = plan_delegation(&request_for(&options))?;
+                    println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    Ok(())
+                }
+                DelegateCommand::Prompt(options) => {
+                    let outcome = plan_delegation(&request_for(&options))?;
+                    print!("{}", outcome.prompt);
+                    Ok(())
+                }
+                DelegateCommand::Check(options) => {
+                    let outcome = plan_delegation(&request_for(&options))?;
+                    println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    Ok(())
+                }
+                DelegateCommand::Apply { options, approve } => {
+                    let outcome = apply_delegation(&request_for(&options), approve)?;
+                    println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    Ok(())
+                }
+                DelegateCommand::Remove { worktree, approve } => {
+                    let outcome = remove_delegation(&repo, &dir, &worktree, approve)?;
+                    println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    Ok(())
+                }
+            }
+        }
         Command::Instructions { dir, command } => {
             let store = InstructionStore::new(&dir);
             match command {

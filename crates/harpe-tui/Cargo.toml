@@ -24,6 +24,8 @@ harpe-tasks = { path = "../harpe-tasks" }
 harpe-receipts = { path = "../harpe-receipts" }
 # Deterministic review depth and bounded reviewer prompts (MIT OR Apache-2.0).
 harpe-review = { path = "../harpe-review" }
+# Delegation with a nameable motive and bounded worktree handoffs (MIT OR Apache-2.0).
+harpe-delegate = { path = "../harpe-delegate" }
 # Workflow states derived from files and the PTY (MIT OR Apache-2.0).
 harpe-workflow = { path = "../harpe-workflow" }
 # Hand-editable instruction library and delimited agent blocks (MIT OR Apache-2.0).

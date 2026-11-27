@@ -673,6 +673,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "harpe-delegate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "harpe-guard",
+ "harpe-receipts",
+ "harpe-review",
+ "harpe-tasks",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "harpe-detector"
 version = "0.1.0"
 dependencies = [
@@ -808,6 +821,7 @@ dependencies = [
  "clap",
  "crossterm 0.28.1",
  "harpe-client",
+ "harpe-delegate",
  "harpe-emulator",
  "harpe-guard",
  "harpe-instructions",

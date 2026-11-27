@@ -1,0 +1,16 @@
+[package]
+name = "harpe-delegate"
+version.workspace = true
+edition.workspace = true
+# harpe-delegate itself: MIT OR Apache-2.0 (workspace package license).
+license.workspace = true
+
+[dependencies]
+# Workspace crates: MIT OR Apache-2.0.
+harpe-guard = { path = "../harpe-guard" }
+harpe-receipts = { path = "../harpe-receipts" }
+harpe-review = { path = "../harpe-review" }
+harpe-tasks = { path = "../harpe-tasks" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true

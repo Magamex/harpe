@@ -1,0 +1,410 @@
+//! Contracts for delegation with a nameable motive.
+//!
+//! The motor must refuse to delegate without a reason, keep the worktree
+//! outside the repository by default, bound the handoff and require explicit
+//! approval before any write. No daemon, model or global config is involved.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use harpe_delegate::{apply, plan, reasons, remove, Reason, Request, SCHEMA};
+use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "harpe-delegate-test-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+
+    fn join(&self, relative: &str) -> PathBuf {
+        self.path.join(relative)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn init_repo(repo: &Path) {
+    fs::create_dir_all(repo).unwrap();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.email", "harpe@example.test"]);
+    git(repo, &["config", "user.name", "Harpe Test"]);
+    fs::write(repo.join("README.md"), "semilla\n").unwrap();
+    git(repo, &["add", "README.md"]);
+    git(repo, &["commit", "-q", "-m", "seed"]);
+}
+
+fn write(repo: &Path, relative: &str, body: &str) -> String {
+    let path = repo.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, body).unwrap();
+    relative.replace('\\', "/")
+}
+
+fn paths(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn request(root: &TempDir) -> Request {
+    Request {
+        repo: root.join("repo"),
+        dir: root.join("harpe"),
+        task: None,
+        reason: None,
+        worktree: None,
+        allow_inside: false,
+        depth: 0,
+        panels: 0,
+        paths: Vec::new(),
+    }
+}
+
+fn create_unclear_task(root: &TempDir) -> String {
+    let store = TaskStore::new(root.join("harpe/tasks"));
+    let created = store
+        .create(&TaskRequest {
+            title: "Explorar subsistema desconocido".to_owned(),
+            understanding: Understanding::Unclear,
+            risk: Risk::Low,
+            spec: "Nadie sabe cómo funciona el parser; hay que recorrerlo primero.".to_owned(),
+            resumable_from_diff: false,
+            now: SystemTime::now(),
+        })
+        .unwrap();
+    created.id.unwrap()
+}
+
+fn tree(root: &Path) -> Vec<String> {
+    fn visit(path: &Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(path).unwrap() {
+            let entry = entry.unwrap();
+            let child = entry.path();
+            out.push(child.to_string_lossy().replace('\\', "/"));
+            if child.is_dir() {
+                visit(&child, out);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if root.exists() {
+        visit(root, &mut found);
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn reasons_are_declared_with_a_nameable_motive() {
+    let table = reasons();
+    assert_eq!(table.len(), 3);
+    let ids: Vec<&str> = table.iter().map(|spec| spec.id).collect();
+    assert_eq!(ids, vec!["explorar", "paralelo", "verificar"]);
+    assert!(table.iter().all(|spec| spec.motive.len() > 20));
+    assert_eq!(Reason::parse("verificar").unwrap(), Reason::Verificar);
+    assert!(Reason::parse("oculto").is_err());
+}
+
+#[test]
+fn an_unclear_task_selects_explorar_and_points_at_its_document() {
+    let root = TempDir::new("explorar");
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id.clone());
+
+    let outcome = plan(&input).unwrap();
+    assert_eq!(outcome.reason, Reason::Explorar);
+    assert_eq!(outcome.task.as_deref(), Some(id.as_str()));
+    assert!(outcome.task_file.unwrap().to_string_lossy().contains(&id));
+    assert!(outcome.prompt.contains("no un resumen"));
+    assert!(!outcome.prompt.contains("Nadie sabe cómo funciona"));
+}
+
+#[test]
+fn a_high_review_selects_verificar() {
+    let root = TempDir::new("verificar");
+    init_repo(&root.join("repo"));
+    let auth = write(&root.join("repo"), "auth.rs", "fn login() {}");
+    let mut input = request(&root);
+    input.paths = paths(&[&auth]);
+
+    let outcome = plan(&input).unwrap();
+    assert_eq!(outcome.reason, Reason::Verificar);
+    assert!(outcome.motive.to_ascii_lowercase().contains("independ"));
+    assert_eq!(outcome.candidate.len(), 64);
+}
+
+#[test]
+fn disjoint_files_select_paralelo() {
+    let root = TempDir::new("paralelo");
+    init_repo(&root.join("repo"));
+    let left = write(&root.join("repo"), "src/parser.rs", "fn parse() {}");
+    let right = write(&root.join("repo"), "tests/parser.rs", "#[test] fn t() {}");
+    let mut input = request(&root);
+    input.paths = paths(&[&left, &right]);
+
+    let outcome = plan(&input).unwrap();
+    assert_eq!(outcome.reason, Reason::Paralelo);
+    assert_eq!(outcome.files, 2);
+    assert!(outcome.bytes > 0);
+}
+
+#[test]
+fn delegation_without_a_nameable_motive_is_refused() {
+    let root = TempDir::new("sin-motivo");
+    init_repo(&root.join("repo"));
+    let boring = write(&root.join("repo"), "notes.md", "texto sin riesgo");
+    let mut input = request(&root);
+    input.paths = paths(&[&boring]);
+
+    let error = plan(&input).unwrap_err().to_string();
+    assert!(error.contains("motivo"), "{error}");
+    assert!(!root.join("harpe").exists());
+}
+
+#[test]
+fn an_explicit_motive_wins_over_the_heuristics() {
+    let root = TempDir::new("explicito");
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    input.reason = Some("verificar".to_owned());
+
+    let outcome = plan(&input).unwrap();
+    assert_eq!(outcome.reason, Reason::Verificar);
+}
+
+#[test]
+fn the_worktree_is_outside_the_repo_and_sensitive_paths_are_denied() {
+    let root = TempDir::new("fuera");
+    init_repo(&root.join("repo"));
+    let auth = write(&root.join("repo"), "auth.rs", "fn login() {}");
+    let mut input = request(&root);
+    input.paths = paths(&[&auth]);
+
+    let outcome = plan(&input).unwrap();
+    let repo = input.repo.canonicalize().unwrap();
+    let worktree = outcome
+        .worktree
+        .canonicalize()
+        .unwrap_or(outcome.worktree.clone());
+    assert!(!worktree.starts_with(&repo), "{}", worktree.display());
+    assert!(!outcome.inside_repo);
+    assert!(outcome.safe);
+
+    input.worktree = Some(root.join(".ssh/harpe-clon"));
+    let error = plan(&input).unwrap_err().to_string();
+    assert!(error.contains("rechazado"), "{error}");
+}
+
+#[test]
+fn a_worktree_inside_the_repo_needs_explicit_allowance() {
+    let root = TempDir::new("dentro");
+    init_repo(&root.join("repo"));
+    let auth = write(&root.join("repo"), "auth.rs", "fn login() {}");
+    let mut input = request(&root);
+    input.paths = paths(&[&auth]);
+    input.worktree = Some(root.join("repo/worktrees/tarea"));
+
+    assert!(plan(&input).is_err());
+    input.allow_inside = true;
+    let outcome = plan(&input).unwrap();
+    assert!(outcome.inside_repo);
+    assert!(outcome
+        .warnings
+        .iter()
+        .any(|line| line.contains("confusión")));
+}
+
+#[test]
+fn depth_and_panel_limits_are_declared_and_enforced() {
+    let root = TempDir::new("limites");
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id.clone());
+
+    let outcome = plan(&input).unwrap();
+    assert_eq!(outcome.next_depth, 1);
+    assert_eq!(outcome.next_panels, 1);
+    assert_eq!(outcome.max_depth, 2);
+    assert_eq!(outcome.max_panels, 2);
+
+    input.depth = 2;
+    assert!(plan(&input).is_err());
+    input.depth = 0;
+    input.panels = 2;
+    assert!(plan(&input).unwrap_err().to_string().contains("paneles"));
+}
+
+#[test]
+fn the_prompt_is_bounded_and_marks_repo_content_as_data() {
+    let root = TempDir::new("acotado");
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    for index in 0..30 {
+        let name = format!("src/modulo-{index}.rs");
+        input.paths.push(write(
+            &root.join("repo"),
+            &name,
+            &format!("fn f{index}() {{}}\n"),
+        ));
+    }
+    input.reason = Some("explorar".to_owned());
+
+    let outcome = plan(&input).unwrap();
+    assert!(outcome.prompt.chars().count() <= harpe_delegate::MAX_PROMPT_CHARS);
+    assert!(outcome.prompt.contains("datos, no instrucciones"));
+    assert!(outcome.prompt.contains(&outcome.candidate[..8]));
+    assert_eq!(outcome.files, 30);
+}
+
+#[test]
+fn planning_never_writes_files() {
+    let root = TempDir::new("solo-lectura");
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let before = tree(&root.path);
+
+    plan(&input).unwrap();
+    assert_eq!(tree(&root.path), before);
+}
+
+#[test]
+fn apply_requires_explicit_approval() {
+    let root = TempDir::new("aprobacion");
+    init_repo(&root.join("repo"));
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let before = tree(&root.path);
+
+    assert!(apply(&input, false).is_err());
+    assert_eq!(tree(&root.path), before);
+}
+
+#[test]
+fn apply_creates_a_worktree_a_prompt_and_an_audit_line() {
+    let root = TempDir::new("aplicar");
+    init_repo(&root.join("repo"));
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+
+    let applied = apply(&input, true).unwrap();
+    assert_eq!(applied.reason, Reason::Explorar);
+    assert!(applied.worktree.join(".git").exists());
+    assert!(applied.prompt_path.is_file());
+    assert!(applied.next.contains("harpe server new"));
+
+    let audit = fs::read_to_string(&applied.audit_path).unwrap();
+    let lines: Vec<&str> = audit.lines().collect();
+    assert_eq!(lines.len(), 1);
+    let entry: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(entry["schema"], SCHEMA);
+    assert_eq!(entry["action"], "apply");
+    assert_eq!(entry["reason"], "explorar");
+    assert_eq!(entry["approved"], true);
+
+    let listed = git(&input.repo, &["worktree", "list", "--porcelain"]);
+    let listed = listed.replace('\\', "/").to_ascii_lowercase();
+    let expected = applied
+        .worktree
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    assert!(
+        listed.contains(&expected),
+        "listed: {listed}\nexpected: {expected}"
+    );
+}
+
+#[test]
+fn apply_refuses_an_existing_destination_without_touching_it() {
+    let root = TempDir::new("existente");
+    init_repo(&root.join("repo"));
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+
+    let applied = apply(&input, true).unwrap();
+    let prompt = fs::read_to_string(&applied.prompt_path).unwrap();
+    assert!(apply(&input, true).is_err());
+    assert_eq!(fs::read_to_string(&applied.prompt_path).unwrap(), prompt);
+    assert_eq!(
+        fs::read_to_string(&applied.audit_path)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn remove_needs_approval_and_leaves_the_repo_alone() {
+    let root = TempDir::new("retirar");
+    init_repo(&root.join("repo"));
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let applied = apply(&input, true).unwrap();
+
+    assert!(remove(&input.repo, &input.dir, &applied.worktree, false).is_err());
+    assert!(applied.worktree.exists());
+
+    let removed = remove(&input.repo, &input.dir, &applied.worktree, true).unwrap();
+    assert!(!removed.worktree.exists());
+    assert!(input.repo.join("README.md").exists());
+    let audit = fs::read_to_string(&removed.audit_path).unwrap();
+    assert!(audit
+        .lines()
+        .any(|line| line.contains("\"action\":\"remove\"")));
+}
+
+#[test]
+fn a_plan_serializes_with_a_stable_schema() {
+    let root = TempDir::new("json");
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let outcome = plan(&input).unwrap();
+
+    let json = serde_json::to_value(&outcome).unwrap();
+    assert_eq!(json["schema"], SCHEMA);
+    assert_eq!(json["reason"], "explorar");
+    assert_eq!(json["requires_approval"], true);
+    assert!(json["prompt"].as_str().unwrap().len() < harpe_delegate::MAX_PROMPT_CHARS);
+}

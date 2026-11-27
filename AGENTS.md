@@ -224,5 +224,22 @@ pieza `review`. Sin daemon, protocolo, hooks ni configuración global.
 Verificación automática en verde; pendiente de revisión humana antes de
 commitear.
 
-Siguiente pieza candidata: delegación con motivo, postergada según la sección 5.5
-del documento base; exige worktrees y un contrato de permisos.
+Decimotercer slice del flujo propio implementado: delegación con motivo
+(`docs/decisions/0027`). Nueva crate `harpe-delegate` y CLI `harpe delegate` con
+`reasons`, `plan`, `prompt`, `check`, `apply` y `remove`. Tres motivos declarados
+(`explorar`, `paralelo`, `verificar`): una tarea difusa elige explorar, una
+revisión alta elige verificar y unos archivos disjuntos eligen paralelo; sin
+motivo nombrable no hay plan. El worktree se crea fuera del repo por defecto y
+pasa por los guardarraíles; dentro del repo exige `--allow-inside` y avisa. El
+candidato se congela con el SHA-256 de `harpe receipts` y el costo se cuenta en
+archivos y bytes. `plan`, `prompt` y `check` son de sólo lectura; `apply` y
+`remove` piden `--approve`, auditan en `.harpe/delegations.jsonl` y respetan
+límites de dos niveles y dos paneles por tarea. El handoff apunta al documento
+de tarea, marca el repo como dato y está acotado. No se crea panel ni se llama a
+un modelo: el siguiente paso se imprime, no se ejecuta. Sin daemon, protocolo,
+hooks ni configuración global. Verificación automática en verde; pendiente de
+revisión humana antes de commitear.
+
+Siguiente pieza candidata: conectar la delegación con un panel real, que exige
+tokens por panel y un mensaje nuevo en el protocolo del daemon, además de la
+confirmación explícita para enviar teclas a un panel ajeno.

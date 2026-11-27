@@ -345,6 +345,33 @@ cada cinco segundos, respeta el perfil del panel y nunca notifica ni cambia el
 estado del flujo. Los errores en las reglas se muestran como texto acotado sin
 ocultar el PTY; ver `docs/decisions/0026`.
 
+### Delegación con motivo
+
+`harpe delegate` sólo ofrece otro agente cuando hay un motivo nombrable:
+`explorar` código desconocido, escribir en paralelo sobre archivos disjuntos o
+`verificar` de forma independiente un cambio de alto riesgo. Si no hay motivo,
+falla con un mensaje accionable. El candidato se congela con el mismo SHA-256
+de `harpe receipts` y el costo se muestra en archivos y bytes, no en tokens ni
+tiempo.
+
+```powershell
+harpe delegate reasons                                 # motivos y condiciones, JSON
+harpe delegate plan --task <id>                        # plan acotado, sin escribir
+harpe delegate prompt --task <id>                      # handoff que apunta al documento
+harpe delegate check --task <id>                       # destino, límites y guardarraíles
+harpe delegate apply --task <id> --approve             # crea worktree y prompt
+harpe delegate remove --worktree <ruta> --approve      # retira el worktree
+```
+
+El worktree se crea como hermano del repo, nunca dentro salvo `--allow-inside`
+(con aviso de confusión), y pasa por los guardarraíles: las rutas sensibles se
+rechazan. `plan`, `prompt`, `check` y `reasons` son de sólo lectura. `apply` y
+`remove` exigen `--approve`, no sobrescriben destinos existentes y dejan una
+línea en `.harpe/delegations.jsonl`. El prompt lee el documento de tarea en vez
+de parafrasearlo, marca el contenido del repo como dato y está cortado en 4000
+caracteres. No se crea ningún panel ni se llama a un modelo: `apply` imprime el
+siguiente comando para que una persona decida; ver `docs/decisions/0027`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -370,6 +397,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\profile-check.ps1                 # perfiles y derivación, de extremo a extremo
 .\scripts\review-check.ps1                  # revisión por niveles, de extremo a extremo
 .\scripts\review-sidebar-check.ps1          # revisión visible en agents, de extremo a extremo
+.\scripts\delegate-check.ps1                # delegación con motivo, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```
