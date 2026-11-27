@@ -48,8 +48,9 @@ try {
     $shown = $script:harpeOut | ConvertFrom-Json
     Check ($script:harpeExit -eq 0 -and $shown.config.project -eq 'equilibrado') 'missing file defaults to equilibrado'
     Check ($shown.plan.enabled -and $shown.plan.guard) 'balanced plan keeps the guard'
-    Check (@($shown.pieces).Count -eq 5) 'the five pieces are declared'
+    Check (@($shown.pieces).Count -eq 6) 'the six pieces are declared'
     Check (@($shown.pieces | Where-Object { $_.piece -eq 'guard' -and $_.enabled }).Count -eq 1) 'guard is on by default'
+    Check (@($shown.pieces | Where-Object { $_.piece -eq 'review' -and $_.enabled }).Count -eq 1) 'review is on by default'
     Check ($shown.cost.files -eq 0) 'empty directories have zero cost'
 
     Invoke-Harpe @('profile', '--dir', $script:dir, 'set', 'minimo', '--repo', $RepoRoot)

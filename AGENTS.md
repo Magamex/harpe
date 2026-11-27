@@ -212,6 +212,17 @@ nada: la persona elige modelo y decide. Sin daemon, protocolo, hooks ni
 configuración global. Verificación automática en verde; pendiente de revisión
 humana antes de commitear.
 
-Siguiente pieza candidata: integración visible de la revisión en la barra
-lateral y delegación con motivo, postergadas según la sección 5.5 del documento
-base.
+Duodécimo slice del flujo propio implementado: revisión visible en la barra
+lateral (`docs/decisions/0026`). `harpe agents` muestra `rev:<nivel>` en la fila
+y `revisión: <nivel> · N lentes · M señales [· independiente] · <hash corto>` en
+el detalle, derivado del mismo candidato SHA-256 que `harpe receipts`. La
+observación se recalcula en el cliente como máximo cada cinco segundos, respeta
+el perfil por panel (`minimo` y `off` la ocultan), reporta reglas rotas como
+texto acotado y nunca dispara notificaciones ni cambia el flujo. `harpe workflow
+state` añade la clave `review` y acepta `--repo`; `harpe profile show` declara la
+pieza `review`. Sin daemon, protocolo, hooks ni configuración global.
+Verificación automática en verde; pendiente de revisión humana antes de
+commitear.
+
+Siguiente pieza candidata: delegación con motivo, postergada según la sección 5.5
+del documento base; exige worktrees y un contrato de permisos.

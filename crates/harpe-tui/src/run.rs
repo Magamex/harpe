@@ -27,6 +27,7 @@ use serde_json::json;
 
 use crate::agents::{render_dashboard, AgentDashboard};
 use crate::render::{paint_to_ratatui, BackendBuffer, Crossterm28Backend, Renderer};
+use crate::review::{ReviewWatcher, REVIEW_REFRESH};
 use crate::session::{PumpOutcome, ViewSession, ViewStats};
 use crate::workflow::observe;
 
@@ -135,13 +136,18 @@ pub(crate) fn enter_dashboard_terminal() -> Result<()> {
 
 /// Live agent sidebar, driven by `session.list` polling. The terminal is
 /// restored before attaching so `attach_view` owns it exclusively.
-pub async fn run_agents(pipe: &str, interval: Duration, workflow_dir: &Path) -> Result<()> {
+pub async fn run_agents(
+    pipe: &str,
+    interval: Duration,
+    workflow_dir: &Path,
+    review_repo: &Path,
+) -> Result<()> {
     install_panic_restore();
     let mut client = Client::open_retry(pipe, 40).await?;
     let (cols, rows) = harpe_client::pipe::terminal_size();
     loop {
         enter_dashboard_terminal()?;
-        let outcome = dashboard_screen(&mut client, interval, workflow_dir).await;
+        let outcome = dashboard_screen(&mut client, interval, workflow_dir, review_repo).await;
         restore_terminal();
         match outcome? {
             DashboardExit::Quit => break,
@@ -157,10 +163,16 @@ async fn dashboard_screen(
     client: &mut Client,
     interval: Duration,
     workflow_dir: &Path,
+    review_repo: &Path,
 ) -> Result<DashboardExit> {
     let backend = Crossterm28Backend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut dashboard = AgentDashboard::default();
+    let mut review = ReviewWatcher::new(
+        review_repo.to_path_buf(),
+        workflow_dir.to_path_buf(),
+        REVIEW_REFRESH,
+    );
 
     loop {
         let response = client
@@ -174,14 +186,28 @@ async fn dashboard_screen(
             serde_json::from_value(response).context("invalid session.list response")?;
         let observations = observe(workflow_dir);
         let cost = CostReport::read(workflow_dir).unwrap_or_default();
-        match ProfileConfig::load(workflow_dir) {
+        let config_result = ProfileConfig::load(workflow_dir);
+        let review_enabled = match &config_result {
+            Ok(config) => {
+                config.plan(None).review_required
+                    || config
+                        .panels
+                        .keys()
+                        .any(|id| config.plan(Some(id)).review_required)
+            }
+            Err(_) => true,
+        };
+        let review_status = review.current(Instant::now(), review_enabled);
+        match config_result {
             Ok(config) => {
                 dashboard.update_with_workflow_and_profiles(&infos, &observations, &config);
                 dashboard.update_profiles(&config, &cost);
+                dashboard.update_review(&review_status, Some(&config));
             }
             Err(error) => {
                 dashboard.update_with_workflow(&infos, &observations);
                 dashboard.set_profile_error(error.to_string());
+                dashboard.update_review(&review_status, None);
             }
         }
         terminal.draw(|frame| render_dashboard(frame, frame.area(), &dashboard))?;

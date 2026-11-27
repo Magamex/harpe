@@ -24,6 +24,7 @@ use harpe_workflow::derive;
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
+use harpe_tui::review::{observe as observe_review, ReviewStatus};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
 use harpe_tui::workflow::observe_for;
 
@@ -66,6 +67,9 @@ enum Command {
         /// Root with `tasks/` and `receipts/`; no global config is written.
         #[arg(long, default_value = ".harpe")]
         workflow_dir: PathBuf,
+        /// Repository root used to discover review candidates; read-only.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
     },
     /// Full-screen multiplexor: one pane per session, prefix-key control.
     Mux {
@@ -428,6 +432,9 @@ enum WorkflowCommand {
         /// Optional panel id; its profile filters file-derived evidence.
         #[arg(long)]
         panel: Option<String>,
+        /// Repository root used to discover review candidates; read-only.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
     },
 }
 
@@ -555,11 +562,13 @@ async fn main() -> Result<()> {
             pipe,
             interval_ms,
             workflow_dir,
+            repo,
         } => {
             run_agents(
                 &pipe,
                 std::time::Duration::from_millis(interval_ms),
                 &workflow_dir,
+                &repo,
             )
             .await
         }
@@ -978,11 +987,16 @@ async fn main() -> Result<()> {
             }
         },
         Command::Workflow { dir, command } => match command {
-            WorkflowCommand::State { panel } => {
+            WorkflowCommand::State { panel, repo } => {
                 let config = ProfileConfig::load(&dir)?;
                 let plan = config.plan(panel.as_deref());
                 let inputs = observe_for(&dir, &plan);
                 let decision = derive(&inputs);
+                let review = if plan.review_required {
+                    observe_review(&repo, &dir)
+                } else {
+                    ReviewStatus::Off
+                };
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
@@ -993,6 +1007,7 @@ async fn main() -> Result<()> {
                         "open_tasks": inputs.open_tasks,
                         "decision_pending": inputs.decision_pending,
                         "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                        "review": review,
                     }))?
                 );
                 Ok(())

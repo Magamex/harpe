@@ -196,7 +196,7 @@ de tareas y recibos más el estado del PTY, sin preguntarle al modelo. Una líne
 que un permiso pendiente, una sola vez hasta que deje de estar pendiente.
 
 ```powershell
-harpe agents --workflow-dir .harpe
+harpe agents --workflow-dir .harpe --repo .
 harpe workflow state                 # solo lectura, imprime JSON
 harpe workflow state --dir otra/raiz
 harpe workflow state --panel abc123  # aplica el perfil de ese panel
@@ -205,8 +205,10 @@ harpe workflow state --panel abc123  # aplica el perfil de ese panel
 Sin directorios `.harpe/tasks` ni `.harpe/receipts` el flujo queda en
 `trabajando` y no notifica nada. El perfil activo puede ocultar la evidencia de
 archivos, pero nunca el estado del PTY: un permiso pendiente sigue avisando.
-No hay daemon, protocolo ni configuración global nuevos; ver `docs/decisions/0019`
-y `docs/decisions/0024`.
+La revisión por niveles también aparece en el detalle (`revisión: ...`) y en la
+fila (`rev:<nivel>`), derivada del repo con `--repo`; no dispara notificaciones.
+No hay daemon, protocolo ni configuración global nuevos; ver `docs/decisions/0019`,
+`docs/decisions/0024` y `docs/decisions/0026`.
 
 ### Instrucciones por agente
 
@@ -301,8 +303,10 @@ harpe profile panel abc123 off --repo .  # deriva ese panel
 harpe profile panel abc123 inherit --repo .
 ```
 
-El archivo es editable a mano y usa `schema: harpe-profile/v1`. `harpe agents`
-muestra `perfil`, `panel` y `costo` en el detalle. `harpe mux --profile-dir
+El archivo es editable a mano y usa `schema: harpe-profile/v1`. `harpe profile
+show` incluye la pieza `review` en la tabla; `minimo` y `off` la apagan,
+`equilibrado` y `riguroso` la encienden. `harpe agents` muestra `perfil`, `panel`
+y `costo` en el detalle. `harpe mux --profile-dir
 .harpe` añade `f:<perfil> <bytes>` a cada título; `Prefijo+f` alterna el panel
 enfocado entre su modo normal y `off`, y recuerda el modo anterior durante la
 sesión. `harpe server new --profile-dir .harpe --memory-dir .harpe/memory -- opencode`
@@ -334,6 +338,13 @@ prompt marca el contenido del repo como dato, no como instrucción, y está
 acotado. La persona decide si lo usa y con qué modelo; ver
 `docs/decisions/0025`.
 
+La misma evaluación se deriva en el cliente para `harpe agents` y `harpe
+workflow state`: el detalle muestra nivel, lentes, señales y los primeros ocho
+caracteres del hash, y la fila muestra `rev:<nivel>`. Se recalcula como máximo
+cada cinco segundos, respeta el perfil del panel y nunca notifica ni cambia el
+estado del flujo. Los errores en las reglas se muestran como texto acotado sin
+ocultar el PTY; ver `docs/decisions/0026`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -358,6 +369,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo
 .\scripts\profile-check.ps1                 # perfiles y derivación, de extremo a extremo
 .\scripts\review-check.ps1                  # revisión por niveles, de extremo a extremo
+.\scripts\review-sidebar-check.ps1          # revisión visible en agents, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

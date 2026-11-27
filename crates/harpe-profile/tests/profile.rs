@@ -225,3 +225,29 @@ fn fast_switch_disables_flow_pieces_but_not_the_guard() {
         .all(|piece| !piece.enabled));
     assert_eq!(plan.label(), "off");
 }
+
+#[test]
+fn review_is_a_declared_piece_that_profiles_can_turn_off() {
+    let balanced = Profile::Balanced.plan_for(PanelMode::Inherit);
+    assert!(balanced.review_required);
+    let settings = balanced.pieces();
+    let review = settings
+        .iter()
+        .find(|piece| piece.piece == "review")
+        .unwrap();
+    assert!(review.enabled);
+
+    let minimal = Profile::Minimal.plan_for(PanelMode::Inherit);
+    assert!(!minimal.review_required);
+    assert!(
+        !minimal
+            .pieces()
+            .iter()
+            .find(|piece| piece.piece == "review")
+            .unwrap()
+            .enabled
+    );
+
+    let off = Profile::Balanced.plan_for(PanelMode::Off);
+    assert!(!off.review_required);
+}

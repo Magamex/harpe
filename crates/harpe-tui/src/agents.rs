@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use harpe_profile::{CostReport, ProfileConfig};
+use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_workflow::{derive, WorkflowInputs, WorkflowState};
@@ -15,6 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::Frame;
 
+use crate::review::{format_review, ReviewStatus};
 use crate::workflow::filter_for_plan;
 
 const MAX_NOTICES: usize = 8;
@@ -38,6 +40,8 @@ pub struct AgentRow {
     pub usage: ResourceUsage,
     /// Effective flow profile for this panel; filled from `profile.json`.
     pub profile: String,
+    /// Deterministic review depth, filtered by the panel's flow plan.
+    pub review: ReviewStatus,
 }
 
 impl AgentRow {
@@ -57,6 +61,7 @@ impl AgentRow {
             pid: info.pid,
             usage: info.usage,
             profile: String::new(),
+            review: ReviewStatus::NoCandidates,
         }
     }
 
@@ -208,6 +213,23 @@ impl AgentDashboard {
         }
     }
 
+    /// Attach one review observation to every row. A plan with review off sees
+    /// `Off` even when the repository has a high-risk candidate; the PTY state
+    /// and the workflow state are untouched.
+    pub fn update_review(&mut self, status: &ReviewStatus, config: Option<&ProfileConfig>) {
+        for row in &mut self.rows {
+            let enabled = match config {
+                Some(config) => config.plan(Some(&row.id)).review_required,
+                None => true,
+            };
+            row.review = if enabled {
+                status.clone()
+            } else {
+                ReviewStatus::Off
+            };
+        }
+    }
+
     /// Show a profile load error without hiding the daemon's session state.
     pub fn set_profile_error(&mut self, message: impl Into<String>) {
         self.profile = Some(ProfileBanner {
@@ -293,10 +315,24 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             } else {
                 Style::default()
             };
-            let head = Line::from(vec![
+            let mut head = vec![
                 Span::styled(format!(" {icon} "), style),
                 Span::styled(row.label.clone(), style),
-            ]);
+            ];
+            if let ReviewStatus::Ready(view) = &row.review {
+                let review_style = if selected {
+                    style
+                } else if view.level == Level::Alto {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default().fg(Color::DarkGray)
+                };
+                head.push(Span::styled(
+                    format!(" rev:{}", view.level.label()),
+                    review_style,
+                ));
+            }
+            let head = Line::from(head);
             let meta = Line::from(vec![Span::styled(
                 format!(
                     "   {} · {} lines · {}",
@@ -324,6 +360,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             Line::from(format!("command: {}", row.command)),
             Line::from(format!("state: {}", row.state)),
             Line::from(format!("flujo: {} ({})", row.workflow, row.workflow_rule)),
+            Line::from(format!("revisión: {}", format_review(&row.review))),
             Line::from(format!("resources: {}", format_resources(&row.usage))),
             Line::from(format!(
                 "pid: {}",

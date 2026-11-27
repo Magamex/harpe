@@ -2,9 +2,11 @@
 //! bounded selection and a render that shows the information an operator needs.
 
 use harpe_profile::{CostReport, PanelMode, ProfileConfig};
+use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
+use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_workflow::{WorkflowInputs, WorkflowState};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
@@ -238,4 +240,55 @@ fn render_shows_sidebar_detail_and_notice() {
     assert!(text.contains("3.5%"), "{text}");
     assert!(text.contains("2p"), "{text}");
     assert!(text.contains("s2"), "{text}");
+}
+
+fn review_status() -> ReviewStatus {
+    ReviewStatus::Ready(ReviewView {
+        level: Level::Alto,
+        candidate: "0123456789abcdef".repeat(4),
+        signals: 1,
+        lenses: 2,
+        independent: true,
+        files: 3,
+    })
+}
+
+#[test]
+fn review_level_is_visible_in_the_sidebar_and_detail() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "Working", false)]);
+    dashboard.update_review(&review_status(), None);
+
+    assert_eq!(dashboard.rows[0].review, review_status());
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 18)).unwrap();
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    let text = flat(&terminal);
+    assert!(text.contains("rev:alto"), "{text}");
+    assert!(text.contains("revisión: alto"), "{text}");
+    assert!(text.contains("2 lentes"), "{text}");
+    assert!(text.contains("independiente"), "{text}");
+    assert!(text.contains("01234567"), "{text}");
+}
+
+#[test]
+fn a_bypassed_panel_hides_review_but_not_the_pty_state() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "WaitingPermission", true)]);
+    let mut config = ProfileConfig::default();
+    config.set_panel("s1", PanelMode::Off);
+    dashboard.update_review(&review_status(), Some(&config));
+
+    assert_eq!(dashboard.rows[0].review, ReviewStatus::Off);
+    assert!(dashboard.rows[0].blocked(), "the PTY decision still pages");
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 18)).unwrap();
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    let text = flat(&terminal);
+    assert!(text.contains("revisión: off"), "{text}");
+    assert!(!text.contains("rev:alto"), "{text}");
 }

@@ -87,6 +87,11 @@ impl Profile {
         !matches!(self, Self::Minimal)
     }
 
+    /// Whether deterministic review depth is shown in the sidebar.
+    pub fn review_required(self) -> bool {
+        !matches!(self, Self::Minimal)
+    }
+
     /// Whether file-derived decisions appear in the notice strip.
     pub fn notices(self) -> bool {
         !matches!(self, Self::Minimal)
@@ -114,6 +119,7 @@ impl Profile {
             },
             task_documents: panel != PanelMode::Off && self.task_documents(),
             receipt_required: panel != PanelMode::Off && self.receipt_required(),
+            review_required: panel != PanelMode::Off && self.review_required(),
             notices: panel != PanelMode::Off && self.notices(),
             guard: true,
         }
@@ -300,6 +306,7 @@ pub struct FlowPlan {
     pub memory_chars: usize,
     pub task_documents: bool,
     pub receipt_required: bool,
+    pub review_required: bool,
     pub notices: bool,
     pub guard: bool,
 }
@@ -330,6 +337,11 @@ impl FlowPlan {
                 piece: "receipts",
                 enabled: self.receipt_required,
                 limit: usize::from(self.receipt_required),
+            },
+            PieceSetting {
+                piece: "review",
+                enabled: self.review_required,
+                limit: usize::from(self.review_required),
             },
             PieceSetting {
                 piece: "notices",
