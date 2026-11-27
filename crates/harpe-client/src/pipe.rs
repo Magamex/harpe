@@ -131,6 +131,66 @@ pub async fn stats(pipe: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Ask the daemon to create a delegated panel. The token is printed once in
+/// the response; callers must store it themselves if they want to attach or
+/// send keys later.
+pub async fn delegate(pipe: &str, params: Value) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client.request(request("session.delegate", params)).await?;
+    if response.get("ok") != Some(&Value::Bool(true)) {
+        bail!("session.delegate failed: {response}");
+    }
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    Ok(())
+}
+
+/// Close one session. A delegated panel needs its token and explicit approval.
+pub async fn close_with(pipe: &str, id: &str, token: Option<&str>, approve: bool) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client
+        .request(request(
+            "session.close",
+            json!({
+                "id": id,
+                "token": token,
+                "approve": approve,
+            }),
+        ))
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    if response.get("ok") != Some(&Value::Bool(true)) {
+        bail!("session.close failed: {response}");
+    }
+    Ok(())
+}
+
+/// Send one explicit, approved control message of keys to a delegated panel.
+pub async fn delegate_send(
+    pipe: &str,
+    id: &str,
+    token: &str,
+    data: &str,
+    approve: bool,
+) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client
+        .request(request(
+            "session.delegate_send",
+            json!({
+                "id": id,
+                "token": token,
+                "data": protocol::b64_encode(data.as_bytes()),
+                "approve": approve,
+            }),
+        ))
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    if response.get("ok") != Some(&Value::Bool(true)) {
+        bail!("session.delegate_send failed: {response}");
+    }
+    Ok(())
+}
+
 pub async fn shutdown(pipe: &str) -> Result<()> {
     let mut client = Client::open_retry(pipe, 40).await?;
     let response = client.request(json!({ "method": "shutdown" })).await?;

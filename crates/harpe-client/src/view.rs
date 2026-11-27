@@ -75,6 +75,19 @@ pub fn cursor_command(style: CursorStyle) -> SetCursorStyle {
 /// Attaches to a session and runs the full-screen viewer. Detaching with
 /// Ctrl+Shift+Q leaves the session running on the daemon.
 pub async fn attach_view(pipe: &str, id: &str, cols: u16, rows: u16, fps: u16) -> Result<()> {
+    attach_view_with_token(pipe, id, None, cols, rows, fps).await
+}
+
+/// Same viewer, with the scoped token required by a delegated panel. The
+/// token stays on this connection and authorises its `input`/`resize` events.
+pub async fn attach_view_with_token(
+    pipe: &str,
+    id: &str,
+    token: Option<&str>,
+    cols: u16,
+    rows: u16,
+    fps: u16,
+) -> Result<()> {
     install_panic_restore();
     terminal::enable_raw_mode().context("enable raw mode")?;
     let mut stdout = io::stdout();
@@ -89,7 +102,10 @@ pub async fn attach_view(pipe: &str, id: &str, cols: u16, rows: u16, fps: u16) -
 
     let mut client = Client::open(pipe).await?;
     let response = client
-        .request(request("session.attach", json!({ "id": id })))
+        .request(request(
+            "session.attach",
+            json!({ "id": id, "token": token }),
+        ))
         .await?;
     if response.get("ok") != Some(&Value::Bool(true)) {
         bail!("session.attach failed: {response}");

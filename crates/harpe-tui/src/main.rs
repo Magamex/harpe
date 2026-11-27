@@ -572,11 +572,74 @@ enum ServerCommand {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+    /// Create a delegated panel in an isolated worktree (one-shot token).
+    Delegate {
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        /// Parent session id; a delegated parent also needs --token.
+        #[arg(long)]
+        parent: String,
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long)]
+        worktree: PathBuf,
+        #[arg(long)]
+        repo: PathBuf,
+        /// Allow a worktree inside the repo, with the confusion warning.
+        #[arg(long)]
+        allow_inside: bool,
+        /// `explorar`, `paralelo` or `verificar`.
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        candidate: Option<String>,
+        /// Read the bounded handoff from this file, written by `delegate apply`.
+        #[arg(long)]
+        prompt: PathBuf,
+        /// Explicit confirmation; without it the daemon creates nothing.
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        cols: Option<u16>,
+        #[arg(long)]
+        rows: Option<u16>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Send keys to a delegated panel with its token and explicit approval.
+    DelegateSend {
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        token: String,
+        #[arg(long)]
+        approve: bool,
+        /// Literal text sent as keys; the daemon receives it base64-encoded.
+        #[arg(long)]
+        data: String,
+    },
+    /// Close a session; delegated panels need --token and --approve.
+    Close {
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        id: String,
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long)]
+        approve: bool,
+    },
     /// Attach the daemon-side viewer (Ctrl+Shift+Q detaches).
     Attach {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
         pipe: String,
         id: String,
+        /// Required for a delegated panel; ignored for human sessions.
+        #[arg(long)]
+        token: Option<String>,
         #[arg(long, default_value_t = 120)]
         cols: u16,
         #[arg(long, default_value_t = 40)]
@@ -1189,13 +1252,64 @@ async fn main() -> Result<()> {
                 let command = command_with_memory(command, memory_dir, limit, max_chars)?;
                 client::new(&pipe, &command, cols, rows).await
             }
+            ServerCommand::Delegate {
+                pipe,
+                parent,
+                token,
+                worktree,
+                repo,
+                allow_inside,
+                reason,
+                task,
+                candidate,
+                prompt,
+                approve,
+                cols,
+                rows,
+                command,
+            } => {
+                let handoff = std::fs::read_to_string(&prompt)
+                    .with_context(|| format!("read {}", prompt.display()))?;
+                let params = serde_json::json!({
+                    "id": parent,
+                    "token": token,
+                    "worktree": worktree,
+                    "repo": repo,
+                    "allow_inside": allow_inside,
+                    "command": command,
+                    "prompt": handoff,
+                    "reason": reason,
+                    "task": task,
+                    "candidate": candidate,
+                    "approve": approve,
+                    "cols": cols,
+                    "rows": rows,
+                });
+                client::delegate(&pipe, params).await
+            }
+            ServerCommand::DelegateSend {
+                pipe,
+                id,
+                token,
+                approve,
+                data,
+            } => client::delegate_send(&pipe, &id, &token, &data, approve).await,
+            ServerCommand::Close {
+                pipe,
+                id,
+                token,
+                approve,
+            } => client::close_with(&pipe, &id, token.as_deref(), approve).await,
             ServerCommand::Attach {
                 pipe,
                 id,
+                token,
                 cols,
                 rows,
                 fps,
-            } => client::attach_view(&pipe, &id, cols, rows, fps).await,
+            } => {
+                client::attach_view_with_token(&pipe, &id, token.as_deref(), cols, rows, fps).await
+            }
             ServerCommand::Stats { pipe, id } => client::stats(&pipe, &id).await,
             ServerCommand::Shutdown { pipe } => client::shutdown(&pipe).await,
         },

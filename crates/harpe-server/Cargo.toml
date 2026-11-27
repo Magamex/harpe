@@ -12,6 +12,8 @@ harpe-pty = { path = "../harpe-pty" }
 harpe-detector = { path = "../harpe-detector" }
 # Shared pipe client, input, render and attached viewer (MIT OR Apache-2.0).
 harpe-client = { path = "../harpe-client" }
+# Sensitive-path denial for delegated worktrees (MIT OR Apache-2.0).
+harpe-guard = { path = "../harpe-guard" }
 # tokio 1.x is MIT (workspace dependency).
 tokio = { workspace = true }
 # serde 1.x is MIT OR Apache-2.0 (workspace dependency).

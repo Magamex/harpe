@@ -147,7 +147,17 @@ fn unified_binary_exposes_every_subcommand() {
         .expect("run harpe server --help");
     assert!(output.status.success(), "harpe server --help failed");
     let help = String::from_utf8_lossy(&output.stdout);
-    for name in ["serve", "list", "new", "attach", "stats", "shutdown"] {
+    for name in [
+        "serve",
+        "list",
+        "new",
+        "delegate",
+        "delegate-send",
+        "close",
+        "attach",
+        "stats",
+        "shutdown",
+    ] {
         assert!(
             help.contains(name),
             "missing {name} in server --help: {help}"

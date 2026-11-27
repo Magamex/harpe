@@ -372,6 +372,29 @@ de parafrasearlo, marca el contenido del repo como dato y está cortado en 4000
 caracteres. No se crea ningún panel ni se llama a un modelo: `apply` imprime el
 siguiente comando para que una persona decida; ver `docs/decisions/0027`.
 
+### Panel delegado con token
+
+`harpe server delegate` convierte ese worktree en un panel real: el daemon
+lanza el PTY dentro del directorio aislado y devuelve una sola vez un token por
+panel. Ese token no aparece en `session.list` ni en la auditoría, y se exige
+para adjuntar, redimensionar, teclear y cerrar el panel. Lanzar, enviar teclas y
+cerrar un panel ajeno requieren además `--approve`; las sesiones humanas siguen
+usando el pipe local sin tokens.
+
+```powershell
+harpe server delegate --parent <id> --worktree <ruta> --repo <ruta> `
+  --reason explorar --task <id> --candidate <sha> --prompt <archivo> `
+  --approve -- cmd.exe /c opencode
+harpe server delegate-send --id <id> --token <token> --approve --data 'texto'
+harpe server attach <id> --token <token>
+harpe server close <id> --token <token> --approve
+```
+
+El daemon comprueba el motivo, que el handoff esté acotado y llegue al comando,
+el SHA-256 del candidato, los guardarraíles del worktree y los límites de dos
+niveles y dos paneles por tarea. El mux todavía no guarda tokens por panel;
+ver `docs/decisions/0028`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -398,6 +421,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\review-check.ps1                  # revisión por niveles, de extremo a extremo
 .\scripts\review-sidebar-check.ps1          # revisión visible en agents, de extremo a extremo
 .\scripts\delegate-check.ps1                # delegación con motivo, de extremo a extremo
+.\scripts\delegated-panel-check.ps1         # panel delegado con token, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

@@ -783,6 +783,7 @@ dependencies = [
  "harpe-client",
  "harpe-detector",
  "harpe-emulator",
+ "harpe-guard",
  "harpe-pty",
  "serde",
  "serde_json",

@@ -1,10 +1,12 @@
 //! Daemon that accepts concurrent pipe clients and keeps sessions alive when
 //! a client disconnects.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{broadcast, Mutex};
@@ -14,6 +16,7 @@ use tokio::net::windows::named_pipe::{NamedPipeServer, PipeMode, ServerOptions};
 #[cfg(unix)]
 use tokio::net::UnixListener;
 
+use crate::delegation;
 use crate::protocol;
 use crate::session::{OutputChunk, SessionInfo, SessionManager};
 
@@ -21,6 +24,7 @@ const MAX_INSTANCES: usize = 64;
 
 struct AttachState {
     id: String,
+    token: Option<String>,
     sub: u64,
     next_offset: u64,
     rx: Option<UnboundedChunkReceiver>,
@@ -30,7 +34,14 @@ type UnboundedChunkReceiver = tokio::sync::mpsc::UnboundedReceiver<OutputChunk>;
 
 enum Dispatch {
     Response(Value),
-    Attach(SessionInfo, u64, Vec<u8>, u64, UnboundedChunkReceiver),
+    Attach(
+        SessionInfo,
+        Option<String>,
+        u64,
+        Vec<u8>,
+        u64,
+        UnboundedChunkReceiver,
+    ),
 }
 
 /// Sends one whole JSON frame while holding the pipe writer lock, so two
@@ -229,12 +240,14 @@ where
                     };
                     match protocol::kind(&message).unwrap_or("") {
                         "input" => {
+                            manager.require_token(&state.id, state.token.as_deref())?;
                             let data = protocol::b64_decode(string_field(&message, "data"))?;
                             if let Some(session) = manager.get(&state.id) {
                                 session.write_input(data)?;
                             }
                         }
                         "resize" => {
+                            manager.require_token(&state.id, state.token.as_deref())?;
                             let (cols, rows) = size_fields(&message)?;
                             if let Some(session) = manager.get(&state.id) {
                                 session.resize(cols, rows)?;
@@ -279,7 +292,7 @@ where
                         Ok(Dispatch::Response(response)) => {
                             send_locked(&writer, &response).await?
                         }
-                        Ok(Dispatch::Attach(info, sub, snapshot, next_offset, rx)) => {
+                        Ok(Dispatch::Attach(info, token, sub, snapshot, next_offset, rx)) => {
                             send_locked(&writer, &protocol::ok()).await?;
                             if !snapshot.is_empty() {
                                 let event = json!({
@@ -291,6 +304,7 @@ where
                             }
                             attached = Some(AttachState {
                                 id: info.id,
+                                token,
                                 sub,
                                 next_offset,
                                 rx: Some(rx),
@@ -337,18 +351,66 @@ fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
         }
         "session.attach" => {
             let id = required_id(&params)?;
+            let token = optional_string(&params, "token");
+            manager.require_token(&id, token.as_deref())?;
             let session = manager.get(&id).context("session not found")?;
             let (sub, snapshot, next_offset, rx) = session.attach()?;
             Ok(Dispatch::Attach(
                 session.info(&id),
+                token,
                 sub,
                 snapshot,
                 next_offset,
                 rx,
             ))
         }
+        "session.delegate" => {
+            let request = delegation::parse(&params)?;
+            ensure!(
+                request.approve,
+                "se requiere aprobación explícita para lanzar un panel delegado"
+            );
+            let parent_token = request.token.as_deref();
+            manager.require_token(&request.parent, parent_token)?;
+            delegation::validate_reason(&request.reason)?;
+            delegation::validate_candidate(request.candidate.as_deref())?;
+            delegation::validate_prompt(&request.prompt, &request.command)?;
+            delegation::validate_target(&request.repo, &request.worktree, request.allow_inside)?;
+            // Check the audit destination before spawning, so an unsafe log
+            // path cannot leave an untracked panel behind.
+            let audit = audit_path(&request.repo)?;
+            let (info, entry) = manager.create_delegated(request.clone())?;
+            if let Err(error) = record_audit(
+                &audit,
+                &delegation::audit_line(&request, entry.depth, entry.panels),
+            ) {
+                manager.close(&info.id);
+                return Err(error);
+            }
+            Ok(Dispatch::Response(json!({
+                "ok": true,
+                "id": info.id,
+                "token": entry.token,
+                "reason": entry.reason,
+                "depth": entry.depth,
+                "panels": entry.panels,
+                "task": request.task,
+                "worktree": request.worktree,
+                "candidate": request.candidate,
+            })))
+        }
+        "session.delegate_send" => {
+            let id = required_id(&params)?;
+            let token = optional_string(&params, "token");
+            let approve = params["approve"].as_bool().unwrap_or(false);
+            let data = protocol::b64_decode(string_field(&params, "data"))?;
+            manager.delegate_send(&id, token.as_deref(), approve, data)?;
+            Ok(Dispatch::Response(protocol::ok()))
+        }
         "session.resize" => {
             let id = required_id(&params)?;
+            let token = optional_string(&params, "token");
+            manager.require_token(&id, token.as_deref())?;
             let (cols, rows) = size_fields(&params)?;
             let session = manager.get(&id).context("session not found")?;
             session.resize(cols, rows)?;
@@ -356,7 +418,10 @@ fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
         }
         "session.close" => {
             let id = required_id(&params)?;
-            Ok(Dispatch::Response(json!({ "ok": manager.close(&id) })))
+            let token = optional_string(&params, "token");
+            let approve = params["approve"].as_bool().unwrap_or(false);
+            let closed = manager.close_with(&id, token.as_deref(), approve)?;
+            Ok(Dispatch::Response(json!({ "ok": closed })))
         }
         "session.stats" => {
             let id = required_id(&params)?;
@@ -381,7 +446,46 @@ fn string_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn size_fields(params: &Value) -> Result<(u16, u16)> {
+fn optional_string(params: &Value, key: &str) -> Option<String> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+/// Resolve and check the local audit destination without writing anything.
+fn audit_path(repo: &Path) -> Result<PathBuf> {
+    let path = repo.join(".harpe").join("delegations.jsonl");
+    let check = harpe_guard::check_target(repo, &path, false)?;
+    ensure!(
+        check.allowed,
+        "no se puede auditar en {}: {}",
+        check.path.display(),
+        check.reason.as_deref().unwrap_or("ruta sensible")
+    );
+    Ok(check.path)
+}
+
+/// Append one audited launch to the repo's local delegation log. No token is
+/// ever written, and the path is checked against the same guardrails as the
+/// rest of the flow.
+fn record_audit(path: &Path, line: &Value) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    let previous = fs::read_to_string(path).unwrap_or_default();
+    let mut lines: Vec<String> = previous.lines().map(str::to_owned).collect();
+    lines.push(line.to_string());
+    if lines.len() > delegation::MAX_AUDIT_LINES {
+        lines.drain(..lines.len() - delegation::MAX_AUDIT_LINES);
+    }
+    let mut body = lines.join("\n");
+    body.push('\n');
+    fs::write(path, body).with_context(|| format!("write {}", path.display()))
+}
+
+pub(crate) fn size_fields(params: &Value) -> Result<(u16, u16)> {
     let limit = u64::from(u16::MAX);
     let cols = params
         .get("cols")

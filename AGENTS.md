@@ -240,6 +240,20 @@ un modelo: el siguiente paso se imprime, no se ejecuta. Sin daemon, protocolo,
 hooks ni configuración global. Verificación automática en verde; pendiente de
 revisión humana antes de commitear.
 
-Siguiente pieza candidata: conectar la delegación con un panel real, que exige
-tokens por panel y un mensaje nuevo en el protocolo del daemon, además de la
-confirmación explícita para enviar teclas a un panel ajeno.
+Decimocuarto slice del flujo propio implementado: panel delegado con token
+(`docs/decisions/0028`). El daemon abre un PTY real en el worktree aislado con
+`session.delegate`, devuelve un token por panel que no aparece en
+`session.list`, y lo exige para adjuntar, redimensionar, teclear y cerrar.
+Lanzar, enviar teclas con `session.delegate_send` y cerrar un panel ajeno piden
+`--approve`; las sesiones humanas conservan el pipe local sin tokens.
+`PtySession::spawn_with` sólo cambia el `cwd` del hijo. El daemon verifica motivo,
+handoff acotado e inyectado, SHA-256, guardarraíles del worktree y límites de dos
+niveles y dos paneles por tarea, y audita sin tokens. `harpe server delegate`,
+`delegate-send`, `close` y `attach --token` exponen el mismo contrato; el mux
+todavía no guarda tokens por panel. Sin modelo, hooks ni configuración global.
+Verificación automática en verde; pendiente de revisión humana antes de
+commitear.
+
+Siguiente pieza candidata: tokens por panel en el mux, sin filtrarlos en la
+vista pública, con distinción entre paneles propios y ajenos y confirmación
+antes de teclear en un panel ajeno.

@@ -42,8 +42,22 @@ pub struct PtySession {
 }
 
 impl PtySession {
-    /// Starts `command` in a new PTY of at least one row and one column.
+    /// Starts `command` in a new PTY of at least one row and one column,
+    /// inheriting the daemon's current directory.
     pub fn spawn(command: &[String], cols: u16, rows: u16) -> Result<Self> {
+        Self::spawn_with(command, cols, rows, None)
+    }
+
+    /// Starts `command` in an isolated directory, for delegated worktrees.
+    ///
+    /// Only the child's `cwd` changes: no extra environment is inherited or
+    /// cleared here, so the caller stays in control of that separate decision.
+    pub fn spawn_with(
+        command: &[String],
+        cols: u16,
+        rows: u16,
+        cwd: Option<&std::path::Path>,
+    ) -> Result<Self> {
         ensure!(!command.is_empty(), "command must not be empty");
 
         let cols = cols.max(1);
@@ -61,6 +75,9 @@ impl PtySession {
         let mut builder = CommandBuilder::new(&plan.program);
         builder.args(&plan.args);
         builder.env("TERM", "xterm-256color");
+        if let Some(dir) = cwd {
+            builder.cwd(dir);
+        }
         let child = pair.slave.spawn_command(builder).context("spawn child")?;
         drop(pair.slave);
 

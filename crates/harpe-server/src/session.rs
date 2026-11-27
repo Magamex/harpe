@@ -2,6 +2,7 @@
 //! independent subscribers that survive client disconnects.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,6 +14,7 @@ use harpe_detector::state::AgentState;
 use harpe_pty::PtySession;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::delegation::{self, Delegation};
 use crate::resources::ResourceUsage;
 
 /// Maximum number of complete lines retained per session.
@@ -146,7 +148,18 @@ pub struct SessionStats {
 impl Session {
     /// Starts the child PTY, a worker thread and the async output forwarder.
     pub fn spawn(id: &str, command: Vec<String>, cols: u16, rows: u16) -> Result<Self> {
-        let pty = PtySession::spawn(&command, cols, rows).context("spawn PTY")?;
+        Self::spawn_in(id, command, cols, rows, None)
+    }
+
+    /// Starts the child PTY in an isolated directory for a delegated panel.
+    pub fn spawn_in(
+        id: &str,
+        command: Vec<String>,
+        cols: u16,
+        rows: u16,
+        cwd: Option<&Path>,
+    ) -> Result<Self> {
+        let pty = PtySession::spawn_with(&command, cols, rows, cwd).context("spawn PTY")?;
         let pid = pty.process_id();
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
         let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<OutputChunk>();
@@ -386,24 +399,134 @@ fn pty_worker(
     alive.store(false, Ordering::Release);
 }
 
-/// Owns the sessions created by all connected clients.
+/// Owns the sessions created by all connected clients, plus the scoped
+/// permissions of the panels created by delegation.
 #[derive(Clone, Default)]
 pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    delegations: Arc<Mutex<HashMap<String, Delegation>>>,
 }
 
 impl SessionManager {
     pub fn create(&self, command: Vec<String>, cols: u16, rows: u16) -> Result<SessionInfo> {
+        self.create_in(command, cols, rows, None)
+    }
+
+    pub fn create_in(
+        &self,
+        command: Vec<String>,
+        cols: u16,
+        rows: u16,
+        cwd: Option<&Path>,
+    ) -> Result<SessionInfo> {
         anyhow::ensure!(!command.is_empty(), "command must not be empty");
         let id = uuid::Uuid::new_v4().to_string();
-        let session = Session::spawn(&id, command.clone(), cols, rows)?;
+        let session = Session::spawn_in(&id, command.clone(), cols, rows, cwd)?;
         let info = session.info(&id);
         lock(&self.sessions).insert(id, session);
         Ok(info)
     }
 
+    /// Create a panel in its own worktree. Depth and panel counts come from
+    /// this store, never from the request, so a client cannot raise its limits.
+    pub fn create_delegated(
+        &self,
+        request: delegation::Request,
+    ) -> Result<(SessionInfo, Delegation)> {
+        let parent = self
+            .get(&request.parent)
+            .context("panel padre no encontrado")?;
+        drop(parent);
+
+        let parent_depth = self
+            .delegation(&request.parent)
+            .map(|entry| entry.depth)
+            .unwrap_or(0);
+        let depth = parent_depth.saturating_add(1);
+        anyhow::ensure!(
+            depth <= delegation::MAX_DEPTH,
+            "profundidad {depth} supera el máximo de {}",
+            delegation::MAX_DEPTH
+        );
+
+        let task_key = request
+            .task
+            .clone()
+            .unwrap_or_else(|| request.parent.clone());
+        let mut delegations = lock(&self.delegations);
+        let panels = delegations
+            .values()
+            .filter(|entry| entry.task_key == task_key)
+            .count()
+            .saturating_add(1);
+        anyhow::ensure!(
+            panels <= delegation::MAX_PANELS,
+            "límite de paneles por tarea alcanzado: {panels} de {}",
+            delegation::MAX_PANELS
+        );
+
+        let info = self.create_in(
+            request.command.clone(),
+            request.cols,
+            request.rows,
+            Some(&request.worktree),
+        )?;
+        let entry = Delegation {
+            token: delegation::new_token(),
+            parent: request.parent.clone(),
+            task_key,
+            reason: request.reason.clone(),
+            depth,
+            panels,
+            worktree: request.worktree.clone(),
+        };
+        delegations.insert(info.id.clone(), entry.clone());
+        Ok((info, entry))
+    }
+
     pub fn get(&self, id: &str) -> Option<Session> {
         lock(&self.sessions).get(id).cloned()
+    }
+
+    pub fn delegation(&self, id: &str) -> Option<Delegation> {
+        lock(&self.delegations).get(id).cloned()
+    }
+
+    /// Human sessions stay on the old local-pipe contract. A delegated panel
+    /// requires the token handed out at creation time.
+    pub fn require_token(&self, id: &str, token: Option<&str>) -> Result<()> {
+        if let Some(entry) = self.delegation(id) {
+            let given = token.context("este panel delegado requiere token")?;
+            anyhow::ensure!(given == entry.token, "el token del panel no coincide");
+        }
+        Ok(())
+    }
+
+    /// Destructive or out-of-panel actions need both the token and a human
+    /// confirmation carried in the same request.
+    pub fn require_approval(&self, id: &str, token: Option<&str>, approve: bool) -> Result<()> {
+        self.require_token(id, token)?;
+        if self.delegation(id).is_some() {
+            anyhow::ensure!(
+                approve,
+                "se requiere aprobación explícita (--approve) para este panel ajeno"
+            );
+        }
+        Ok(())
+    }
+
+    /// Send keys through a control request. Streaming input still goes through
+    /// the attached connection, which carries the same token from `attach`.
+    pub fn delegate_send(
+        &self,
+        id: &str,
+        token: Option<&str>,
+        approve: bool,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        self.require_approval(id, token, approve)?;
+        let session = self.get(id).context("session not found")?;
+        session.write_input(data)
     }
 
     pub fn list(&self) -> Vec<SessionInfo> {
@@ -415,6 +538,7 @@ impl SessionManager {
 
     pub fn close(&self, id: &str) -> bool {
         let session = lock(&self.sessions).remove(id);
+        lock(&self.delegations).remove(id);
         match session {
             Some(session) => {
                 session.close();
@@ -424,8 +548,14 @@ impl SessionManager {
         }
     }
 
+    pub fn close_with(&self, id: &str, token: Option<&str>, approve: bool) -> Result<bool> {
+        self.require_approval(id, token, approve)?;
+        Ok(self.close(id))
+    }
+
     pub fn clear(&self) {
         let sessions = std::mem::take(&mut *lock(&self.sessions));
+        lock(&self.delegations).clear();
         for (_, session) in sessions {
             session.close();
         }
