@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use harpe_instructions::{
+    apply_block, digest, render_block, resolve_target, AddRequest as InstructionRequest,
+    InstructionStore,
+};
 use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_receipts::{ChecksConfig, ReceiptStore};
@@ -100,6 +104,14 @@ enum Command {
         dir: PathBuf,
         #[command(subcommand)]
         command: ReceiptCommand,
+    },
+    /// Hand-editable instruction library and a delimited block for the agent.
+    Instructions {
+        /// Directory holding the Markdown entries; no global config is written.
+        #[arg(long, default_value = ".harpe/instructions")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: InstructionCommand,
     },
     /// Deterministic workflow state derived from files (read-only).
     Workflow {
@@ -213,6 +225,50 @@ enum ReceiptCommand {
     List,
     /// Print one receipt as stored JSON.
     Show { id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum InstructionCommand {
+    /// Create the instruction directory and an empty `.gitkeep`.
+    Init,
+    /// Add one Markdown entry with a motive and its loading contexts.
+    Add {
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        why: String,
+        /// `general` always loads; any other name is a context.
+        #[arg(long = "context")]
+        contexts: Vec<String>,
+        #[arg(long)]
+        body: String,
+    },
+    /// List entries as JSON.
+    List,
+    /// Print one entry as stored Markdown.
+    Show { id: String },
+    /// Print the bounded, delimited block (no file is written).
+    Render {
+        #[arg(long, default_value = "general")]
+        context: String,
+    },
+    /// Install the block in an agent's instruction file. Dry run by default.
+    Install {
+        #[arg(long, default_value = "general")]
+        context: String,
+        /// `opencode` has a verified default: AGENTS.md in the working dir.
+        #[arg(long, default_value = "opencode")]
+        agent: String,
+        /// Explicit destination; required for agents without a verified convention.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Actually write; without it the resulting file is only printed.
+        #[arg(long)]
+        apply: bool,
+        /// Replace a block edited by hand (foreign blocks are never touched).
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -471,6 +527,84 @@ async fn main() -> Result<()> {
                 }
                 ReceiptCommand::Show { id } => {
                     println!("{}", serde_json::to_string_pretty(&store.get(&id)?)?);
+                    Ok(())
+                }
+            }
+        }
+        Command::Instructions { dir, command } => {
+            let store = InstructionStore::new(&dir);
+            match command {
+                InstructionCommand::Init => {
+                    println!("{}", store.init()?.display());
+                    Ok(())
+                }
+                InstructionCommand::Add {
+                    title,
+                    why,
+                    contexts,
+                    body,
+                } => {
+                    let entry = store.add(&InstructionRequest {
+                        title,
+                        why,
+                        contexts,
+                        body,
+                    })?;
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                    Ok(())
+                }
+                InstructionCommand::List => {
+                    println!("{}", serde_json::to_string_pretty(&store.list()?)?);
+                    Ok(())
+                }
+                InstructionCommand::Show { id } => {
+                    print!("{}", store.get(&id)?.to_markdown());
+                    Ok(())
+                }
+                InstructionCommand::Render { context } => {
+                    let entries = store.list()?;
+                    let text = digest(&entries, &context, harpe_instructions::MAX_DIGEST_CHARS);
+                    print!("{}", render_block(&text, &context));
+                    Ok(())
+                }
+                InstructionCommand::Install {
+                    context,
+                    agent,
+                    file,
+                    apply,
+                    force,
+                } => {
+                    let target = resolve_target(&agent, file.as_deref())?;
+                    let entries = store.list()?;
+                    let text = digest(&entries, &context, harpe_instructions::MAX_DIGEST_CHARS);
+                    let block = render_block(&text, &context);
+                    let existing = match std::fs::read_to_string(&target) {
+                        Ok(text) => text,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+                        Err(error) => {
+                            return Err(error)
+                                .with_context(|| format!("read {}", target.display()));
+                        }
+                    };
+                    let result = apply_block(&existing, &block, force)?;
+                    if apply {
+                        let name = target
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .context("invalid instruction file name")?;
+                        let temporary = target.with_file_name(format!(".{name}.harpe-tmp"));
+                        std::fs::write(&temporary, &result)
+                            .with_context(|| format!("write {}", temporary.display()))?;
+                        if let Err(error) = std::fs::rename(&temporary, &target) {
+                            let _ = std::fs::remove_file(&temporary);
+                            return Err(error)
+                                .with_context(|| format!("publish {}", target.display()));
+                        }
+                        eprintln!("bloque instalado en {}", target.display());
+                    } else {
+                        print!("{result}");
+                        eprintln!("dry run; pasa --apply para escribir {}", target.display());
+                    }
                     Ok(())
                 }
             }

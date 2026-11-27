@@ -24,6 +24,8 @@ harpe-tasks = { path = "../harpe-tasks" }
 harpe-receipts = { path = "../harpe-receipts" }
 # Workflow states derived from files and the PTY (MIT OR Apache-2.0).
 harpe-workflow = { path = "../harpe-workflow" }
+# Hand-editable instruction library and delimited agent blocks (MIT OR Apache-2.0).
+harpe-instructions = { path = "../harpe-instructions" }
 # ratatui 0.30 is MIT (workspace dependency).
 ratatui = { workspace = true }
 # crossterm 0.28 is MIT (workspace dependency).

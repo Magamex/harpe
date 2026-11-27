@@ -205,6 +205,29 @@ Sin directorios `.harpe/tasks` ni `.harpe/receipts` el flujo queda en
 `trabajando` y no notifica nada. No hay daemon, protocolo ni configuración
 global nuevos; ver `docs/decisions/0019`.
 
+### Instrucciones por agente
+
+Biblioteca de `.md` en `.harpe/instructions`, cargada por contexto y con un
+bloque delimitado que se escribe en el archivo que lee el agente:
+
+```powershell
+harpe instructions init
+harpe instructions add --title 'Convenciones de Rust' --why 'Sobrevive entre sesiones' `
+    --context rust --body 'Usa cargo fmt antes de cerrar.'
+harpe instructions list
+harpe instructions show <id>
+harpe instructions render --context rust
+harpe instructions install --context rust              # dry run: sólo imprime
+harpe instructions install --context rust --apply      # OpenCode -> AGENTS.md
+harpe instructions install --agent claude --file CLAUDE.md --context rust --apply
+```
+
+Sólo OpenCode V2 tiene convención verificada (`AGENTS.md`); cualquier otro
+agente necesita `--file`. `install` no escribe nada sin `--apply`, detecta
+bloques ajenos y rechaza reemplazar una edición a mano sin `--force`. No se
+instalan hooks ni se toca configuración global. Tampoco hay skills todavía: no
+hay una convención verificada. Ver `docs/decisions/0020`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -224,6 +247,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\tasks-check.ps1                   # tareas proporcionales, de extremo a extremo
 .\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
 .\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
+.\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

@@ -142,8 +142,18 @@ declarada de transiciones; `harpe agents` los deriva de `.harpe/tasks` y
 `.harpe/receipts` más el estado del detector, sin tocar el protocolo ni el
 daemon. `harpe workflow state` es de solo lectura. Las notificaciones siguen
 siendo por flanco. Se ajustó `0018` para ordenar los recibos por fecha de
-escritura y no por id. Pendiente de revisión humana antes de commitear.
+escritura y no por id. Verificado y commiteado en `d9c39a7`.
 
-Siguiente slice: instrucciones y skills por agente, según la sección 5.3 del
-documento base. La revisión por niveles y la delegación siguen para después,
-según la sección 5.5.
+Sexto slice del flujo propio implementado: instrucciones por agente
+(`docs/decisions/0020`). Nueva crate `harpe-instructions` y CLI `harpe
+instructions` con `init`, `add`, `list`, `show`, `render` e `install`. Entradas
+Markdown en `.harpe/instructions`, cargadas por contexto y acotadas; `install`
+escribe un bloque delimitado y con sello en el archivo que lee el agente, sólo
+con `--apply`, y detecta bloques ajenos sin pisarlos. Única convención
+verificada: OpenCode V2 lee `AGENTS.md`; los demás agentes requieren `--file`.
+No hay hooks, configuración global ni cambios en el daemon o el protocolo. Las
+skills quedan fuera: no hay convención verificada. Pendiente de revisión humana
+antes de commitear.
+
+Siguiente slice: skills con convención verificada. La revisión por niveles y la
+delegación siguen para después, según la sección 5.5 del documento base.
