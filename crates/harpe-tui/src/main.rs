@@ -333,6 +333,29 @@ enum ReviewCommand {
         #[arg(long)]
         checks: Option<PathBuf>,
     },
+    /// Turn reviewer findings about a frozen candidate into a bounded handoff.
+    Annotate {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        checks: Option<PathBuf>,
+        /// SHA-256 frozen by `harpe review classify`.
+        #[arg(long)]
+        candidate: String,
+        /// JSON file with the declared findings.
+        #[arg(long)]
+        findings: PathBuf,
+        /// Task id whose document the handoff points at, if any.
+        #[arg(long)]
+        task: Option<String>,
+        /// Print only the handoff text, suitable for `--prompt`.
+        #[arg(long)]
+        text: bool,
+    },
 }
 
 /// Shared inputs for every delegation subcommand that needs a plan.
@@ -966,6 +989,37 @@ async fn main() -> Result<()> {
                 let assessment = harpe_review::assess(&repo, &paths, &config)?;
                 let review = harpe_review::plan(&assessment, &checks);
                 print!("{}", harpe_review::render_prompt(&review));
+                Ok(())
+            }
+            ReviewCommand::Annotate {
+                repo,
+                paths,
+                config,
+                checks,
+                candidate,
+                findings,
+                task,
+                text,
+            } => {
+                let (paths, config) = review_context(&repo, &paths, config, &dir)?;
+                let checks = read_checks(&repo, checks)?;
+                let found = harpe_review::Findings::read_file(&findings)?;
+                let input = harpe_review::AnnotationRequest {
+                    repo,
+                    dir,
+                    config,
+                    checks,
+                    paths,
+                    candidate,
+                    findings: found,
+                    task,
+                };
+                let report = harpe_review::annotate(&input)?;
+                if text {
+                    print!("{}", report.handoff);
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
                 Ok(())
             }
         },

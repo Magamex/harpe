@@ -380,6 +380,20 @@ prompt marca el contenido del repo como dato, no como instrucción, y está
 acotado. La persona decide si lo usa y con qué modelo; ver
 `docs/decisions/0025`.
 
+Los hallazgos de esa revisión pueden convertirse en un handoff para un panel
+delegado. Se declaran en un JSON con `schema: harpe-review-findings/v1` y se
+anotan contra el hash que `classify` congeló; un cambio posterior en los
+archivos se rechaza. `--text` imprime sólo el handoff, listo para `--prompt` de
+`harpe server delegate`. Nada se escribe, se lanza ni se decide:
+`automatic: false` y `human_decision: true`.
+
+```powershell
+harpe review annotate --repo . --candidate <sha256> --findings hallazgos.json --path src/auth.rs
+harpe review annotate --repo . --candidate <sha256> --findings hallazgos.json --task <id> --text > handoff.md
+```
+
+Ver `docs/decisions/0034`.
+
 La misma evaluación se deriva en el cliente para `harpe agents` y `harpe
 workflow state`: el detalle muestra nivel, lentes, señales y los primeros ocho
 caracteres del hash, y la fila muestra `rev:<nivel>`. Se recalcula como máximo
@@ -485,6 +499,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo
 .\scripts\profile-check.ps1                 # perfiles y derivación, de extremo a extremo
 .\scripts\review-check.ps1                  # revisión por niveles, de extremo a extremo
+.\scripts\review-annotate-check.ps1         # hallazgos a handoff acotado, sin escribir
 .\scripts\review-sidebar-check.ps1          # revisión visible en agents, de extremo a extremo
 .\scripts\delegate-check.ps1                # delegación con motivo, de extremo a extremo
 .\scripts\delegated-panel-check.ps1         # panel delegado con token, de extremo a extremo

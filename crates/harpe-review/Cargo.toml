@@ -9,6 +9,9 @@ license.workspace = true
 # Candidate freezing and bounded output already live in harpe-receipts
 # (MIT OR Apache-2.0); reusing them keeps both pieces hash-compatible.
 harpe-receipts = { path = "../harpe-receipts" }
+# Secret screening and task ids already have declared contracts in these crates.
+harpe-memory = { path = "../harpe-memory" }
+harpe-tasks = { path = "../harpe-tasks" }
 # anyhow 1.x is MIT OR Apache-2.0 (workspace dependency).
 anyhow = { workspace = true }
 # serde 1.x is MIT OR Apache-2.0 (workspace dependency).

@@ -304,7 +304,18 @@ recreación del destino si fue borrado. Pasa por el mismo guardarraíl que
 cualquier escritura: rutas sensibles denegadas aunque haya `--allow-outside`,
 fuera del repo sólo con confirmación y backup ausente rechazado sin inventarse.
 El informe lleva tamaño y SHA-256, nunca contenido. Sin daemon, protocolo,
-hooks, configuración global, commit ni llamada a modelo. Verificación
-automática en verde; pendiente de revisión humana antes de commitear.
+hooks, configuración global, commit ni llamada a modelo. Verificado y
+commiteado en `06ddc9f`.
+
+Vigésimo slice del flujo propio implementado: anotaciones de revisión
+(`docs/decisions/0034`). `harpe review annotate` convierte hallazgos declarados
+en un handoff acotado para un panel delegado: los lee de un JSON con
+`harpe-review-findings/v1`, exige que `--candidate` coincida con el SHA-256
+calculado en ese momento, apunta al documento de tarea sin parafrasearlo y
+marca el repo como dato. `--text` imprime sólo el handoff; nada se escribe ni
+se ejecuta, y el informe lleva `automatic: false` y `human_decision: true`.
+Sin daemon, protocolo, hooks, configuración global, commit ni llamada a
+modelo. Verificación automática en verde; pendiente de revisión humana antes
+de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.
