@@ -6,7 +6,8 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use harpe_delegate::{
     apply as apply_delegation, plan as plan_delegation, reasons as delegation_reasons,
-    remove as remove_delegation, Request as DelegateRequest,
+    record as record_delegation, remove as remove_delegation, value as delegation_value,
+    Request as DelegateRequest, Verdict as DelegationVerdict,
 };
 use harpe_instructions::{
     apply_block, digest, render_block, resolve_target, AddRequest as InstructionRequest,
@@ -387,6 +388,23 @@ enum DelegateCommand {
         #[arg(long)]
         approve: bool,
     },
+    /// Append a human verdict about one delegation; never inferred by a model.
+    Outcome {
+        /// Worktree whose delegation is being evaluated.
+        #[arg(long)]
+        worktree: PathBuf,
+        /// Frozen candidate, needed only if the worktree has more than one.
+        #[arg(long)]
+        candidate: Option<String>,
+        /// `valio`, `no_valio` or `incierto` (accents accepted).
+        #[arg(long)]
+        verdict: String,
+        /// Bounded explanation; secrets are rejected.
+        #[arg(long)]
+        note: String,
+    },
+    /// Print a read-only report of delegation value and bounded cost.
+    Value,
 }
 
 #[derive(Subcommand, Debug)]
@@ -970,6 +988,23 @@ async fn main() -> Result<()> {
                 DelegateCommand::Remove { worktree, approve } => {
                     let outcome = remove_delegation(&repo, &dir, &worktree, approve)?;
                     println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    Ok(())
+                }
+                DelegateCommand::Outcome {
+                    worktree,
+                    candidate,
+                    verdict,
+                    note,
+                } => {
+                    let verdict = DelegationVerdict::parse(&verdict)?;
+                    let outcome =
+                        record_delegation(&dir, &worktree, candidate.as_deref(), verdict, &note)?;
+                    println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    Ok(())
+                }
+                DelegateCommand::Value => {
+                    let report = delegation_value(&dir)?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
                     Ok(())
                 }
             }

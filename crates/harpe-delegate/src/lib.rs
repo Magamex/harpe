@@ -6,13 +6,14 @@
 //! writes the prompt inside the new worktree and records a local audit line.
 //! No model is called, no panel is created and the daemon protocol is untouched.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use harpe_guard::{check_target, sensitive_reason};
 use harpe_receipts::hash_paths;
 use harpe_review::{assess, Level, ReviewConfig};
@@ -32,6 +33,10 @@ pub const MAX_PROMPT_FILES: usize = 20;
 const MAX_AUDIT_LINES: usize = 200;
 const PROMPT_FILE: &str = ".harpe-delegation.md";
 const AUDIT_FILE: &str = "delegations.jsonl";
+/// Schema of the human verdict written into the same local audit log.
+pub const VALUE_SCHEMA: &str = "harpe-delegate-value/v1";
+/// A note must fit in a narrow panel and must not become a second handoff.
+pub const MAX_NOTE_CHARS: usize = 200;
 
 /// The three reasons the base document accepts for launching another agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +177,78 @@ pub struct Removed {
     pub schema: String,
     pub worktree: PathBuf,
     pub audit_path: PathBuf,
+}
+
+/// A human verdict about one delegation. It is never inferred by a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Valio,
+    NoValio,
+    Incierto,
+}
+
+impl Verdict {
+    /// Parse a hand-written verdict, accepting the accented Spanish spelling.
+    pub fn parse(text: &str) -> Result<Self> {
+        match text.trim().to_ascii_lowercase().replace('ó', "o").as_str() {
+            "valio" => Ok(Self::Valio),
+            "no_valio" | "no valio" => Ok(Self::NoValio),
+            "incierto" => Ok(Self::Incierto),
+            other => bail!("resultado desconocido: {other:?}"),
+        }
+    }
+
+    /// Short label for reports and titles.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Valio => "valió",
+            Self::NoValio => "no valió",
+            Self::Incierto => "incierto",
+        }
+    }
+}
+
+/// One append-only verdict line, keyed by worktree and frozen candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Outcome {
+    pub schema: String,
+    pub worktree: PathBuf,
+    pub candidate: String,
+    pub verdict: Verdict,
+    pub note: String,
+    pub audit_path: PathBuf,
+}
+
+/// One row of the report, grouped by the reason that named the delegation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReasonValue {
+    pub reason: String,
+    pub delegations: usize,
+    pub valio: usize,
+    pub no_valio: usize,
+}
+
+/// Read-only summary of the local delegation log. Costs are counted in files
+/// and bytes, never in tokens or time.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ValueReport {
+    pub schema: String,
+    pub delegations: usize,
+    pub panels: usize,
+    pub measured: usize,
+    pub pending: usize,
+    pub valio: usize,
+    pub no_valio: usize,
+    pub incierto: usize,
+    /// `valio / (valio + no_valio)`; `incierto` and pending rows are excluded.
+    pub ratio: Option<f64>,
+    pub files: u64,
+    pub bytes: u64,
+    pub measured_files: u64,
+    pub measured_bytes: u64,
+    pub by_reason: Vec<ReasonValue>,
+    pub warnings: Vec<String>,
 }
 
 fn bound(text: &str) -> String {
@@ -520,6 +597,8 @@ pub fn apply(input: &Request, approved: bool) -> Result<Applied> {
             "approved": true,
             "depth": outcome.next_depth,
             "panels": outcome.next_panels,
+            "files": outcome.files,
+            "bytes": outcome.bytes,
         }),
     )?;
     let next = format!(
@@ -581,6 +660,261 @@ pub fn remove(repo: &Path, dir: &Path, worktree: &Path, approved: bool) -> Resul
         worktree: guard.path,
         audit_path,
     })
+}
+
+/// Compare worktree paths written by the CLI and by the daemon, which may use
+/// different separators or letter case on Windows.
+fn path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+fn read_entries(dir: &Path) -> Result<(PathBuf, Vec<String>)> {
+    let path = dir.join(AUDIT_FILE);
+    if !path.exists() {
+        return Ok((path, Vec::new()));
+    }
+    let body = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    Ok((path, body.lines().map(str::to_owned).collect()))
+}
+
+fn is_launch(entry: &serde_json::Value) -> bool {
+    matches!(entry["action"].as_str(), Some("apply") | Some("launch"))
+}
+
+/// Append a human verdict for a delegation that was really recorded. The note
+/// is bounded and screened with the same secret heuristic as project memory.
+/// An existing verdict is never overwritten: the audit stays append-only.
+pub fn record(
+    dir: &Path,
+    worktree: &Path,
+    candidate: Option<&str>,
+    verdict: Verdict,
+    note: &str,
+) -> Result<Outcome> {
+    let note = note.trim();
+    ensure!(
+        !note.is_empty(),
+        "la nota del resultado no puede estar vacía"
+    );
+    ensure!(
+        note.chars().count() <= MAX_NOTE_CHARS,
+        "la nota supera los {MAX_NOTE_CHARS} caracteres permitidos"
+    );
+    ensure!(
+        !harpe_memory::contains_secret(note),
+        "la nota parece contener un secreto; revísala antes de registrarla"
+    );
+
+    let (_, lines) = read_entries(dir)?;
+    let wanted = path_key(worktree);
+    let wanted_candidate = candidate.map(|value| value.to_ascii_lowercase());
+    let mut source: Option<serde_json::Value> = None;
+    for line in &lines {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if !is_launch(&entry) {
+            continue;
+        }
+        let Some(path) = entry["worktree"].as_str() else {
+            continue;
+        };
+        if path_key(Path::new(path)) != wanted {
+            continue;
+        }
+        let frozen = entry["candidate"].as_str().unwrap_or_default();
+        if wanted_candidate
+            .as_ref()
+            .is_some_and(|value| !frozen.eq_ignore_ascii_case(value))
+        {
+            continue;
+        }
+        source = Some(entry);
+    }
+    let source = source.with_context(|| {
+        format!(
+            "no hay una delegación registrada para {}; revisa el worktree o pasa --candidate",
+            worktree.display()
+        )
+    })?;
+    let frozen = source["candidate"].as_str().unwrap_or_default().to_owned();
+    ensure!(
+        frozen.len() == 64,
+        "la delegación no tiene un candidato congelado de 64 caracteres"
+    );
+
+    let outcome_key = format!("{}\0{}", wanted, frozen.to_ascii_lowercase());
+    for line in &lines {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if entry["action"].as_str() != Some("outcome") {
+            continue;
+        }
+        let Some(path) = entry["worktree"].as_str() else {
+            continue;
+        };
+        let other = entry["candidate"].as_str().unwrap_or_default();
+        if format!(
+            "{}\0{}",
+            path_key(Path::new(path)),
+            other.to_ascii_lowercase()
+        ) == outcome_key
+        {
+            bail!(
+                "ya hay un resultado registrado para esta delegación; el audit no se sobrescribe"
+            );
+        }
+    }
+
+    let entry = json!({
+        "schema": VALUE_SCHEMA,
+        "action": "outcome",
+        "date": date(),
+        "worktree": worktree,
+        "candidate": frozen,
+        "reason": source["reason"],
+        "verdict": verdict,
+        "note": note,
+        "approved": true,
+    });
+    let audit_path = audit(dir, entry)?;
+    Ok(Outcome {
+        schema: VALUE_SCHEMA.to_owned(),
+        worktree: worktree.to_path_buf(),
+        candidate: frozen,
+        verdict,
+        note: note.to_owned(),
+        audit_path,
+    })
+}
+
+#[derive(Default)]
+struct Group {
+    reason: Option<String>,
+    panels: usize,
+    files: u64,
+    bytes: u64,
+    verdict: Option<Verdict>,
+}
+
+/// Read-only report over the same audit log. A worktree and its frozen hash
+/// identify one delegation, even when the daemon opened two panels for it.
+pub fn value(dir: &Path) -> Result<ValueReport> {
+    let (_, lines) = read_entries(dir)?;
+    let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+    let mut unreadable = 0_usize;
+
+    for line in &lines {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            unreadable += 1;
+            continue;
+        };
+        let Some(path) = entry["worktree"].as_str().filter(|value| !value.is_empty()) else {
+            unreadable += 1;
+            continue;
+        };
+        let candidate = entry["candidate"].as_str().unwrap_or_default().to_owned();
+        let key = format!(
+            "{}\0{}",
+            path_key(Path::new(path)),
+            candidate.to_ascii_lowercase()
+        );
+        let group = groups.entry(key).or_default();
+        match entry["action"].as_str().unwrap_or_default() {
+            "apply" => {
+                group.reason = entry["reason"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| group.reason.clone());
+                group.files = group
+                    .files
+                    .saturating_add(entry["files"].as_u64().unwrap_or(0));
+                group.bytes = group
+                    .bytes
+                    .saturating_add(entry["bytes"].as_u64().unwrap_or(0));
+            }
+            "launch" => {
+                group.reason = entry["reason"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| group.reason.clone());
+                group.panels = group.panels.saturating_add(1);
+            }
+            "outcome" if group.verdict.is_none() => {
+                group.verdict = serde_json::from_value(entry["verdict"].clone()).ok();
+            }
+            _ => {}
+        }
+    }
+
+    let mut report = ValueReport {
+        schema: VALUE_SCHEMA.to_owned(),
+        delegations: groups.len(),
+        panels: 0,
+        measured: 0,
+        pending: 0,
+        valio: 0,
+        no_valio: 0,
+        incierto: 0,
+        ratio: None,
+        files: 0,
+        bytes: 0,
+        measured_files: 0,
+        measured_bytes: 0,
+        by_reason: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let mut reasons: BTreeMap<String, ReasonValue> = BTreeMap::new();
+    for group in groups.values() {
+        report.panels = report.panels.saturating_add(group.panels);
+        report.files = report.files.saturating_add(group.files);
+        report.bytes = report.bytes.saturating_add(group.bytes);
+        match group.verdict {
+            Some(Verdict::Valio) => report.valio += 1,
+            Some(Verdict::NoValio) => report.no_valio += 1,
+            Some(Verdict::Incierto) => report.incierto += 1,
+            None => report.pending += 1,
+        }
+        if group.verdict.is_some() {
+            report.measured += 1;
+            report.measured_files = report.measured_files.saturating_add(group.files);
+            report.measured_bytes = report.measured_bytes.saturating_add(group.bytes);
+        }
+        let reason = group
+            .reason
+            .clone()
+            .unwrap_or_else(|| "sin motivo".to_owned());
+        let row = reasons
+            .entry(reason.clone())
+            .or_insert_with(|| ReasonValue {
+                reason,
+                delegations: 0,
+                valio: 0,
+                no_valio: 0,
+            });
+        row.delegations += 1;
+        if group.verdict == Some(Verdict::Valio) {
+            row.valio += 1;
+        }
+        if group.verdict == Some(Verdict::NoValio) {
+            row.no_valio += 1;
+        }
+    }
+    let decided = report.valio + report.no_valio;
+    if decided > 0 {
+        report.ratio = Some(report.valio as f64 / decided as f64);
+    }
+    report.by_reason = reasons.into_values().collect();
+    if unreadable > 0 {
+        report
+            .warnings
+            .push(format!("{unreadable} líneas del audit no son legibles"));
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

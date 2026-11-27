@@ -261,9 +261,20 @@ y sigue sin exponer tokens. Los paneles delegados sin token se omiten con un
 aviso y los que tienen token se marcan como ajenos: la primera tecla, pegado o
 clic se descarta y abre un aviso `y/N` que habilita el panel sólo durante esa
 ejecución del mux. Las sesiones humanas no cambian. Sin daemon nuevo, hooks,
-configuración global ni llamadas a modelo. Verificación automática en verde;
-pendiente de comprobación interactiva con OpenCode y de revisión humana antes
-de commitear.
+configuración global ni llamadas a modelo. Verificación automática, con
+`scripts/delegated-panel-check.ps1` en verde, y comprobación interactiva con
+OpenCode: el modal `panel ajeno` aparece, `y` habilita el panel y `n` lo deja
+bloqueado. Revisión humana dada; commiteado en `c810d78`.
 
-Siguiente paso: verificación interactiva con OpenCode y revisión humana de este
-slice.
+Decimosexto slice del flujo propio implementado: valor de la delegación
+(`docs/decisions/0030`). `harpe delegate outcome` añade al audit un veredicto
+humano (`valio`, `no_valio` o `incierto`) con nota acotada y filtro de secretos,
+atribuido al par `(worktree, candidato SHA-256)` y sin sobrescribir resultados.
+La línea `apply` ahora audita también archivos y bytes congelados. `harpe
+delegate value` agrupa `apply` y `launch` del daemon, cuenta pendientes y
+medidos, publica la proporción de veredictos y separa el costo total del costo
+medido, sin estimar tokens ni tiempo. No hay daemon nuevo, protocolo, hooks,
+configuración global ni llamadas a modelo. Verificación automática en verde;
+pendiente de revisión humana antes de commitear.
+
+Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

@@ -408,6 +408,26 @@ niveles y dos paneles por tarea. El mux acepta esos tokens con `--token
 ID=TOKEN` y pide confirmación antes de teclear en un panel ajeno; ver
 `docs/decisions/0028` y `docs/decisions/0029`.
 
+### Valor de la delegación
+
+Una persona puede cerrar el circuito con un veredicto acotado. Se guarda en el
+mismo `.harpe/delegations.jsonl`, se atribuye al par `(worktree, candidato)` y
+nunca se sobrescribe. `value` es de sólo lectura y cuenta delegaciones, paneles,
+pendientes, medidas, proporción de aciertos y costo en archivos y bytes.
+
+```powershell
+harpe delegate outcome --worktree <ruta> --verdict valio `
+  --note 'encontro la causa del fallo'
+harpe delegate outcome --worktree <ruta> --verdict incierto --note 'a la espera'
+harpe delegate value
+```
+
+Los veredictos son `valio`, `no_valio` e `incierto` (también se aceptan con
+acento). La nota tiene un máximo de 200 caracteres y se rechaza si parece
+contener un secreto; el error no la reproduce. `incierto` no entra en la
+proporción. No se lanza ningún modelo ni se decide automáticamente; ver
+`docs/decisions/0030`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -435,6 +455,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\review-sidebar-check.ps1          # revisión visible en agents, de extremo a extremo
 .\scripts\delegate-check.ps1                # delegación con motivo, de extremo a extremo
 .\scripts\delegated-panel-check.ps1         # panel delegado con token, de extremo a extremo
+.\scripts\delegation-value-check.ps1        # veredicto y valor, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 # Workspace crates: MIT OR Apache-2.0.
 harpe-guard = { path = "../harpe-guard" }
+harpe-memory = { path = "../harpe-memory" }
 harpe-receipts = { path = "../harpe-receipts" }
 harpe-review = { path = "../harpe-review" }
 harpe-tasks = { path = "../harpe-tasks" }
