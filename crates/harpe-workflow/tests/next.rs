@@ -105,3 +105,11 @@ fn a_bypassed_panel_still_gets_a_total_step() {
     assert_eq!(step.state, WorkflowState::Working);
     assert!(!step.automatic);
 }
+
+#[test]
+fn only_decide_and_deliver_are_human() {
+    assert!(NextKind::Decide.is_human());
+    assert!(NextKind::Deliver.is_human());
+    assert!(!NextKind::Verify.is_human());
+    assert!(!NextKind::Continue.is_human());
+}

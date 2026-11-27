@@ -1,7 +1,8 @@
 //! Contracts for tmux-pure mode: the same panes, without agent awareness.
 
 use harpe_server::resources::ResourceUsage;
-use harpe_tui::mux_run::{pane_title, resource_summary, visible_state};
+use harpe_tui::mux_run::{pane_title, resource_summary, step_marker, visible_state};
+use harpe_workflow::NextKind;
 
 fn title(plain: bool) -> String {
     pane_title(
@@ -55,6 +56,14 @@ fn plain_mode_also_hides_the_picker_state() {
         visible_state(false, Some("WaitingPermission")),
         "WaitingPermission"
     );
+}
+
+#[test]
+fn the_step_marker_is_hidden_in_plain_mode() {
+    assert_eq!(step_marker(true, Some(NextKind::Decide)), "");
+    assert_eq!(step_marker(false, None), "");
+    assert_eq!(step_marker(false, Some(NextKind::Decide)), " p:decidir");
+    assert_eq!(step_marker(false, Some(NextKind::Continue)), " p:continuar");
 }
 
 #[test]

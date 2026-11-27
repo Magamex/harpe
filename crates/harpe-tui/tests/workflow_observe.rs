@@ -6,8 +6,8 @@ use std::time::SystemTime;
 
 use harpe_receipts::{CheckSpec, ChecksConfig, ReceiptStore};
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
-use harpe_tui::workflow::observe;
-use harpe_workflow::{derive, WorkflowState};
+use harpe_tui::workflow::{observe, step_for};
+use harpe_workflow::{derive, NextKind, WorkflowState};
 
 fn temp(label: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -70,6 +70,25 @@ fn tasks_and_receipts_become_workflow_observations() {
     assert_eq!(derive(&inputs).state, WorkflowState::NeedsDecision);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_step_respects_the_panel_profile() {
+    use harpe_profile::{PanelMode, ProfileConfig};
+
+    let inputs = harpe_workflow::WorkflowInputs {
+        decision_pending: true,
+        ..Default::default()
+    };
+    let full = ProfileConfig::default().plan(None);
+    assert_eq!(step_for(&inputs, &full), NextKind::Decide);
+
+    let mut config = ProfileConfig::default();
+    config.set_panel("s1", PanelMode::Off);
+    assert_eq!(
+        step_for(&inputs, &config.plan(Some("s1"))),
+        NextKind::Continue
+    );
 }
 
 #[test]

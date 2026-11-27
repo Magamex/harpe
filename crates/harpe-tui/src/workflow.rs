@@ -9,7 +9,7 @@ use std::path::Path;
 use harpe_profile::FlowPlan;
 use harpe_receipts::ReceiptStore;
 use harpe_tasks::TaskStore;
-use harpe_workflow::WorkflowInputs;
+use harpe_workflow::{next, NextKind, WorkflowInputs};
 
 /// Read task and receipt files under `dir` (`<dir>/tasks`, `<dir>/receipts`).
 pub fn observe(dir: &Path) -> WorkflowInputs {
@@ -52,6 +52,12 @@ pub fn filter_for_plan(inputs: &WorkflowInputs, plan: &FlowPlan) -> WorkflowInpu
         filtered.latest_receipt_verdict = None;
     }
     filtered
+}
+
+/// The one step valid for a panel, after its profile has filtered the file
+/// evidence. The detector's PTY state is still honoured by `next`.
+pub fn step_for(inputs: &WorkflowInputs, plan: &FlowPlan) -> NextKind {
+    next(&filter_for_plan(inputs, plan)).kind
 }
 
 /// A pending line that literally asks for a human decision. This is opt-in

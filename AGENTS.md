@@ -285,7 +285,15 @@ el repo como dato y filtra el veredicto del recibo como token seguro.
 `automatic` es siempre `false`; `decidir` y `entregar` se marcan como decisión
 humana. Respeta el perfil por panel y no persiste el paso. Sin daemon,
 protocolo, hooks, configuración global, escritura ni llamada a modelo.
-Verificación automática en verde; pendiente de revisión humana antes de
-commitear.
+Verificado y commiteado en `6bb9fea`.
+
+Decimoctavo slice del flujo propio implementado: paso en la barra lateral
+(`docs/decisions/0032`). El detalle de `harpe agents` añade `paso: <etiqueta>`
+con `(decisión humana)` en `decidir` y `entregar`; cada título del mux termina
+en `p:<paso>`, oculto en `--plain` y degradado a `p:continuar` en paneles `off`.
+`AgentRow` deriva estado, regla y paso en una sola llamada, y `steps_for` aplica
+el perfil por panel conservando el estado del PTY. Sin daemon, protocolo,
+hooks, configuración global, escritura ni llamada a modelo. Verificación
+automática en verde; pendiente de revisión humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

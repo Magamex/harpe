@@ -233,7 +233,11 @@ harpe workflow next                   # imprime el paso, sin escribir ni lanzar
 harpe workflow next --panel abc123    # respeta el perfil del panel
 ```
 
-Ver `docs/decisions/0031`.
+Ese mismo paso aparece donde ya se supervisa: el detalle de `harpe agents`
+añade `paso: <etiqueta>` (con `(decisión humana)` en `decidir` y `entregar`) y
+cada título del mux termina en `p:<paso>`. En `--plain` el marker desaparece
+junto con el icono del detector; un panel `off` cae a `p:continuar`. Nada se
+ejecuta ni se escribe. Ver `docs/decisions/0031` y `docs/decisions/0032`.
 
 ### Instrucciones por agente
 
@@ -461,6 +465,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
 .\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
 .\scripts\workflow-next-check.ps1           # próximo paso determinista, de extremo a extremo
+.\scripts\sidebar-step-check.ps1            # paso en agents y mux, coherencia y perfil
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo

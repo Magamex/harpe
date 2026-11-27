@@ -7,7 +7,7 @@ use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
 use harpe_tui::review::{ReviewStatus, ReviewView};
-use harpe_workflow::{WorkflowInputs, WorkflowState};
+use harpe_workflow::{NextKind, WorkflowInputs, WorkflowState};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -292,4 +292,66 @@ fn a_bypassed_panel_hides_review_but_not_the_pty_state() {
     let text = flat(&terminal);
     assert!(text.contains("revisión: off"), "{text}");
     assert!(!text.contains("rev:alto"), "{text}");
+}
+
+fn drawn(dashboard: &AgentDashboard) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), dashboard))
+        .unwrap();
+    flat(&terminal)
+}
+
+#[test]
+fn the_single_step_is_shown_in_the_detail() {
+    let mut dashboard = AgentDashboard::default();
+    let sessions = [info("s1", &["opencode"], "Working", false)];
+    let observations = WorkflowInputs {
+        open_tasks: 1,
+        latest_receipt_verdict: Some("ok".to_owned()),
+        ..Default::default()
+    };
+
+    dashboard.update_with_workflow(&sessions, &observations);
+    dashboard.select_at(0);
+    assert_eq!(dashboard.rows[0].step, NextKind::Verify);
+
+    let text = drawn(&dashboard);
+    assert!(text.contains("paso: verificar"), "{text}");
+    assert!(!text.contains("decisión humana"), "{text}");
+}
+
+#[test]
+fn a_human_step_is_marked_in_the_detail() {
+    let mut dashboard = AgentDashboard::default();
+    let sessions = [info("s1", &["opencode"], "WaitingPermission", true)];
+    let observations = WorkflowInputs {
+        decision_pending: true,
+        ..Default::default()
+    };
+
+    dashboard.update_with_workflow(&sessions, &observations);
+    dashboard.select_at(0);
+    assert_eq!(dashboard.rows[0].step, NextKind::Decide);
+
+    let text = drawn(&dashboard);
+    assert!(text.contains("paso: decidir"), "{text}");
+    assert!(text.contains("decisión humana"), "{text}");
+}
+
+#[test]
+fn a_bypassed_panel_gets_the_total_step() {
+    let mut dashboard = AgentDashboard::default();
+    let sessions = [info("s1", &["opencode"], "Working", false)];
+    let observations = WorkflowInputs {
+        decision_pending: true,
+        ..Default::default()
+    };
+    let mut config = ProfileConfig::default();
+    config.set_panel("s1", PanelMode::Off);
+
+    dashboard.update_with_workflow_and_profiles(&sessions, &observations, &config);
+    dashboard.select_at(0);
+    assert_eq!(dashboard.rows[0].step, NextKind::Continue);
+    assert!(drawn(&dashboard).contains("paso: continuar"));
 }

@@ -158,6 +158,11 @@ impl NextKind {
             Self::Continue => "continuar",
         }
     }
+
+    /// True only for steps where a person must choose or hand off.
+    pub fn is_human(self) -> bool {
+        matches!(self, Self::Decide | Self::Deliver)
+    }
 }
 
 /// One row of the declared state-to-action table.
@@ -281,7 +286,7 @@ pub fn next(inputs: &WorkflowInputs) -> NextStep {
         command: action.command,
         prompt: render_prompt(action, inputs),
         automatic: false,
-        human_decision: matches!(action.kind, NextKind::Decide | NextKind::Deliver),
+        human_decision: action.kind.is_human(),
     }
 }
 

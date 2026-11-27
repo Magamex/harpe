@@ -16,6 +16,7 @@ use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
+use harpe_workflow::NextKind;
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
@@ -31,6 +32,7 @@ use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
+use crate::workflow::{observe, step_for};
 use crate::workspaces::{
     parse_tab_spec, tab_bar_width, tab_ranges, topbar_controls, topbar_hit, TabSpec, TopbarHit,
     Workspaces, CLOSE_TAB_LABEL, NEW_TAB_LABEL,
@@ -240,6 +242,35 @@ fn save_panel_mode(
     Ok(config.plan(Some(id)).label())
 }
 
+/// Compact deterministic step for a pane title. Tmux-pure mode drops it along
+/// with the detector icon; it is named here, never executed.
+pub fn step_marker(plain: bool, step: Option<NextKind>) -> String {
+    if plain {
+        return String::new();
+    }
+    step.map_or_else(String::new, |kind| format!(" p:{}", kind.label()))
+}
+
+/// Derive the one valid step per panel from shared file observations, each
+/// panel's detector state and its effective profile. Nothing is executed.
+fn steps_for(
+    dir: &Path,
+    infos: &HashMap<String, SessionInfo>,
+    config: Option<&ProfileConfig>,
+) -> HashMap<String, NextKind> {
+    let base = observe(dir);
+    let fallback = ProfileConfig::default();
+    infos
+        .iter()
+        .map(|(id, info)| {
+            let mut inputs = base.clone();
+            inputs.agent_state = info.state.clone();
+            let plan = config.unwrap_or(&fallback).plan(Some(id));
+            (id.clone(), step_for(&inputs, &plan))
+        })
+        .collect()
+}
+
 /// Short flow label for a pane title: profile plus the bytes it would read.
 fn flow_label(config: Option<&ProfileConfig>, cost: &CostReport, id: &str) -> String {
     let Some(config) = config else {
@@ -397,6 +428,7 @@ pub async fn run_mux(
         .map(|(id, info)| (id.clone(), info.state.clone()))
         .collect();
     let mut trust = PanelTrust::new(&infos);
+    let mut steps = steps_for(&profile_dir, &infos, profile_config.as_ref());
     let dropped = prune_unattachable(&mut tree, &infos, tokens);
     if tree.active_ids().is_empty() {
         bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
@@ -468,6 +500,7 @@ pub async fn run_mux(
                     .map(|(id, info)| (id.clone(), info.state.clone()))
                     .collect();
                 trust.observe(&infos);
+                steps = steps_for(&profile_dir, &infos, profile_config.as_ref());
             }
             last_state_poll = Some(now);
         }
@@ -929,7 +962,7 @@ pub async fn run_mux(
                         .unwrap_or_default();
                     let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
                     let title = format!(
-                        "{}{} f:{} ",
+                        "{}{} f:{}{} ",
                         pane_title(
                             &label,
                             index,
@@ -943,6 +976,7 @@ pub async fn run_mux(
                         ),
                         resource_summary(&usage),
                         flow_label(profile_config.as_ref(), &cost, &meta.id),
+                        step_marker(plain, steps.get(&meta.id).copied()),
                     );
                     let border = if index == focused {
                         Style::default().fg(Color::Cyan)

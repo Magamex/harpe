@@ -9,7 +9,7 @@ use harpe_profile::{CostReport, ProfileConfig};
 use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
-use harpe_workflow::{derive, WorkflowInputs, WorkflowState};
+use harpe_workflow::{next, NextKind, WorkflowInputs, WorkflowState};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -32,6 +32,8 @@ pub struct AgentRow {
     /// State derived from files plus the detector, with its rule id.
     pub workflow: WorkflowState,
     pub workflow_rule: &'static str,
+    /// The one valid step for this state; named here, never executed.
+    pub step: NextKind,
     pub alive: bool,
     pub lines: usize,
     pub bytes: usize,
@@ -54,6 +56,7 @@ impl AgentRow {
             needs_decision: info.needs_decision,
             workflow: WorkflowState::Working,
             workflow_rule: "working",
+            step: NextKind::Continue,
             alive: info.alive,
             lines: info.lines,
             bytes: info.bytes,
@@ -144,9 +147,10 @@ impl AgentDashboard {
             .iter()
             .map(|info| {
                 let mut row = AgentRow::from_info(info);
-                let decision = derive(&inputs_for(info));
-                row.workflow = decision.state;
-                row.workflow_rule = decision.rule;
+                let step = next(&inputs_for(info));
+                row.workflow = step.state;
+                row.workflow_rule = step.rule;
+                row.step = step.kind;
                 row
             })
             .collect();
@@ -360,6 +364,15 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             Line::from(format!("command: {}", row.command)),
             Line::from(format!("state: {}", row.state)),
             Line::from(format!("flujo: {} ({})", row.workflow, row.workflow_rule)),
+            Line::from(format!(
+                "paso: {}{}",
+                row.step.label(),
+                if row.step.is_human() {
+                    " (decisión humana)"
+                } else {
+                    ""
+                }
+            )),
             Line::from(format!("revisión: {}", format_review(&row.review))),
             Line::from(format!("resources: {}", format_resources(&row.usage))),
             Line::from(format!(
