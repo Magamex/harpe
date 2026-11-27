@@ -274,7 +274,18 @@ La línea `apply` ahora audita también archivos y bytes congelados. `harpe
 delegate value` agrupa `apply` y `launch` del daemon, cuenta pendientes y
 medidos, publica la proporción de veredictos y separa el costo total del costo
 medido, sin estimar tokens ni tiempo. No hay daemon nuevo, protocolo, hooks,
-configuración global ni llamadas a modelo. Verificación automática en verde;
-pendiente de revisión humana antes de commitear.
+configuración global ni llamadas a modelo. Verificado y commiteado en `9717edb`.
+
+Decimoseptimo slice del flujo propio implementado: próximo paso determinista
+(`docs/decisions/0031`). `harpe workflow next` convierte el estado derivado en
+una sola acción declarada: `necesita decisión → decidir`, `verificando →
+verificar`, `listo → entregar` y `trabajando → continuar`. La tabla es total y
+se reutiliza `derive` de `0019`; el prompt está acotado a 600 caracteres, marca
+el repo como dato y filtra el veredicto del recibo como token seguro.
+`automatic` es siempre `false`; `decidir` y `entregar` se marcan como decisión
+humana. Respeta el perfil por panel y no persiste el paso. Sin daemon,
+protocolo, hooks, configuración global, escritura ni llamada a modelo.
+Verificación automática en verde; pendiente de revisión humana antes de
+commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

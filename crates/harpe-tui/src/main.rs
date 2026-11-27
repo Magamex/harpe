@@ -24,7 +24,7 @@ use harpe_skills::{
     AddRequest as SkillRequest, SkillStore,
 };
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
-use harpe_workflow::derive;
+use harpe_workflow::{derive as derive_workflow, next as next_workflow, NEXT_SCHEMA};
 
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
@@ -523,6 +523,15 @@ enum GuardCommand {
 enum WorkflowCommand {
     /// Print the state and the rule that produced it, without writing files.
     State {
+        /// Optional panel id; its profile filters file-derived evidence.
+        #[arg(long)]
+        panel: Option<String>,
+        /// Repository root used to discover review candidates; read-only.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Print the one valid next step as JSON; never executes or writes.
+    Next {
         /// Optional panel id; its profile filters file-derived evidence.
         #[arg(long)]
         panel: Option<String>,
@@ -1223,7 +1232,7 @@ async fn main() -> Result<()> {
                 let config = ProfileConfig::load(&dir)?;
                 let plan = config.plan(panel.as_deref());
                 let inputs = observe_for(&dir, &plan);
-                let decision = derive(&inputs);
+                let decision = derive_workflow(&inputs);
                 let review = if plan.review_required {
                     observe_review(&repo, &dir)
                 } else {
@@ -1239,6 +1248,40 @@ async fn main() -> Result<()> {
                         "open_tasks": inputs.open_tasks,
                         "decision_pending": inputs.decision_pending,
                         "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                        "review": review,
+                    }))?
+                );
+                Ok(())
+            }
+            WorkflowCommand::Next { panel, repo } => {
+                let config = ProfileConfig::load(&dir)?;
+                let plan = config.plan(panel.as_deref());
+                let inputs = observe_for(&dir, &plan);
+                let step = next_workflow(&inputs);
+                let review = if plan.review_required {
+                    observe_review(&repo, &dir)
+                } else {
+                    ReviewStatus::Off
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "schema": NEXT_SCHEMA,
+                        "state": step.state.to_string(),
+                        "rule": step.rule,
+                        "kind": step.kind,
+                        "label": step.label,
+                        "command": step.command,
+                        "prompt": step.prompt,
+                        "automatic": step.automatic,
+                        "human_decision": step.human_decision,
+                        "profile": plan.label(),
+                        "inputs": {
+                            "agent_state": inputs.agent_state,
+                            "open_tasks": inputs.open_tasks,
+                            "decision_pending": inputs.decision_pending,
+                            "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                        },
                         "review": review,
                     }))?
                 );

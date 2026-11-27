@@ -222,6 +222,19 @@ fila (`rev:<nivel>`), derivada del repo con `--repo`; no dispara notificaciones.
 No hay daemon, protocolo ni configuración global nuevos; ver `docs/decisions/0019`,
 `docs/decisions/0024` y `docs/decisions/0026`.
 
+El mismo estado se convierte en **un único paso válido** con `harpe workflow
+next`: `necesita decisión → decidir`, `verificando → verificar`, `listo →
+entregar`, `trabajando → continuar`. Es de sólo lectura: imprime una sugerencia
+acotada, marca el contenido del repo como dato y no ejecuta nada (`automatic:
+false`). `decidir` y `entregar` se marcan como decisión humana.
+
+```powershell
+harpe workflow next                   # imprime el paso, sin escribir ni lanzar
+harpe workflow next --panel abc123    # respeta el perfil del panel
+```
+
+Ver `docs/decisions/0031`.
+
 ### Instrucciones por agente
 
 Biblioteca de `.md` en `.harpe/instructions`, cargada por contexto y con un
@@ -447,6 +460,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\tasks-check.ps1                   # tareas proporcionales, de extremo a extremo
 .\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
 .\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
+.\scripts\workflow-next-check.ps1           # próximo paso determinista, de extremo a extremo
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo

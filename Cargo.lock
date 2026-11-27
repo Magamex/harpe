@@ -845,6 +845,9 @@ dependencies = [
 [[package]]
 name = "harpe-workflow"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "hashbrown"
