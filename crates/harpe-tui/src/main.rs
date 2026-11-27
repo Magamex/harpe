@@ -12,6 +12,10 @@ use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_receipts::{ChecksConfig, ReceiptStore};
 use harpe_server::{client, daemon, protocol};
+use harpe_skills::{
+    apply_skill, registry, render_skill, resolve_root, select as select_skills,
+    AddRequest as SkillRequest, SkillStore,
+};
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
 use harpe_workflow::derive;
 
@@ -112,6 +116,14 @@ enum Command {
         dir: PathBuf,
         #[command(subcommand)]
         command: InstructionCommand,
+    },
+    /// Hand-editable skill library with a verified, on-demand convention.
+    Skills {
+        /// Directory holding the Markdown entries; no global config is written.
+        #[arg(long, default_value = ".harpe/skills")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: SkillCommand,
     },
     /// Read-only guardrail diagnosis and the declared deny-list.
     Guard {
@@ -274,6 +286,57 @@ enum InstructionCommand {
         #[arg(long)]
         apply: bool,
         /// Replace a block edited by hand (foreign blocks are never touched).
+        #[arg(long)]
+        force: bool,
+        /// Acknowledge a deliberate destination outside the repository.
+        #[arg(long)]
+        allow_outside: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SkillCommand {
+    /// Create the skill directory and an empty `.gitkeep`.
+    Init,
+    /// Add one Markdown entry with a description, motive and contexts.
+    Add {
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        description: String,
+        #[arg(long)]
+        why: String,
+        /// `general` always loads; any other name is a context.
+        #[arg(long = "context")]
+        contexts: Vec<String>,
+        #[arg(long)]
+        body: String,
+    },
+    /// List entries as JSON.
+    List,
+    /// Print one entry as stored Markdown.
+    Show { id: String },
+    /// Print the SKILL.md an agent would load; no file is written.
+    Render { id: String },
+    /// Print the compact index (id, description, contexts); no bodies.
+    Registry {
+        #[arg(long, default_value = "general")]
+        context: String,
+    },
+    /// Install skills in an agent's skill directory. Dry run by default.
+    Install {
+        #[arg(long, default_value = "general")]
+        context: String,
+        /// `opencode` has a verified default: .opencode/skills under the repo.
+        #[arg(long, default_value = "opencode")]
+        agent: String,
+        /// Explicit skill root; required for agents without a convention.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Actually write; without it only a JSON plan is printed.
+        #[arg(long)]
+        apply: bool,
+        /// Replace a SKILL.md that is foreign or was edited by hand.
         #[arg(long)]
         force: bool,
         /// Acknowledge a deliberate destination outside the repository.
@@ -635,6 +698,117 @@ async fn main() -> Result<()> {
                     } else {
                         print!("{result}");
                         eprintln!("dry run; pasa --apply para escribir {}", target.display());
+                    }
+                    Ok(())
+                }
+            }
+        }
+        Command::Skills { dir, command } => {
+            let store = SkillStore::new(&dir);
+            match command {
+                SkillCommand::Init => {
+                    println!("{}", store.init()?.display());
+                    Ok(())
+                }
+                SkillCommand::Add {
+                    title,
+                    description,
+                    why,
+                    contexts,
+                    body,
+                } => {
+                    let skill = store.add(&SkillRequest {
+                        title,
+                        description,
+                        why,
+                        contexts,
+                        body,
+                    })?;
+                    println!("{}", serde_json::to_string_pretty(&skill)?);
+                    Ok(())
+                }
+                SkillCommand::List => {
+                    println!("{}", serde_json::to_string_pretty(&store.list()?)?);
+                    Ok(())
+                }
+                SkillCommand::Show { id } => {
+                    print!("{}", store.get(&id)?.to_markdown());
+                    Ok(())
+                }
+                SkillCommand::Render { id } => {
+                    print!("{}", render_skill(&store.get(&id)?)?);
+                    Ok(())
+                }
+                SkillCommand::Registry { context } => {
+                    let entries = store.list()?;
+                    let chosen = select_skills(&entries, &context);
+                    let owned: Vec<_> = chosen.into_iter().cloned().collect();
+                    println!("{}", serde_json::to_string_pretty(&registry(&owned))?);
+                    Ok(())
+                }
+                SkillCommand::Install {
+                    context,
+                    agent,
+                    dir,
+                    apply,
+                    force,
+                    allow_outside,
+                } => {
+                    let root = resolve_root(&agent, dir.as_deref())?;
+                    let entries = store.list()?;
+                    let chosen = select_skills(&entries, &context);
+                    if chosen.is_empty() {
+                        bail!("ningún skill para el contexto '{context}'");
+                    }
+                    let repo = std::env::current_dir()?;
+                    if !apply {
+                        let plan: Vec<_> = chosen
+                            .iter()
+                            .map(|skill| {
+                                serde_json::json!({
+                                    "id": skill.id,
+                                    "target": root.join(&skill.id).join("SKILL.md"),
+                                    "body_chars": skill.body.chars().count(),
+                                })
+                            })
+                            .collect();
+                        println!("{}", serde_json::to_string_pretty(&plan)?);
+                        eprintln!("dry run; pasa --apply para escribir {}", root.display());
+                        return Ok(());
+                    }
+                    for skill in chosen {
+                        let relative = root.join(&skill.id).join("SKILL.md");
+                        let check = harpe_guard::require_safe(&repo, &relative, allow_outside)?;
+                        let target = check.path;
+                        if let Some(parent) = target.parent() {
+                            std::fs::create_dir_all(parent)
+                                .with_context(|| format!("create {}", parent.display()))?;
+                        }
+                        let existing = match std::fs::read_to_string(&target) {
+                            Ok(text) => Some(text),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                            Err(error) => {
+                                return Err(error)
+                                    .with_context(|| format!("read {}", target.display()));
+                            }
+                        };
+                        let text = apply_skill(existing.as_deref(), skill, force)?;
+                        if let Some(backup) = harpe_guard::backup(&target)? {
+                            eprintln!("backup previo en {}", backup.display());
+                        }
+                        let name = target
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .context("invalid skill file name")?;
+                        let temporary = target.with_file_name(format!(".{name}.harpe-tmp"));
+                        std::fs::write(&temporary, &text)
+                            .with_context(|| format!("write {}", temporary.display()))?;
+                        if let Err(error) = std::fs::rename(&temporary, &target) {
+                            let _ = std::fs::remove_file(&temporary);
+                            return Err(error)
+                                .with_context(|| format!("publish {}", target.display()));
+                        }
+                        eprintln!("skill instalado en {}", target.display());
                     }
                     Ok(())
                 }

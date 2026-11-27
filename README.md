@@ -225,8 +225,7 @@ harpe instructions install --agent claude --file CLAUDE.md --context rust --appl
 Sólo OpenCode V2 tiene convención verificada (`AGENTS.md`); cualquier otro
 agente necesita `--file`. `install` no escribe nada sin `--apply`, detecta
 bloques ajenos y rechaza reemplazar una edición a mano sin `--force`. No se
-instalan hooks ni se toca configuración global. Tampoco hay skills todavía: no
-hay una convención verificada. Ver `docs/decisions/0020`.
+instalan hooks ni se toca configuración global. Ver `docs/decisions/0020`.
 
 ### Guardarraíles
 
@@ -242,6 +241,29 @@ harpe guard --repo otra/raiz check --file ../fuera.md --allow-outside
 ```
 
 El diagnóstico no crea ni borra archivos. Ver `docs/decisions/0021`.
+
+### Skills
+
+Convención verificada para OpenCode V2: `.opencode/skills/<id>/SKILL.md` con
+`name` y `description` en el frontmatter. Las fuentes son Markdown en
+`.harpe/skills`; el cuerpo completo se carga bajo demanda con la herramienta
+`skill`, y el registro queda separado del texto.
+
+```powershell
+harpe skills init
+harpe skills add --title 'Revision: diff' --description 'Reviews a frozen change' `
+    --why 'Sobrevive entre sesiones' --context rust --body 'Lee el diff completo.'
+harpe skills list
+harpe skills show <id>
+harpe skills render <id>                  # SKILL.md exacto, sin escribir
+harpe skills registry --context rust      # índice breve, sin cuerpos
+harpe skills install --context rust       # plan JSON, sin escribir
+harpe skills install --context rust --apply
+```
+
+Sólo OpenCode tiene raíz por defecto; otros agentes requieren `--dir`. La
+instalación pasa por los guardarraíles y deja un `.harpe-backup` antes de
+sobrescribir un `SKILL.md`. Ver `docs/decisions/0022`.
 
 ## Scripts de prueba (Windows)
 
@@ -264,6 +286,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
+.\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

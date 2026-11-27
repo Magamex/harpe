@@ -9,6 +9,7 @@ members = [
     "crates/harpe-workflow",
     "crates/harpe-instructions",
     "crates/harpe-guard",
+    "crates/harpe-skills",
     "crates/harpe-server",
     "crates/harpe-client",
     "crates/harpe-tui",

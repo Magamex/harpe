@@ -160,7 +160,18 @@ Séptimo slice del flujo propio implementado: guardarraíles
 rutas sensibles, límite del repositorio con `--allow-outside` explícito, un
 backup preservado antes de sobrescribir configuración y `harpe guard check` de
 solo lectura. Aplicado a `harpe instructions install`. Sin daemon, protocolo,
-hooks ni configuración global. Pendiente de revisión humana antes de commitear.
+hooks ni configuración global. Verificado y commiteado en `e9b89d7`.
 
-Siguiente slice: skills con convención verificada. La revisión por niveles y la
-delegación siguen para después, según la sección 5.5 del documento base.
+Octavo slice del flujo propio implementado: skills con convención verificada
+(`docs/decisions/0022`). Nueva crate `harpe-skills` y CLI `harpe skills` con
+`init`, `add`, `list`, `show`, `render`, `registry` e `install`. Fuentes Markdown
+en `.harpe/skills`; `install` genera `.opencode/skills/<id>/SKILL.md` con sólo
+`name` y `description` en el frontmatter, pasa por los guardarraíles y deja un
+backup. `registry` separa el índice breve del cuerpo cargado bajo demanda.
+Convención verificada con OpenCode V2 real: la herramienta `skill` cargó un
+skill generado por Harpe. Otros agentes requieren `--dir`. Sin daemon,
+protocolo, hooks ni configuración global. Pendiente de revisión humana antes de
+commitear.
+
+Siguiente pieza candidata: revisión por niveles y delegación, postergadas según
+la sección 5.5 del documento base.

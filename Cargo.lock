@@ -760,6 +760,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "harpe-skills"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "harpe-memory",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
 name = "harpe-tasks"
 version = "0.1.0"
 dependencies = [
@@ -784,6 +796,7 @@ dependencies = [
  "harpe-pty",
  "harpe-receipts",
  "harpe-server",
+ "harpe-skills",
  "harpe-tasks",
  "harpe-workflow",
  "ratatui",
