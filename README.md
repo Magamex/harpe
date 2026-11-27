@@ -265,6 +265,23 @@ Sólo OpenCode tiene raíz por defecto; otros agentes requieren `--dir`. La
 instalación pasa por los guardarraíles y deja un `.harpe-backup` antes de
 sobrescribir un `SKILL.md`. Ver `docs/decisions/0022`.
 
+### Evidencia local
+
+Hay cuatro tareas reales del flujo con dos brazos: sin flujo y con flujo. Cada
+ronda corre aislada bajo `target/`, y la aceptación se carga sólo después de
+ejecutar todos los brazos. Se miden milisegundos, pasos, bytes del handoff y
+varianza con 7 rondas por brazo; no hay llamadas a modelo.
+
+```powershell
+.\bench\check.ps1                    # verifica el medidor con una tarea sintetica
+.\bench\run.ps1 -Rounds 7            # escribe target/bench/results.json
+```
+
+El brazo `manual` de `safe-install` falla la aceptación porque escribe en
+`.ssh/config`; el brazo `flow` la rechaza y deja el archivo intacto. En las
+tareas chicas el flujo cuesta más tiempo y pasos, así que sigue siendo opcional.
+Ver `docs/decisions/0023`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el

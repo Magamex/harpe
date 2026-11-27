@@ -170,8 +170,18 @@ en `.harpe/skills`; `install` genera `.opencode/skills/<id>/SKILL.md` con sólo
 backup. `registry` separa el índice breve del cuerpo cargado bajo demanda.
 Convención verificada con OpenCode V2 real: la herramienta `skill` cargó un
 skill generado por Harpe. Otros agentes requieren `--dir`. Sin daemon,
-protocolo, hooks ni configuración global. Pendiente de revisión humana antes de
-commitear.
+protocolo, hooks ni configuración global. Verificado y commiteado en `2ca30ea`.
+
+Noveno slice del flujo propio implementado: evidencia local con tareas reales
+(`docs/decisions/0023`). `bench/run.ps1` ejecuta cuatro tareas del flujo con un
+brazo manual y otro con flujo, siete rondas cada uno, en directorios aislados
+bajo `target/`. `bench/accept.ps1` contiene predicados de sólo lectura que se
+cargan después de todas las ejecuciones; el executor no los ve. Se publican
+milisegundos, pasos, bytes del handoff y varianza en
+`target/bench/results.json`, sin llamadas a modelo. `bench/check.ps1` verifica
+el medidor con una tarea sintética. Los resultados muestran que el flujo cuesta
+más en tareas chicas y que los guardarraíles evitan la escritura insegura.
+Pendiente de revisión humana antes de commitear.
 
 Siguiente pieza candidata: revisión por niveles y delegación, postergadas según
 la sección 5.5 del documento base.
