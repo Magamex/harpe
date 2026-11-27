@@ -100,6 +100,29 @@ sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
 cerrar y los tabs creados en vivo no se persisten entre ejecuciones. Ver
 `docs/decisions/0013`.
 
+## Memoria de proyecto
+
+El flujo propio arranca con decisiones, convenciones y aprendizajes guardados
+como Markdown en el repo:
+
+```powershell
+.\target\release\harpe.exe memory init
+.\target\release\harpe.exe memory add --title "Usar sysinfo" --kind decision --why "medir el arbol de procesos" --tag rust --body "El daemon muestrea una vez por segundo."
+.\target\release\harpe.exe memory search sysinfo
+.\target\release\harpe.exe memory show <id>
+.\target\release\harpe.exe memory context --limit 10
+```
+
+Por defecto usa `.harpe/memory` relativo al directorio actual; `--dir` lo cambia.
+Cada entrada es un `.md` con fecha, motivo, tipo y etiquetas: se puede editar a
+mano y el CLI lo ve sin reconstruir índices; en PowerShell 5.1, `Set-Content
+-Encoding UTF8` añade un BOM que el parser acepta. `add` y `search` devuelven JSON,
+`show` imprime el Markdown exacto y `context` da un resumen corto y acotado,
+listo para pegar en un agente. Hay topes por entrada y un filtro conservador
+que rechaza secretos evidentes; no es una garantía, así que no pegues
+credenciales. El resumen todavía no se inyecta automáticamente al abrir
+sesiones. Ver `docs/decisions/0015`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -114,6 +137,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\agents.ps1                        # vista de agentes
 .\scripts\mux.ps1                           # multiplexor de paneles
 .\scripts\verify-mvp14.ps1                  # verificación interactiva en pipe privado
+.\scripts\memory-check.ps1                  # memoria en archivos, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

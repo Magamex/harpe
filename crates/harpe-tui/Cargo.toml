@@ -16,6 +16,8 @@ harpe-pty = { path = "../harpe-pty" }
 harpe-server = { path = "../harpe-server" }
 # Shared pipe client, input translation and rendering (MIT OR Apache-2.0).
 harpe-client = { path = "../harpe-client" }
+# File-backed project memory for the own workflow (MIT OR Apache-2.0).
+harpe-memory = { path = "../harpe-memory" }
 # ratatui 0.30 is MIT (workspace dependency).
 ratatui = { workspace = true }
 # crossterm 0.28 is MIT (workspace dependency).

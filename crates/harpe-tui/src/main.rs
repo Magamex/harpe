@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use harpe_memory::{AddRequest, MemoryStore};
 use harpe_server::{client, daemon, protocol};
 
 use harpe_tui::layout::LayoutMode;
@@ -68,10 +69,58 @@ enum Command {
         #[arg(trailing_var_arg = true)]
         ids: Vec<String>,
     },
+    /// Project memory stored as plain Markdown files in the repo.
+    Memory {
+        /// Directory holding the entries; no global config is written.
+        #[arg(long, default_value = ".harpe/memory")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: MemoryCommand,
+    },
     /// Control the persistent session daemon.
     Server {
         #[command(subcommand)]
         command: ServerCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum MemoryCommand {
+    /// Create the memory directory and an empty `.gitkeep`.
+    Init,
+    /// Add a decision, convention or learning as one Markdown file.
+    Add {
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "note")]
+        kind: String,
+        /// Why the entry exists; required by the file format.
+        #[arg(long)]
+        why: String,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        body: Option<String>,
+        /// Read the Markdown body from a file instead of `--body`.
+        #[arg(long = "body-file")]
+        body_file: Option<PathBuf>,
+    },
+    /// Search entries by substring; output is JSON.
+    Search {
+        query: String,
+        #[arg(long)]
+        tag: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Print one entry as stored Markdown.
+    Show { id: String },
+    /// Print a bounded digest suitable for an agent's context.
+    Context {
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long, default_value_t = 2_000)]
+        max_chars: usize,
     },
 }
 
@@ -170,6 +219,55 @@ async fn main() -> Result<()> {
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
             let specs = resolve_tabs(&pipe, tabs, ids).await?;
             run_mux(&pipe, specs, layout, prefix, fps, plain).await
+        }
+        Command::Memory { dir, command } => {
+            let store = MemoryStore::new(dir);
+            match command {
+                MemoryCommand::Init => {
+                    println!("{}", store.init()?.display());
+                    Ok(())
+                }
+                MemoryCommand::Add {
+                    title,
+                    kind,
+                    why,
+                    tags,
+                    body,
+                    body_file,
+                } => {
+                    if body.is_some() && body_file.is_some() {
+                        bail!("use either --body or --body-file, not both");
+                    }
+                    let body = match body_file {
+                        Some(path) => std::fs::read_to_string(&path)
+                            .with_context(|| format!("read {}", path.display()))?,
+                        None => body.unwrap_or_default(),
+                    };
+                    let entry = store.add(&AddRequest {
+                        title,
+                        kind,
+                        why,
+                        tags,
+                        body,
+                        now: std::time::SystemTime::now(),
+                    })?;
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                    Ok(())
+                }
+                MemoryCommand::Search { query, tag, limit } => {
+                    let hits = store.search(&query, tag.as_deref(), limit)?;
+                    println!("{}", serde_json::to_string_pretty(&hits)?);
+                    Ok(())
+                }
+                MemoryCommand::Show { id } => {
+                    print!("{}", store.get(&id)?.to_markdown());
+                    Ok(())
+                }
+                MemoryCommand::Context { limit, max_chars } => {
+                    print!("{}", store.context(limit, max_chars)?);
+                    Ok(())
+                }
+            }
         }
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,

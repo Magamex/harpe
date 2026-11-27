@@ -3,6 +3,7 @@ members = [
     "crates/harpe-emulator",
     "crates/harpe-pty",
     "crates/harpe-detector",
+    "crates/harpe-memory",
     "crates/harpe-server",
     "crates/harpe-client",
     "crates/harpe-tui",

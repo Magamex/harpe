@@ -26,6 +26,7 @@ El documento base del proyecto está en D:\test\spike1-v2\AGENTS.md (borrador v0
 | harpe-emulator   | Envoltorio de alacritty_terminal; expone ScreenSnapshot |
 | harpe-pty        | Lanzamiento de PTY con portable-pty; hilo lector     |
 | harpe-detector   | Detector de estado de agente (heurísticas + eventos) |
+| harpe-memory     | Memoria de proyecto en Markdown: add/search/show/context |
 | harpe-server     | Daemon: sesiones, pipe, protocolo JSON-RPC           |
 | harpe-client     | Protocolo y visor adjunto; compartido por ambos binarios |
 | harpe-tui        | Cliente TUI: render, input, adjuntar/desadjuntar     |
@@ -100,5 +101,15 @@ cada título del mux y el detalle de `harpe agents` muestran memoria, CPU sumada
 e hijos. Pendiente de verificación interactiva con OpenCode y de revisión humana
 antes de commitear.
 
-Siguiente slice del MVP: flujo propio de la sección 5 del documento base,
-diseñado para la fase 2.
+Primer slice del flujo propio implementado: memoria de proyecto en archivos
+(`docs/decisions/0015`). Nueva crate `harpe-memory` y CLI `harpe memory` con
+`init`, `add`, `search`, `show` y `context`. Entradas Markdown en `.harpe/memory`
+por defecto, con fecha, motivo, tipo y etiquetas; editables a mano, sin índice,
+con topes y filtro conservador de secretos. `context` produce el resumen, pero
+todavía no se inyecta en las sesiones. Sin cambios en el daemon ni en el
+protocolo. Pendiente de revisión humana antes de commitear.
+
+Siguiente slice: decidir la inyección controlada del resumen sin pisar
+`AGENTS.md` ni configuración global; después, tareas proporcionales y estados
+derivados de archivos. La revisión por niveles, los recibos y la delegación
+siguen para más adelante, según la sección 5.5 del documento base.
