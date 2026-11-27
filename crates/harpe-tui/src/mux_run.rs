@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -11,6 +12,7 @@ use crossterm::event::{
 };
 use harpe_client::pipe::{request, Client};
 use harpe_emulator::{Emulator, ScreenSnapshot};
+use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
@@ -112,6 +114,71 @@ fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
     *notice = Some((text.into(), Instant::now()));
 }
 
+/// Decides the next mode for `Prefijo+f`. Turning the flow off remembers the
+/// panel's previous mode for this session; turning it back on restores that
+/// mode, not always the inherited project profile.
+fn toggle_panel_mode(
+    config: &ProfileConfig,
+    id: &str,
+    remembered: Option<PanelMode>,
+) -> (PanelMode, Option<PanelMode>) {
+    if config.plan(Some(id)).enabled {
+        let previous = config.panels.get(id).copied().unwrap_or(PanelMode::Inherit);
+        (PanelMode::Off, Some(previous))
+    } else {
+        (remembered.unwrap_or(PanelMode::Inherit), None)
+    }
+}
+
+/// Persist one panel override through the path guardrail. The in-memory config
+/// is rolled back if the write fails, so the title bar never lies.
+fn save_panel_mode(
+    config: &mut ProfileConfig,
+    dir: &Path,
+    id: &str,
+    mode: PanelMode,
+) -> Result<String> {
+    let previous = config.panels.get(id).copied();
+    config.set_panel(id, mode);
+    let relative = panel_path(dir);
+    let repo = std::env::current_dir()?;
+    let check = harpe_guard::require_safe(&repo, &relative, false)?;
+    let result = (|| -> Result<()> {
+        let _backup = harpe_guard::backup(&check.path)?;
+        config.write(dir)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        match previous {
+            Some(mode) => {
+                config.panels.insert(id.to_owned(), mode);
+            }
+            None => {
+                config.panels.remove(id);
+            }
+        }
+        return Err(error);
+    }
+    Ok(config.plan(Some(id)).label())
+}
+
+/// Short flow label for a pane title: profile plus the bytes it would read.
+fn flow_label(config: Option<&ProfileConfig>, cost: &CostReport, id: &str) -> String {
+    let Some(config) = config else {
+        return "error".to_owned();
+    };
+    let plan = config.plan(Some(id));
+    if plan.enabled {
+        format!(
+            "{} {}",
+            plan.label(),
+            harpe_profile::format_bytes(plan.enabled_bytes(cost))
+        )
+    } else {
+        "off".to_owned()
+    }
+}
+
 fn picker_entries(sessions: &[SessionInfo], plain: bool) -> Vec<PickerEntry> {
     sessions
         .iter()
@@ -192,7 +259,16 @@ pub async fn run_mux(
     mut prefix: Prefix,
     fps: u16,
     plain: bool,
+    profile_dir: PathBuf,
 ) -> Result<()> {
+    let (mut profile_config, mut profile_error) = match ProfileConfig::load(&profile_dir) {
+        Ok(config) => (Some(config), None),
+        Err(error) => (None, Some(format!("perfil.json: {}", error.root_cause()))),
+    };
+    let cost = CostReport::read(&profile_dir).unwrap_or_default();
+    // Only this client remembers what `Prefijo+f` bypassed. The file records
+    // the effective override, not the mode to restore after a temporary off.
+    let mut remembered_modes: HashMap<String, PanelMode> = HashMap::new();
     let mut tree = Workspaces::from_specs(specs)?;
     for workspace in &mut tree.workspaces {
         for tab in &mut workspace.tabs {
@@ -230,6 +306,9 @@ pub async fn run_mux(
     let mut terminal_focused = true;
     let mut picker: Option<Picker> = None;
     let mut notice: Option<(String, Instant)> = None;
+    if let Some(error) = profile_error.take() {
+        set_notice(&mut notice, error);
+    }
 
     // Only the active tab is attached. Hidden tabs keep no connection and no
     // emulator, so N tabs do not multiply the daemon's broadcast work or the
@@ -437,6 +516,43 @@ pub async fn run_mux(
                                 &mut notice,
                             )
                             .await?;
+                        }
+                        MuxAction::ToggleFlow => {
+                            let id = tree
+                                .tab()
+                                .state
+                                .panes
+                                .get(tree.tab().state.focused)
+                                .map(|pane| pane.id.clone());
+                            if let (Some(config), Some(id)) = (profile_config.as_mut(), id) {
+                                let remembered = remembered_modes.remove(&id);
+                                let (next, remember) = toggle_panel_mode(config, &id, remembered);
+                                match save_panel_mode(config, &profile_dir, &id, next) {
+                                    Ok(label) => {
+                                        if let Some(mode) = remember {
+                                            remembered_modes.insert(id.clone(), mode);
+                                        }
+                                        set_notice(
+                                            &mut notice,
+                                            format!(
+                                                "flujo {label} en {}",
+                                                id.chars().take(8).collect::<String>()
+                                            ),
+                                        );
+                                    }
+                                    Err(error) => {
+                                        if let Some(mode) = remembered {
+                                            remembered_modes.insert(id.clone(), mode);
+                                        }
+                                        set_notice(
+                                            &mut notice,
+                                            format!("no se pudo guardar: {}", error.root_cause()),
+                                        );
+                                    }
+                                }
+                            } else {
+                                set_notice(&mut notice, "perfil no disponible");
+                            }
                         }
                         MuxAction::Detach | MuxAction::Quit => return Ok(()),
                         MuxAction::Ignored => {}
@@ -652,7 +768,7 @@ pub async fn run_mux(
                         .map(|info| info.usage)
                         .unwrap_or_default();
                     let title = format!(
-                        "{}{} ",
+                        "{}{} f:{} ",
                         pane_title(
                             &meta.label,
                             index,
@@ -665,6 +781,7 @@ pub async fn run_mux(
                             plain,
                         ),
                         resource_summary(&usage),
+                        flow_label(profile_config.as_ref(), &cost, &meta.id),
                     );
                     let border = if index == focused {
                         Style::default().fg(Color::Cyan)
@@ -1103,6 +1220,38 @@ async fn send_mouse(pane: &mut Pane, mouse: crossterm::event::MouseEvent) -> Res
 mod tests {
     use super::*;
     use crossterm::event::{MouseButton, MouseEventKind};
+
+    #[test]
+    fn flow_label_reflects_profile_and_bypass() {
+        let mut config = ProfileConfig::default();
+        let cost = CostReport::default();
+        assert_eq!(flow_label(Some(&config), &cost, "s1"), "equilibrado 0 B");
+        config.set_panel("s1", PanelMode::Off);
+        assert_eq!(flow_label(Some(&config), &cost, "s1"), "off");
+        assert_eq!(flow_label(None, &cost, "s1"), "error");
+    }
+
+    #[test]
+    fn flow_toggle_restores_an_explicit_panel_profile() {
+        use harpe_profile::Profile;
+
+        let mut config = ProfileConfig::default();
+        config.set_panel("s1", PanelMode::Profile(Profile::Rigorous));
+        let (off, remembered) = toggle_panel_mode(&config, "s1", None);
+        assert_eq!(off, PanelMode::Off);
+        assert_eq!(remembered, Some(PanelMode::Profile(Profile::Rigorous)));
+
+        config.set_panel("s1", off);
+        let (back, cleared) = toggle_panel_mode(&config, "s1", remembered);
+        assert_eq!(back, PanelMode::Profile(Profile::Rigorous));
+        assert_eq!(cleared, None);
+
+        let mut inherited = ProfileConfig::default();
+        let (off, remembered) = toggle_panel_mode(&inherited, "s2", None);
+        inherited.set_panel("s2", off);
+        let (back, _) = toggle_panel_mode(&inherited, "s2", remembered);
+        assert_eq!(back, PanelMode::Inherit);
+    }
 
     #[test]
     fn narrow_panes_keep_a_readable_minimum_pty() {

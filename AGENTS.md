@@ -183,5 +183,20 @@ el medidor con una tarea sintética. Los resultados muestran que el flujo cuesta
 más en tareas chicas y que los guardarraíles evitan la escritura insegura.
 Pendiente de revisión humana antes de commitear.
 
+Décimo slice del flujo propio implementado: perfiles de flujo y derivación
+visible (`docs/decisions/0024`). Nueva crate `harpe-profile` y CLI `harpe
+profile` con `show`, `set`, `panel` y `cost`. `.harpe/profile.json` declara
+`schema`, perfil de proyecto (`minimo`, `equilibrado` por defecto o `riguroso`)
+y overrides por panel (`off`, `inherit` o perfil). Los guardarraíles siguen
+siempre activos; `off` apaga el resto de piezas. `harpe server new
+--profile-dir` aplica los límites de memoria del perfil, `harpe agents` filtra
+la evidencia de archivos por panel y `harpe mux --profile-dir` muestra el perfil
+y los bytes habilitados en cada título. `Prefijo+f` alterna el panel enfocado
+entre su modo normal y `off`, y restaura el modo anterior durante la sesión.
+Los contadores cuentan archivos y bytes bajo `memory/`, `tasks/` y `receipts/`;
+no estiman tokens ni tiempo. Sin daemon, protocolo, hooks ni configuración
+global. Verificación automática en verde; pendiente de revisión humana antes de
+commitear.
+
 Siguiente pieza candidata: revisión por niveles y delegación, postergadas según
 la sección 5.5 del documento base.

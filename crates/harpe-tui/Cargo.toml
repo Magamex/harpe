@@ -30,6 +30,8 @@ harpe-instructions = { path = "../harpe-instructions" }
 harpe-guard = { path = "../harpe-guard" }
 # Verified skill convention with a compact registry (MIT OR Apache-2.0).
 harpe-skills = { path = "../harpe-skills" }
+# Project flow profiles, panel bypass and file-derived cost (MIT OR Apache-2.0).
+harpe-profile = { path = "../harpe-profile" }
 # ratatui 0.30 is MIT (workspace dependency).
 ratatui = { workspace = true }
 # crossterm 0.28 is MIT (workspace dependency).

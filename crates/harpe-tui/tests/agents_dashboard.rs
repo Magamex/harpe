@@ -1,6 +1,7 @@
 //! Contracts for the agent sidebar: state mapping, edge-triggered decisions,
 //! bounded selection and a render that shows the information an operator needs.
 
+use harpe_profile::{CostReport, PanelMode, ProfileConfig};
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
@@ -160,6 +161,57 @@ fn bytes_are_human_readable() {
     assert_eq!(format_bytes(512), "512 B");
     assert_eq!(format_bytes(2_048), "2.0 KiB");
     assert_eq!(format_bytes(5_242_880), "5.0 MiB");
+}
+
+#[test]
+fn a_bypassed_panel_ignores_file_evidence_but_not_the_pty() {
+    let mut dashboard = AgentDashboard::default();
+    let sessions = [
+        info("s1", &["opencode"], "Working", false),
+        info("s2", &["opencode"], "WaitingPermission", true),
+    ];
+    let observations = WorkflowInputs {
+        decision_pending: true,
+        ..Default::default()
+    };
+    let mut config = ProfileConfig::default();
+    config.set_panel("s1", harpe_profile::PanelMode::Off);
+
+    let notices = dashboard.update_with_workflow_and_profiles(&sessions, &observations, &config);
+    assert_eq!(dashboard.rows[0].workflow, WorkflowState::Working);
+    assert_eq!(dashboard.rows[1].workflow, WorkflowState::NeedsDecision);
+    assert_eq!(
+        notices.len(),
+        1,
+        "the PTY decision still pages the operator"
+    );
+    assert_eq!(notices[0].id, "s2");
+}
+
+#[test]
+fn profile_banner_is_visible_and_panel_override_is_labeled() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "Working", false)]);
+    let mut config = ProfileConfig::default();
+    dashboard.update_profiles(&config, &CostReport::default());
+    assert_eq!(dashboard.rows[0].profile, "equilibrado");
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    let text = flat(&terminal);
+    assert!(text.contains("perfil: equilibrado"), "{text}");
+    assert!(text.contains("panel: equilibrado"), "{text}");
+    assert!(text.contains("costo: 0 archivos"), "{text}");
+
+    config.set_panel("s1", PanelMode::Off);
+    dashboard.update_profiles(&config, &CostReport::default());
+    assert_eq!(dashboard.rows[0].profile, "off");
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    assert!(flat(&terminal).contains("panel: off"));
 }
 
 #[test]

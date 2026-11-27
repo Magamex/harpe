@@ -722,6 +722,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "harpe-profile"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "harpe-pty"
 version = "0.1.0"
 dependencies = [
@@ -793,6 +802,7 @@ dependencies = [
  "harpe-guard",
  "harpe-instructions",
  "harpe-memory",
+ "harpe-profile",
  "harpe-pty",
  "harpe-receipts",
  "harpe-server",

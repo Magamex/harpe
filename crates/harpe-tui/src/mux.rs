@@ -32,6 +32,8 @@ pub enum MuxAction {
     AddToTab,
     /// Prefix + x: close the active tab without killing its sessions.
     CloseTab,
+    /// Prefix + f: bypass or restore the flow for the focused panel.
+    ToggleFlow,
     /// Ctrl+Shift+Q: leave the pane and return to the agent view.
     Detach,
     Quit,
@@ -114,6 +116,7 @@ impl Prefix {
                 KeyCode::Char('c') => MuxAction::NewTab,
                 KeyCode::Char('a') => MuxAction::AddToTab,
                 KeyCode::Char('x') => MuxAction::CloseTab,
+                KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
                 KeyCode::Char('d') => MuxAction::Detach,
                 KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
                 KeyCode::Char(digit) if digit.is_ascii_digit() => {

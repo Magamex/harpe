@@ -106,6 +106,21 @@ fn prefix_arms_then_dispatches_actions() {
 }
 
 #[test]
+fn prefix_f_toggles_the_focused_panel_flow() {
+    let mut prefix = Prefix::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    prefix.handle(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    assert_eq!(
+        prefix.handle(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
+        MuxAction::ToggleFlow
+    );
+    assert!(!prefix.is_armed());
+    assert_eq!(
+        prefix.handle(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
+        MuxAction::PassThrough
+    );
+}
+
+#[test]
 fn prefix_digits_select_a_pane_and_unknown_keys_are_swallowed() {
     let mut prefix = Prefix::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
     prefix.handle(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));

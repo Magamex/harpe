@@ -18,15 +18,12 @@ function Check {
 
 Push-Location $RepoRoot
 try {
-    & cargo test --workspace
-    Check $LASTEXITCODE 'cargo test --workspace'
+    Check (Invoke-Cargo @('test', '--workspace')) 'cargo test --workspace'
 
-    & cargo clippy --workspace --all-targets -- -D warnings
-    Check $LASTEXITCODE 'cargo clippy --workspace --all-targets'
+    Check (Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')) 'cargo clippy --workspace --all-targets'
 
     if (-not $NoBuild) {
-        & cargo build --release
-        Check $LASTEXITCODE 'cargo build --release'
+        Check (Invoke-Cargo @('build', '--release')) 'cargo build --release'
     }
 } finally {
     Pop-Location

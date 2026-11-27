@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use harpe_profile::{CostReport, ProfileConfig};
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_workflow::{derive, WorkflowInputs, WorkflowState};
@@ -13,6 +14,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::Frame;
+
+use crate::workflow::filter_for_plan;
 
 const MAX_NOTICES: usize = 8;
 
@@ -33,6 +36,8 @@ pub struct AgentRow {
     pub limit: usize,
     pub pid: Option<u32>,
     pub usage: ResourceUsage,
+    /// Effective flow profile for this panel; filled from `profile.json`.
+    pub profile: String,
 }
 
 impl AgentRow {
@@ -51,6 +56,7 @@ impl AgentRow {
             limit: info.limit_lines,
             pid: info.pid,
             usage: info.usage,
+            profile: String::new(),
         }
     }
 
@@ -68,6 +74,16 @@ pub struct Notice {
     pub label: String,
 }
 
+/// Project-wide profile header shown in the detail pane.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProfileBanner {
+    pub project: String,
+    pub overrides: usize,
+    pub cost: String,
+    pub enabled_bytes: u64,
+    pub error: Option<String>,
+}
+
 /// Observable dashboard state. `blocked` is private so notices stay edge
 /// triggered no matter how often the daemon is polled.
 #[derive(Debug, Default)]
@@ -75,6 +91,7 @@ pub struct AgentDashboard {
     pub rows: Vec<AgentRow>,
     pub selected: usize,
     pub notices: Vec<Notice>,
+    pub profile: Option<ProfileBanner>,
     blocked: HashSet<String>,
 }
 
@@ -92,13 +109,37 @@ impl AgentDashboard {
         infos: &[SessionInfo],
         observations: &WorkflowInputs,
     ) -> Vec<Notice> {
+        self.replace_rows(infos, |info| {
+            let mut inputs = observations.clone();
+            inputs.agent_state = info.state.clone();
+            inputs
+        })
+    }
+
+    /// Same update, but each panel sees only the evidence its profile enables.
+    /// A bypassed panel still follows the detector's PTY state.
+    pub fn update_with_workflow_and_profiles(
+        &mut self,
+        infos: &[SessionInfo],
+        observations: &WorkflowInputs,
+        config: &ProfileConfig,
+    ) -> Vec<Notice> {
+        self.replace_rows(infos, |info| {
+            let mut inputs = filter_for_plan(observations, &config.plan(Some(&info.id)));
+            inputs.agent_state = info.state.clone();
+            inputs
+        })
+    }
+
+    fn replace_rows<F>(&mut self, infos: &[SessionInfo], mut inputs_for: F) -> Vec<Notice>
+    where
+        F: FnMut(&SessionInfo) -> WorkflowInputs,
+    {
         self.rows = infos
             .iter()
             .map(|info| {
                 let mut row = AgentRow::from_info(info);
-                let mut inputs = observations.clone();
-                inputs.agent_state = info.state.clone();
-                let decision = derive(&inputs);
+                let decision = derive(&inputs_for(info));
                 row.workflow = decision.state;
                 row.workflow_rule = decision.rule;
                 row
@@ -149,6 +190,30 @@ impl AgentDashboard {
 
     pub fn selected(&self) -> Option<&AgentRow> {
         self.rows.get(self.selected)
+    }
+
+    /// Attach the project profile, per-panel overrides and file-derived cost.
+    /// The dashboard keeps rendering if the file is broken; the banner says so.
+    pub fn update_profiles(&mut self, config: &ProfileConfig, cost: &CostReport) {
+        let plan = config.plan(None);
+        self.profile = Some(ProfileBanner {
+            project: plan.label(),
+            overrides: config.panels.len(),
+            cost: cost.label(),
+            enabled_bytes: plan.enabled_bytes(cost),
+            error: None,
+        });
+        for row in &mut self.rows {
+            row.profile = config.plan(Some(&row.id)).label();
+        }
+    }
+
+    /// Show a profile load error without hiding the daemon's session state.
+    pub fn set_profile_error(&mut self, message: impl Into<String>) {
+        self.profile = Some(ProfileBanner {
+            error: Some(message.into()),
+            ..Default::default()
+        });
     }
 }
 
@@ -253,7 +318,7 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
     );
     frame.render_widget(list, sidebar);
 
-    let detail_lines = match dashboard.selected() {
+    let mut detail_lines = match dashboard.selected() {
         Some(row) => vec![
             Line::from(format!("id: {}", row.id)),
             Line::from(format!("command: {}", row.command)),
@@ -278,6 +343,22 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
         ],
         None => vec![Line::from("No hay sesiones en el daemon.")],
     };
+    if let (Some(row), Some(banner)) = (dashboard.selected(), dashboard.profile.as_ref()) {
+        match banner.error.as_deref() {
+            Some(error) => detail_lines.push(Line::from(format!("perfil: error: {error}"))),
+            None => {
+                detail_lines.push(Line::from(format!(
+                    "perfil: {} · panels: {} · costo: {}",
+                    banner.project, banner.overrides, banner.cost
+                )));
+                detail_lines.push(Line::from(format!(
+                    "panel: {} · activo: {}",
+                    row.profile,
+                    format_bytes(banner.enabled_bytes)
+                )));
+            }
+        }
+    }
     frame.render_widget(
         Paragraph::new(detail_lines)
             .block(Block::default().borders(Borders::ALL).title(" Detalle ")),

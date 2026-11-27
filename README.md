@@ -199,11 +199,14 @@ que un permiso pendiente, una sola vez hasta que deje de estar pendiente.
 harpe agents --workflow-dir .harpe
 harpe workflow state                 # solo lectura, imprime JSON
 harpe workflow state --dir otra/raiz
+harpe workflow state --panel abc123  # aplica el perfil de ese panel
 ```
 
 Sin directorios `.harpe/tasks` ni `.harpe/receipts` el flujo queda en
-`trabajando` y no notifica nada. No hay daemon, protocolo ni configuración
-global nuevos; ver `docs/decisions/0019`.
+`trabajando` y no notifica nada. El perfil activo puede ocultar la evidencia de
+archivos, pero nunca el estado del PTY: un permiso pendiente sigue avisando.
+No hay daemon, protocolo ni configuración global nuevos; ver `docs/decisions/0019`
+y `docs/decisions/0024`.
 
 ### Instrucciones por agente
 
@@ -282,6 +285,32 @@ El brazo `manual` de `safe-install` falla la aceptación porque escribe en
 tareas chicas el flujo cuesta más tiempo y pasos, así que sigue siendo opcional.
 Ver `docs/decisions/0023`.
 
+### Perfiles de flujo
+
+El flujo se puede elegir por proyecto y derivar por panel. Hay tres perfiles:
+`minimo` (sin memoria ni archivos de flujo), `equilibrado` (5 entradas, 1200
+caracteres; por defecto) y `riguroso` (10 entradas, 2000 caracteres). Todos
+mantienen los guardarraíles activos.
+
+```powershell
+harpe profile show                       # plan efectivo y costo, en JSON
+harpe profile show --panel abc123        # plan de un panel
+harpe profile cost                       # sólo archivos y bytes, en JSON
+harpe profile set minimo --repo .        # escribe .harpe/profile.json con backup
+harpe profile panel abc123 off --repo .  # deriva ese panel
+harpe profile panel abc123 inherit --repo .
+```
+
+El archivo es editable a mano y usa `schema: harpe-profile/v1`. `harpe agents`
+muestra `perfil`, `panel` y `costo` en el detalle. `harpe mux --profile-dir
+.harpe` añade `f:<perfil> <bytes>` a cada título; `Prefijo+f` alterna el panel
+enfocado entre su modo normal y `off`, y recuerda el modo anterior durante la
+sesión. `harpe server new --profile-dir .harpe --memory-dir .harpe/memory -- opencode`
+aplica los límites del perfil; las banderas explícitas de memoria ganan sólo
+cuando el perfil permite inyección. Los contadores leen archivos, no estiman
+tokens ni tiempo. Sin daemon, protocolo, hooks ni configuración global;
+ver `docs/decisions/0024`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -304,6 +333,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo
+.\scripts\profile-check.ps1                 # perfiles y derivación, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

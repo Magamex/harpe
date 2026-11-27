@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use harpe_profile::FlowPlan;
 use harpe_receipts::ReceiptStore;
 use harpe_tasks::TaskStore;
 use harpe_workflow::WorkflowInputs;
@@ -34,6 +35,25 @@ pub fn observe(dir: &Path) -> WorkflowInputs {
     inputs
 }
 
+/// Read the files the effective profile actually uses. A fast or bypassed
+/// panel ignores task and receipt evidence instead of paging on it.
+pub fn observe_for(dir: &Path, plan: &FlowPlan) -> WorkflowInputs {
+    filter_for_plan(&observe(dir), plan)
+}
+
+/// Apply a plan to already-read observations, keeping the PTY state untouched.
+pub fn filter_for_plan(inputs: &WorkflowInputs, plan: &FlowPlan) -> WorkflowInputs {
+    let mut filtered = inputs.clone();
+    if !plan.task_documents {
+        filtered.open_tasks = 0;
+        filtered.decision_pending = false;
+    }
+    if !plan.receipt_required {
+        filtered.latest_receipt_verdict = None;
+    }
+    filtered
+}
+
 /// A pending line that literally asks for a human decision. This is opt-in
 /// plain text, so adding such a line is the only way a file can page someone.
 fn asks_decision(line: &str) -> bool {
@@ -44,6 +64,25 @@ fn asks_decision(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use harpe_profile::{PanelMode, Profile};
+
+    #[test]
+    fn a_fast_plan_ignores_file_evidence() {
+        let inputs = WorkflowInputs {
+            open_tasks: 2,
+            decision_pending: true,
+            latest_receipt_verdict: Some("fallo".to_owned()),
+            ..Default::default()
+        };
+        let fast = Profile::Minimal.plan_for(PanelMode::Inherit);
+        assert_eq!(filter_for_plan(&inputs, &fast), WorkflowInputs::default());
+
+        let balanced = Profile::Balanced.plan_for(PanelMode::Inherit);
+        assert_eq!(filter_for_plan(&inputs, &balanced), inputs);
+
+        let off = Profile::Balanced.plan_for(PanelMode::Off);
+        assert_eq!(filter_for_plan(&inputs, &off), WorkflowInputs::default());
+    }
 
     #[test]
     fn decision_markers_are_explicit() {

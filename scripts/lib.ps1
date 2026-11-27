@@ -12,6 +12,22 @@ $PidFile = Join-Path $TargetDir 'harped.pid'
 $LogFile = Join-Path $TargetDir 'harped.log'
 $DefaultPipe = '\\.\pipe\harpe'
 
+# Cargo writes ordinary progress lines to stderr. Windows PowerShell turns any
+# native stderr into a terminating error while ErrorActionPreference is Stop,
+# so keep the strict mode for PowerShell calls but relax it around cargo.
+function Invoke-Cargo {
+    param([string[]]$Arguments)
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & cargo @Arguments | Out-Host
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Get-Binary {
     param([string]$Name, [switch]$Rebuild)
 
@@ -20,8 +36,8 @@ function Get-Binary {
         Push-Location $RepoRoot
         try {
             Write-Host "building $Name (release)..."
-            & cargo build --release
-            if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed' }
+            $code = Invoke-Cargo @('build', '--release')
+            if ($code -ne 0) { throw 'cargo build --release failed' }
         } finally {
             Pop-Location
         }

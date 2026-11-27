@@ -10,6 +10,7 @@ use harpe_instructions::{
 };
 use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
+use harpe_profile::{panel_path, CostReport, PanelMode, Profile, ProfileConfig};
 use harpe_receipts::{ChecksConfig, ReceiptStore};
 use harpe_server::{client, daemon, protocol};
 use harpe_skills::{
@@ -23,7 +24,7 @@ use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
-use harpe_tui::workflow::observe;
+use harpe_tui::workflow::observe_for;
 
 #[derive(Parser, Debug)]
 #[command(name = "harpe", about = "Harpe terminal viewer and control CLI")]
@@ -81,6 +82,9 @@ enum Command {
         /// Tmux-pure mode: no agent states or notices, just panes and resources.
         #[arg(long)]
         plain: bool,
+        /// Root with `profile.json`; no global config is written.
+        #[arg(long, default_value = ".harpe")]
+        profile_dir: PathBuf,
         /// Session ids; when omitted, every live session is attached.
         #[arg(trailing_var_arg = true)]
         ids: Vec<String>,
@@ -140,6 +144,14 @@ enum Command {
         dir: PathBuf,
         #[command(subcommand)]
         command: WorkflowCommand,
+    },
+    /// Project flow profile, per-panel bypass and a read-only cost counter.
+    Profile {
+        /// Root with `profile.json`; no global config is written.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: ProfileCommand,
     },
     /// Control the persistent session daemon.
     Server {
@@ -362,7 +374,40 @@ enum GuardCommand {
 #[derive(Subcommand, Debug)]
 enum WorkflowCommand {
     /// Print the state and the rule that produced it, without writing files.
-    State,
+    State {
+        /// Optional panel id; its profile filters file-derived evidence.
+        #[arg(long)]
+        panel: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ProfileCommand {
+    /// Print the project file, the effective plan and the file-derived cost.
+    Show {
+        /// Optional panel id; without it the project plan is shown.
+        #[arg(long)]
+        panel: Option<String>,
+    },
+    /// Set the project profile; the previous file is backed up.
+    Set {
+        /// `minimo`, `equilibrado` or `riguroso`.
+        profile: String,
+        /// Repository root used as the write boundary.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Set or clear one panel's override; `inherit` removes it.
+    Panel {
+        id: String,
+        /// `off`, `inherit` or a profile name.
+        mode: String,
+        /// Repository root used as the write boundary.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Print the read-only cost counter without changing the profile.
+    Cost,
 }
 
 #[derive(Subcommand, Debug)]
@@ -388,12 +433,15 @@ enum ServerCommand {
         /// Opt in to memory injection: inject a bounded digest at startup.
         #[arg(long)]
         memory_dir: Option<PathBuf>,
-        /// Entries in the digest; only used with --memory-dir.
-        #[arg(long, default_value_t = 10)]
-        memory_limit: usize,
-        /// Total prompt budget in characters; only used with --memory-dir.
-        #[arg(long, default_value_t = 2_000)]
-        memory_max_chars: usize,
+        /// Project profile root; with --memory-dir it supplies the defaults.
+        #[arg(long)]
+        profile_dir: Option<PathBuf>,
+        /// Entries in the digest; overrides the profile (default: 10).
+        #[arg(long)]
+        memory_limit: Option<usize>,
+        /// Total prompt budget in characters; overrides the profile (default: 2000).
+        #[arg(long)]
+        memory_max_chars: Option<usize>,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
@@ -472,12 +520,13 @@ async fn main() -> Result<()> {
             layout,
             tabs,
             plain,
+            profile_dir,
             ids,
         } => {
             let prefix = Prefix::parse(&prefix)?;
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
             let specs = resolve_tabs(&pipe, tabs, ids).await?;
-            run_mux(&pipe, specs, layout, prefix, fps, plain).await
+            run_mux(&pipe, specs, layout, prefix, fps, plain, profile_dir).await
         }
         Command::Memory { dir, command } => {
             let store = MemoryStore::new(dir);
@@ -829,20 +878,60 @@ async fn main() -> Result<()> {
             }
         },
         Command::Workflow { dir, command } => match command {
-            WorkflowCommand::State => {
-                let inputs = observe(&dir);
+            WorkflowCommand::State { panel } => {
+                let config = ProfileConfig::load(&dir)?;
+                let plan = config.plan(panel.as_deref());
+                let inputs = observe_for(&dir, &plan);
                 let decision = derive(&inputs);
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
                         "state": decision.state.to_string(),
                         "rule": decision.rule,
+                        "profile": plan.label(),
                         "agent_state": inputs.agent_state,
                         "open_tasks": inputs.open_tasks,
                         "decision_pending": inputs.decision_pending,
                         "latest_receipt_verdict": inputs.latest_receipt_verdict,
                     }))?
                 );
+                Ok(())
+            }
+        },
+        Command::Profile { dir, command } => match command {
+            ProfileCommand::Show { panel } => {
+                let config = ProfileConfig::load(&dir)?;
+                let cost = CostReport::read(&dir)?;
+                let plan = config.plan(panel.as_deref());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "config": config,
+                        "plan": plan,
+                        "pieces": plan.pieces(),
+                        "cost": cost,
+                        "enabled_bytes": plan.enabled_bytes(&cost),
+                    }))?
+                );
+                Ok(())
+            }
+            ProfileCommand::Set { profile, repo } => {
+                let mut config = ProfileConfig::load(&dir)?;
+                config.set_project(Profile::parse(&profile)?);
+                save_profile_config(&repo, &dir, &config)?;
+                println!("{}", serde_json::to_string_pretty(&config)?);
+                Ok(())
+            }
+            ProfileCommand::Panel { id, mode, repo } => {
+                let mut config = ProfileConfig::load(&dir)?;
+                config.set_panel(&id, PanelMode::parse(&mode)?);
+                save_profile_config(&repo, &dir, &config)?;
+                println!("{}", serde_json::to_string_pretty(&config)?);
+                Ok(())
+            }
+            ProfileCommand::Cost => {
+                let cost = CostReport::read(&dir)?;
+                println!("{}", serde_json::to_string_pretty(&cost)?);
                 Ok(())
             }
         },
@@ -854,12 +943,21 @@ async fn main() -> Result<()> {
                 cols,
                 rows,
                 memory_dir,
+                profile_dir,
                 memory_limit,
                 memory_max_chars,
                 command,
             } => {
-                let command =
-                    command_with_memory(command, memory_dir, memory_limit, memory_max_chars)?;
+                let (limit, max_chars) = match profile_dir {
+                    Some(dir) => ProfileConfig::load(&dir)?
+                        .plan(None)
+                        .memory_budget(memory_limit, memory_max_chars),
+                    None => (
+                        memory_limit.unwrap_or(10),
+                        memory_max_chars.unwrap_or(2_000),
+                    ),
+                };
+                let command = command_with_memory(command, memory_dir, limit, max_chars)?;
                 client::new(&pipe, &command, cols, rows).await
             }
             ServerCommand::Attach {
@@ -873,6 +971,19 @@ async fn main() -> Result<()> {
             ServerCommand::Shutdown { pipe } => client::shutdown(&pipe).await,
         },
     }
+}
+
+/// Write the project profile through the same guardrail used by instructions
+/// and skills, keeping one backup before an existing file is replaced.
+fn save_profile_config(repo: &Path, dir: &Path, config: &ProfileConfig) -> Result<()> {
+    let relative = panel_path(dir);
+    let check = harpe_guard::require_safe(repo, &relative, false)?;
+    if let Some(backup) = harpe_guard::backup(&check.path)? {
+        eprintln!("backup previo en {}", backup.display());
+    }
+    let path = config.write(dir)?;
+    eprintln!("perfil guardado en {}", path.display());
+    Ok(())
 }
 
 /// Candidate files: git's tracked changes plus untracked files, best effort.
@@ -920,6 +1031,9 @@ fn command_with_memory(
     let Some(dir) = dir else {
         return Ok(command);
     };
+    if limit == 0 || max_chars == 0 {
+        return Ok(command);
+    }
     let store = MemoryStore::new(dir);
     if store.list()?.is_empty() {
         return Ok(command);

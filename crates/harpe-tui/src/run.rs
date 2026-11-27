@@ -15,6 +15,7 @@ use crossterm::execute;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use harpe_client::pipe::{request, Client};
 use harpe_emulator::{CellFlags, CursorShape, CursorStyle, Emulator, ScreenSnapshot};
+use harpe_profile::{CostReport, ProfileConfig};
 use harpe_pty::recording::{b64_decode, read_jsonl, Event as RecordingEvent};
 use harpe_server::session::SessionInfo;
 use ratatui::backend::TestBackend;
@@ -172,7 +173,17 @@ async fn dashboard_screen(
         let infos: Vec<SessionInfo> =
             serde_json::from_value(response).context("invalid session.list response")?;
         let observations = observe(workflow_dir);
-        dashboard.update_with_workflow(&infos, &observations);
+        let cost = CostReport::read(workflow_dir).unwrap_or_default();
+        match ProfileConfig::load(workflow_dir) {
+            Ok(config) => {
+                dashboard.update_with_workflow_and_profiles(&infos, &observations, &config);
+                dashboard.update_profiles(&config, &cost);
+            }
+            Err(error) => {
+                dashboard.update_with_workflow(&infos, &observations);
+                dashboard.set_profile_error(error.to_string());
+            }
+        }
         terminal.draw(|frame| render_dashboard(frame, frame.area(), &dashboard))?;
 
         if event::poll(interval)? {
