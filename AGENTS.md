@@ -106,10 +106,18 @@ Primer slice del flujo propio implementado: memoria de proyecto en archivos
 `init`, `add`, `search`, `show` y `context`. Entradas Markdown en `.harpe/memory`
 por defecto, con fecha, motivo, tipo y etiquetas; editables a mano, sin índice,
 con topes y filtro conservador de secretos. `context` produce el resumen, pero
-todavía no se inyecta en las sesiones. Sin cambios en el daemon ni en el
-protocolo. Pendiente de revisión humana antes de commitear.
+en ese slice todavía no se inyectaba en las sesiones. Sin cambios en el daemon
+ni en el protocolo. Verificado y commiteado en `7f290f3`.
 
-Siguiente slice: decidir la inyección controlada del resumen sin pisar
-`AGENTS.md` ni configuración global; después, tareas proporcionales y estados
-derivados de archivos. La revisión por niveles, los recibos y la delegación
-siguen para más adelante, según la sección 5.5 del documento base.
+Segundo slice del flujo propio implementado: inyección controlada del resumen
+(`docs/decisions/0016`). `harpe server new --memory-dir <ruta>` añade el
+resumen acotado al comando de arranque. Con OpenCode se usa `--prompt` y se
+fusiona con un prompt existente sin borrarlo; con cualquier otro CLI se usa el
+placeholder `@harpe-memory@`. No se escribe `AGENTS.md`, no se instalan hooks
+ni se toca configuración global; el protocolo del daemon no cambia. Pendiente
+de verificación con un turno real de OpenCode y de revisión humana antes de
+commitear.
+
+Siguiente slice: tareas proporcionales y estados derivados de archivos. La
+revisión por niveles, los recibos y la delegación siguen para después, según la
+sección 5.5 del documento base.

@@ -8,6 +8,7 @@
 //! The secret check is a conservative heuristic, not a guarantee: it rejects
 //! common assignment shapes and token prefixes before writing anything.
 
+pub mod inject;
 mod store;
 
 pub use store::{MemoryStore, SearchHit};

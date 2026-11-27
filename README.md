@@ -123,6 +123,22 @@ que rechaza secretos evidentes; no es una garantía, así que no pegues
 credenciales. El resumen todavía no se inyecta automáticamente al abrir
 sesiones. Ver `docs/decisions/0015`.
 
+Para inyectarlo al crear una sesión, usa `--memory-dir`:
+
+```powershell
+harpe server new --memory-dir .harpe/memory -- opencode
+harpe server new --memory-dir .harpe/memory -- cmd.exe /c "echo @harpe-memory@"
+```
+
+Con OpenCode se añade `--prompt`; si ya habías puesto `--prompt`, el resumen se
+antepone sin borrar tu texto. Con cualquier otro comando, coloca
+`@harpe-memory@` donde quieras el resumen (también funciona dentro de un
+argumento). El prompt lleva un rótulo que lo marca como dato, no como
+instrucción, y `--memory-limit` / `--memory-max-chars` lo acotan. No se escribe
+`AGENTS.md`, no se instalan hooks y no se toca configuración global; el daemon
+sigue sin cambios. `opencode run` no acepta `--prompt` en V2.4.1: usa el
+placeholder. Ver `docs/decisions/0016`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -138,6 +154,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\mux.ps1                           # multiplexor de paneles
 .\scripts\verify-mvp14.ps1                  # verificación interactiva en pipe privado
 .\scripts\memory-check.ps1                  # memoria en archivos, de extremo a extremo
+.\scripts\memory-inject-check.ps1           # inyección controlada en el arranque
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

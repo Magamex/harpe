@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_server::{client, daemon, protocol};
 
@@ -144,6 +145,15 @@ enum ServerCommand {
         cols: Option<u16>,
         #[arg(long)]
         rows: Option<u16>,
+        /// Opt in to memory injection: inject a bounded digest at startup.
+        #[arg(long)]
+        memory_dir: Option<PathBuf>,
+        /// Entries in the digest; only used with --memory-dir.
+        #[arg(long, default_value_t = 10)]
+        memory_limit: usize,
+        /// Total prompt budget in characters; only used with --memory-dir.
+        #[arg(long, default_value_t = 2_000)]
+        memory_max_chars: usize,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
@@ -276,8 +286,15 @@ async fn main() -> Result<()> {
                 pipe,
                 cols,
                 rows,
+                memory_dir,
+                memory_limit,
+                memory_max_chars,
                 command,
-            } => client::new(&pipe, &command, cols, rows).await,
+            } => {
+                let command =
+                    command_with_memory(command, memory_dir, memory_limit, memory_max_chars)?;
+                client::new(&pipe, &command, cols, rows).await
+            }
             ServerCommand::Attach {
                 pipe,
                 id,
@@ -289,6 +306,29 @@ async fn main() -> Result<()> {
             ServerCommand::Shutdown { pipe } => client::shutdown(&pipe).await,
         },
     }
+}
+
+/// Add the bounded memory digest to the command only when asked to.
+///
+/// No instruction file is written: the digest travels as an argument, labelled
+/// as data. An empty store is a no-op so an opt-in flag never adds noise.
+fn command_with_memory(
+    command: Vec<String>,
+    dir: Option<PathBuf>,
+    limit: usize,
+    max_chars: usize,
+) -> Result<Vec<String>> {
+    let Some(dir) = dir else {
+        return Ok(command);
+    };
+    let store = MemoryStore::new(dir);
+    if store.list()?.is_empty() {
+        return Ok(command);
+    }
+    let budget = max_chars.saturating_sub(CONTEXT_LABEL.chars().count());
+    let digest = store.context(limit, budget)?;
+    let prompt = prompt_with_context(&digest, max_chars);
+    inject_prompt(&command, &prompt)
 }
 
 fn write_json<T: serde::Serialize>(path: &std::path::Path, value: &T) -> Result<()> {
