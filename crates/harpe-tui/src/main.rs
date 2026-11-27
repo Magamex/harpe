@@ -24,7 +24,10 @@ use harpe_skills::{
     AddRequest as SkillRequest, SkillStore,
 };
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
-use harpe_workflow::{derive as derive_workflow, next as next_workflow, NEXT_SCHEMA};
+use harpe_workflow::{
+    derive as derive_workflow, handoff as workflow_handoff, next as next_workflow,
+    DelegationSummary, NEXT_SCHEMA,
+};
 
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
@@ -574,6 +577,18 @@ enum WorkflowCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Package the step and the local delegation value into a paste-ready block.
+    Handoff {
+        /// Optional panel id; its profile filters file-derived evidence.
+        #[arg(long)]
+        panel: Option<String>,
+        /// Repository root used to discover review candidates; read-only.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Print only the handoff text instead of the JSON report.
+        #[arg(long)]
+        text: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -726,6 +741,31 @@ enum ServerCommand {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
         pipe: String,
     },
+}
+
+/// Reduce `harpe delegate value` to plain numbers for the handoff. The ratio is
+/// rounded to a whole percentage; paths, notes and warnings never cross over.
+fn delegation_summary(report: &harpe_delegate::ValueReport) -> DelegationSummary {
+    DelegationSummary {
+        delegations: report.delegations,
+        panels: report.panels,
+        measured: report.measured,
+        pending: report.pending,
+        valio: report.valio,
+        no_valio: report.no_valio,
+        incierto: report.incierto,
+        ratio_percent: report.ratio.and_then(|ratio| {
+            if ratio.is_finite() {
+                Some((ratio.clamp(0.0, 1.0) * 100.0).round() as u8)
+            } else {
+                None
+            }
+        }),
+        files: report.files,
+        bytes: report.bytes,
+        measured_files: report.measured_files,
+        measured_bytes: report.measured_bytes,
+    }
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
@@ -1360,6 +1400,39 @@ async fn main() -> Result<()> {
                         "review": review,
                     }))?
                 );
+                Ok(())
+            }
+            WorkflowCommand::Handoff { panel, repo, text } => {
+                let config = ProfileConfig::load(&dir)?;
+                let plan = config.plan(panel.as_deref());
+                let inputs = observe_for(&dir, &plan);
+                let step = next_workflow(&inputs);
+                let value = delegation_summary(&delegation_value(&dir)?);
+                let report = workflow_handoff(&step, &value);
+                if text {
+                    println!("{}", report.handoff);
+                    return Ok(());
+                }
+                let review = if plan.review_required {
+                    observe_review(&repo, &dir)
+                } else {
+                    ReviewStatus::Off
+                };
+                let mut json = serde_json::to_value(&report)?;
+                if let Some(object) = json.as_object_mut() {
+                    object.insert("profile".to_owned(), serde_json::json!(plan.label()));
+                    object.insert(
+                        "inputs".to_owned(),
+                        serde_json::json!({
+                            "agent_state": inputs.agent_state,
+                            "open_tasks": inputs.open_tasks,
+                            "decision_pending": inputs.decision_pending,
+                            "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                        }),
+                    );
+                    object.insert("review".to_owned(), serde_json::to_value(&review)?);
+                }
+                println!("{}", serde_json::to_string_pretty(&json)?);
                 Ok(())
             }
         },

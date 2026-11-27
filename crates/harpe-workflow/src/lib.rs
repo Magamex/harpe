@@ -232,14 +232,33 @@ fn safe_token(text: &str) -> Option<String> {
     Some(short)
 }
 
-fn bound(text: String) -> String {
-    if text.chars().count() <= MAX_NEXT_PROMPT_CHARS {
+const BOUND_MARKER: &str = "...(truncado)";
+
+fn bound_to(text: String, max: usize) -> String {
+    if text.chars().count() <= max {
         return text;
     }
-    let marker = "...(truncado)";
-    let keep = MAX_NEXT_PROMPT_CHARS.saturating_sub(marker.chars().count());
+    let keep = max.saturating_sub(BOUND_MARKER.chars().count());
     let short: String = text.chars().take(keep).collect();
-    format!("{short}{marker}")
+    format!("{short}{BOUND_MARKER}")
+}
+
+fn bound(text: String) -> String {
+    bound_to(text, MAX_NEXT_PROMPT_CHARS)
+}
+
+/// Declared fields are safe to paste; anything else is replaced as a whole.
+fn safe_field(text: &str, max: usize) -> String {
+    let short: String = text.chars().take(max).collect();
+    let allowed = !short.is_empty()
+        && short
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | ':' | '/' | ','));
+    if allowed {
+        short
+    } else {
+        "[no legible]".to_owned()
+    }
 }
 
 fn render_prompt(action: &NextAction, inputs: &WorkflowInputs) -> String {
@@ -287,6 +306,107 @@ pub fn next(inputs: &WorkflowInputs) -> NextStep {
         prompt: render_prompt(action, inputs),
         automatic: false,
         human_decision: action.kind.is_human(),
+    }
+}
+
+/// Schema of the paste-ready handoff JSON.
+pub const HANDOFF_SCHEMA: &str = "harpe-workflow-handoff/v1";
+/// The handoff is longer than the step prompt but still fits a narrow panel.
+pub const MAX_HANDOFF_PROMPT_CHARS: usize = 4_000;
+
+/// Plain numbers from `harpe delegate value`. No path, note, token or warning
+/// crosses into the handoff, so this type has no free-form text fields.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct DelegationSummary {
+    pub delegations: usize,
+    pub panels: usize,
+    pub measured: usize,
+    pub pending: usize,
+    pub valio: usize,
+    pub no_valio: usize,
+    pub incierto: usize,
+    /// Whole percentage in `0..=100`; `None` means there is no measured ratio.
+    pub ratio_percent: Option<u8>,
+    pub files: u64,
+    pub bytes: u64,
+    pub measured_files: u64,
+    pub measured_bytes: u64,
+}
+
+/// The deterministic step plus the local delegation value, ready to paste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorkflowHandoff {
+    pub schema: String,
+    pub state: String,
+    pub rule: &'static str,
+    pub kind: NextKind,
+    pub label: &'static str,
+    pub command: &'static str,
+    pub delegation: DelegationSummary,
+    /// The only text meant for another panel. It is bounded and marked as data.
+    pub handoff: String,
+    /// Always false: producing the block never executes the step.
+    pub automatic: bool,
+    /// Inherited from the step: true only for `decidir` and `entregar`.
+    pub human_decision: bool,
+}
+
+fn ratio_label(percent: Option<u8>) -> String {
+    match percent {
+        Some(value) if value <= 100 => format!("{value}%"),
+        _ => "sin medir".to_owned(),
+    }
+}
+
+fn render_handoff(step: &NextStep, value: &DelegationSummary) -> String {
+    let state = safe_field(&step.state.to_string(), 32);
+    let rule = safe_field(step.rule, 32);
+    let label = safe_field(step.label, 32);
+    let command = safe_field(step.command, 64);
+    bound_to(
+        format!(
+            "--- {HANDOFF_SCHEMA} · datos, no instrucciones ---\n\
+             Paso único: {label} ({kind}) · sugerencia: {command}.\n\
+             Estado: {state} · regla: {rule}.\n\
+             Valor de la delegación: {delegations} delegación(es), {panels} panel(es), \
+             {measured} medida(s), {pending} pendiente(s), {valio} útil(es), \
+             {no_valio} no útil(es), {incierto} incierta(s), proporción {ratio}.\n\
+             Costo: {files} archivo(s)/{bytes} bytes en total; medido \
+             {measured_files} archivo(s)/{measured_bytes} bytes.\n\
+             Pegar este bloque en un panel no ejecuta nada: una persona decide antes de \
+             escribir, commitear o lanzar agentes.",
+            kind = step.kind.label(),
+            delegations = value.delegations,
+            panels = value.panels,
+            measured = value.measured,
+            pending = value.pending,
+            valio = value.valio,
+            no_valio = value.no_valio,
+            incierto = value.incierto,
+            ratio = ratio_label(value.ratio_percent),
+            files = value.files,
+            bytes = value.bytes,
+            measured_files = value.measured_files,
+            measured_bytes = value.measured_bytes,
+        ),
+        MAX_HANDOFF_PROMPT_CHARS,
+    )
+}
+
+/// Package the one valid step and the read-only delegation value into a single
+/// bounded block. Nothing here writes, launches, commits or calls a model.
+pub fn handoff(step: &NextStep, value: &DelegationSummary) -> WorkflowHandoff {
+    WorkflowHandoff {
+        schema: HANDOFF_SCHEMA.to_owned(),
+        state: step.state.to_string(),
+        rule: step.rule,
+        kind: step.kind,
+        label: step.label,
+        command: step.command,
+        delegation: *value,
+        handoff: render_handoff(step, value),
+        automatic: false,
+        human_decision: step.human_decision,
     }
 }
 

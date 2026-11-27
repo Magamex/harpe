@@ -315,7 +315,17 @@ calculado en ese momento, apunta al documento de tarea sin parafrasearlo y
 marca el repo como dato. `--text` imprime sólo el handoff; nada se escribe ni
 se ejecuta, y el informe lleva `automatic: false` y `human_decision: true`.
 Sin daemon, protocolo, hooks, configuración global, commit ni llamada a
-modelo. Verificación automática en verde; pendiente de revisión humana antes
-de commitear.
+modelo. Verificado y commiteado en `4a406c2`.
+
+Vigésimo primer slice del flujo propio implementado: handoff del paso
+determinista (`docs/decisions/0035`). `harpe workflow handoff` empaqueta estado,
+regla, paso y valor de la delegación en un bloque acotado a 4000 caracteres que
+se pega en un panel con `--text`. El valor se reduce a números del audit local:
+rutas, notas, hashes, tokens y advertencias no cruzan al handoff, y una
+proporción imposible se reporta como «sin medir». Reutiliza `derive`, `next` y el
+perfil por panel; `automatic` sigue siendo `false` y `human_decision` se hereda
+del paso. Sin daemon, protocolo, hooks, configuración global, escritura, commit
+ni llamada a modelo. Verificación automática en verde; pendiente de revisión
+humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

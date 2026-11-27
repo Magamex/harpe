@@ -233,6 +233,17 @@ harpe workflow next                   # imprime el paso, sin escribir ni lanzar
 harpe workflow next --panel abc123    # respeta el perfil del panel
 ```
 
+Ese paso y el valor local de la delegación se empaquetan en un bloque listo para
+pegar: `harpe workflow handoff` imprime estado, regla, paso y números del audit
+(archivos, bytes, medidos, pendientes y proporción). `--text` imprime sólo el
+bloque; nada se escribe, se lanza ni se decide (`automatic: false`). No se copian
+rutas, notas ni tokens del audit. Ver `docs/decisions/0035`.
+
+```powershell
+harpe workflow handoff                       # JSON acotado, de sólo lectura
+harpe workflow handoff --panel abc123 --text  # bloque para pegar en un panel
+```
+
 Ese mismo paso aparece donde ya se supervisa: el detalle de `harpe agents`
 añade `paso: <etiqueta>` (con `(decisión humana)` en `decidir` y `entregar`) y
 cada título del mux termina en `p:<paso>`. En `--plain` el marker desaparece
@@ -492,6 +503,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
 .\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
 .\scripts\workflow-next-check.ps1           # próximo paso determinista, de extremo a extremo
+.\scripts\workflow-handoff-check.ps1        # paso + valor de delegación, sin escribir
 .\scripts\sidebar-step-check.ps1            # paso en agents y mux, coherencia y perfil
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
