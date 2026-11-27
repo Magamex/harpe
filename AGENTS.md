@@ -325,7 +325,17 @@ rutas, notas, hashes, tokens y advertencias no cruzan al handoff, y una
 proporción imposible se reporta como «sin medir». Reutiliza `derive`, `next` y el
 perfil por panel; `automatic` sigue siendo `false` y `human_decision` se hereda
 del paso. Sin daemon, protocolo, hooks, configuración global, escritura, commit
-ni llamada a modelo. Verificación automática en verde; pendiente de revisión
-humana antes de commitear.
+ni llamada a modelo. Verificado y commiteado en `f304003`.
+
+Vigésimo segundo slice del flujo propio implementado: traza de una delegación
+(`docs/decisions/0036`). `harpe delegate trace` reconstruye el audit local como
+una línea de tiempo acotada a 40 eventos y 4000 caracteres con `--text`. Sólo
+acepta `apply`, `launch`, `outcome` y `remove`; los campos se sanan y notas,
+tokens, rutas completas y hashes inválidos nunca cruzan al informe. Los filtros
+por worktree y prefijo de hash son opcionales; las líneas ilegibles se cuentan.
+Es de sólo lectura: no escribe, no crea paneles y no llama a un modelo. Sin
+daemon, protocolo, hooks, configuración global, commit ni llamada a modelo.
+Verificación automática en verde; pendiente de revisión humana antes de
+commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

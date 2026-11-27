@@ -483,6 +483,24 @@ contener un secreto; el error no la reproduce. `incierto` no entra en la
 proporción. No se lanza ningún modelo ni se decide automáticamente; ver
 `docs/decisions/0030`.
 
+### Traza de una delegación
+
+El mismo audit se puede leer como una línea de tiempo acotada. `trace` reconstruye
+`apply`, `outcome` y `launch` en orden de escritura, con fecha, motivo, panel,
+hash corto y costo; `remove` aparece como cierre. Sólo pasan campos declarados y
+sanitizados: notas, tokens, rutas completas y hashes inválidos nunca cruzan al
+informe. Las líneas ilegibles se cuentan, no se copian.
+
+```powershell
+harpe delegate trace                              # JSON con eventos y texto acotado
+harpe delegate trace --worktree <ruta>            # sólo ese worktree
+harpe delegate trace --candidate a1b2c3d4         # por prefijo del hash congelado
+harpe delegate trace --text                       # bloque listo para pegar
+```
+
+Es de sólo lectura: no escribe, no crea paneles y no llama a un modelo. Ver
+`docs/decisions/0036`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -516,6 +534,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\delegate-check.ps1                # delegación con motivo, de extremo a extremo
 .\scripts\delegated-panel-check.ps1         # panel delegado con token, de extremo a extremo
 .\scripts\delegation-value-check.ps1        # veredicto y valor, de extremo a extremo
+.\scripts\delegate-trace-check.ps1          # traza acotada del audit, sin escribir
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

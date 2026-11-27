@@ -6,8 +6,8 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use harpe_delegate::{
     apply as apply_delegation, plan as plan_delegation, reasons as delegation_reasons,
-    record as record_delegation, remove as remove_delegation, value as delegation_value,
-    Request as DelegateRequest, Verdict as DelegationVerdict,
+    record as record_delegation, remove as remove_delegation, trace as delegation_trace,
+    value as delegation_value, Request as DelegateRequest, Verdict as DelegationVerdict,
 };
 use harpe_instructions::{
     apply_block, digest, render_block, resolve_target, AddRequest as InstructionRequest,
@@ -431,6 +431,18 @@ enum DelegateCommand {
     },
     /// Print a read-only report of delegation value and bounded cost.
     Value,
+    /// Rebuild the local audit as a bounded timeline; prints no notes or tokens.
+    Trace {
+        /// Show only one worktree (path matching ignores case and separator).
+        #[arg(long)]
+        worktree: Option<PathBuf>,
+        /// Show only candidates whose frozen hash starts with this prefix.
+        #[arg(long)]
+        candidate: Option<String>,
+        /// Print only the paste-ready block, without the JSON wrapper.
+        #[arg(long)]
+        text: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1120,6 +1132,19 @@ async fn main() -> Result<()> {
                 DelegateCommand::Value => {
                     let report = delegation_value(&dir)?;
                     println!("{}", serde_json::to_string_pretty(&report)?);
+                    Ok(())
+                }
+                DelegateCommand::Trace {
+                    worktree,
+                    candidate,
+                    text,
+                } => {
+                    let report = delegation_trace(&dir, worktree.as_deref(), candidate.as_deref())?;
+                    if text {
+                        print!("{}", report.text);
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    }
                     Ok(())
                 }
             }
