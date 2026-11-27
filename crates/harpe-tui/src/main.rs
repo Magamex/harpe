@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_server::{client, daemon, protocol};
+use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
 
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
@@ -78,6 +79,14 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
+    /// Proportional tasks stored as plain Markdown files in the repo.
+    Tasks {
+        /// Directory holding the task documents; no global config is written.
+        #[arg(long, default_value = ".harpe/tasks")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: TaskCommand,
+    },
     /// Control the persistent session daemon.
     Server {
         #[command(subcommand)]
@@ -123,6 +132,45 @@ enum MemoryCommand {
         #[arg(long, default_value_t = 2_000)]
         max_chars: usize,
     },
+}
+
+#[derive(Subcommand, Debug)]
+enum TaskCommand {
+    /// Create the task directory and an empty `.gitkeep`.
+    Init,
+    /// Classify a task and write a document only when it is large.
+    Plan {
+        #[arg(long)]
+        title: String,
+        /// `clear` or `unclear`; unclear forces a document.
+        #[arg(long, default_value = "clear")]
+        understanding: String,
+        /// `low`, `medium` or `high`; medium and high force a document.
+        #[arg(long, default_value = "low")]
+        risk: String,
+        /// Whether the task can be resumed from the diff.
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        resumable: bool,
+        #[arg(long)]
+        spec: Option<String>,
+        /// Read the specification from a file instead of `--spec`.
+        #[arg(long = "spec-file")]
+        spec_file: Option<PathBuf>,
+    },
+    /// List large-task documents as JSON.
+    List,
+    /// Print one task document as stored Markdown.
+    Show { id: String },
+    /// Append optional lines to `## Avance` and `## Pendiente`.
+    Update {
+        id: String,
+        #[arg(long)]
+        advance: Option<String>,
+        #[arg(long)]
+        pending: Option<String>,
+    },
+    /// Print the handoff prompt that points to one task document.
+    Prompt { id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -275,6 +323,65 @@ async fn main() -> Result<()> {
                 }
                 MemoryCommand::Context { limit, max_chars } => {
                     print!("{}", store.context(limit, max_chars)?);
+                    Ok(())
+                }
+            }
+        }
+        Command::Tasks { dir, command } => {
+            let store = TaskStore::new(dir);
+            match command {
+                TaskCommand::Init => {
+                    println!("{}", store.init()?.display());
+                    Ok(())
+                }
+                TaskCommand::Plan {
+                    title,
+                    understanding,
+                    risk,
+                    resumable,
+                    spec,
+                    spec_file,
+                } => {
+                    if spec.is_some() && spec_file.is_some() {
+                        bail!("use either --spec or --spec-file, not both");
+                    }
+                    let spec = match spec_file {
+                        Some(path) => std::fs::read_to_string(&path)
+                            .with_context(|| format!("read {}", path.display()))?,
+                        None => spec.unwrap_or_default(),
+                    };
+                    let request = TaskRequest {
+                        title,
+                        understanding: understanding.parse::<Understanding>()?,
+                        risk: risk.parse::<Risk>()?,
+                        resumable_from_diff: resumable,
+                        spec,
+                        now: std::time::SystemTime::now(),
+                    };
+                    let plan = store.create(&request)?;
+                    println!("{}", serde_json::to_string_pretty(&plan)?);
+                    Ok(())
+                }
+                TaskCommand::List => {
+                    let docs = store.list()?;
+                    println!("{}", serde_json::to_string_pretty(&docs)?);
+                    Ok(())
+                }
+                TaskCommand::Show { id } => {
+                    print!("{}", store.get(&id)?.to_markdown());
+                    Ok(())
+                }
+                TaskCommand::Update {
+                    id,
+                    advance,
+                    pending,
+                } => {
+                    let doc = store.update(&id, advance.as_deref(), pending.as_deref())?;
+                    print!("{}", doc.to_markdown());
+                    Ok(())
+                }
+                TaskCommand::Prompt { id } => {
+                    println!("{}", store.prompt(&id)?);
                     Ok(())
                 }
             }

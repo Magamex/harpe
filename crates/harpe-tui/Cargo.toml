@@ -18,6 +18,8 @@ harpe-server = { path = "../harpe-server" }
 harpe-client = { path = "../harpe-client" }
 # File-backed project memory for the own workflow (MIT OR Apache-2.0).
 harpe-memory = { path = "../harpe-memory" }
+# Proportional tasks stored as hand-editable Markdown (MIT OR Apache-2.0).
+harpe-tasks = { path = "../harpe-tasks" }
 # ratatui 0.30 is MIT (workspace dependency).
 ratatui = { workspace = true }
 # crossterm 0.28 is MIT (workspace dependency).

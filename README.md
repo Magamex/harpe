@@ -120,8 +120,8 @@ mano y el CLI lo ve sin reconstruir índices; en PowerShell 5.1, `Set-Content
 `show` imprime el Markdown exacto y `context` da un resumen corto y acotado,
 listo para pegar en un agente. Hay topes por entrada y un filtro conservador
 que rechaza secretos evidentes; no es una garantía, así que no pegues
-credenciales. El resumen todavía no se inyecta automáticamente al abrir
-sesiones. Ver `docs/decisions/0015`.
+credenciales. El resumen no se inyecta automáticamente: hay que pedirlo al
+crear la sesión. Ver `docs/decisions/0015`.
 
 Para inyectarlo al crear una sesión, usa `--memory-dir`:
 
@@ -139,6 +139,27 @@ instrucción, y `--memory-limit` / `--memory-max-chars` lo acotan. No se escribe
 sigue sin cambios. `opencode run` no acepta `--prompt` en V2.4.1: usa el
 placeholder. Ver `docs/decisions/0016`.
 
+### Tareas proporcionales
+
+```powershell
+harpe tasks init
+harpe tasks plan --title 'Corregir un typo' --spec 'Cambiar Colour por Color.'
+harpe tasks plan --title 'Migrar el esquema' --understanding unclear `
+    --risk high --resumable false --spec-file spec.md
+harpe tasks list
+harpe tasks show <id>
+harpe tasks update <id> --advance 'probé la migración' --pending 'falta el rollback'
+harpe tasks prompt <id>
+```
+
+Una tarea es chica si se entiende, tiene riesgo bajo y se puede retomar desde
+el diff: corre directo y **no crea ningún archivo**. Si algo de eso falla, es
+grande y genera un único `.md` en `.harpe/tasks` con la especificación, el
+avance y lo pendiente. El handoff no parafrasea la especificación: apunta al
+archivo con `harpe tasks prompt <id>`. Los archivos se editan a mano sin índice
+y se pueden mover con `--dir`. No hay daemon, hooks ni configuración global;
+ver `docs/decisions/0017`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -155,6 +176,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\verify-mvp14.ps1                  # verificación interactiva en pipe privado
 .\scripts\memory-check.ps1                  # memoria en archivos, de extremo a extremo
 .\scripts\memory-inject-check.ps1           # inyección controlada en el arranque
+.\scripts\tasks-check.ps1                   # tareas proporcionales, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

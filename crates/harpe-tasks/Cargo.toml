@@ -1,0 +1,12 @@
+[package]
+name = "harpe-tasks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+uuid = { workspace = true }
+# Reuse the conservative secret check: task docs are versioned too.
+harpe-memory = { path = "../harpe-memory" }

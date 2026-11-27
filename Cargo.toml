@@ -4,6 +4,7 @@ members = [
     "crates/harpe-pty",
     "crates/harpe-detector",
     "crates/harpe-memory",
+    "crates/harpe-tasks",
     "crates/harpe-server",
     "crates/harpe-client",
     "crates/harpe-tui",

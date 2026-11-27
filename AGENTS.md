@@ -118,6 +118,15 @@ ni se toca configuración global; el protocolo del daemon no cambia. Pendiente
 de verificación con un turno real de OpenCode y de revisión humana antes de
 commitear.
 
-Siguiente slice: tareas proporcionales y estados derivados de archivos. La
-revisión por niveles, los recibos y la delegación siguen para después, según la
-sección 5.5 del documento base.
+Tercer slice del flujo propio implementado: tareas proporcionales
+(`docs/decisions/0017`). Nueva crate `harpe-tasks` y CLI `harpe tasks` con
+`init`, `plan`, `list`, `show`, `update` y `prompt`. La clasificación depende de
+comprensión, riesgo y retomabilidad desde el diff, no del tamaño del texto: lo
+chico corre directo sin archivo y lo grande genera un único Markdown editable
+en `.harpe/tasks`. El handoff apunta al archivo en vez de parafrasearlo. Sin
+daemon, protocolo, hooks ni configuración global. Pendiente de revisión humana
+antes de commitear.
+
+Siguiente slice: estados derivados de archivos o recibos de checks automáticos.
+La revisión por niveles y la delegación siguen para después, según la sección
+5.5 del documento base.
