@@ -160,6 +160,33 @@ archivo con `harpe tasks prompt <id>`. Los archivos se editan a mano sin índice
 y se pueden mover con `--dir`. No hay daemon, hooks ni configuración global;
 ver `docs/decisions/0017`.
 
+### Recibos de checks
+
+Crea `.harpe/checks.json` en el repo:
+
+```json
+{
+  "checks": [
+    { "name": "tests", "command": ["cargo", "test", "--workspace"] }
+  ],
+  "findings": ["error[", "FAILED"]
+}
+```
+
+```powershell
+harpe receipts check
+harpe receipts list
+harpe receipts show <id>
+```
+
+`check` congela el candidato con SHA-256 de los archivos cambiados (de `git
+diff` y los no versionados, más `--path`), corre cada check y escribe un JSON en
+`.harpe/receipts` con hash, veredicto, contadores, salida acotada y hallazgos.
+Un check que falla no detiene a los demás; un programa que no arranca falla
+antes de escribir. El recibo es informativo: nadie commitea, pushea ni aprueba
+por vos. `--dir`, `--repo`, `--config` y `--path` permiten mover o apagar cada
+pieza. Ver `docs/decisions/0018`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
@@ -177,6 +204,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\memory-check.ps1                  # memoria en archivos, de extremo a extremo
 .\scripts\memory-inject-check.ps1           # inyección controlada en el arranque
 .\scripts\tasks-check.ps1                   # tareas proporcionales, de extremo a extremo
+.\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```

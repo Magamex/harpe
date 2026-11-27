@@ -127,6 +127,14 @@ en `.harpe/tasks`. El handoff apunta al archivo en vez de parafrasearlo. Sin
 daemon, protocolo, hooks ni configuración global. Pendiente de revisión humana
 antes de commitear.
 
-Siguiente slice: estados derivados de archivos o recibos de checks automáticos.
-La revisión por niveles y la delegación siguen para después, según la sección
-5.5 del documento base.
+Cuarto slice del flujo propio implementado: recibos de checks automáticos
+(`docs/decisions/0018`). Nueva crate `harpe-receipts` y CLI `harpe receipts` con
+`check`, `list` y `show`. El candidato se congela con SHA-256 de los archivos
+cambiados; los checks se declaran en `.harpe/checks.json` y el recibo es JSON
+acotado con hash, veredicto, salida y hallazgos. Nadie commitea, pushea ni
+aprueba automáticamente. Sin daemon, protocolo, hooks ni configuración global.
+Pendiente de revisión humana antes de commitear.
+
+Siguiente slice: estados derivados de archivos para la barra lateral. La
+revisión por niveles y la delegación siguen para después, según la sección 5.5
+del documento base.

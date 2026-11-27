@@ -1,11 +1,12 @@
 //! Minimal CLI for the viewer, offline replay and the local control daemon.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
+use harpe_receipts::{ChecksConfig, ReceiptStore};
 use harpe_server::{client, daemon, protocol};
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
 
@@ -86,6 +87,14 @@ enum Command {
         dir: PathBuf,
         #[command(subcommand)]
         command: TaskCommand,
+    },
+    /// Verifiable receipts for automatic checks, stored as plain JSON.
+    Receipts {
+        /// Directory holding the receipts; no global config is written.
+        #[arg(long, default_value = ".harpe/receipts")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        command: ReceiptCommand,
     },
     /// Control the persistent session daemon.
     Server {
@@ -171,6 +180,26 @@ enum TaskCommand {
     },
     /// Print the handoff prompt that points to one task document.
     Prompt { id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum ReceiptCommand {
+    /// Freeze the candidate, run the configured checks and write a receipt.
+    Check {
+        /// Repository root; defaults to the current directory.
+        #[arg(long)]
+        repo: Option<PathBuf>,
+        /// Config file; defaults to <repo>/.harpe/checks.json.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Extra files to freeze (for example untracked ones).
+        #[arg(long = "path")]
+        paths: Vec<String>,
+    },
+    /// List receipts as JSON.
+    List,
+    /// Print one receipt as stored JSON.
+    Show { id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -386,6 +415,38 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Command::Receipts { dir, command } => {
+            let store = ReceiptStore::new(dir);
+            match command {
+                ReceiptCommand::Check {
+                    repo,
+                    config,
+                    paths,
+                } => {
+                    let repo = repo.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+                    let config_path =
+                        config.unwrap_or_else(|| repo.join(".harpe").join("checks.json"));
+                    let raw = std::fs::read_to_string(&config_path).with_context(|| {
+                        format!("read {}; create it or pass --config", config_path.display())
+                    })?;
+                    let config: ChecksConfig = serde_json::from_str(&raw)
+                        .with_context(|| format!("parse {}", config_path.display()))?;
+                    let paths = candidate_paths(&repo, &paths)?;
+                    let receipt =
+                        store.create(&repo, &paths, &config, std::time::SystemTime::now())?;
+                    println!("{}", serde_json::to_string_pretty(&receipt)?);
+                    Ok(())
+                }
+                ReceiptCommand::List => {
+                    println!("{}", serde_json::to_string_pretty(&store.list()?)?);
+                    Ok(())
+                }
+                ReceiptCommand::Show { id } => {
+                    println!("{}", serde_json::to_string_pretty(&store.get(&id)?)?);
+                    Ok(())
+                }
+            }
+        }
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,
             ServerCommand::List { pipe } => client::list(&pipe).await,
@@ -413,6 +474,38 @@ async fn main() -> Result<()> {
             ServerCommand::Shutdown { pipe } => client::shutdown(&pipe).await,
         },
     }
+}
+
+/// Candidate files: git's tracked changes plus untracked files, best effort.
+///
+/// The receipt still works without git if the caller passes `--path`. Paths
+/// that no longer exist (deletions) are skipped: a receipt freezes what can be
+/// reviewed now, and a missing file cannot be hashed.
+fn candidate_paths(repo: &Path, extra: &[String]) -> Result<Vec<String>> {
+    let mut paths = extra.to_vec();
+    for args in [
+        &["diff", "--name-only", "HEAD", "--"][..],
+        &["ls-files", "--others", "--exclude-standard"][..],
+    ] {
+        if let Ok(output) = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+        {
+            if output.status.success() {
+                for line in String::from_utf8_lossy(&output.stdout).lines() {
+                    paths.push(line.trim().to_owned());
+                }
+            }
+        }
+    }
+    paths.retain(|path| !path.is_empty() && repo.join(path).is_file());
+    paths.sort();
+    paths.dedup();
+    if paths.is_empty() {
+        bail!("no candidate files found; pass --path or run inside a git repository");
+    }
+    Ok(paths)
 }
 
 /// Add the bounded memory digest to the command only when asked to.
