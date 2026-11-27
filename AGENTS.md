@@ -293,7 +293,18 @@ con `(decisión humana)` en `decidir` y `entregar`; cada título del mux termina
 en `p:<paso>`, oculto en `--plain` y degradado a `p:continuar` en paneles `off`.
 `AgentRow` deriva estado, regla y paso en una sola llamada, y `steps_for` aplica
 el perfil por panel conservando el estado del PTY. Sin daemon, protocolo,
-hooks, configuración global, escritura ni llamada a modelo. Verificación
+hooks, configuración global, escritura ni llamada a modelo. Verificado y
+commiteado en `dc10bbf`.
+
+Decimonoveno slice del flujo propio implementado: deshacer escrituras propias
+(`docs/decisions/0033`). `harpe guard undo` restaura un archivo desde su
+`.harpe-backup`: diagnóstico en JSON sin escribir hasta que se pasa
+`--approve`, restauración atómica sin borrar ni reemplazar el backup, y
+recreación del destino si fue borrado. Pasa por el mismo guardarraíl que
+cualquier escritura: rutas sensibles denegadas aunque haya `--allow-outside`,
+fuera del repo sólo con confirmación y backup ausente rechazado sin inventarse.
+El informe lleva tamaño y SHA-256, nunca contenido. Sin daemon, protocolo,
+hooks, configuración global, commit ni llamada a modelo. Verificación
 automática en verde; pendiente de revisión humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

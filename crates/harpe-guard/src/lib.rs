@@ -4,11 +4,13 @@
 //! paths, keeps one backup before an existing file is replaced, and offers a
 //! read-only diagnosis. It never commits, pushes or decides what to write.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 /// A declared denial rule. The table is data so it can be printed by the CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -315,6 +317,91 @@ pub fn require_safe(repo: &Path, target: &Path, allow_outside: bool) -> Result<T
         );
     }
     Ok(check)
+}
+
+/// Schema of the read-only undo diagnosis and its approved result.
+pub const UNDO_SCHEMA: &str = "harpe-guard-undo/v1";
+
+/// What an undo would do, or did. Never carries file contents, only a hash and
+/// a size so a person can check which version was restored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UndoReport {
+    pub schema: String,
+    pub path: PathBuf,
+    pub backup: PathBuf,
+    pub allowed: bool,
+    pub reason: Option<String>,
+    pub target_exists: bool,
+    pub backup_exists: bool,
+    pub bytes: u64,
+    pub sha256: String,
+    /// True only when the caller passed the explicit approval flag.
+    pub approved: bool,
+    /// True only when bytes were actually written.
+    pub restored: bool,
+}
+
+fn hex(bytes: impl AsRef<[u8]>) -> String {
+    let mut text = String::with_capacity(bytes.as_ref().len() * 2);
+    for byte in bytes.as_ref() {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// Diagnose an undo without writing anything. The target must pass the same
+/// guardrail as a write and must already have a backup: none is invented here,
+/// because creating one from the current bytes would destroy the original.
+pub fn inspect_undo(repo: &Path, target: &Path, allow_outside: bool) -> Result<UndoReport> {
+    let check = require_safe(repo, target, allow_outside)?;
+    let backup = backup_path(&check.path);
+    if !backup.is_file() {
+        bail!(
+            "no hay backup para {}; harpe guard undo sólo restora copias creadas por los guardarraíles",
+            check.path.display()
+        );
+    }
+    let bytes = fs::read(&backup).with_context(|| format!("read {}", backup.display()))?;
+    Ok(UndoReport {
+        schema: UNDO_SCHEMA.to_owned(),
+        path: check.path,
+        backup,
+        allowed: check.allowed,
+        reason: check.reason,
+        target_exists: check.exists,
+        backup_exists: true,
+        bytes: bytes.len() as u64,
+        sha256: hex(Sha256::digest(&bytes)),
+        approved: false,
+        restored: false,
+    })
+}
+
+/// Restore a target from its backup after explicit approval. The write is
+/// atomic and the backup is never removed: the earliest version stays
+/// recoverable across any number of undos.
+pub fn undo(repo: &Path, target: &Path, allow_outside: bool, approve: bool) -> Result<UndoReport> {
+    let mut report = inspect_undo(repo, target, allow_outside)?;
+    report.approved = approve;
+    if !approve {
+        return Ok(report);
+    }
+
+    let bytes =
+        fs::read(&report.backup).with_context(|| format!("read {}", report.backup.display()))?;
+    let name = report
+        .path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("invalid undo target name")?;
+    let temporary = report.path.with_file_name(format!(".{name}.harpe-tmp"));
+    fs::write(&temporary, &bytes).with_context(|| format!("write {}", temporary.display()))?;
+    if let Err(error) = fs::rename(&temporary, &report.path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).with_context(|| format!("publish {}", report.path.display()));
+    }
+    report.restored = true;
+    Ok(report)
 }
 
 #[cfg(test)]

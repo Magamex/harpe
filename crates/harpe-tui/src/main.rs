@@ -164,7 +164,7 @@ enum Command {
         #[command(subcommand)]
         command: SkillCommand,
     },
-    /// Read-only guardrail diagnosis and the declared deny-list.
+    /// Guardrail diagnosis, the deny-list and approved undo of own writes.
     Guard {
         /// Repository root used as the boundary; defaults to the working dir.
         #[arg(long, default_value = ".")]
@@ -517,6 +517,18 @@ enum GuardCommand {
     },
     /// Print the declared deny-list as JSON.
     Rules,
+    /// Restore one target from its Harpe backup; dry run unless --approve.
+    Undo {
+        /// File to restore from its single `.harpe-backup`.
+        #[arg(long = "file")]
+        file: PathBuf,
+        /// Acknowledge a deliberate write outside the repository.
+        #[arg(long)]
+        allow_outside: bool,
+        /// Explicit confirmation; without it nothing is written.
+        #[arg(long)]
+        approve: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1224,6 +1236,15 @@ async fn main() -> Result<()> {
             }
             GuardCommand::Rules => {
                 println!("{}", serde_json::to_string_pretty(&harpe_guard::rules())?);
+                Ok(())
+            }
+            GuardCommand::Undo {
+                file,
+                allow_outside,
+                approve,
+            } => {
+                let report = harpe_guard::undo(&repo, &file, allow_outside, approve)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
                 Ok(())
             }
         },

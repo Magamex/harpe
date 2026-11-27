@@ -276,6 +276,19 @@ harpe guard --repo otra/raiz check --file ../fuera.md --allow-outside
 
 El diagnóstico no crea ni borra archivos. Ver `docs/decisions/0021`.
 
+Ese backup tiene camino de vuelta: `harpe guard undo` es un diagnóstico en
+JSON hasta que se pasa `--approve`. Restaura los bytes del backup sin borrarlo,
+así que se puede repetir, y sirve también si el archivo fue borrado. El informe
+trae tamaño y SHA-256, nunca el contenido; las rutas sensibles siguen denegadas
+aunque se use `--allow-outside`.
+
+```powershell
+harpe guard undo --file AGENTS.md                 # diagnóstico, sin escribir
+harpe guard undo --file AGENTS.md --approve       # restaura desde el backup
+```
+
+Ver `docs/decisions/0033`.
+
 ### Skills
 
 Convención verificada para OpenCode V2: `.opencode/skills/<id>/SKILL.md` con
@@ -468,6 +481,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\sidebar-step-check.ps1            # paso en agents y mux, coherencia y perfil
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
+.\scripts\guard-undo-check.ps1              # deshacer con backup preservado
 .\scripts\skills-check.ps1                  # skills verificados, de extremo a extremo
 .\scripts\profile-check.ps1                 # perfiles y derivación, de extremo a extremo
 .\scripts\review-check.ps1                  # revisión por niveles, de extremo a extremo
