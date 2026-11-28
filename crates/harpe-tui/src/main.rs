@@ -29,6 +29,7 @@ use harpe_workflow::{
     DelegationSummary, NEXT_SCHEMA,
 };
 
+use harpe_tui::annotations::{observe as observe_annotations, AnnotationStatus};
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
@@ -1378,6 +1379,15 @@ async fn main() -> Result<()> {
                 } else {
                     ReviewStatus::Off
                 };
+                let review_candidate = match &review {
+                    ReviewStatus::Ready(view) => Some(view.candidate.clone()),
+                    _ => None,
+                };
+                let annotations = if plan.review_required {
+                    observe_annotations(&dir, review_candidate.as_deref())
+                } else {
+                    AnnotationStatus::Off
+                };
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
@@ -1389,6 +1399,7 @@ async fn main() -> Result<()> {
                         "decision_pending": inputs.decision_pending,
                         "latest_receipt_verdict": inputs.latest_receipt_verdict,
                         "review": review,
+                        "annotations": annotations,
                     }))?
                 );
                 Ok(())

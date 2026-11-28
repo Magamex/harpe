@@ -1,7 +1,10 @@
 //! Contracts for tmux-pure mode: the same panes, without agent awareness.
 
 use harpe_server::resources::ResourceUsage;
-use harpe_tui::mux_run::{pane_title, resource_summary, step_marker, visible_state};
+use harpe_tui::annotations::{AnnotationStatus, AnnotationView};
+use harpe_tui::mux_run::{
+    annotation_marker, pane_title, resource_summary, step_marker, visible_state,
+};
 use harpe_workflow::NextKind;
 
 fn title(plain: bool) -> String {
@@ -64,6 +67,25 @@ fn the_step_marker_is_hidden_in_plain_mode() {
     assert_eq!(step_marker(false, None), "");
     assert_eq!(step_marker(false, Some(NextKind::Decide)), " p:decidir");
     assert_eq!(step_marker(false, Some(NextKind::Continue)), " p:continuar");
+}
+
+#[test]
+fn the_annotation_marker_is_hidden_in_plain_mode() {
+    let ready = AnnotationStatus::Ready(AnnotationView {
+        findings: 3,
+        high: 1,
+        medium: 1,
+        low: 1,
+        candidate: "01234567".to_owned(),
+    });
+    assert_eq!(annotation_marker(true, Some(&ready)), "");
+    assert_eq!(annotation_marker(false, None), "");
+    assert_eq!(annotation_marker(false, Some(&ready)), " a:3");
+    assert_eq!(annotation_marker(false, Some(&AnnotationStatus::Off)), "");
+    assert_eq!(
+        annotation_marker(false, Some(&AnnotationStatus::NoFindings)),
+        ""
+    );
 }
 
 #[test]

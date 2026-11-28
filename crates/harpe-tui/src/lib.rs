@@ -2,6 +2,7 @@
 //! and the interactive/replay loops.
 
 pub mod agents;
+pub mod annotations;
 pub mod input;
 pub mod layout;
 pub mod mux;

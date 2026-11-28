@@ -335,7 +335,16 @@ tokens, rutas completas y hashes inválidos nunca cruzan al informe. Los filtros
 por worktree y prefijo de hash son opcionales; las líneas ilegibles se cuentan.
 Es de sólo lectura: no escribe, no crea paneles y no llama a un modelo. Sin
 daemon, protocolo, hooks, configuración global, commit ni llamada a modelo.
-Verificación automática en verde; pendiente de revisión humana antes de
-commitear.
+Verificado y commiteado en `5724a98`.
+
+Vigésimo tercer slice del flujo propio implementado: anotaciones en la barra
+lateral (`docs/decisions/0037`). `harpe agents` muestra `a:<n>` en la fila y
+`anotaciones: ...` en el detalle, y el mux añade `a:<n>` al título; en `--plain`
+el marker desaparece. Se lee `.harpe/review-findings.json` con el mismo candidato
+congelado que `revisión`: se cuentan severidades, pero notas, lentes y rutas
+nunca cruzan. Respeta la pieza `review` del perfil y `harpe workflow state`
+expone el mismo estado en `annotations`. Sin daemon, protocolo, hooks,
+configuración global, escritura, commit ni llamada a modelo. Verificación
+automática en verde; pendiente de revisión humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

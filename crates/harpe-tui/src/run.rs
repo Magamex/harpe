@@ -26,8 +26,9 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::agents::{render_dashboard, AgentDashboard};
+use crate::annotations::AnnotationWatcher;
 use crate::render::{paint_to_ratatui, BackendBuffer, Crossterm28Backend, Renderer};
-use crate::review::{ReviewWatcher, REVIEW_REFRESH};
+use crate::review::{ReviewStatus, ReviewWatcher, REVIEW_REFRESH};
 use crate::session::{PumpOutcome, ViewSession, ViewStats};
 use crate::workflow::observe;
 
@@ -173,6 +174,7 @@ async fn dashboard_screen(
         workflow_dir.to_path_buf(),
         REVIEW_REFRESH,
     );
+    let mut annotations = AnnotationWatcher::new(workflow_dir.to_path_buf(), REVIEW_REFRESH);
 
     loop {
         let response = client
@@ -198,16 +200,24 @@ async fn dashboard_screen(
             Err(_) => true,
         };
         let review_status = review.current(Instant::now(), review_enabled);
+        let review_candidate = match &review_status {
+            ReviewStatus::Ready(view) => Some(view.candidate.clone()),
+            _ => None,
+        };
+        let annotation_status =
+            annotations.current(Instant::now(), review_enabled, review_candidate.as_deref());
         match config_result {
             Ok(config) => {
                 dashboard.update_with_workflow_and_profiles(&infos, &observations, &config);
                 dashboard.update_profiles(&config, &cost);
                 dashboard.update_review(&review_status, Some(&config));
+                dashboard.update_annotations(&annotation_status, Some(&config));
             }
             Err(error) => {
                 dashboard.update_with_workflow(&infos, &observations);
                 dashboard.set_profile_error(error.to_string());
                 dashboard.update_review(&review_status, None);
+                dashboard.update_annotations(&annotation_status, None);
             }
         }
         terminal.draw(|frame| render_dashboard(frame, frame.area(), &dashboard))?;

@@ -16,6 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::Frame;
 
+use crate::annotations::{format_annotations, marker as annotation_marker, AnnotationStatus};
 use crate::review::{format_review, ReviewStatus};
 use crate::workflow::filter_for_plan;
 
@@ -44,6 +45,8 @@ pub struct AgentRow {
     pub profile: String,
     /// Deterministic review depth, filtered by the panel's flow plan.
     pub review: ReviewStatus,
+    /// Reviewer findings, filtered by the same profile piece as `review`.
+    pub annotations: AnnotationStatus,
 }
 
 impl AgentRow {
@@ -65,6 +68,7 @@ impl AgentRow {
             usage: info.usage,
             profile: String::new(),
             review: ReviewStatus::NoCandidates,
+            annotations: AnnotationStatus::NoFindings,
         }
     }
 
@@ -234,6 +238,27 @@ impl AgentDashboard {
         }
     }
 
+    /// Attach one annotation observation to every row. It follows the same
+    /// `review` piece of the profile: `minimo` and per-panel `off` hide it
+    /// without changing the PTY, workflow or review state.
+    pub fn update_annotations(
+        &mut self,
+        status: &AnnotationStatus,
+        config: Option<&ProfileConfig>,
+    ) {
+        for row in &mut self.rows {
+            let enabled = match config {
+                Some(config) => config.plan(Some(&row.id)).review_required,
+                None => true,
+            };
+            row.annotations = if enabled {
+                status.clone()
+            } else {
+                AnnotationStatus::Off
+            };
+        }
+    }
+
     /// Show a profile load error without hiding the daemon's session state.
     pub fn set_profile_error(&mut self, message: impl Into<String>) {
         self.profile = Some(ProfileBanner {
@@ -336,6 +361,18 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                     review_style,
                 ));
             }
+            let annotation = annotation_marker(&row.annotations);
+            if !annotation.is_empty() {
+                let annotation_style = if matches!(
+                    &row.annotations,
+                    AnnotationStatus::Ready(view) if view.high > 0
+                ) {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default().fg(Color::DarkGray)
+                };
+                head.push(Span::styled(annotation, annotation_style));
+            }
             let head = Line::from(head);
             let meta = Line::from(vec![Span::styled(
                 format!(
@@ -374,6 +411,10 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                 }
             )),
             Line::from(format!("revisión: {}", format_review(&row.review))),
+            Line::from(format!(
+                "anotaciones: {}",
+                format_annotations(&row.annotations)
+            )),
             Line::from(format!("resources: {}", format_resources(&row.usage))),
             Line::from(format!(
                 "pid: {}",

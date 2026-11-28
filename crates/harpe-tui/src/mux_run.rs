@@ -25,12 +25,14 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::agents::{format_bytes, state_icon};
+use crate::annotations::{AnnotationStatus, AnnotationWatcher};
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
+use crate::review::REVIEW_REFRESH;
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
 use crate::workflow::{observe, step_for};
 use crate::workspaces::{
@@ -251,6 +253,56 @@ pub fn step_marker(plain: bool, step: Option<NextKind>) -> String {
     step.map_or_else(String::new, |kind| format!(" p:{}", kind.label()))
 }
 
+/// Compact annotation count for a pane title. It follows `plain` and the
+/// per-panel profile; notes and file names never reach the border.
+pub fn annotation_marker(plain: bool, status: Option<&AnnotationStatus>) -> String {
+    if plain {
+        return String::new();
+    }
+    status.map_or_else(String::new, |status| match status {
+        AnnotationStatus::Ready(view) => format!(" a:{}", view.findings),
+        _ => String::new(),
+    })
+}
+
+/// Whether at least one panel still shows the review piece, including its
+/// annotations. A project `minimo` can be overridden per panel.
+fn annotations_enabled(config: Option<&ProfileConfig>) -> bool {
+    match config {
+        Some(config) => {
+            config.plan(None).review_required
+                || config
+                    .panels
+                    .keys()
+                    .any(|id| config.plan(Some(id)).review_required)
+        }
+        None => true,
+    }
+}
+
+/// Filter one shared annotation observation through each panel's profile.
+fn annotations_for(
+    status: &AnnotationStatus,
+    infos: &HashMap<String, SessionInfo>,
+    config: Option<&ProfileConfig>,
+) -> HashMap<String, AnnotationStatus> {
+    let fallback = ProfileConfig::default();
+    infos
+        .keys()
+        .map(|id| {
+            let plan = config.unwrap_or(&fallback).plan(Some(id));
+            (
+                id.clone(),
+                if plan.review_required {
+                    status.clone()
+                } else {
+                    AnnotationStatus::Off
+                },
+            )
+        })
+        .collect()
+}
+
 /// Derive the one valid step per panel from shared file observations, each
 /// panel's detector state and its effective profile. Nothing is executed.
 fn steps_for(
@@ -429,6 +481,13 @@ pub async fn run_mux(
         .collect();
     let mut trust = PanelTrust::new(&infos);
     let mut steps = steps_for(&profile_dir, &infos, profile_config.as_ref());
+    let mut annotations = AnnotationWatcher::new(profile_dir.clone(), REVIEW_REFRESH);
+    let mut annotation_status = annotations.current(
+        Instant::now(),
+        annotations_enabled(profile_config.as_ref()),
+        None,
+    );
+    let mut pane_annotations = annotations_for(&annotation_status, &infos, profile_config.as_ref());
     let dropped = prune_unattachable(&mut tree, &infos, tokens);
     if tree.active_ids().is_empty() {
         bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
@@ -501,6 +560,10 @@ pub async fn run_mux(
                     .collect();
                 trust.observe(&infos);
                 steps = steps_for(&profile_dir, &infos, profile_config.as_ref());
+                annotation_status =
+                    annotations.current(now, annotations_enabled(profile_config.as_ref()), None);
+                pane_annotations =
+                    annotations_for(&annotation_status, &infos, profile_config.as_ref());
             }
             last_state_poll = Some(now);
         }
@@ -732,6 +795,16 @@ pub async fn run_mux(
                             } else {
                                 set_notice(&mut notice, "perfil no disponible");
                             }
+                            annotation_status = annotations.current(
+                                Instant::now(),
+                                annotations_enabled(profile_config.as_ref()),
+                                None,
+                            );
+                            pane_annotations = annotations_for(
+                                &annotation_status,
+                                &infos,
+                                profile_config.as_ref(),
+                            );
                         }
                         MuxAction::Detach | MuxAction::Quit => return Ok(()),
                         MuxAction::Ignored => {}
@@ -962,7 +1035,7 @@ pub async fn run_mux(
                         .unwrap_or_default();
                     let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
                     let title = format!(
-                        "{}{} f:{}{} ",
+                        "{}{} f:{}{}{} ",
                         pane_title(
                             &label,
                             index,
@@ -976,6 +1049,7 @@ pub async fn run_mux(
                         ),
                         resource_summary(&usage),
                         flow_label(profile_config.as_ref(), &cost, &meta.id),
+                        annotation_marker(plain, pane_annotations.get(&meta.id)),
                         step_marker(plain, steps.get(&meta.id).copied()),
                     );
                     let border = if index == focused {

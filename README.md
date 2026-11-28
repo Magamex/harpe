@@ -412,6 +412,15 @@ cada cinco segundos, respeta el perfil del panel y nunca notifica ni cambia el
 estado del flujo. Los errores en las reglas se muestran como texto acotado sin
 ocultar el PTY; ver `docs/decisions/0026`.
 
+Los hallazgos declarados también aparecen en la barra lateral: `harpe agents`
+añade `a:<n>` a la fila y `anotaciones: <n> hallazgos · <a> alto · <m> medio ·
+<b> bajo · <hash>` al detalle, y cada título del mux termina en `a:<n>`. Se leen
+de `.harpe/review-findings.json` con el mismo candidato congelado que `revisión`;
+notas, lentes y rutas nunca cruzan. Respeta la pieza `review` del perfil (`minimo`
+y `off` lo ocultan) y el marker desaparece en `--plain`. `harpe workflow state`
+expone el mismo estado en la clave `annotations`. Nada se escribe ni se decide;
+ver `docs/decisions/0037`.
+
 ### Delegación con motivo
 
 `harpe delegate` sólo ofrece otro agente cuando hay un motivo nombrable:
@@ -523,6 +532,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\workflow-next-check.ps1           # próximo paso determinista, de extremo a extremo
 .\scripts\workflow-handoff-check.ps1        # paso + valor de delegación, sin escribir
 .\scripts\sidebar-step-check.ps1            # paso en agents y mux, coherencia y perfil
+.\scripts\sidebar-annotations-check.ps1     # hallazgos en agents y mux, sin escribir
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\guard-undo-check.ps1              # deshacer con backup preservado

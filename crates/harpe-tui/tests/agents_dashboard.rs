@@ -6,6 +6,7 @@ use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
+use harpe_tui::annotations::{AnnotationStatus, AnnotationView};
 use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_workflow::{NextKind, WorkflowInputs, WorkflowState};
 use ratatui::backend::TestBackend;
@@ -199,7 +200,7 @@ fn profile_banner_is_visible_and_panel_override_is_labeled() {
     dashboard.update_profiles(&config, &CostReport::default());
     assert_eq!(dashboard.rows[0].profile, "equilibrado");
 
-    let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(110, 22)).unwrap();
     terminal
         .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
         .unwrap();
@@ -354,4 +355,45 @@ fn a_bypassed_panel_gets_the_total_step() {
     dashboard.select_at(0);
     assert_eq!(dashboard.rows[0].step, NextKind::Continue);
     assert!(drawn(&dashboard).contains("paso: continuar"));
+}
+
+fn annotations() -> AnnotationStatus {
+    AnnotationStatus::Ready(AnnotationView {
+        findings: 3,
+        high: 1,
+        medium: 1,
+        low: 1,
+        candidate: "01234567".to_owned(),
+    })
+}
+
+#[test]
+fn annotation_counts_are_visible_in_the_sidebar_and_detail() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "Working", false)]);
+    dashboard.update_review(&review_status(), None);
+    dashboard.update_annotations(&annotations(), None);
+
+    assert_eq!(dashboard.rows[0].annotations, annotations());
+    let text = drawn(&dashboard);
+    assert!(text.contains("a:3"), "{text}");
+    assert!(text.contains("anotaciones: 3 hallazgos"), "{text}");
+    assert!(text.contains("1 alto"), "{text}");
+    assert!(text.contains("01234567"), "{text}");
+}
+
+#[test]
+fn a_bypassed_panel_hides_annotations_but_keeps_the_pty_state() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "WaitingPermission", true)]);
+    dashboard.update_review(&review_status(), None);
+    let mut config = ProfileConfig::default();
+    config.set_panel("s1", PanelMode::Off);
+    dashboard.update_annotations(&annotations(), Some(&config));
+
+    assert_eq!(dashboard.rows[0].annotations, AnnotationStatus::Off);
+    assert!(dashboard.rows[0].blocked(), "the PTY decision still pages");
+    let text = drawn(&dashboard);
+    assert!(!text.contains("a:3"), "{text}");
+    assert!(text.contains("anotaciones: off"), "{text}");
 }
