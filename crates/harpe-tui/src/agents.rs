@@ -18,9 +18,22 @@ use ratatui::Frame;
 
 use crate::annotations::{format_annotations, marker as annotation_marker, AnnotationStatus};
 use crate::review::{format_review, ReviewStatus};
+use crate::trace::{format_trace, marker as trace_marker, TraceStatus};
 use crate::workflow::filter_for_plan;
 
 const MAX_NOTICES: usize = 8;
+/// The detail pane is narrow; a long trace must not push resources off screen.
+const MAX_TRACE_DETAIL_CHARS: usize = 60;
+
+fn bound_detail(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let keep = max.saturating_sub(1);
+    let mut short: String = text.chars().take(keep).collect();
+    short.push('…');
+    short
+}
 
 /// One agent in the sidebar, derived from a daemon session.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +60,8 @@ pub struct AgentRow {
     pub review: ReviewStatus,
     /// Reviewer findings, filtered by the same profile piece as `review`.
     pub annotations: AnnotationStatus,
+    /// Delegation counts from the local audit, filtered by `notices`.
+    pub trace: TraceStatus,
 }
 
 impl AgentRow {
@@ -69,6 +84,7 @@ impl AgentRow {
             profile: String::new(),
             review: ReviewStatus::NoCandidates,
             annotations: AnnotationStatus::NoFindings,
+            trace: TraceStatus::NoEvents,
         }
     }
 
@@ -259,6 +275,23 @@ impl AgentDashboard {
         }
     }
 
+    /// Attach one delegation observation to every row. It follows the `notices`
+    /// piece of the profile: `minimo` and per-panel `off` hide the counts
+    /// without touching the PTY, the workflow state or any notification.
+    pub fn update_trace(&mut self, status: &TraceStatus, config: Option<&ProfileConfig>) {
+        for row in &mut self.rows {
+            let enabled = match config {
+                Some(config) => config.plan(Some(&row.id)).notices,
+                None => true,
+            };
+            row.trace = if enabled {
+                status.clone()
+            } else {
+                TraceStatus::Off
+            };
+        }
+    }
+
     /// Show a profile load error without hiding the daemon's session state.
     pub fn set_profile_error(&mut self, message: impl Into<String>) {
         self.profile = Some(ProfileBanner {
@@ -373,6 +406,10 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                 };
                 head.push(Span::styled(annotation, annotation_style));
             }
+            let trace = trace_marker(&row.trace);
+            if !trace.is_empty() {
+                head.push(Span::styled(trace, Style::default().fg(Color::DarkGray)));
+            }
             let head = Line::from(head);
             let meta = Line::from(vec![Span::styled(
                 format!(
@@ -414,6 +451,10 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             Line::from(format!(
                 "anotaciones: {}",
                 format_annotations(&row.annotations)
+            )),
+            Line::from(format!(
+                "delegación: {}",
+                bound_detail(&format_trace(&row.trace), MAX_TRACE_DETAIL_CHARS)
             )),
             Line::from(format!("resources: {}", format_resources(&row.usage))),
             Line::from(format!(

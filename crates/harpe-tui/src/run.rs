@@ -30,6 +30,7 @@ use crate::annotations::AnnotationWatcher;
 use crate::render::{paint_to_ratatui, BackendBuffer, Crossterm28Backend, Renderer};
 use crate::review::{ReviewStatus, ReviewWatcher, REVIEW_REFRESH};
 use crate::session::{PumpOutcome, ViewSession, ViewStats};
+use crate::trace::TraceWatcher;
 use crate::workflow::observe;
 
 const DEFAULT_SCROLLBACK: usize = 10_000;
@@ -175,6 +176,7 @@ async fn dashboard_screen(
         REVIEW_REFRESH,
     );
     let mut annotations = AnnotationWatcher::new(workflow_dir.to_path_buf(), REVIEW_REFRESH);
+    let mut trace = TraceWatcher::new(workflow_dir.to_path_buf(), REVIEW_REFRESH);
 
     loop {
         let response = client
@@ -206,18 +208,28 @@ async fn dashboard_screen(
         };
         let annotation_status =
             annotations.current(Instant::now(), review_enabled, review_candidate.as_deref());
+        let trace_enabled = match &config_result {
+            Ok(config) => {
+                config.plan(None).notices
+                    || config.panels.keys().any(|id| config.plan(Some(id)).notices)
+            }
+            Err(_) => true,
+        };
+        let trace_status = trace.current(Instant::now(), trace_enabled);
         match config_result {
             Ok(config) => {
                 dashboard.update_with_workflow_and_profiles(&infos, &observations, &config);
                 dashboard.update_profiles(&config, &cost);
                 dashboard.update_review(&review_status, Some(&config));
                 dashboard.update_annotations(&annotation_status, Some(&config));
+                dashboard.update_trace(&trace_status, Some(&config));
             }
             Err(error) => {
                 dashboard.update_with_workflow(&infos, &observations);
                 dashboard.set_profile_error(error.to_string());
                 dashboard.update_review(&review_status, None);
                 dashboard.update_annotations(&annotation_status, None);
+                dashboard.update_trace(&trace_status, None);
             }
         }
         terminal.draw(|frame| render_dashboard(frame, frame.area(), &dashboard))?;

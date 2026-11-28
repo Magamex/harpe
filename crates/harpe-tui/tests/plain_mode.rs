@@ -3,8 +3,9 @@
 use harpe_server::resources::ResourceUsage;
 use harpe_tui::annotations::{AnnotationStatus, AnnotationView};
 use harpe_tui::mux_run::{
-    annotation_marker, pane_title, resource_summary, step_marker, visible_state,
+    annotation_marker, pane_title, resource_summary, step_marker, trace_marker, visible_state,
 };
+use harpe_tui::trace::{TraceStatus, TraceSummary};
 use harpe_workflow::NextKind;
 
 fn title(plain: bool) -> String {
@@ -67,6 +68,25 @@ fn the_step_marker_is_hidden_in_plain_mode() {
     assert_eq!(step_marker(false, None), "");
     assert_eq!(step_marker(false, Some(NextKind::Decide)), " p:decidir");
     assert_eq!(step_marker(false, Some(NextKind::Continue)), " p:continuar");
+}
+
+#[test]
+fn the_trace_marker_is_hidden_in_plain_mode() {
+    let status = TraceStatus::Ready(TraceSummary {
+        events: 3,
+        apply: 2,
+        launch: 1,
+        outcome: 0,
+        remove: 0,
+        valio: 0,
+        no_valio: 0,
+        incierto: 0,
+        hidden: 0,
+        unreadable: 0,
+    });
+    assert_eq!(trace_marker(false, Some(&status)), " d:3");
+    assert_eq!(trace_marker(true, Some(&status)), "");
+    assert_eq!(trace_marker(false, None), "");
 }
 
 #[test]

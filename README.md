@@ -421,6 +421,15 @@ y `off` lo ocultan) y el marker desaparece en `--plain`. `harpe workflow state`
 expone el mismo estado en la clave `annotations`. Nada se escribe ni se decide;
 ver `docs/decisions/0037`.
 
+La traza de delegaciones también aparece en la barra lateral: `harpe agents`
+añade `d:<n>` a la fila y `delegación: <n> eventos · ...` al detalle, y cada
+título del mux termina en `d:<n>`. Se reutiliza el lector de `harpe delegate
+trace` sobre `.harpe/delegations.jsonl`: cuentan acciones y veredictos, pero
+notas, tokens, worktrees y hashes nunca cruzan. Respeta la pieza `notices` del
+perfil y el marcador desaparece en `--plain`. `harpe workflow state` expone el
+mismo estado en la clave `trace`. No se lanza ni se cierra ningún panel; ver
+`docs/decisions/0038`.
+
 ### Delegación con motivo
 
 `harpe delegate` sólo ofrece otro agente cuando hay un motivo nombrable:
@@ -533,6 +542,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\workflow-handoff-check.ps1        # paso + valor de delegación, sin escribir
 .\scripts\sidebar-step-check.ps1            # paso en agents y mux, coherencia y perfil
 .\scripts\sidebar-annotations-check.ps1     # hallazgos en agents y mux, sin escribir
+.\scripts\sidebar-trace-check.ps1           # traza de delegaciones en agents y mux
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\guard-undo-check.ps1              # deshacer con backup preservado

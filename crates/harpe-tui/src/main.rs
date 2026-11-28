@@ -36,6 +36,7 @@ use harpe_tui::mux_run::{resolve_tabs, run_mux};
 use harpe_tui::panel_trust::parse_token_bindings;
 use harpe_tui::review::{observe as observe_review, ReviewStatus};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
+use harpe_tui::trace::{observe as observe_trace, TraceStatus};
 use harpe_tui::workflow::observe_for;
 
 #[derive(Parser, Debug)]
@@ -1388,6 +1389,11 @@ async fn main() -> Result<()> {
                 } else {
                     AnnotationStatus::Off
                 };
+                let trace = if plan.notices {
+                    observe_trace(&dir)
+                } else {
+                    TraceStatus::Off
+                };
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
@@ -1400,6 +1406,7 @@ async fn main() -> Result<()> {
                         "latest_receipt_verdict": inputs.latest_receipt_verdict,
                         "review": review,
                         "annotations": annotations,
+                        "trace": trace,
                     }))?
                 );
                 Ok(())

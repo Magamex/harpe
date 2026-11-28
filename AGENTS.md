@@ -344,7 +344,18 @@ el marker desaparece. Se lee `.harpe/review-findings.json` con el mismo candidat
 congelado que `revisión`: se cuentan severidades, pero notas, lentes y rutas
 nunca cruzan. Respeta la pieza `review` del perfil y `harpe workflow state`
 expone el mismo estado en `annotations`. Sin daemon, protocolo, hooks,
-configuración global, escritura, commit ni llamada a modelo. Verificación
-automática en verde; pendiente de revisión humana antes de commitear.
+configuración global, escritura, commit ni llamada a modelo. Verificado y
+commiteado en `7cfdbea`.
+
+Vigésimo cuarto slice del flujo propio implementado: traza en la barra lateral
+(`docs/decisions/0038`). `harpe agents` muestra `d:<n>` en la fila y
+`delegación: ...` en el detalle, y el mux añade `d:<n>` al título; en `--plain`
+el marker desaparece. Se reutiliza el lector de `harpe delegate trace` sobre
+`.harpe/delegations.jsonl`: cuentan acciones y veredictos, pero notas, tokens,
+worktrees y hashes nunca cruzan. Respeta la pieza `notices` del perfil y
+`harpe workflow state` expone el mismo estado en `trace`. Sin daemon,
+protocolo, hooks, configuración global, escritura, commit ni llamada a modelo.
+Verificación automática en verde; pendiente de revisión humana antes de
+commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

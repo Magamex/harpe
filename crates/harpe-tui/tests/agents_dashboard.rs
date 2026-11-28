@@ -8,6 +8,7 @@ use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{format_bytes, render_dashboard, AgentDashboard};
 use harpe_tui::annotations::{AnnotationStatus, AnnotationView};
 use harpe_tui::review::{ReviewStatus, ReviewView};
+use harpe_tui::trace::{TraceStatus, TraceSummary};
 use harpe_workflow::{NextKind, WorkflowInputs, WorkflowState};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
@@ -380,6 +381,50 @@ fn annotation_counts_are_visible_in_the_sidebar_and_detail() {
     assert!(text.contains("anotaciones: 3 hallazgos"), "{text}");
     assert!(text.contains("1 alto"), "{text}");
     assert!(text.contains("01234567"), "{text}");
+}
+
+fn trace() -> TraceStatus {
+    TraceStatus::Ready(TraceSummary {
+        events: 3,
+        apply: 2,
+        launch: 1,
+        outcome: 1,
+        remove: 0,
+        valio: 1,
+        no_valio: 0,
+        incierto: 0,
+        hidden: 0,
+        unreadable: 0,
+    })
+}
+
+#[test]
+fn delegation_counts_are_visible_in_the_sidebar_and_detail() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "Working", false)]);
+    dashboard.update_trace(&trace(), None);
+
+    assert_eq!(dashboard.rows[0].trace, trace());
+    let text = drawn(&dashboard);
+    assert!(text.contains("d:3"), "{text}");
+    assert!(text.contains("delegación: 3 eventos"), "{text}");
+    assert!(text.contains("2 aplicar"), "{text}");
+    assert!(text.contains("1 valio"), "{text}");
+}
+
+#[test]
+fn a_bypassed_panel_hides_the_trace_but_keeps_the_pty_state() {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[info("s1", &["opencode"], "WaitingPermission", true)]);
+    let mut config = ProfileConfig::default();
+    config.set_panel("s1", PanelMode::Off);
+    dashboard.update_trace(&trace(), Some(&config));
+
+    assert_eq!(dashboard.rows[0].trace, TraceStatus::Off);
+    assert!(dashboard.rows[0].blocked(), "the PTY decision still pages");
+    let text = drawn(&dashboard);
+    assert!(!text.contains("d:3"), "{text}");
+    assert!(text.contains("delegación: off"), "{text}");
 }
 
 #[test]

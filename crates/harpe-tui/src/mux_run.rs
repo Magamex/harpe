@@ -34,6 +34,7 @@ use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::REVIEW_REFRESH;
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
+use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
 use crate::workflow::{observe, step_for};
 use crate::workspaces::{
     parse_tab_spec, tab_bar_width, tab_ranges, topbar_controls, topbar_hit, TabSpec, TopbarHit,
@@ -303,6 +304,50 @@ fn annotations_for(
         .collect()
 }
 
+/// Compact delegation count for a pane title. It follows `plain` and the
+/// per-panel profile; notes, tokens and worktree paths never reach the border.
+pub fn trace_marker(plain: bool, status: Option<&TraceStatus>) -> String {
+    if plain {
+        return String::new();
+    }
+    status.map_or_else(String::new, trace_marker_for)
+}
+
+/// Whether at least one panel still shows file-derived notices, including the
+/// delegation trace. A project `minimo` can be overridden per panel.
+fn trace_enabled(config: Option<&ProfileConfig>) -> bool {
+    match config {
+        Some(config) => {
+            config.plan(None).notices
+                || config.panels.keys().any(|id| config.plan(Some(id)).notices)
+        }
+        None => true,
+    }
+}
+
+/// Filter one shared trace observation through each panel's profile.
+fn trace_for(
+    status: &TraceStatus,
+    infos: &HashMap<String, SessionInfo>,
+    config: Option<&ProfileConfig>,
+) -> HashMap<String, TraceStatus> {
+    let fallback = ProfileConfig::default();
+    infos
+        .keys()
+        .map(|id| {
+            let plan = config.unwrap_or(&fallback).plan(Some(id));
+            (
+                id.clone(),
+                if plan.notices {
+                    status.clone()
+                } else {
+                    TraceStatus::Off
+                },
+            )
+        })
+        .collect()
+}
+
 /// Derive the one valid step per panel from shared file observations, each
 /// panel's detector state and its effective profile. Nothing is executed.
 fn steps_for(
@@ -488,6 +533,9 @@ pub async fn run_mux(
         None,
     );
     let mut pane_annotations = annotations_for(&annotation_status, &infos, profile_config.as_ref());
+    let mut trace = TraceWatcher::new(profile_dir.clone(), REVIEW_REFRESH);
+    let mut trace_status = trace.current(Instant::now(), trace_enabled(profile_config.as_ref()));
+    let mut pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
     let dropped = prune_unattachable(&mut tree, &infos, tokens);
     if tree.active_ids().is_empty() {
         bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
@@ -564,6 +612,8 @@ pub async fn run_mux(
                     annotations.current(now, annotations_enabled(profile_config.as_ref()), None);
                 pane_annotations =
                     annotations_for(&annotation_status, &infos, profile_config.as_ref());
+                trace_status = trace.current(now, trace_enabled(profile_config.as_ref()));
+                pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
             }
             last_state_poll = Some(now);
         }
@@ -805,6 +855,9 @@ pub async fn run_mux(
                                 &infos,
                                 profile_config.as_ref(),
                             );
+                            trace_status = trace
+                                .current(Instant::now(), trace_enabled(profile_config.as_ref()));
+                            pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
                         }
                         MuxAction::Detach | MuxAction::Quit => return Ok(()),
                         MuxAction::Ignored => {}
@@ -1035,7 +1088,7 @@ pub async fn run_mux(
                         .unwrap_or_default();
                     let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
                     let title = format!(
-                        "{}{} f:{}{}{} ",
+                        "{}{} f:{}{}{}{} ",
                         pane_title(
                             &label,
                             index,
@@ -1050,6 +1103,7 @@ pub async fn run_mux(
                         resource_summary(&usage),
                         flow_label(profile_config.as_ref(), &cost, &meta.id),
                         annotation_marker(plain, pane_annotations.get(&meta.id)),
+                        trace_marker(plain, pane_trace.get(&meta.id)),
                         step_marker(plain, steps.get(&meta.id).copied()),
                     );
                     let border = if index == focused {

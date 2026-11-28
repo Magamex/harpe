@@ -13,5 +13,6 @@ pub mod render;
 pub mod review;
 pub mod run;
 pub mod session;
+pub mod trace;
 pub mod workflow;
 pub mod workspaces;
