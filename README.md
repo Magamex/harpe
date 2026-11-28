@@ -433,6 +433,18 @@ y `off` lo ocultan) y el marker desaparece en `--plain`. `harpe workflow state`
 expone el mismo estado en la clave `annotations`. Nada se escribe ni se decide;
 ver `docs/decisions/0037`.
 
+El mux puede estrechar ese marcador a severidad alta con `--severity high`:
+`a:<n>` cuenta sólo hallazgos `alto` y `medio`, sin mostrar los `bajo`. El valor
+por defecto (`--severity all`) sigue contando todos. Esta vista sólo cambia el
+título del panel: `harpe agents`, `harpe workflow state`, el perfil y el archivo
+de hallazgos conservan los tres niveles. En `--plain` el marcador sigue oculto y
+un panel `off` sigue sin leer anotaciones. Ver `docs/decisions/0040`.
+
+```powershell
+harpe mux --severity high    # a:<n> cuenta alto + medio
+harpe mux                    # como --severity all
+```
+
 La traza de delegaciones también aparece en la barra lateral: `harpe agents`
 añade `d:<n>` a la fila y `delegación: <n> eventos · ...` al detalle, y cada
 título del mux termina en `d:<n>`. Se reutiliza el lector de `harpe delegate
@@ -554,6 +566,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\workflow-handoff-check.ps1        # paso + valor de delegación, sin escribir
 .\scripts\sidebar-step-check.ps1            # paso en agents y mux, coherencia y perfil
 .\scripts\sidebar-annotations-check.ps1     # hallazgos en agents y mux, sin escribir
+.\scripts\annotations-severity-check.ps1    # vista alta del mux, sin cambios en archivos
 .\scripts\sidebar-trace-check.ps1           # traza de delegaciones en agents y mux
 .\scripts\workflow-prompt-check.ps1         # prompt compuesto, sin rutas ni notas
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo

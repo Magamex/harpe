@@ -16,6 +16,27 @@ pub const FINDINGS_FILE: &str = "review-findings.json";
 const MAX_ERROR_CHARS: usize = 160;
 const HASH_CHARS: usize = 8;
 
+/// Which severities a pane title counts. `High` is the focused view: only
+/// `alto` and `medio` findings matter there, while `low` stays in the stored
+/// observation. It never changes the file or the sidebar detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnotationSeverity {
+    #[default]
+    All,
+    High,
+}
+
+impl AnnotationSeverity {
+    /// The count shown by a compact marker for this view.
+    pub fn count(self, view: &AnnotationView) -> usize {
+        match self {
+            Self::All => view.findings,
+            Self::High => view.high + view.medium,
+        }
+    }
+}
+
 /// Bounded summary of one reviewer-authored findings file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AnnotationView {
@@ -102,12 +123,18 @@ pub fn observe(dir: &Path, candidate: Option<&str>) -> AnnotationStatus {
     }
 }
 
-/// Compact pane-title marker. It is a count, never a note or a file name.
-pub fn marker(status: &AnnotationStatus) -> String {
+/// Compact pane-title marker for a chosen severity view. It is a count, never
+/// a note or a file name.
+pub fn marker_with(status: &AnnotationStatus, severity: AnnotationSeverity) -> String {
     match status {
-        AnnotationStatus::Ready(view) => format!(" a:{}", view.findings),
+        AnnotationStatus::Ready(view) => format!(" a:{}", severity.count(view)),
         _ => String::new(),
     }
+}
+
+/// Default marker for the agent sidebar: every finding counts.
+pub fn marker(status: &AnnotationStatus) -> String {
+    marker_with(status, AnnotationSeverity::All)
 }
 
 /// One-line description for the detail pane.
@@ -167,6 +194,19 @@ impl AnnotationWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_high_view_counts_only_alto_and_medio() {
+        let view = AnnotationView {
+            findings: 5,
+            high: 1,
+            medium: 2,
+            low: 2,
+            candidate: "01234567".to_owned(),
+        };
+        assert_eq!(AnnotationSeverity::All.count(&view), 5);
+        assert_eq!(AnnotationSeverity::High.count(&view), 3);
+    }
 
     #[test]
     fn the_hash_is_abbreviated_only_when_it_is_a_real_candidate() {

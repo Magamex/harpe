@@ -29,7 +29,9 @@ use harpe_workflow::{
     DelegationSummary, NEXT_SCHEMA,
 };
 
-use harpe_tui::annotations::{observe as observe_annotations, AnnotationStatus};
+use harpe_tui::annotations::{
+    observe as observe_annotations, AnnotationSeverity, AnnotationStatus,
+};
 use harpe_tui::compose::compose as compose_prompt;
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
@@ -104,6 +106,10 @@ enum Command {
         /// Tmux-pure mode: no agent states or notices, just panes and resources.
         #[arg(long)]
         plain: bool,
+        /// Which severities the `a:<n>` title marker counts. `high` counts
+        /// only alto and medio findings; it never changes files or profiles.
+        #[arg(long, value_enum, default_value_t = AnnotationSeverity::All)]
+        severity: AnnotationSeverity,
         /// Root with `profile.json`; no global config is written.
         #[arg(long, default_value = ".harpe")]
         profile_dir: PathBuf,
@@ -848,6 +854,7 @@ async fn main() -> Result<()> {
             tabs,
             tokens: token_args,
             plain,
+            severity,
             profile_dir,
             ids,
         } => {
@@ -864,6 +871,7 @@ async fn main() -> Result<()> {
                 prefix,
                 fps,
                 plain,
+                severity,
                 profile_dir,
                 &tokens,
             )

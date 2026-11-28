@@ -25,7 +25,9 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::agents::{format_bytes, state_icon};
-use crate::annotations::{AnnotationStatus, AnnotationWatcher};
+use crate::annotations::{
+    marker_with as annotation_marker_for, AnnotationSeverity, AnnotationStatus, AnnotationWatcher,
+};
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
@@ -254,16 +256,25 @@ pub fn step_marker(plain: bool, step: Option<NextKind>) -> String {
     step.map_or_else(String::new, |kind| format!(" p:{}", kind.label()))
 }
 
-/// Compact annotation count for a pane title. It follows `plain` and the
-/// per-panel profile; notes and file names never reach the border.
-pub fn annotation_marker(plain: bool, status: Option<&AnnotationStatus>) -> String {
+/// Compact annotation count for a pane title. `High` counts only `alto` and
+/// `medio`; the marker still follows `plain` and the per-panel profile, and
+/// notes and file names never reach the border.
+pub fn annotation_marker_severity(
+    plain: bool,
+    status: Option<&AnnotationStatus>,
+    severity: AnnotationSeverity,
+) -> String {
     if plain {
         return String::new();
     }
-    status.map_or_else(String::new, |status| match status {
-        AnnotationStatus::Ready(view) => format!(" a:{}", view.findings),
-        _ => String::new(),
+    status.map_or_else(String::new, |status| {
+        annotation_marker_for(status, severity)
     })
+}
+
+/// Default pane marker: every finding counts, as in the agent sidebar.
+pub fn annotation_marker(plain: bool, status: Option<&AnnotationStatus>) -> String {
+    annotation_marker_severity(plain, status, AnnotationSeverity::All)
 }
 
 /// Whether at least one panel still shows the review piece, including its
@@ -482,6 +493,7 @@ pub async fn run_mux(
     mut prefix: Prefix,
     fps: u16,
     plain: bool,
+    annotation_severity: AnnotationSeverity,
     profile_dir: PathBuf,
     tokens: &Tokens,
 ) -> Result<()> {
@@ -1102,7 +1114,11 @@ pub async fn run_mux(
                         ),
                         resource_summary(&usage),
                         flow_label(profile_config.as_ref(), &cost, &meta.id),
-                        annotation_marker(plain, pane_annotations.get(&meta.id)),
+                        annotation_marker_severity(
+                            plain,
+                            pane_annotations.get(&meta.id),
+                            annotation_severity,
+                        ),
                         trace_marker(plain, pane_trace.get(&meta.id)),
                         step_marker(plain, steps.get(&meta.id).copied()),
                     );

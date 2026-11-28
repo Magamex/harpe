@@ -364,7 +364,17 @@ las anotaciones de la barra lateral, con `--text` para imprimir sólo el texto.
 Marca el repo como dato, `automatic` es siempre `false` y `human_decision` se
 hereda del paso; notas, lentes, rutas, tokens y hashes completos no cruzan, y
 los errores se nombran como `error acotado`. Sin daemon, protocolo, hooks,
-configuración global, escritura, commit ni llamada a modelo. Verificación
-automática en verde; pendiente de revisión humana antes de commitear.
+configuración global, escritura, commit ni llamada a modelo. Verificado y
+commiteado en `7817dae`.
+
+Vigésimo sexto slice del flujo propio implementado: vista de severidad alta en
+el mux (`docs/decisions/0040`). `harpe mux --severity high` cambia sólo el marker
+`a:<n>` de cada título para contar hallazgos `alto` y `medio`, sin mostrar los
+`bajo`; el valor por defecto sigue siendo `all`. La observación conserva los tres
+niveles en `harpe agents`, `harpe workflow state` y el prompt compuesto, y no se
+leen notas, rutas ni hashes para el título. Respeta el perfil por panel y
+`--plain` sigue ocultando el marker. Sin daemon, protocolo, hooks, configuración
+global, escritura, commit ni llamada a modelo. Verificación automática en verde;
+pendiente de revisión humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.
