@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod annotations;
+pub mod compose;
 pub mod input;
 pub mod layout;
 pub mod mux;

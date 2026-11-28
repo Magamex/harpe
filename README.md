@@ -244,6 +244,18 @@ harpe workflow handoff                       # JSON acotado, de sólo lectura
 harpe workflow handoff --panel abc123 --text  # bloque para pegar en un panel
 ```
 
+`harpe workflow prompt` reúne en un solo bloque el paso, el valor de la
+delegación, la traza y las anotaciones de la barra lateral. Marca el repo como
+dato, mantiene `automatic: false` y hereda la decisión humana del paso. No se
+copian notas, lentes, rutas, tokens ni hashes completos; un error se nombra como
+`error acotado`. El bloque mide 4000 caracteres como máximo y `--text` imprime
+sólo el texto para pegar. Ver `docs/decisions/0039`.
+
+```powershell
+harpe workflow prompt                       # JSON acotado, de sólo lectura
+harpe workflow prompt --panel abc123 --text  # bloque compuesto para pegar
+```
+
 Ese mismo paso aparece donde ya se supervisa: el detalle de `harpe agents`
 añade `paso: <etiqueta>` (con `(decisión humana)` en `decidir` y `entregar`) y
 cada título del mux termina en `p:<paso>`. En `--plain` el marker desaparece
@@ -543,6 +555,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\sidebar-step-check.ps1            # paso en agents y mux, coherencia y perfil
 .\scripts\sidebar-annotations-check.ps1     # hallazgos en agents y mux, sin escribir
 .\scripts\sidebar-trace-check.ps1           # traza de delegaciones en agents y mux
+.\scripts\workflow-prompt-check.ps1         # prompt compuesto, sin rutas ni notas
 .\scripts\instructions-check.ps1            # instrucciones por agente, de extremo a extremo
 .\scripts\guard-check.ps1                   # guardarraíles, de extremo a extremo
 .\scripts\guard-undo-check.ps1              # deshacer con backup preservado

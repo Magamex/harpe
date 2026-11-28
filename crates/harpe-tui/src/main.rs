@@ -30,6 +30,7 @@ use harpe_workflow::{
 };
 
 use harpe_tui::annotations::{observe as observe_annotations, AnnotationStatus};
+use harpe_tui::compose::compose as compose_prompt;
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
@@ -600,6 +601,18 @@ enum WorkflowCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
         /// Print only the handoff text instead of the JSON report.
+        #[arg(long)]
+        text: bool,
+    },
+    /// Join step, delegation value, trace and annotations into one paste-only block.
+    Prompt {
+        /// Optional panel id; its profile filters file-derived evidence.
+        #[arg(long)]
+        panel: Option<String>,
+        /// Repository root used to discover review candidates; read-only.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Print only the composed text instead of the JSON report.
         #[arg(long)]
         text: bool,
     },
@@ -1474,6 +1487,51 @@ async fn main() -> Result<()> {
                         }),
                     );
                     object.insert("review".to_owned(), serde_json::to_value(&review)?);
+                }
+                println!("{}", serde_json::to_string_pretty(&json)?);
+                Ok(())
+            }
+            WorkflowCommand::Prompt { panel, repo, text } => {
+                let config = ProfileConfig::load(&dir)?;
+                let plan = config.plan(panel.as_deref());
+                let inputs = observe_for(&dir, &plan);
+                let step = next_workflow(&inputs);
+                let value = delegation_summary(&delegation_value(&dir)?);
+                let review = if plan.review_required {
+                    observe_review(&repo, &dir)
+                } else {
+                    ReviewStatus::Off
+                };
+                let review_candidate = match &review {
+                    ReviewStatus::Ready(view) => Some(view.candidate.clone()),
+                    _ => None,
+                };
+                let annotations = if plan.review_required {
+                    observe_annotations(&dir, review_candidate.as_deref())
+                } else {
+                    AnnotationStatus::Off
+                };
+                let trace = if plan.notices {
+                    observe_trace(&dir)
+                } else {
+                    TraceStatus::Off
+                };
+                let report = compose_prompt(&step, &value, &annotations, &trace, &plan.label());
+                if text {
+                    println!("{}", report.prompt);
+                    return Ok(());
+                }
+                let mut json = serde_json::to_value(&report)?;
+                if let Some(object) = json.as_object_mut() {
+                    object.insert(
+                        "inputs".to_owned(),
+                        serde_json::json!({
+                            "agent_state": inputs.agent_state,
+                            "open_tasks": inputs.open_tasks,
+                            "decision_pending": inputs.decision_pending,
+                            "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                        }),
+                    );
                 }
                 println!("{}", serde_json::to_string_pretty(&json)?);
                 Ok(())

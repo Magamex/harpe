@@ -355,7 +355,16 @@ el marker desaparece. Se reutiliza el lector de `harpe delegate trace` sobre
 worktrees y hashes nunca cruzan. Respeta la pieza `notices` del perfil y
 `harpe workflow state` expone el mismo estado en `trace`. Sin daemon,
 protocolo, hooks, configuración global, escritura, commit ni llamada a modelo.
-Verificación automática en verde; pendiente de revisión humana antes de
-commitear.
+Verificado y commiteado en `a135511`.
+
+Vigésimo quinto slice del flujo propio implementado: prompt compuesto para un
+panel (`docs/decisions/0039`). `harpe workflow prompt` une en un bloque acotado
+a 4000 caracteres el paso determinista, el valor de la delegación, la traza y
+las anotaciones de la barra lateral, con `--text` para imprimir sólo el texto.
+Marca el repo como dato, `automatic` es siempre `false` y `human_decision` se
+hereda del paso; notas, lentes, rutas, tokens y hashes completos no cruzan, y
+los errores se nombran como `error acotado`. Sin daemon, protocolo, hooks,
+configuración global, escritura, commit ni llamada a modelo. Verificación
+automática en verde; pendiente de revisión humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.
