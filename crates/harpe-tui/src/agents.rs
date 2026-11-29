@@ -301,7 +301,8 @@ impl AgentDashboard {
     }
 }
 
-fn label(command: &[String], id: &str) -> String {
+/// Short human label for a session, shared with the mux's decision notices.
+pub fn label(command: &[String], id: &str) -> String {
     command
         .iter()
         .rev()

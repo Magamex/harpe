@@ -9,6 +9,7 @@ pub mod layout;
 pub mod layout_store;
 pub mod mux;
 pub mod mux_run;
+pub mod notices;
 pub mod panel_trust;
 pub mod picker;
 pub mod render;

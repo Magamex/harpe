@@ -426,5 +426,14 @@ configuración global ni escritura. Tests primero y verificación automática en
 verde; comprobación en PTY real con secuencias SGR 1006 inyectadas en el mux
 (la rueda física de Orca no llegó al PTY); verificado y commiteado en `8e72e03`.
 
+Trigésimo primer slice del flujo propio implementado: avisos de decisión en el
+mux (`docs/decisions/0050`). `Prefijo+g` enfoca el panel con el aviso más
+antiguo, incluso en otro workspace; el aviso aparece por flanco en la barra
+superior con id corto y cola acotada, alimentado por el `session.list` que ya se
+polléa. `--plain` calla los avisos. Sin daemon, protocolo, hooks, configuración
+global ni escritura. Tests primero, verificación automática en verde y
+comprobación interactiva con tres PTYs reales y decisiones de archivo; queda
+pendiente de revisión humana.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.

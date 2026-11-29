@@ -1,7 +1,7 @@
 //! Interactive multiplexor: one daemon connection per pane, one ratatui frame
 //! for all of them. Pure decisions live in `layout` and `mux`; only I/O is here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -37,6 +37,7 @@ use crate::input::{
 use crate::layout::LayoutMode;
 use crate::layout_store::{self, FILE_NAME};
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
+use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
@@ -126,6 +127,17 @@ async fn fetch_sessions(client: &mut Client) -> Result<Vec<SessionInfo>> {
 
 fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
     *notice = Some((text.into(), Instant::now()));
+}
+
+/// Session ids owning a panel in any workspace or tab. A blocked session
+/// outside the mux must not page or leave a stale notice behind.
+fn visible_ids(tree: &Workspaces) -> HashSet<String> {
+    tree.workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.tabs)
+        .flat_map(|tab| &tab.state.panes)
+        .map(|pane| pane.id.clone())
+        .collect()
 }
 
 /// A delegated panel cannot be attached without its token. Drop it from the
@@ -725,6 +737,13 @@ pub async fn run_mux(
         set_notice(&mut notice, format!("{pruned} grupos vacíos: omitidos"));
     }
 
+    // A panel already waiting when the mux attaches still needs to be seen.
+    let mut decision_notices = DecisionNotices::default();
+    let fresh = decision_notices.observe_visible(&infos, &steps, &visible_ids(&tree));
+    if !fresh.is_empty() && !plain {
+        set_notice(&mut notice, notice_text(decision_notices.pending()));
+    }
+
     // Only the active tab is attached. Hidden tabs keep no connection and no
     // emulator, so N tabs do not multiply the daemon's broadcast work or the
     // client's scrollback buffers.
@@ -782,6 +801,10 @@ pub async fn run_mux(
                     annotations_for(&annotation_status, &infos, profile_config.as_ref());
                 trace_status = trace.current(now, trace_enabled(profile_config.as_ref()));
                 pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
+                let fresh = decision_notices.observe_visible(&infos, &steps, &visible_ids(&tree));
+                if !fresh.is_empty() && !plain {
+                    set_notice(&mut notice, notice_text(decision_notices.pending()));
+                }
             }
             last_state_poll = Some(now);
         }
@@ -919,6 +942,39 @@ pub async fn run_mux(
                         }
                         MuxAction::FocusIndex(index) => {
                             focus_pane(&mut panes, &mut tree, index, terminal_focused).await?;
+                        }
+                        MuxAction::FocusNotice => {
+                            if plain {
+                                set_notice(&mut notice, "avisos ocultos en --plain");
+                                continue;
+                            }
+                            let mut jumped = false;
+                            while let Some(candidate) = decision_notices.take_next() {
+                                // Hidden tabs and workspaces are searched too;
+                                // stale notices for removed panels are dropped.
+                                if tree.focus_session(&candidate.id).is_some() {
+                                    reattach_active(
+                                        &mut panes,
+                                        &mut tree,
+                                        pipe,
+                                        &infos,
+                                        tokens,
+                                        (cols, rows),
+                                        terminal_focused,
+                                    )
+                                    .await?;
+                                    set_notice(
+                                        &mut notice,
+                                        notice_text(std::slice::from_ref(&candidate)),
+                                    );
+                                    jumped = true;
+                                    break;
+                                }
+                            }
+                            if !jumped {
+                                set_notice(&mut notice, "sin avisos pendientes");
+                            }
+                            continue;
                         }
                         MuxAction::CycleLayout => tree.tab_mut().state.cycle_layout(),
                         MuxAction::NextTab => {

@@ -26,6 +26,8 @@ pub enum MuxAction {
     /// Prefix + w/W: next/previous workspace.
     NextWorkspace,
     PrevWorkspace,
+    /// Prefix + g: jump to the oldest panel waiting for a decision.
+    FocusNotice,
     /// Prefix + c: open the picker to create a tab from live sessions.
     NewTab,
     /// Prefix + a: add sessions from the picker to the active tab.
@@ -123,6 +125,7 @@ impl Prefix {
                 KeyCode::Char('a') => MuxAction::AddToTab,
                 KeyCode::Char('x') => MuxAction::CloseTab,
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
+                KeyCode::Char('g') => MuxAction::FocusNotice,
                 KeyCode::Char('d') => MuxAction::Detach,
                 KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
                 KeyCode::Char(digit) if digit.is_ascii_digit() => {

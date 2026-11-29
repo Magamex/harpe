@@ -124,6 +124,30 @@ impl Workspaces {
             .collect()
     }
 
+    /// Where a session lives: workspace, tab and pane indices. Hidden tabs are
+    /// searched too, so a notice can point at a panel that is not attached.
+    pub fn locate_session(&self, id: &str) -> Option<(usize, usize, usize)> {
+        for (workspace_index, workspace) in self.workspaces.iter().enumerate() {
+            for (tab_index, tab) in workspace.tabs.iter().enumerate() {
+                if let Some(pane_index) = tab.state.panes.iter().position(|pane| pane.id == id) {
+                    return Some((workspace_index, tab_index, pane_index));
+                }
+            }
+        }
+        None
+    }
+
+    /// Select a session's tab and pane. Panes live only in the client, so this
+    /// changes no daemon state; the caller decides whether to reattach.
+    pub fn focus_session(&mut self, id: &str) -> Option<(usize, usize, usize)> {
+        let location = self.locate_session(id)?;
+        let (workspace, tab, pane) = location;
+        self.active = workspace;
+        self.workspaces[workspace].active = tab;
+        self.workspaces[workspace].tabs[tab].state.focused = pane;
+        Some(location)
+    }
+
     /// Adds a tab to the active workspace and selects it. Names are generated
     /// locally; the daemon never sees tabs.
     pub fn add_tab(&mut self, ids: Vec<String>, layout: LayoutMode) -> Result<()> {
