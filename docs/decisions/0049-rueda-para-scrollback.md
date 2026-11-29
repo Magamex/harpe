@@ -1,7 +1,7 @@
 # 0049 — Rueda para scrollback
 
 Fecha: 2026-11-29
-Estado: implementado y verificado; pendiente de aprobación para commit
+Estado: implementado; verificado y commiteado en `8e72e03`
 
 ## Contexto
 

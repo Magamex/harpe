@@ -424,7 +424,7 @@ La rueda local se decide antes de la confirmación de paneles ajenos, igual que
 `Shift+PageUp`, y se conserva en `--plain`. Sin daemon, protocolo, hooks,
 configuración global ni escritura. Tests primero y verificación automática en
 verde; comprobación en PTY real con secuencias SGR 1006 inyectadas en el mux
-(la rueda física de Orca no llegó al PTY); pendiente de aprobación para commit.
+(la rueda física de Orca no llegó al PTY); verificado y commiteado en `8e72e03`.
 
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
