@@ -1,0 +1,44 @@
+{
+    "probe_dir":  "D:\\test\\harpe\\target\\hooks-check\\20261128-230337",
+    "agents":  {
+                   "claude":  {
+                                  "config":  ".claude/settings.local.json",
+                                  "verified":  [
+                                                   "SessionStart",
+                                                   "InstructionsLoaded",
+                                                   "UserPromptSubmit",
+                                                   "SessionEnd"
+                                               ],
+                                  "documented_only":  [
+                                                          "StopFailure",
+                                                          "PreToolUse",
+                                                          "PostToolUse",
+                                                          "PermissionRequest",
+                                                          "PreCompact",
+                                                          "PostCompact"
+                                                      ],
+                                  "version":  "2.1.332 (Claude Code)"
+                              },
+                   "codex":  {
+                                 "config":  ".codex/hooks.json",
+                                 "verified":  [
+                                                  "SessionStart",
+                                                  "UserPromptSubmit",
+                                                  "PreModelRequest",
+                                                  "PostModelRequest",
+                                                  "SessionEnd"
+                                              ],
+                                 "documented_only":  [
+                                                         "PreToolUse",
+                                                         "PostToolUse",
+                                                         "PermissionRequest",
+                                                         "PreCompact",
+                                                         "PostCompact"
+                                                     ],
+                                 "version":  "codex-cli 0.172.0",
+                                 "trust_gate":  true
+                             }
+               },
+    "schema":  "harpe-hooks-probe/v1",
+    "generated":  "2026-11-28T23:04:40.1864658-03:00"
+}

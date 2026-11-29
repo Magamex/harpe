@@ -1,0 +1,4 @@
+{"timestamp":"2026-11-29T02:03:38.9904124+00:00","source":"claude","event":"InstructionsLoaded","session_id":"9f4e3a13-754b-4ad3-8b1d-3affd1b26cdf","pane_id":"probe-claude","status":"","reason":""}
+{"timestamp":"2026-11-29T02:03:39.0962835+00:00","source":"claude","event":"SessionStart","session_id":"9f4e3a13-754b-4ad3-8b1d-3affd1b26cdf","pane_id":"probe-claude","status":"","reason":""}
+{"timestamp":"2026-11-29T02:03:39.6564523+00:00","source":"claude","event":"UserPromptSubmit","session_id":"9f4e3a13-754b-4ad3-8b1d-3affd1b26cdf","pane_id":"probe-claude","status":"","reason":""}
+{"timestamp":"2026-11-29T02:03:41.7915489+00:00","source":"claude","event":"SessionEnd","session_id":"9f4e3a13-754b-4ad3-8b1d-3affd1b26cdf","pane_id":"probe-claude","status":"","reason":"other"}
