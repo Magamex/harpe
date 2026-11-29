@@ -60,9 +60,11 @@ Fase 0 en Windows, estado de las pruebas:
 - Prueba 6 (hooks): tabla verificada con prueba mínima por agente para OpenCode
   V1/V2, Claude Code y Codex; bloqueo por confianza de Codex comprobado
   (`docs/decisions/0044`).
+- Prueba 5 (recursos con agentes reales): seis sesiones vivas, 12,2 MB estables,
+  contadores monotonicos y cero pérdidas en 55 muestras / 27,5 min; cerrada por
+  decisión humana aunque el documento base pedía 1 h (`docs/decisions/0046`).
 - Prueba de resistencia de 1 h cerrada: `SOAK OK`, 28 MB estables, contadores
-  monotonicos y cero pérdidas (`scripts/soak.ps1`, 26/11/2026). Queda repetirla
-  con seis agentes activos (Prueba 5).
+  monotonicos y cero pérdidas (`scripts/soak.ps1`, 26/11/2026).
 
 MVP fase 1 en curso, primer slice terminado: `harpe agents` muestra la vista de
 agentes con estados del detector, notificaciones al quedar bloqueado y

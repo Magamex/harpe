@@ -1,0 +1,31 @@
+{
+  "schema": "harpe-soak-agents/v1",
+  "generated": "2026-11-29T03:16:00.0000000Z",
+  "minutes": 27.5,
+  "interval_seconds": 30,
+  "agents": 6,
+  "commands": {
+    "claude": 2,
+    "codex": 2,
+    "opencode": 2
+  },
+  "samples": 55,
+  "pings": 330,
+  "memory_mb": {
+    "first": 12.2,
+    "last": 12.2,
+    "min": 12.2,
+    "max": 12.2
+  },
+  "counters": {
+    "total_bytes_first": 46884,
+    "total_bytes_last": 68304,
+    "monotonic": true,
+    "losses": 0
+  },
+  "liveness": {
+    "alive_at_end": 6,
+    "deaths": 0
+  },
+  "verdict": "SOAK_AGENTS OK"
+}
