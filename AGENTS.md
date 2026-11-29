@@ -99,8 +99,8 @@ Quinto slice del MVP implementado: gestión interactiva de tabs en el multiplexo
 un tab desde un picker de sesiones vivas y cierran el activo sin matar sesiones;
 `Prefijo+c/a/x` son los equivalentes de teclado. Sólo el clic izquierdo activa
 pestañas, paneles y botones: el hover no cambia nada. El modelo de workspaces
-es mutable sólo en el cliente; el protocolo del daemon no cambia. Pendiente de
-verificación interactiva con OpenCode y de revisión humana antes de commitear.
+es mutable sólo en el cliente; el protocolo del daemon no cambia. Verificado
+interactivamente con OpenCode y commiteado en `70f4770`.
 
 Sexto slice del MVP implementado: cierre del MVP con modo tmux puro y panel de
 recursos por panel (`docs/decisions/0014`). `harpe mux --plain` oculta estados
@@ -108,8 +108,7 @@ del agente sin tocar paneles, foco, layouts ni resize; el resize ya depende de
 `alive` y no del detector. El daemon muestrea una vez por segundo el árbol de
 procesos de cada PTY y expone `pid`/`usage` en `session.list` y `session.stats`;
 cada título del mux y el detalle de `harpe agents` muestran memoria, CPU sumada
-e hijos. Pendiente de verificación interactiva con OpenCode y de revisión humana
-antes de commitear.
+e hijos. Verificado interactivamente con OpenCode y commiteado en `7dbaf95`.
 
 Primer slice del flujo propio implementado: memoria de proyecto en archivos
 (`docs/decisions/0015`). Nueva crate `harpe-memory` y CLI `harpe memory` con
@@ -135,8 +134,8 @@ Tercer slice del flujo propio implementado: tareas proporcionales
 comprensión, riesgo y retomabilidad desde el diff, no del tamaño del texto: lo
 chico corre directo sin archivo y lo grande genera un único Markdown editable
 en `.harpe/tasks`. El handoff apunta al archivo en vez de parafrasearlo. Sin
-daemon, protocolo, hooks ni configuración global. Pendiente de revisión humana
-antes de commitear.
+daemon, protocolo, hooks ni configuración global. Verificado y commiteado en
+`b49cf87`.
 
 Cuarto slice del flujo propio implementado: recibos de checks automáticos
 (`docs/decisions/0018`). Nueva crate `harpe-receipts` y CLI `harpe receipts` con
@@ -144,7 +143,7 @@ Cuarto slice del flujo propio implementado: recibos de checks automáticos
 cambiados; los checks se declaran en `.harpe/checks.json` y el recibo es JSON
 acotado con hash, veredicto, salida y hallazgos. Nadie commitea, pushea ni
 aprueba automáticamente. Sin daemon, protocolo, hooks ni configuración global.
-Pendiente de revisión humana antes de commitear.
+Verificado y commiteado en `e72a8c5`.
 
 Quinto slice del flujo propio implementado: estados derivados de archivos para
 la barra lateral (`docs/decisions/0019`). Nueva crate `harpe-workflow` con cuatro
@@ -192,7 +191,7 @@ milisegundos, pasos, bytes del handoff y varianza en
 `target/bench/results.json`, sin llamadas a modelo. `bench/check.ps1` verifica
 el medidor con una tarea sintética. Los resultados muestran que el flujo cuesta
 más en tareas chicas y que los guardarraíles evitan la escritura insegura.
-Pendiente de revisión humana antes de commitear.
+Verificado y commiteado en `cc8b6f4`.
 
 Décimo slice del flujo propio implementado: perfiles de flujo y derivación
 visible (`docs/decisions/0024`). Nueva crate `harpe-profile` y CLI `harpe
@@ -206,8 +205,7 @@ y los bytes habilitados en cada título. `Prefijo+f` alterna el panel enfocado
 entre su modo normal y `off`, y restaura el modo anterior durante la sesión.
 Los contadores cuentan archivos y bytes bajo `memory/`, `tasks/` y `receipts/`;
 no estiman tokens ni tiempo. Sin daemon, protocolo, hooks ni configuración
-global. Verificación automática en verde; pendiente de revisión humana antes de
-commitear.
+global. Verificación automática en verde; verificado y commiteado en `adf9bc2`.
 
 Undécimo slice del flujo propio implementado: revisión por niveles
 (`docs/decisions/0025`). Nueva crate `harpe-review` y CLI `harpe review` con
@@ -220,8 +218,8 @@ el contenido del repo como dato, no como instrucción, con límites de 20
 evidencias, 50 archivos y 4000 caracteres. `pasivo` sólo nombra checks, `medio`
 propone una lente y `alto` dos con revisor independiente. `plan` no ejecuta
 nada: la persona elige modelo y decide. Sin daemon, protocolo, hooks ni
-configuración global. Verificación automática en verde; pendiente de revisión
-humana antes de commitear.
+configuración global. Verificación automática en verde; verificado y commiteado
+en `3498075`.
 
 Duodécimo slice del flujo propio implementado: revisión visible en la barra
 lateral (`docs/decisions/0026`). `harpe agents` muestra `rev:<nivel>` en la fila
@@ -232,8 +230,7 @@ el perfil por panel (`minimo` y `off` la ocultan), reporta reglas rotas como
 texto acotado y nunca dispara notificaciones ni cambia el flujo. `harpe workflow
 state` añade la clave `review` y acepta `--repo`; `harpe profile show` declara la
 pieza `review`. Sin daemon, protocolo, hooks ni configuración global.
-Verificación automática en verde; pendiente de revisión humana antes de
-commitear.
+Verificación automática en verde; verificado y commiteado en `4ac2700`.
 
 Decimotercer slice del flujo propio implementado: delegación con motivo
 (`docs/decisions/0027`). Nueva crate `harpe-delegate` y CLI `harpe delegate` con
@@ -248,8 +245,8 @@ archivos y bytes. `plan`, `prompt` y `check` son de sólo lectura; `apply` y
 límites de dos niveles y dos paneles por tarea. El handoff apunta al documento
 de tarea, marca el repo como dato y está acotado. No se crea panel ni se llama a
 un modelo: el siguiente paso se imprime, no se ejecuta. Sin daemon, protocolo,
-hooks ni configuración global. Verificación automática en verde; pendiente de
-revisión humana antes de commitear.
+hooks ni configuración global. Verificación automática en verde; verificado y
+commiteado en `83bd2cb`.
 
 Decimocuarto slice del flujo propio implementado: panel delegado con token
 (`docs/decisions/0028`). El daemon abre un PTY real en el worktree aislado con
@@ -262,8 +259,7 @@ handoff acotado e inyectado, SHA-256, guardarraíles del worktree y límites de 
 niveles y dos paneles por tarea, y audita sin tokens. `harpe server delegate`,
 `delegate-send`, `close` y `attach --token` exponen el mismo contrato; el mux
 todavía no guarda tokens por panel. Sin modelo, hooks ni configuración global.
-Verificación automática en verde; pendiente de revisión humana antes de
-commitear.
+Verificación automática en verde; verificado y commiteado en `677fb4a`.
 
 Decimoquinto slice del flujo propio implementado: tokens por panel en el mux
 (`docs/decisions/0029`). `harpe mux --token ID=TOKEN` acepta tokens repetibles
@@ -406,6 +402,7 @@ fronteras de carácter, añade `…` cuando recorta y nunca incluye saltos de l�
 lo que queda más allá del límite no entra en el modal. El panel ajeno sin prompt
 conserva su modal original. Sin daemon, protocolo, hooks, configuración global,
 escritura, commit ni llamada a modelo. Verificación automática e interactiva con
-OpenCode en verde; pendiente de revisión humana antes de commitear.
+OpenCode en verde; verificado y commiteado en `56b06aa`.
 
-Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.
+Siguiente paso: revisión visual humana de la Prueba 1 (`docs/decisions/0047`);
+la sonda automática no la sustituye.
