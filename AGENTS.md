@@ -48,8 +48,10 @@ binario: `harpe`, con el daemon y la CLI de control bajo `harpe server`.
 
 Fase 0 en Windows, estado de las pruebas:
 - Prueba 1 (emulación): alacritty_terminal elegido; prototipo interactivo verificado,
-  incluido pegado y resize en el attach con OpenCode real (26/11/2026). Pendiente
-  la sesión continua de 30 minutos.
+  incluido pegado y resize en el attach con OpenCode real (26/11/2026). Sonda
+  automática de 10 min con OpenCode real: ocho pasos, 3.717 frames, 10,6 MB
+  estables y veredicto `PRUEBA1_PROBE OK` (`docs/decisions/0047`). Sigue pendiente
+  la revisión visual humana de 30 min; la sonda no juzga artefactos.
 - Prueba 2 (servidor persistente): reconexión <1 s; PTY vivos al matar el cliente;
   attach interactivo verificado con prompt, Esc, flechas, pegado, resize, foco,
   clic y Ctrl+Shift+Q. Fix de framing cancel-safe en `docs/decisions/0008`.

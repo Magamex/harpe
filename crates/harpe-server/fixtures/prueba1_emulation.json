@@ -1,0 +1,206 @@
+{
+    "agent":  "opencode",
+    "emulator":  {
+                     "alt_screen":  true,
+                     "bytes_processed":  982203,
+                     "cols":  100,
+                     "focus_mode":  true,
+                     "mouse_mode":  true,
+                     "rows":  35,
+                     "version":  7930
+                 },
+    "exit":  "detach",
+    "generated":  "unix:1795928573",
+    "input":  {
+                  "bytes_sent":  31,
+                  "focus_events":  3,
+                  "key_events":  41,
+                  "mouse_events":  3,
+                  "paste_events":  1,
+                  "resize_events":  3
+              },
+    "liveness":  {
+                     "alive_at_end":  true,
+                     "deaths":  0
+                 },
+    "minutes":  10,
+    "render":  {
+                   "frame_ms_max":  2.97,
+                   "frame_ms_mean":  0.946,
+                   "frame_ms_total":  3516.293,
+                   "frames_drawn":  3717,
+                   "frames_skipped_fps":  4214,
+                   "frames_skipped_unchanged":  0
+               },
+    "samples":  [
+                    {
+                        "bytes":  19224,
+                        "lines":  0,
+                        "version":  55
+                    },
+                    {
+                        "bytes":  19260,
+                        "lines":  0,
+                        "version":  58
+                    },
+                    {
+                        "bytes":  287058,
+                        "lines":  0,
+                        "version":  2291
+                    },
+                    {
+                        "bytes":  555065,
+                        "lines":  0,
+                        "version":  4527
+                    },
+                    {
+                        "bytes":  820136,
+                        "lines":  0,
+                        "version":  6773
+                    },
+                    {
+                        "bytes":  942325,
+                        "lines":  0,
+                        "version":  7824
+                    },
+                    {
+                        "bytes":  942345,
+                        "lines":  0,
+                        "version":  7826
+                    },
+                    {
+                        "bytes":  942620,
+                        "lines":  0,
+                        "version":  7830
+                    },
+                    {
+                        "bytes":  942643,
+                        "lines":  0,
+                        "version":  7833
+                    },
+                    {
+                        "bytes":  942679,
+                        "lines":  0,
+                        "version":  7836
+                    },
+                    {
+                        "bytes":  942831,
+                        "lines":  0,
+                        "version":  7840
+                    },
+                    {
+                        "bytes":  949718,
+                        "lines":  0,
+                        "version":  7843
+                    },
+                    {
+                        "bytes":  982008,
+                        "lines":  0,
+                        "version":  7915
+                    },
+                    {
+                        "bytes":  982083,
+                        "lines":  0,
+                        "version":  7918
+                    },
+                    {
+                        "bytes":  982103,
+                        "lines":  0,
+                        "version":  7920
+                    },
+                    {
+                        "bytes":  982123,
+                        "lines":  0,
+                        "version":  7922
+                    },
+                    {
+                        "bytes":  982143,
+                        "lines":  0,
+                        "version":  7924
+                    },
+                    {
+                        "bytes":  982163,
+                        "lines":  0,
+                        "version":  7926
+                    },
+                    {
+                        "bytes":  982183,
+                        "lines":  0,
+                        "version":  7928
+                    }
+                ],
+    "schema":  "harpe-emulation-long/v1",
+    "scrollback":  {
+                       "at_bottom":  true,
+                       "display_offset":  0,
+                       "limit":  10000,
+                       "lines":  55
+                   },
+    "steps":  [
+                  {
+                      "action":  "prompt corto y Enter",
+                      "bytes_sent":  14,
+                      "expected":  "respuesta visible",
+                      "index":  1,
+                      "result":  "ok"
+                  },
+                  {
+                      "action":  "Esc durante una respuesta",
+                      "bytes_sent":  1,
+                      "expected":  "cancela sin salir del visor",
+                      "index":  2,
+                      "result":  "ok"
+                  },
+                  {
+                      "action":  "flechas y movimiento del cursor",
+                      "bytes_sent":  4,
+                      "expected":  "historial y cursor",
+                      "index":  3,
+                      "result":  "ok"
+                  },
+                  {
+                      "action":  "Tab y Mayus+Tab",
+                      "bytes_sent":  2,
+                      "expected":  "no inserta texto",
+                      "index":  4,
+                      "result":  "ok"
+                  },
+                  {
+                      "action":  "pegado de varias lineas",
+                      "bytes_sent":  1,
+                      "expected":  "va al cuadro, no al chat",
+                      "index":  5,
+                      "result":  "ok"
+                  },
+                  {
+                      "action":  "tres redimensionados",
+                      "bytes_sent":  3,
+                      "expected":  "contenido reacomodado",
+                      "index":  6,
+                      "result":  "ok"
+                  },
+                  {
+                      "action":  "eventos de foco",
+                      "bytes_sent":  3,
+                      "expected":  "reenviados al agente",
+                      "index":  7,
+                      "result":  "ok"
+                  },
+                  {
+                      "action":  "clic y rueda",
+                      "bytes_sent":  3,
+                      "expected":  "mouse respondido si esta activo",
+                      "index":  8,
+                      "result":  "ok"
+                  }
+              ],
+    "surface":  "attach",
+    "verdict":  "PRUEBA1_PROBE OK",
+    "visual_review":  "pendiente",
+    "memory_mb":  {
+                      "first":  10.6,
+                      "last":  10.6,
+                      "min":  10.6,
+                      "max":  10.6
+                  }
+}
