@@ -384,7 +384,17 @@ moviendo el foco y el texto se aplana a una línea para que un pegado sin
 bracketed paste no envíe un `Enter`. En un panel delegado, el mismo `y` habilita
 el panel durante esa ejecución del mux. Se reutilizan el perfil por panel, la
 traza y las anotaciones cacheadas; `--plain` no compone. Sin daemon, protocolo,
-hooks, configuración global, escritura, commit ni llamada a modelo. Verificación
-automática en verde; pendiente de revisión humana antes de commitear.
+hooks, configuración global, escritura, commit ni llamada a modelo. Verificado
+interactivamente con OpenCode y commiteado en `1e19cb8`.
+
+Vigésimo octavo slice del flujo propio implementado: vista previa del prompt en
+el modal (`docs/decisions/0042`). El modal `pegar prompt` muestra un extracto
+acotado a 52 caracteres del texto aplanado que se va a pegar, con líneas, bytes
+y la etiqueta del perfil del panel, antes de pedir `y/N`. El corte respeta
+fronteras de carácter, añade `…` cuando recorta y nunca incluye saltos de línea;
+lo que queda más allá del límite no entra en el modal. El panel ajeno sin prompt
+conserva su modal original. Sin daemon, protocolo, hooks, configuración global,
+escritura, commit ni llamada a modelo. Verificación automática e interactiva con
+OpenCode en verde; pendiente de revisión humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

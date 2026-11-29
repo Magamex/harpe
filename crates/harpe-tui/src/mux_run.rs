@@ -306,6 +306,49 @@ pub fn flatten_for_paste(text: &str) -> String {
         .join(" ")
 }
 
+/// Characters of the block shown in the paste gate before the person answers.
+pub const PREVIEW_MAX_CHARS: usize = 52;
+
+/// Bounded view of the prompt waiting for confirmation. The excerpt comes from
+/// the flattened text (the bytes that will actually reach the panel), while the
+/// counts describe the full composed block. No note, path or hash beyond the
+/// cap can cross into the modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptPreview {
+    pub excerpt: String,
+    pub truncated: bool,
+    pub lines: usize,
+    pub bytes: usize,
+    pub pasted_bytes: usize,
+}
+
+/// Build the preview from the original block and its flattened form. Kept pure
+/// so the gate is testable without a terminal, a daemon or a model call.
+pub fn prompt_preview(source: &str, flat: &str) -> PromptPreview {
+    let mut chars = flat.chars();
+    let mut excerpt: String = chars.by_ref().take(PREVIEW_MAX_CHARS).collect();
+    let truncated = chars.next().is_some();
+    if truncated {
+        excerpt = excerpt.trim_end().to_owned();
+        excerpt.push('…');
+    }
+    PromptPreview {
+        excerpt,
+        truncated,
+        lines: source.lines().count(),
+        bytes: source.len(),
+        pasted_bytes: flat.len(),
+    }
+}
+
+/// What the gate is holding while it waits for `y/N`. Only memory: nothing is
+/// persisted and the profile label is frozen at compose time.
+struct PendingPrompt {
+    text: String,
+    preview: PromptPreview,
+    profile: String,
+}
+
 /// Whether at least one panel still shows the review piece, including its
 /// annotations. A project `minimo` can be overridden per panel.
 fn annotations_enabled(config: Option<&ProfileConfig>) -> bool {
@@ -618,7 +661,7 @@ pub async fn run_mux(
         bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
     }
     let mut pending_confirm: Option<String> = None;
-    let mut pending_prompt: Option<String> = None;
+    let mut pending_prompt: Option<PendingPrompt> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -715,7 +758,8 @@ pub async fn run_mux(
                             // The same yes also unlocks a delegated panel for
                             // this mux run. `confirm` ignores human panels.
                             trust.confirm(&id);
-                            if let Some(text) = pending_prompt.take() {
+                            if let Some(pending) = pending_prompt.take() {
+                                let text = pending.text;
                                 let index =
                                     tree.tab().state.panes.iter().position(|pane| pane.id == id);
                                 if let Some(index) = index {
@@ -958,17 +1002,29 @@ pub async fn run_mux(
                             }
                             let focused = tree.tab().state.focused;
                             let id = tree.tab().state.panes[focused].id.clone();
-                            let text = flatten_for_paste(&pane_prompt(
+                            let block = pane_prompt(
                                 &profile_dir,
                                 &id,
                                 &infos,
                                 profile_config.as_ref(),
                                 pane_trace.get(&id),
-                            ));
+                            );
+                            let text = flatten_for_paste(&block);
+                            let fallback = ProfileConfig::default();
+                            let profile = profile_config
+                                .as_ref()
+                                .unwrap_or(&fallback)
+                                .plan(Some(&id))
+                                .label();
+                            let preview = prompt_preview(&block, &text);
                             // Always ask, even for a human panel. A delegated
                             // panel needs no second gate: the same `y` unlocks
                             // it for this mux run and pastes the block.
-                            pending_prompt = Some(text);
+                            pending_prompt = Some(PendingPrompt {
+                                text,
+                                preview,
+                                profile,
+                            });
                             pending_confirm = Some(id);
                             continue;
                         }
@@ -1318,6 +1374,7 @@ pub async fn run_mux(
 
                 if let Some(id) = pending_confirm.as_deref() {
                     let rect = confirm_rect(area);
+                    let inner = rect.width.saturating_sub(2);
                     frame.render_widget(Clear, rect);
                     frame.render_widget(
                         Block::default()
@@ -1337,8 +1394,28 @@ pub async fn run_mux(
                     };
                     frame.render_widget(
                         Paragraph::new(question).style(Style::default().fg(Color::Yellow)),
-                        Rect::new(rect.x + 1, rect.y + 1, rect.width.saturating_sub(2), 1),
+                        Rect::new(rect.x + 1, rect.y + 1, inner, 1),
                     );
+                    if let Some(pending) = pending_prompt.as_ref() {
+                        frame.render_widget(
+                            Paragraph::new(format!("Vista: {}", pending.preview.excerpt)),
+                            Rect::new(rect.x + 1, rect.y + 2, inner, 1),
+                        );
+                        let mut counts = format!(
+                            "{} líneas · {} bytes · {} pegados · {}",
+                            pending.preview.lines,
+                            pending.preview.bytes,
+                            pending.preview.pasted_bytes,
+                            pending.profile
+                        );
+                        if pending.preview.truncated {
+                            counts.push_str(" · acotado");
+                        }
+                        frame.render_widget(
+                            Paragraph::new(counts).style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, rect.y + 3, inner, 1),
+                        );
+                    }
                 }
             })?;
             last_frame = Instant::now();
