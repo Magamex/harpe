@@ -206,6 +206,28 @@ pub fn parse_value(root: &Value) -> Result<PluginSignal> {
         });
     }
 
+    // The V2 retry hook is a real, timestamped signal from the agent. It is
+    // not a public event, so the capture plugin logs it as a hook.
+    if event_type == "session.retry" {
+        let retry = data
+            .get("decision")
+            .and_then(|decision| decision.get("retry"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let state = retry.then_some(AgentState::Retrying);
+        return Ok(PluginSignal {
+            event_type: "session.retry".into(),
+            state,
+            rule: if retry {
+                "session.retry"
+            } else {
+                "session.retry.no_change"
+            }
+            .into(),
+            session_id,
+        });
+    }
+
     // Tool calls only matter here when the result carries a non-zero exit.
     if event_type == "tool.execute.after" || event_type == "tool.execute.before" {
         let result = data.get("result").or_else(|| event.get("result"));
@@ -344,6 +366,17 @@ mod tests {
     fn tool_exit_zero_is_not_error() {
         let json = r#"{"kind":"hook","payload":{"name":"tool.execute.after","event":{"sessionID":"s1","result":{"metadata":{"exit":0}}}}}"#;
         assert_eq!(parse_event(json).unwrap().state, None);
+    }
+
+    #[test]
+    fn retry_hook_maps_only_when_retrying() {
+        let retrying = r#"{"kind":"hook","payload":{"name":"session.retry","event":{"sessionID":"s1","decision":{"retry":true,"delay":0}}}}"#;
+        let signal = parse_event(retrying).unwrap();
+        assert_eq!(signal.state, Some(AgentState::Retrying));
+        assert_eq!(signal.rule, "session.retry");
+
+        let terminal = r#"{"kind":"hook","payload":{"name":"session.retry","event":{"sessionID":"s1","decision":{"retry":false}}}}"#;
+        assert_eq!(parse_event(terminal).unwrap().state, None);
     }
 
     #[test]

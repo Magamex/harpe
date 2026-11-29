@@ -1,3 +1,4 @@
 ﻿/target
 *.jsonl
+!crates/harpe-detector/fixtures/*.jsonl
 *.log

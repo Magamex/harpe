@@ -2,6 +2,8 @@
 
 Date: 2026-11-25
 Status: accepted
+Updated: 2026-11-28 — see `0043` for the held-out capture that closes the
+in-sample limitation noted below.
 
 ## Context
 
@@ -81,9 +83,12 @@ inline in `crates/harpe-detector/Cargo.toml`.
 - Detection is deterministic and inspectable; a heuristic can be disabled by
   editing JSON, and a plugin integration can supersede it without touching the
   detector.
-- The in-sample limitation remains until a fresh recording with aligned PTY
-  frames and plugin events is captured. Permission denials, errors, retries and
-  forced shutdown still need held-out coverage.
+- The in-sample limitation described above was addressed by the held-out
+  capture in `0043`: a fresh OpenCode V2 session with aligned PTY frames and
+  plugin events, covering permission denials, errors, retries and forced
+  shutdown, scored at 100% (19/19). The screen heuristics themselves were not
+  re-derived from that capture, so their provenance limitation survives; what
+  `0043` closes is the independent capture and the state coverage.
 - The runner is a diagnostic tool for recordings, not a production state
   watcher; the daemon supplies live bytes and events to `Detector` directly.
 
