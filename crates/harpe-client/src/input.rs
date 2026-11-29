@@ -15,6 +15,45 @@ pub const EXIT_HINT: &str = "Ctrl+Shift+Q";
 /// Same chord name used by the daemon-side viewer.
 pub const DETACH_HINT: &str = EXIT_HINT;
 
+/// Lines moved by one wheel notch when Harpe owns the scrollback.
+pub const WHEEL_LINES: usize = 3;
+
+/// Meaning of a wheel event for a viewer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelAction {
+    /// Scroll Harpe's own history towards older lines.
+    ScrollUp,
+    /// Scroll Harpe's own history towards the cursor.
+    ScrollDown,
+    /// Send the encoded notch to the child; it asked for mouse reporting.
+    Forward,
+    /// Nothing to do: alternate screen without mouse reporting has no history.
+    Ignore,
+}
+
+/// Decide who owns a wheel event before encoding it.
+///
+/// Mouse reporting wins: agents such as OpenCode scroll their own UI with the
+/// wheel and must keep receiving it. Without reporting, the wheel belongs to
+/// the viewer's scrollback, except in the alternate screen where there is no
+/// history to walk. Clicks, drags and horizontal wheels are unchanged.
+pub fn wheel_action(event: MouseEvent, modes: Modes) -> WheelAction {
+    match event.kind {
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+            if modes.mouse() {
+                WheelAction::Forward
+            } else if modes.alt_screen {
+                WheelAction::Ignore
+            } else if event.kind == MouseEventKind::ScrollUp {
+                WheelAction::ScrollUp
+            } else {
+                WheelAction::ScrollDown
+            }
+        }
+        _ => WheelAction::Forward,
+    }
+}
+
 /// True for Ctrl+Shift+Q (or Ctrl+Shift+q), excluding key releases.
 pub fn is_exit_key(key: KeyEvent) -> bool {
     if matches!(key.kind, KeyEventKind::Release) {

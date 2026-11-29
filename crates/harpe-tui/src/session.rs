@@ -182,9 +182,23 @@ where
             }
             CtEvent::Mouse(mouse) => {
                 self.stats.mouse_events += 1;
-                let bytes = input::mouse_to_bytes(mouse, self.last_snapshot.modes);
-                if !bytes.is_empty() {
-                    self.pty.write(&bytes)?;
+                let modes = self.last_snapshot.modes;
+                match input::wheel_action(mouse, modes) {
+                    input::WheelAction::ScrollUp => {
+                        self.emu.scroll_up_lines(input::WHEEL_LINES);
+                        self.last_snapshot = self.emu.snapshot();
+                    }
+                    input::WheelAction::ScrollDown => {
+                        self.emu.scroll_down_lines(input::WHEEL_LINES);
+                        self.last_snapshot = self.emu.snapshot();
+                    }
+                    input::WheelAction::Forward => {
+                        let bytes = input::mouse_to_bytes(mouse, modes);
+                        if !bytes.is_empty() {
+                            self.pty.write(&bytes)?;
+                        }
+                    }
+                    input::WheelAction::Ignore => {}
                 }
                 Ok(true)
             }

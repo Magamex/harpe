@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use crate::input::{
     focus_to_bytes, is_exit_key, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes,
+    wheel_action, WheelAction, WHEEL_LINES,
 };
 use crate::pipe::{request, Client};
 use crate::render::{CrosstermBackend, RenderStats, Renderer};
@@ -181,14 +182,22 @@ pub async fn attach_view_with_token(
                     }
                 }
                 CtEvent::Mouse(mouse) => {
-                    let bytes = mouse_to_bytes(mouse, emulator.snapshot().modes);
-                    if !bytes.is_empty() {
-                        client
-                            .send_event(json!({
-                                "event": "input",
-                                "data": b64_encode(&bytes),
-                            }))
-                            .await?;
+                    let modes = emulator.snapshot().modes;
+                    match wheel_action(mouse, modes) {
+                        WheelAction::ScrollUp => emulator.scroll_up_lines(WHEEL_LINES),
+                        WheelAction::ScrollDown => emulator.scroll_down_lines(WHEEL_LINES),
+                        WheelAction::Forward => {
+                            let bytes = mouse_to_bytes(mouse, modes);
+                            if !bytes.is_empty() {
+                                client
+                                    .send_event(json!({
+                                        "event": "input",
+                                        "data": b64_encode(&bytes),
+                                    }))
+                                    .await?;
+                            }
+                        }
+                        WheelAction::Ignore => {}
                     }
                 }
                 CtEvent::FocusGained | CtEvent::FocusLost => {

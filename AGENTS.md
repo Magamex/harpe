@@ -415,5 +415,16 @@ interactiva con dos paneles OpenCode reales en PTY (guardado, backup,
 restauración de workspaces/tabs/foco/layout y poda de sesión muerta);
 verificado y commiteado en `96bd658`.
 
+Trigésimo slice del flujo propio implementado: rueda para scrollback
+(`docs/decisions/0049`). `ScrollUp`/`ScrollDown` mueven tres líneas el viewport
+del visor adjunto y del panel enfocado, vuelven al cursor al teclear y respetan
+la pantalla alternativa. Si el hijo pidió mouse reporting, el notch se reenvía
+al PTY; si no, Harpe desplaza su historial y el título del mux muestra `↕N`.
+La rueda local se decide antes de la confirmación de paneles ajenos, igual que
+`Shift+PageUp`, y se conserva en `--plain`. Sin daemon, protocolo, hooks,
+configuración global ni escritura. Tests primero y verificación automática en
+verde; comprobación en PTY real con secuencias SGR 1006 inyectadas en el mux
+(la rueda física de Orca no llegó al PTY); pendiente de aprobación para commit.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.

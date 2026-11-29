@@ -30,7 +30,10 @@ use crate::annotations::{
     AnnotationStatus, AnnotationWatcher,
 };
 use crate::compose::{compose as compose_prompt, delegation_summary};
-use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
+use crate::input::{
+    focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
+    WheelAction, WHEEL_LINES,
+};
 use crate::layout::LayoutMode;
 use crate::layout_store::{self, FILE_NAME};
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
@@ -1185,6 +1188,22 @@ pub async fn run_mux(
                     if click {
                         focus_pane(&mut panes, &mut tree, index, terminal_focused).await?;
                     }
+                    // Local history is not child input: it must not need the
+                    // foreign-panel confirmation, exactly like Shift+PageUp.
+                    match wheel_action(mouse, panes[index].snapshot.modes) {
+                        WheelAction::ScrollUp => {
+                            panes[index].emu.scroll_up_lines(WHEEL_LINES);
+                            panes[index].snapshot = panes[index].emu.snapshot();
+                            continue;
+                        }
+                        WheelAction::ScrollDown => {
+                            panes[index].emu.scroll_down_lines(WHEEL_LINES);
+                            panes[index].snapshot = panes[index].emu.snapshot();
+                            continue;
+                        }
+                        WheelAction::Ignore => continue,
+                        WheelAction::Forward => {}
+                    }
                     let id = tree.tab().state.panes[index].id.clone();
                     if !gate_input(&trust, &id, tokens, &mut pending_confirm, &mut notice) {
                         continue;
@@ -1261,14 +1280,22 @@ pub async fn run_mux(
                 }
             }
             if inner.width > 0 && inner.height > 0 {
-                let (x, y) = viewport_offset(
-                    (pane.snapshot.cursor.col, pane.snapshot.cursor.row),
-                    (inner.width, inner.height),
-                    (pane.cols, pane.rows),
-                    (pane.scroll_x, pane.scroll_y),
-                );
-                pane.scroll_x = x;
-                pane.scroll_y = y;
+                // A history view must not be cropped by the live cursor: the
+                // caret is hidden while scrolled and the whole snapshot is the
+                // older window.
+                if pane.snapshot.scrollback.at_bottom() {
+                    let (x, y) = viewport_offset(
+                        (pane.snapshot.cursor.col, pane.snapshot.cursor.row),
+                        (inner.width, inner.height),
+                        (pane.cols, pane.rows),
+                        (pane.scroll_x, pane.scroll_y),
+                    );
+                    pane.scroll_x = x;
+                    pane.scroll_y = y;
+                } else {
+                    pane.scroll_x = 0;
+                    pane.scroll_y = 0;
+                }
             }
         }
 
@@ -1335,6 +1362,7 @@ pub async fn run_mux(
                             pane.cols,
                             pane.rows,
                             pane.scroll_x,
+                            pane.snapshot.scrollback.display_offset,
                             plain,
                         ),
                         resource_summary(&usage),
@@ -1649,6 +1677,7 @@ pub fn pane_title(
     cols: u16,
     rows: u16,
     scroll_x: u16,
+    scrollback_offset: usize,
     plain: bool,
 ) -> String {
     let marker = if index == focused { ">" } else { " " };
@@ -1662,7 +1691,12 @@ pub fn pane_title(
     } else {
         format!(" +{scroll_x}")
     };
-    format!(" {marker} {label}{icon} · {layout} · {cols}x{rows}{scroll} ")
+    let history = if scrollback_offset == 0 {
+        String::new()
+    } else {
+        format!(" ↕{scrollback_offset}")
+    };
+    format!(" {marker} {label}{icon} · {layout} · {cols}x{rows}{scroll}{history} ")
 }
 
 /// Compact per-pane resource panel. CPU is a sum over the process tree and can

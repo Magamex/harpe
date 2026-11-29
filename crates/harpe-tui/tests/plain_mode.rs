@@ -18,6 +18,7 @@ fn title(plain: bool) -> String {
         80,
         24,
         0,
+        0,
         plain,
     )
 }
@@ -45,6 +46,7 @@ fn plain_panes_keep_focus_and_scroll_markers() {
         40,
         24,
         7,
+        0,
         true,
     );
 

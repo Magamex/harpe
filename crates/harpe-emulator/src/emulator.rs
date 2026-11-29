@@ -154,23 +154,41 @@ impl Emulator {
         self.scroll(Scroll::Bottom);
     }
 
+    /// Move a fixed number of lines towards older history. Used by the wheel.
+    pub fn scroll_up_lines(&mut self, lines: usize) {
+        self.scroll(Scroll::Delta(i32::try_from(lines).unwrap_or(i32::MAX)));
+    }
+
+    /// Move a fixed number of lines towards the live screen. Used by the wheel.
+    pub fn scroll_down_lines(&mut self, lines: usize) {
+        self.scroll(Scroll::Delta(-i32::try_from(lines).unwrap_or(i32::MAX)));
+    }
+
     /// Builds an owned snapshot that does not borrow emulator state.
     pub fn snapshot(&self) -> ScreenSnapshot {
         let grid = self.term.grid();
         let cols = grid.columns().min(usize::from(u16::MAX));
         let rows = grid.screen_lines().min(usize::from(u16::MAX));
         let mode = self.term.mode();
+        let display_offset = grid.display_offset();
 
         ScreenSnapshot {
             cols: self.cols,
             rows: self.rows,
-            cells: collect_cells(grid, cols, rows),
-            cursor: read_cursor(grid, mode, self.term.cursor_style(), cols, rows),
+            cells: collect_cells(grid, cols, rows, display_offset),
+            cursor: read_cursor(
+                grid,
+                mode,
+                self.term.cursor_style(),
+                cols,
+                rows,
+                display_offset,
+            ),
             modes: read_modes(mode),
             title: self.title.get(),
             scrollback: Scrollback {
                 total_lines: grid.history_size(),
-                display_offset: grid.display_offset(),
+                display_offset,
             },
             bytes_processed: self.bytes_processed,
             version: self.version,
@@ -187,11 +205,20 @@ impl Emulator {
     }
 }
 
-fn collect_cells(grid: &Grid<Cell>, cols: usize, rows: usize) -> Vec<ScreenCell> {
+/// The grid indexes history with negative line numbers. Adding `display_offset`
+/// to the viewport row keeps the snapshot in sync with what the user sees.
+fn collect_cells(
+    grid: &Grid<Cell>,
+    cols: usize,
+    rows: usize,
+    display_offset: usize,
+) -> Vec<ScreenCell> {
     let mut cells = Vec::with_capacity(cols * rows);
+    let offset = i32::try_from(display_offset).unwrap_or(i32::MAX);
     for row in 0..rows {
+        let line = Line(row as i32 - offset);
         for column in 0..cols {
-            let cell = &grid[Point::new(Line(row as i32), Column(column))];
+            let cell = &grid[Point::new(line, Column(column))];
             cells.push(read_cell(cell));
         }
     }
@@ -249,6 +276,7 @@ fn read_cursor(
     style: VteCursorStyle,
     cols: usize,
     rows: usize,
+    display_offset: usize,
 ) -> Cursor {
     let point = grid.cursor.point;
     let row = usize::try_from(point.line.0)
@@ -259,7 +287,9 @@ fn read_cursor(
     Cursor {
         row: row as u16,
         col: col as u16,
-        visible: mode.contains(TermMode::SHOW_CURSOR),
+        // A caret on a history view would point at live text that is no longer
+        // on screen. Terminals hide it while the viewport is scrolled.
+        visible: mode.contains(TermMode::SHOW_CURSOR) && display_offset == 0,
         style: CursorStyle {
             shape: map_cursor_shape(style.shape),
             blinking: style.blinking,

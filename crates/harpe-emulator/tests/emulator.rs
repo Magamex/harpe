@@ -149,3 +149,83 @@ fn test_cursor_style_and_mode_helpers() {
     assert!(!Modes::default().mouse());
     assert!(Scrollback::default().at_bottom());
 }
+
+fn row_text(snapshot: &harpe_emulator::ScreenSnapshot, row: usize) -> String {
+    let start = row * usize::from(snapshot.cols);
+    snapshot.cells[start..start + usize::from(snapshot.cols)]
+        .iter()
+        .map(|cell| cell.text.as_str())
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+fn line_number(snapshot: &harpe_emulator::ScreenSnapshot, row: usize) -> usize {
+    row_text(snapshot, row)
+        .split_whitespace()
+        .last()
+        .and_then(|word| word.parse().ok())
+        .unwrap_or_else(|| panic!("no line number in row {row}"))
+}
+
+fn lines(emulator: &mut Emulator, count: usize) {
+    let mut input = Vec::new();
+    for line in 0..count {
+        input.extend_from_slice(format!("line {line}\n").as_bytes());
+    }
+    emulator.process(&input).unwrap();
+}
+
+#[test]
+fn test_scrolled_snapshot_shows_history_and_hides_the_cursor() {
+    let mut emulator = emulator();
+    lines(&mut emulator, 40);
+
+    let live = emulator.snapshot();
+    assert!(live.cursor.visible);
+
+    emulator.scroll_up_lines(3);
+    let scrolled = emulator.snapshot();
+    assert_eq!(scrolled.scrollback.display_offset, 3);
+    assert!(!scrolled.scrollback.at_bottom());
+    assert!(!scrolled.cursor.visible);
+    assert_eq!(line_number(&live, 0) - line_number(&scrolled, 0), 3);
+
+    emulator.scroll_down_lines(3);
+    let back = emulator.snapshot();
+    assert!(back.scrollback.at_bottom());
+    assert!(back.cursor.visible);
+    assert_eq!(row_text(&back, 0), row_text(&live, 0));
+}
+
+#[test]
+fn test_page_scroll_also_shows_history_and_clamps() {
+    let mut emulator = emulator();
+    lines(&mut emulator, 40);
+    let live = emulator.snapshot();
+
+    emulator.scroll_page_up();
+    let scrolled = emulator.snapshot();
+    let offset = scrolled.scrollback.display_offset;
+    assert_eq!(
+        offset,
+        usize::from(ROWS).min(scrolled.scrollback.total_lines)
+    );
+    assert_eq!(row_text(&scrolled, offset), row_text(&live, 0));
+
+    emulator.scroll_page_up();
+    assert_eq!(emulator.snapshot().scrollback.display_offset, offset);
+
+    emulator.scroll_bottom();
+    assert!(emulator.snapshot().scrollback.at_bottom());
+}
+
+#[test]
+fn test_wheel_scroll_is_clamped_at_the_bottom() {
+    let mut emulator = emulator();
+    lines(&mut emulator, 40);
+
+    emulator.scroll_down_lines(3);
+    assert!(emulator.snapshot().scrollback.at_bottom());
+    assert_eq!(emulator.snapshot().scrollback.display_offset, 0);
+}
