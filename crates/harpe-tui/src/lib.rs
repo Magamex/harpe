@@ -6,6 +6,7 @@ pub mod annotations;
 pub mod compose;
 pub mod input;
 pub mod layout;
+pub mod layout_store;
 pub mod mux;
 pub mod mux_run;
 pub mod panel_trust;

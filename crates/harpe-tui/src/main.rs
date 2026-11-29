@@ -112,6 +112,10 @@ enum Command {
         /// Root with `profile.json`; no global config is written.
         #[arg(long, default_value = ".harpe")]
         profile_dir: PathBuf,
+        /// Restore the saved layout from `profile_dir` instead of --tab/ids.
+        /// Read-only: dead sessions are dropped, none are created.
+        #[arg(long)]
+        restore_layout: bool,
         /// Session ids; when omitted, every live session is attached.
         #[arg(trailing_var_arg = true)]
         ids: Vec<String>,
@@ -830,10 +834,14 @@ async fn main() -> Result<()> {
             plain,
             severity,
             profile_dir,
+            restore_layout,
             ids,
         } => {
             // Validate before connecting or entering raw mode: a malformed
             // token must fail as a normal CLI error, not leave the TUI half up.
+            if restore_layout && (!tabs.is_empty() || !ids.is_empty()) {
+                anyhow::bail!("--restore-layout no se combina con --tab ni ids de sesión");
+            }
             let tokens = parse_token_bindings(&token_args)?;
             let prefix = Prefix::parse(&prefix)?;
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
@@ -847,6 +855,7 @@ async fn main() -> Result<()> {
                 plain,
                 severity,
                 profile_dir,
+                restore_layout,
                 &tokens,
             )
             .await

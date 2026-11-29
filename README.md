@@ -8,10 +8,11 @@ y salida, vista de agentes), con un flujo de trabajo propio nativo de la termina
 
 ## Estado
 
-Fase 0 cerrada en Windows salvo la captura independiente del detector; la
+Fase 0 cerrada en Windows: detector con captura independiente, sonda de 10 min
+(`PRUEBA1_PROBE OK`) y revisión visual de 30 min (`PRUEBA1 VISUAL OK`); la
 prueba de resistencia de 1 h terminó con `SOAK OK`. El attach interactivo con
-OpenCode ya quedó
-verificado (prompt, Esc, flechas, pegado, resize, foco, clic y Ctrl+Shift+Q).
+OpenCode ya quedó verificado (prompt, Esc, flechas, pegado, resize, foco, clic
+y Ctrl+Shift+Q).
 Seguimos con el MVP fase 1: ya está la vista de agentes con estados del
 detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
@@ -100,8 +101,13 @@ por encima no cambia de pestaña, de panel ni cierra nada. El picker muestra
 sólo las sesiones vivas: `↑/↓` o `j/k` mueven, Espacio o clic alternan la
 selección (varias a la vez), `Enter` confirma y `Esc` cancela. Cerrar un tab
 sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
-cerrar y los tabs creados en vivo no se persisten entre ejecuciones. Ver
-`docs/decisions/0013`.
+cerrar. Ver `docs/decisions/0013`.
+
+El layout del mux ya se puede guardar y recuperar. Con el prefijo armado, `s`
+abre un modal `y/N`: `y` escribe `.harpe/mux-layout.json` con backup y reemplazo
+atómico; `n` no toca archivos. Para volver al mismo workspace, tab, foco y
+layout, arranca con `harpe mux --restore-layout`; las sesiones que ya no estén
+vivas se omiten con aviso y no se crea ninguna nueva. Ver `docs/decisions/0048`.
 
 Los paneles delegados también pueden entrar al mux. Pasa cada token devuelto
 una sola vez por `harpe server delegate` con `--token ID=TOKEN` (repetible) antes

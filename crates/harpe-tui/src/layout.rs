@@ -4,6 +4,7 @@
 //! cover the requested area (except `Tiled` when `count` is not a perfect grid).
 
 use ratatui::layout::Rect;
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 /// Layout cycle available through the prefix key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,6 +43,19 @@ impl LayoutMode {
 
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|mode| mode.as_str() == value)
+    }
+}
+
+impl Serialize for LayoutMode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for LayoutMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| de::Error::custom(format!("layout desconocido: {text:?}")))
     }
 }
 

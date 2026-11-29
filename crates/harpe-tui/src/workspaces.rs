@@ -182,6 +182,24 @@ impl Workspaces {
         Ok(())
     }
 
+    /// Drops tabs left empty after pruning dead sessions, removes empty
+    /// workspaces and clamps the active indices. Returns how many groups went.
+    pub fn prune_empty(&mut self) -> usize {
+        let mut removed = 0usize;
+        for workspace in &mut self.workspaces {
+            let before = workspace.tabs.len();
+            workspace.tabs.retain(|tab| !tab.state.panes.is_empty());
+            removed += before.saturating_sub(workspace.tabs.len());
+            workspace.active = workspace.active.min(workspace.tabs.len().saturating_sub(1));
+        }
+        let before = self.workspaces.len();
+        self.workspaces
+            .retain(|workspace| !workspace.tabs.is_empty());
+        removed += before.saturating_sub(self.workspaces.len());
+        self.active = self.active.min(self.workspaces.len().saturating_sub(1));
+        removed
+    }
+
     pub fn next_tab(&mut self) {
         let workspace = &mut self.workspaces[self.active];
         workspace.active = wrap(workspace.active as isize + 1, workspace.tabs.len());

@@ -32,6 +32,7 @@ use crate::annotations::{
 use crate::compose::{compose as compose_prompt, delegation_summary};
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
+use crate::layout_store::{self, FILE_NAME};
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
@@ -247,6 +248,16 @@ fn save_panel_mode(
         return Err(error);
     }
     Ok(config.plan(Some(id)).label())
+}
+
+/// Persist the client-side layout through the same guardrail used by profiles.
+/// The file holds session ids, names, focus and layout: no tokens or content.
+fn save_layout(dir: &Path, tree: &Workspaces) -> Result<PathBuf> {
+    let relative = layout_store::path(dir);
+    let repo = std::env::current_dir()?;
+    let check = harpe_guard::require_safe(&repo, &relative, false)?;
+    let _backup = harpe_guard::backup(&check.path)?;
+    layout_store::write(dir, &layout_store::capture(tree))
 }
 
 /// Compact deterministic step for a pane title. Tmux-pure mode drops it along
@@ -603,6 +614,7 @@ pub async fn run_mux(
     plain: bool,
     annotation_severity: AnnotationSeverity,
     profile_dir: PathBuf,
+    restore_layout: bool,
     tokens: &Tokens,
 ) -> Result<()> {
     let (mut profile_config, mut profile_error) = match ProfileConfig::load(&profile_dir) {
@@ -613,10 +625,22 @@ pub async fn run_mux(
     // Only this client remembers what `Prefijo+f` bypassed. The file records
     // the effective override, not the mode to restore after a temporary off.
     let mut remembered_modes: HashMap<String, PanelMode> = HashMap::new();
-    let mut tree = Workspaces::from_specs(specs)?;
-    for workspace in &mut tree.workspaces {
-        for tab in &mut workspace.tabs {
-            tab.state.layout = layout;
+    // Restoring is read-only: a bad or stale file only removes entries, and
+    // the mux still falls back to live sessions when no file exists.
+    let saved_layout = if restore_layout {
+        layout_store::load(&profile_dir)?
+    } else {
+        None
+    };
+    let mut tree = match &saved_layout {
+        Some(file) => layout_store::restore(file)?,
+        None => Workspaces::from_specs(specs)?,
+    };
+    if saved_layout.is_none() {
+        for workspace in &mut tree.workspaces {
+            for tab in &mut workspace.tabs {
+                tab.state.layout = layout;
+            }
         }
     }
 
@@ -656,12 +680,26 @@ pub async fn run_mux(
     let mut trace = TraceWatcher::new(profile_dir.clone(), REVIEW_REFRESH);
     let mut trace_status = trace.current(Instant::now(), trace_enabled(profile_config.as_ref()));
     let mut pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
-    let dropped = prune_unattachable(&mut tree, &infos, tokens);
+    let (dropped, dropped_label) = if saved_layout.is_some() {
+        let live: std::collections::HashSet<String> = infos
+            .iter()
+            .filter(|(_, info)| attachable(info, tokens))
+            .map(|(id, _)| id.clone())
+            .collect();
+        (
+            layout_store::retain_live(&mut tree, &live),
+            "sesiones del layout ya no vivas: omitidas",
+        )
+    } else {
+        (prune_unattachable(&mut tree, &infos, tokens), "")
+    };
+    let pruned = tree.prune_empty();
     if tree.active_ids().is_empty() {
         bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
     }
     let mut pending_confirm: Option<String> = None;
     let mut pending_prompt: Option<PendingPrompt> = None;
+    let mut pending_save = false;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -671,11 +709,17 @@ pub async fn run_mux(
     if let Some(error) = profile_error.take() {
         set_notice(&mut notice, error);
     }
-    if dropped > 0 {
+    if dropped > 0 && saved_layout.is_some() {
+        set_notice(&mut notice, format!("{dropped} {dropped_label}"));
+    } else if saved_layout.is_some() {
+        set_notice(&mut notice, "layout restaurado");
+    } else if dropped > 0 {
         set_notice(
             &mut notice,
             format!("{dropped} paneles delegados sin token: omitidos"),
         );
+    } else if pruned > 0 {
+        set_notice(&mut notice, format!("{pruned} grupos vacíos: omitidos"));
     }
 
     // Only the active tab is attached. Hidden tabs keep no connection and no
@@ -753,6 +797,26 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if pending_save {
+                        pending_save = false;
+                        if confirm_answer(key) == ConfirmAnswer::Yes {
+                            match save_layout(&profile_dir, &tree) {
+                                Ok(target) => {
+                                    set_notice(
+                                        &mut notice,
+                                        format!("layout guardado en {}", target.display()),
+                                    );
+                                }
+                                Err(error) => set_notice(
+                                    &mut notice,
+                                    format!("no se pudo guardar: {}", error.root_cause()),
+                                ),
+                            }
+                        } else {
+                            set_notice(&mut notice, "layout no guardado");
+                        }
+                        continue;
+                    }
                     if let Some(id) = pending_confirm.take() {
                         if confirm_answer(key) == ConfirmAnswer::Yes {
                             // The same yes also unlocks a delegated panel for
@@ -995,6 +1059,10 @@ pub async fn run_mux(
                                 .current(Instant::now(), trace_enabled(profile_config.as_ref()));
                             pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
                         }
+                        MuxAction::SaveLayout => {
+                            pending_save = true;
+                            continue;
+                        }
                         MuxAction::ComposePrompt => {
                             if plain {
                                 set_notice(&mut notice, "flujo oculto en --plain");
@@ -1034,7 +1102,7 @@ pub async fn run_mux(
                 }
                 CtEvent::Key(_) => {}
                 CtEvent::Mouse(mouse) => {
-                    if pending_confirm.is_some() {
+                    if pending_confirm.is_some() || pending_save {
                         continue;
                     }
                     let size = terminal.size()?;
@@ -1125,7 +1193,7 @@ pub async fn run_mux(
                     send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
                 }
                 CtEvent::Paste(text) => {
-                    if picker.is_some() || pending_confirm.is_some() {
+                    if picker.is_some() || pending_confirm.is_some() || pending_save {
                         continue;
                     }
                     let focused = tree.tab().state.focused;
@@ -1416,6 +1484,29 @@ pub async fn run_mux(
                             Rect::new(rect.x + 1, rect.y + 3, inner, 1),
                         );
                     }
+                }
+
+                if pending_save {
+                    let rect = confirm_rect(area);
+                    let inner = rect.width.saturating_sub(2);
+                    frame.render_widget(Clear, rect);
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Yellow))
+                            .title(" guardar layout "),
+                        rect,
+                    );
+                    frame.render_widget(
+                        Paragraph::new(format!("Guardar {FILE_NAME} en el repo? y/N"))
+                            .style(Style::default().fg(Color::Yellow)),
+                        Rect::new(rect.x + 1, rect.y + 1, inner, 1),
+                    );
+                    frame.render_widget(
+                        Paragraph::new("ids, foco y layout · sin tokens ni contenido")
+                            .style(Style::default().fg(Color::Gray)),
+                        Rect::new(rect.x + 1, rect.y + 2, inner, 1),
+                    );
                 }
             })?;
             last_frame = Instant::now();

@@ -36,6 +36,8 @@ pub enum MuxAction {
     ToggleFlow,
     /// Prefix + P: compose the bounded prompt and paste it without Enter.
     ComposePrompt,
+    /// Prefix + s: save the client-side layout after a `y/N` confirmation.
+    SaveLayout,
     /// Ctrl+Shift+Q: leave the pane and return to the agent view.
     Detach,
     Quit,
@@ -117,6 +119,7 @@ impl Prefix {
                 }
                 KeyCode::Char('w' | 'W') => MuxAction::NextWorkspace,
                 KeyCode::Char('c') => MuxAction::NewTab,
+                KeyCode::Char('s' | 'S') => MuxAction::SaveLayout,
                 KeyCode::Char('a') => MuxAction::AddToTab,
                 KeyCode::Char('x') => MuxAction::CloseTab,
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
