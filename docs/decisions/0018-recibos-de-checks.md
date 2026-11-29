@@ -59,7 +59,8 @@ harpe receipts --dir .harpe/receipts show <id>
 ## Alcance explícito
 
 - No hay niveles de revisión, lentes, revisor independiente ni recibo de
-  delegación: siguen para después.
+  delegación en este slice; esos trabajos llegaron después en `0025`, `0027` y
+  `0030`.
 - No hay riesgo calculado con reglas editables todavía; el riesgo de la tarea
   vive en `harpe tasks` (`0017`) y no se mezcla con el recibo.
 - No se miden tokens ni se compara el flujo con y sin él: eso es benchmarking,
@@ -100,6 +101,5 @@ harpe receipts --dir .harpe/receipts show <id>
 
 - La pieza es ignorable: si no se crea `.harpe/checks.json`, `harpe` se comporta
   igual que antes.
-- El siguiente slice natural son los estados derivados de archivos para la
-  barra lateral. La revisión por niveles y la delegación siguen pendientes
-  según la sección 5.5.
+- Los slices siguientes cubrieron estados derivados, revisión por niveles y
+  delegación (`0019`, `0025` y `0027`).

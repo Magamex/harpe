@@ -96,7 +96,7 @@ Mediana de milisegundos; varianza en ms². Los bytes son del handoff.
 - No hay tokens reales ni turnos de OpenCode. `context_bytes` es un proxy, no
   una medición de contexto del modelo.
 - Las tareas son representativas del flujo, pero no cubren la revisión por
-  niveles ni la delegación, que siguen postergadas.
+  niveles ni la delegación; esas piezas se añadieron después (`0025` y `0027`).
 - Este benchmark corre en Windows. Los scripts están escritos en PowerShell y
   el check de recibos usa `cmd.exe`; portarlo a Unix requiere otro ejecutor.
 - La aceptación es oculta para el executor, no a ciegas para quien diseña el
@@ -120,5 +120,5 @@ Mediana de milisegundos; varianza en ms². Los bytes son del handoff.
   obligatorio: las tareas chicas pagan costo sin ganancia medible de contexto.
 - La justificación más clara del flujo es prevención de escrituras peligrosas y
   trazabilidad del candidato, no ahorro de bytes.
-- Siguiente pieza candidata: revisión por niveles y delegación (5.5), aún
-  postergada.
+- Las piezas siguientes cubrieron revisión por niveles y delegación (`0025` y
+  `0027`).

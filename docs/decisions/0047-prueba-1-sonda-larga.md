@@ -1,14 +1,14 @@
 # 0047 — Prueba 1: sonda automática de 10 minutos con OpenCode real
 
 Fecha: 2026-11-29
-Estado: sonda automática verificada; revisión visual humana pendiente
+Estado: sonda automática verificada; revisión visual humana completada sin artefactos
 
 ## Contexto
 
 La Prueba 1 del documento base pide 30 minutos de uso real sin artefactos, con
 redimensionado y scroll correctos. Por decisión humana se acorta la sonda
-automática a 10 minutos; el checklist visual sigue siendo el de 30 minutos y no
-se presenta como completado. El spike anterior dejó la parte automática
+automática a 10 minutos; el checklist visual se ejecutó por separado en 30
+minutos y se registró más abajo. El spike anterior dejó la parte automática
 cerrada (emulador elegido, prototipo interactivo y reproducción de una sesión
 real sin diferencias) y dos observaciones humanas: el pegado en Windows llegaba
 como teclas sueltas y el parpadeo al redimensionar también aparecía en una
@@ -47,6 +47,7 @@ en vez de mezclarlas.
    mitad automática y `visual_review: "pendiente"` para la humana. El contrato
    en `crates/harpe-server/tests/prueba1_emulation.rs` exige que ese texto
    siga diciendo `pendiente`: la sonda no puede afirmar que no hubo artefactos.
+   El resultado humano se registró aparte y no reescribe ese campo de la sonda.
 5. **Tabla acotada.** `crates/harpe-server/fixtures/prueba1_emulation.json`
    publica contadores de render, entrada, scrollback, emulador, memoria y
    liveness, además de las etiquetas de los ocho pasos. No cruza prompts,
@@ -70,9 +71,19 @@ Corrida del 2026-11-29 a las 02:02 con
 | Working set del daemon | 10,6 → 10,6 MB (min = max = 10,6) |
 | Sesión al final / muertes | viva / 0 |
 | Veredicto automático | `PRUEBA1_PROBE OK` |
-| Revisión visual | `pendiente` |
+| Revisión visual | completada sin artefactos (`PRUEBA1 VISUAL OK`) |
 
 `cargo test -p harpe-server --test prueba1_emulation`: 4 tests en verde.
+
+## Revisión visual humana
+
+Ejecutada el 2026-11-29 desde la consola anfitriona con `harpe server attach`
+sobre una pipe privada, durante 30 minutos. La persona que la hizo reportó los
+doce puntos del checklist en verde y ningún hallazgo con minuto. Veredicto:
+`PRUEBA1 VISUAL OK`.
+
+El campo `visual_review: "pendiente"` del fixture sigue intacto: pertenece al
+informe de la sonda y la sonda no puede hacer esta afirmación.
 
 El piloto de 1 minuto no se presenta como resultado: sólo validó el arnés.
 
@@ -81,23 +92,23 @@ El piloto de 1 minuto no se presenta como resultado: sólo validó el arnés.
 La hace una persona desde su consola, con `harpe mux` sobre el mismo daemon
 privado o con `harpe server attach`, y anota el minuto de cada hallazgo.
 
-- [ ] Minuto 0-2: arranca OpenCode dentro del panel y la pantalla alternativa
+- [x] Minuto 0-2: arranca OpenCode dentro del panel y la pantalla alternativa
       queda activa.
-- [ ] Minuto 2-5: prompt corto y Enter; aparece la respuesta.
-- [ ] Minuto 5-8: `Esc` durante una respuesta; cancela sin salir del panel.
-- [ ] Minuto 8-11: flechas arriba/abajo e izquierda/derecha en el prompt.
-- [ ] Minuto 11-14: Tab y Mayús+Tab; no insertan texto.
-- [ ] Minuto 14-17: pegado de varias líneas; queda en el cuadro, no se envía
+- [x] Minuto 2-5: prompt corto y Enter; aparece la respuesta.
+- [x] Minuto 5-8: `Esc` durante una respuesta; cancela sin salir del panel.
+- [x] Minuto 8-11: flechas arriba/abajo e izquierda/derecha en el prompt.
+- [x] Minuto 11-14: Tab y Mayús+Tab; no insertan texto.
+- [x] Minuto 14-17: pegado de varias líneas; queda en el cuadro, no se envía
       como mensaje.
-- [ ] Minuto 17-20: tres resizes; el contenido se reacomoda. Anotar si el
+- [x] Minuto 17-20: tres resizes; el contenido se reacomoda. Anotar si el
       parpadeo transitorio aparece también en una consola común con OpenCode.
-- [ ] Minuto 20-23: cambiar el foco a otra ventana y volver.
-- [ ] Minuto 23-26: Mayús+RePág y Mayús+AvPág. Si OpenCode siempre usa la
+- [x] Minuto 20-23: cambiar el foco a otra ventana y volver.
+- [x] Minuto 23-26: Mayús+RePág y Mayús+AvPág. Si OpenCode siempre usa la
       pantalla alternativa, anotar «no aplica» como en el spike.
-- [ ] Minuto 26-29: clic, arrastre y rueda sobre la interfaz.
-- [ ] Minuto 29-30: `Ctrl+Shift+Q`; sale, la consola queda normal, con el
+- [x] Minuto 26-29: clic, arrastre y rueda sobre la interfaz.
+- [x] Minuto 29-30: `Ctrl+Shift+Q`; sale, la consola queda normal, con el
       cursor visible y sin eco duplicado.
-- [ ] Al terminar: `echo OK` responde en la consola anfitriona.
+- [x] Al terminar: `echo OK` responde en la consola anfitriona.
 
 Cualquier carácter mal dibujado, resto al desplazar o parpadeo se anota con el
 minuto y se decide si corresponde al emulador, al PTY o al propio OpenCode.
@@ -108,7 +119,8 @@ minuto y se decide si corresponde al emulador, al PTY o al propio OpenCode.
   layout de varios paneles. La cobertura visual del mux sigue en las decisiones
   del MVP.
 - `TestBackend` dibuja en memoria: el render se mide de verdad, pero no pasa
-  por la consola anfitriona. Por eso la revisión visual sigue pendiente.
+  por la consola anfitriona. Por eso la revisión visual se registró por
+  separado y no se mezcló con la sonda.
 - OpenCode vive en pantalla alternativa, así que el scrollback de nuevas
   líneas puede quedar en cero; el protocolo manual ya marca Mayús+RePág como
   «no aplica» en ese caso.

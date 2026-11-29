@@ -69,8 +69,9 @@ harpe workflow state --dir otra/raiz
 
 ## Alcance explícito
 
-- No hay riesgo calculado con reglas editables, lentes, revisores ni niveles:
-  siguen para después. El riesgo de la tarea vive en `harpe tasks` (0017).
+- No hay riesgo calculado con reglas editables, lentes, revisores ni niveles en
+  este slice; se cubrieron después en `0025`. El riesgo de la tarea vive en
+  `harpe tasks` (0017).
 - El estado no se inyecta en el prompt del agente; el motor decide qué muestra
   la terminal, no qué ejecuta el modelo.
 - No hay benchmark de tokens ni comparación con/sin flujo: eso es medición, no
@@ -118,5 +119,5 @@ harpe workflow state --dir otra/raiz
   muestra `flujo: trabajando (working)` y no notifica nada nuevo.
 - Las ediciones a mano en Markdown cambian el estado sin índice ni comando,
   igual que los slices anteriores.
-- Siguiente pieza candidata: instrucciones y skills por agente (5.3), con la
-  revisión por niveles y la delegación todavía para después (5.5).
+- Las piezas siguientes cubrieron instrucciones, skills, revisión por niveles y
+  delegación (`0020`, `0022`, `0025` y `0027`).

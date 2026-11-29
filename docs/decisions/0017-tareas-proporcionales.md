@@ -106,4 +106,5 @@ harpe tasks prompt <id>
   comportamiento de `harpe` es el de antes.
 - El siguiente slice puede pasar a estados derivados de archivos (la barra
   lateral ya tiene notificación sobre `needs_decision`), o a los recibos de
-  checks automáticos. Revisión por niveles y delegación siguen para después.
+  checks automáticos. La revisión por niveles y la delegación se cubrieron
+  después en `0025` y `0027`.

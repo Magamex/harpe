@@ -120,5 +120,5 @@ escribieron.
   chicas, `equilibrado` por defecto y `riguroso` cuando haga falta más contexto.
 - La derivación es local y reversible, y el costo efectivo por panel es visible
   en el título del multiplexor.
-- La siguiente pieza candidata sigue siendo revisión por niveles y delegación
-  de la sección 5.5 del documento base, aún postergada.
+- Las piezas siguientes cubrieron revisión por niveles y delegación (`0025` y
+  `0027`).

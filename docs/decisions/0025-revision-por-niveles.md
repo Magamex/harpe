@@ -14,8 +14,8 @@ el motor, no el modelo, debe decidir y mostrar el próximo paso.
 
 Los slices anteriores ya cubrían memoria, tareas, recibos, estados,
 instrucciones, skills, guardarraíles y perfiles. Este slice toma sólo la
-revisión por niveles: la delegación sigue pendiente porque exige worktrees y
-un contrato de permisos que todavía no existen.
+revisión por niveles: la delegación se cubrió después en `0027`/`0028`, cuando
+aparecieron los worktrees y el contrato de permisos.
 
 ## Decisión
 

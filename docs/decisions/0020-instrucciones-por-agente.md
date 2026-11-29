@@ -72,7 +72,8 @@ efecto colateral de arrancar una sesión.
 7. **Skills quedan fuera de este slice.** No hay formato ni ruta de skills
    verificada para OpenCode V2; escribir `.opencode/skills/` sería inventar una
    convención. La biblioteca de instrucciones es la mitad verificable de 5.3;
-   las skills y la revisión por niveles y delegación (5.5) siguen pendientes.
+   las skills y la revisión por niveles y delegación se cubrieron después en
+   `0022`, `0025` y `0027`.
 
 ## Interfaz
 

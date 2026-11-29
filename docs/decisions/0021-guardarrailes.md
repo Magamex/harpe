@@ -107,5 +107,5 @@ harpe instructions install --file AGENTS.md --apply          # con backup
   escribir dentro de `.ssh` o `.config` sigue estando prohibido aunque se pase.
 - La primera vez que se instala un bloque queda una copia del archivo original
   al lado. Si la persona no la quiere, puede borrarla a mano.
-- Siguiente pieza candidata: skills con convención verificada, o revisión por
-  niveles y delegación (5.5), que siguen pendientes por falta de evidencia.
+- Las piezas siguientes cubrieron skills, revisión por niveles y delegación
+  (`0022`, `0025` y `0027`).

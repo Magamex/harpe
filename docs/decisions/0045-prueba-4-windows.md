@@ -72,7 +72,7 @@ PRUEBA4 OK: tres agentes arrancan, responden al teclado y se redimensionan en Wi
 ## Límites
 
 - La Prueba 4 no cubre la calidad visual de la TUI ni 30 minutos de uso: eso
-  sigue siendo la Prueba 1, que aún tiene pendiente la sesión larga de uso real.
+  quedó cubierto por la revisión visual humana de la Prueba 1 (`0047`).
 - El teclado se mide como respuesta observable en el scrollback, no como una
   inspección del contenido del prompt. La prueba no afirma que el modelo haya
   respondido ni que las credenciales sean válidas.

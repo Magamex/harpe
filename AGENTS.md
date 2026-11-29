@@ -50,8 +50,8 @@ Fase 0 en Windows, estado de las pruebas:
 - Prueba 1 (emulación): alacritty_terminal elegido; prototipo interactivo verificado,
   incluido pegado y resize en el attach con OpenCode real (26/11/2026). Sonda
   automática de 10 min con OpenCode real: ocho pasos, 3.717 frames, 10,6 MB
-  estables y veredicto `PRUEBA1_PROBE OK` (`docs/decisions/0047`). Sigue pendiente
-  la revisión visual humana de 30 min; la sonda no juzga artefactos.
+  estables y veredicto `PRUEBA1_PROBE OK` (`docs/decisions/0047`). Revisión visual
+  humana de 30 min completada sin artefactos; la sonda no la sustituye.
 - Prueba 2 (servidor persistente): reconexión <1 s; PTY vivos al matar el cliente;
   attach interactivo verificado con prompt, Esc, flechas, pegado, resize, foco,
   clic y Ctrl+Shift+Q. Fix de framing cancel-safe en `docs/decisions/0008`.
@@ -404,5 +404,5 @@ conserva su modal original. Sin daemon, protocolo, hooks, configuración global,
 escritura, commit ni llamada a modelo. Verificación automática e interactiva con
 OpenCode en verde; verificado y commiteado en `56b06aa`.
 
-Siguiente paso: revisión visual humana de la Prueba 1 (`docs/decisions/0047`);
-la sonda automática no la sustituye.
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.

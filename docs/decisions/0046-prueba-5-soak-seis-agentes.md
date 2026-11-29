@@ -77,7 +77,7 @@ detenida por decisión humana en la muestra 55/120:
 - Los pings no contienen Enter: se verifica respuesta de la TUI y tráfico en el
   scrollback, no una respuesta de modelo. Las credenciales del entorno siguen
   sin ser válidas y eso no afecta a la prueba.
-- La sonda no mide latencia de teclado ni calidad visual; esas quedan en la
-  Prueba 1 y en la sesión continua de 30 minutos aún pendiente.
+- La sonda no mide latencia de teclado ni calidad visual; la calidad visual se
+  revisó aparte en `0047` y la latencia sigue sin medirse.
 - No hay daemon nuevo, protocolo nuevo, hooks de producto, configuración
   global, push ni llamada a modelo propia; verificado y commiteado en `d2e69b6`.

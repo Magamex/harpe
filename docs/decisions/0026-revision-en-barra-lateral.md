@@ -64,7 +64,8 @@ candidatos` y sigue mostrando sesiones y recursos igual que antes.
 
 ## Alcance explícito
 
-- No hay delegación, worktrees ni prompts enviados: sigue pendiente.
+- No hay delegación, worktrees ni prompts enviados en este slice; se cubrieron
+  después en `0027`/`0028`.
 - No hay notificación nueva, ni cambio en las transiciones de `harpe-workflow`.
 - No hay caché persistente ni índice: cada observación se recalcula en memoria.
 - No se escriben `.harpe/review.json` ni `.harpe/profile.json` por defecto.

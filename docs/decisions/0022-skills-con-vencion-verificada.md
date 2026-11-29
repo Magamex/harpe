@@ -121,5 +121,5 @@ frontmatter.
 - Instalar skills en un repo con OpenCode crea `.opencode/skills/<id>/SKILL.md`;
   no crea ni modifica `AGENTS.md`, plugins ni configuración global.
 - El índice y el cuerpo están separados: inspeccionar no cuesta el texto completo.
-- Siguiente pieza candidata: revisión por niveles y delegación (5.5), que sigue
-  postergada por riesgo de sobreingeniería.
+- Las piezas siguientes cubrieron revisión por niveles y delegación (`0025` y
+  `0027`).
