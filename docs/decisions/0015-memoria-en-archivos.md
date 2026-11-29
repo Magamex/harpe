@@ -1,7 +1,7 @@
 # 0015 — Flujo propio, slice 1: memoria de proyecto en archivos
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `7f290f3`
 
 ## Contexto
 
@@ -96,7 +96,7 @@ un servicio o una capa de configuración externa.
   tocó `target/release`, no se cerraron ventanas ni se reinició el daemon del
   pipe por defecto.
 - No hay verificación interactiva nueva: este slice no cambia TUI, PTY ni
-  protocolo. Falta la revisión humana antes de commitear.
+  protocolo. Verificado y commiteado en `7f290f3`.
 
 ## Consecuencias
 

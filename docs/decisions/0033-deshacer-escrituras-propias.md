@@ -1,7 +1,7 @@
 # 0033 — Flujo propio, slice 19: deshacer escrituras propias
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `06ddc9f`
 
 ## Contexto
 
@@ -100,5 +100,4 @@ Salida acotada:
 
 - El backup que `0021` ya creaba ahora tiene un camino de vuelta declarado y
   con aprobación explícita, sin ampliar el alcance del guardarraíl.
-- El siguiente paso es la revisión humana de este slice y, si se aprueba, el
-  commit local.
+- Verificado y commiteado en `06ddc9f`.

@@ -1,7 +1,7 @@
 # 0027 — Flujo propio, slice 13: delegación con motivo
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `83bd2cb`
 
 ## Contexto
 
@@ -101,7 +101,7 @@ documento de tarea, `--reason` es obligatorio.
   pipe por defecto.
 - No se hizo ninguna llamada a modelo ni turno real de OpenCode. Los worktrees
   que se crearon y borraron vivieron bajo `target/` y se retiraron al final.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `83bd2cb`.
 
 ## Consecuencias
 

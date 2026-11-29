@@ -1,7 +1,7 @@
 # 0032 — Flujo propio, slice 18: paso en la barra lateral
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `dc10bbf`
 
 ## Contexto
 
@@ -102,5 +102,4 @@ a `p:continuar` sin tocar el perfil de los demás paneles.
 
 - La persona ve en el mismo sitio el estado, el motivo y la única acción
   válida, sin cambiar de ventana ni interpretar la regla.
-- El siguiente paso es la revisión humana de este slice y, si se aprueba, el
-  commit local.
+- Verificado y commiteado en `dc10bbf`.

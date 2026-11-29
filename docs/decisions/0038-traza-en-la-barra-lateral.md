@@ -1,7 +1,7 @@
 # 0038 — Flujo propio, slice 24: traza en la barra lateral
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `a135511`
 
 ## Contexto
 
@@ -105,5 +105,5 @@ Extracto del estado observado:
 
 - La persona ve de un vistazo cuánto se delegó y si hubo veredictos, sin abrir
   el audit ni salir del multiplexor.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `a135511`; no hizo falta una nueva pieza de
+  protocolo.

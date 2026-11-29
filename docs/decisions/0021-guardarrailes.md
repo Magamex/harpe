@@ -1,7 +1,7 @@
 # 0021 — Flujo propio, slice 7: guardarraíles
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `e9b89d7`
 
 ## Contexto
 
@@ -99,7 +99,7 @@ harpe instructions install --file AGENTS.md --apply          # con backup
 - Durante el desarrollo un script de verificación se colgó por un error en la
   función `Tree` de PowerShell (`$pending[1..0]` reinsertaba el directorio); se
   corrigió con una `Queue` y se detuvo sólo ese proceso. No afectó al código.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `e9b89d7`.
 
 ## Consecuencias
 

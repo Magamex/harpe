@@ -1,7 +1,7 @@
 # 0039 — Flujo propio, slice 25: prompt compuesto para un panel
 
 Fecha: 2026-11-28
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `7817dae`
 
 ## Contexto
 
@@ -94,5 +94,5 @@ Pegar este bloque en un panel no ejecuta nada: una persona decida antes de escri
 
 - La persona puede pegar un solo bloque con el paso, el valor, la traza y las
   anotaciones, manteniendo el control de la decisión.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `7817dae`; no hizo falta una nueva pieza de
+  protocolo.

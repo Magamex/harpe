@@ -1,7 +1,7 @@
 # 0046 — Prueba 5 cerrada por decisión humana: seis agentes reales sin deriva
 
 Fecha: 2026-11-29
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `d2e69b6`
 
 ## Contexto
 
@@ -80,4 +80,4 @@ detenida por decisión humana en la muestra 55/120:
 - La sonda no mide latencia de teclado ni calidad visual; esas quedan en la
   Prueba 1 y en la sesión continua de 30 minutos aún pendiente.
 - No hay daemon nuevo, protocolo nuevo, hooks de producto, configuración
-  global, commit, push ni llamada a modelo propia.
+  global, push ni llamada a modelo propia; verificado y commiteado en `d2e69b6`.

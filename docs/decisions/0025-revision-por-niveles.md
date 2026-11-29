@@ -1,7 +1,7 @@
 # 0025 — Flujo propio, slice 11: revisión por niveles
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `3498075`
 
 ## Contexto
 
@@ -110,7 +110,7 @@ archivos candidatos. Todo es de sólo lectura.
   tocó `target/release`, no se cerraron ventanas ni se reinició el daemon del
   pipe por defecto.
 - No se hizo ninguna llamada a modelo ni turno real de OpenCode.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `3498075`.
 
 ## Consecuencias
 

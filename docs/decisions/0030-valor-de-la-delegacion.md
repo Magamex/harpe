@@ -1,7 +1,7 @@
 # 0030 — Flujo propio, slice 16: valor de la delegación
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `9717edb`
 
 ## Contexto
 
@@ -121,5 +121,5 @@ Ejemplo de salida acotada del informe:
 
 - El flujo propio ya registra no sólo qué se delegó, sino si valió la pena, y
   lo hace en el mismo archivo legible que el daemon ya audita.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `9717edb`; no hizo falta una nueva pieza de
+  protocolo.

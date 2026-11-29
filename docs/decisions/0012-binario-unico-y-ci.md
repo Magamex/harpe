@@ -1,8 +1,8 @@
 # 0012 — Binario único y CI en tres sistemas
 
 Fecha: 2026-11-26
-Estado: aceptado (implementado y verificado localmente en Windows; CI pendiente
-de ejecutarse en el primer push)
+Estado: aceptado (implementado y verificado localmente en Windows; CI
+configurada para tres plataformas; commiteado en `ce43404`)
 
 ## Contexto
 
@@ -63,4 +63,4 @@ MVP pide un solo binario y CI en Windows, macOS y Linux.
 - `scripts\smoke.ps1`: `SMOKE OK` con el daemon iniciado como
   `harpe server serve`.
 - `scripts\check.ps1 -NoBuild`: `CHECK OK`.
-- La CI se verificará en el primer push con los tres sistemas operativos.
+- La CI queda configurada para los tres sistemas operativos; commiteado en `ce43404`.

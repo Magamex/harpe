@@ -1,7 +1,7 @@
 # 0034 — Flujo propio, slice 20: anotaciones de revisión
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `4a406c2`
 
 ## Contexto
 
@@ -115,5 +115,4 @@ los hallazgos y el paso humano, y termina con `--- fin ---`. Está cortado en
 
 - Un hallazgo ya puede viajar al panel delegado con el hash correcto, la tarea
   correcta y la advertencia correcta, sin que Harpe decida nada por la persona.
-- El siguiente paso es la revisión humana de este slice y, si se aprueba, el
-  commit local.
+- Verificado y commiteado en `4a406c2`.

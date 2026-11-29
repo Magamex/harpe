@@ -1,7 +1,7 @@
 # 0026 — Flujo propio, slice 12: revisión visible en la barra lateral
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `4ac2700`
 
 ## Contexto
 
@@ -98,7 +98,7 @@ candidatos` y sigue mostrando sesiones y recursos igual que antes.
 - No se hizo ninguna llamada a modelo ni turno real de OpenCode; la vista se
   comprobó con `TestBackend` y con `harpe workflow state`, no con una sesión
   interactiva.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `4ac2700`.
 
 ## Consecuencias
 

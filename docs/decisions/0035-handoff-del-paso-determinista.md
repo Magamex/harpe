@@ -1,7 +1,7 @@
 # 0035 — Flujo propio, slice 21: handoff del paso determinista
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `f304003`
 
 ## Contexto
 
@@ -116,5 +116,5 @@ Salida acotada (extracto):
 
 - El flujo propio ya puede entregar una sola pieza para pegar en un panel: el
   motor sigue decidiendo el paso y la persona sigue decidiendo qué hacer con él.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `f304003`; no hizo falta una nueva pieza de
+  protocolo.

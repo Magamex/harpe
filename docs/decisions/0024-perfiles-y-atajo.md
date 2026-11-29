@@ -1,7 +1,7 @@
 # 0024 — Perfiles de flujo y atajo de derivación
 
 Fecha: 2026-11-27
-Estado: implementado; verificación automática en verde, pendiente de revisión
+Estado: implementado; verificación automática en verde; verificado y commiteado en `adf9bc2`
 humana
 
 ## Contexto
@@ -111,8 +111,8 @@ escribieron.
 - `.\scripts\check.ps1`, los checks de las piezas anteriores, `bench/check.ps1`
   y `bench/run.ps1 -Rounds 7`: en verde.
 - No hubo verificación interactiva con OpenCode ni llamadas a modelo. El
-  atajo `Prefijo+f` se cubre con tests de decisión; sigue pendiente de revisión
-  humana antes de commitear.
+  atajo `Prefijo+f` se cubre con tests de decisión; verificado y commiteado en
+  `adf9bc2`.
 
 ## Consecuencias
 

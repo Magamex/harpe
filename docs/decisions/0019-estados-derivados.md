@@ -1,7 +1,7 @@
 # 0019 — Flujo propio, slice 5: estados derivados de archivos
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `d9c39a7`
 
 ## Contexto
 
@@ -110,7 +110,7 @@ harpe workflow state --dir otra/raiz
   directorio 17 tenía un exe de test bloqueado por el sistema; no se tocó
   `target/release`, no se cerraron ventanas ni se reinició el daemon del pipe
   por defecto.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `d9c39a7`.
 
 ## Consecuencias
 

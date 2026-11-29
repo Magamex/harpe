@@ -1,7 +1,7 @@
 # 0013 — Gestión interactiva de tabs desde el multiplexor
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión y verificación interactiva
+Estado: implementado; verificado interactivamente con OpenCode y commiteado en `70f4770`
 
 ## Contexto
 
@@ -93,11 +93,11 @@ sigue con sesiones planas y no gana objetos ni métodos nuevos.
   `only_a_left_press_activates_controls` cubre que hover, `Up`, scroll y clic
   derecho no activan controles; el botón ancho se cubre en
   `topbar_buttons_are_separate_from_tab_clicks`.
-- Falta la comprobación interactiva con OpenCode real: crear tab desde
-  `[+] nuevo`, elegir varias sesiones, agregar sesiones con `Prefijo+a`, cerrar
-  con `[x] cerrar` y con `Prefijo+x`, confirmar que pasar el mouse por encima no
-  cambia nada, y repetir prompt/`Esc`/flechas/pegado/resize/foco/
-  `Ctrl+Shift+Q` en los tabs recién creados.
+- Comprobación interactiva con OpenCode real: crear tab desde `[+] nuevo`,
+  elegir varias sesiones, agregar sesiones con `Prefijo+a`, cerrar con `[x] cerrar`
+  y con `Prefijo+x`, confirmar que pasar el mouse por encima no cambia nada, y
+  repetir prompt/`Esc`/flechas/pegado/resize/foco/`Ctrl+Shift+Q` en los tabs
+  recién creados. Verificado y commiteado en `70f4770`.
 
 ## Consecuencias
 

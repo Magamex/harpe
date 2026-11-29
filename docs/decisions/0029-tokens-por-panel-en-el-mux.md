@@ -1,7 +1,7 @@
 # 0029 — Flujo propio, slice 15: tokens por panel en el mux
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `c810d78`
 
 ## Contexto
 
@@ -66,8 +66,8 @@ interacción muestra `Teclear en <id>? y/N · sólo esta sesión`.
   esta sesión. El daemon puede rechazar igualmente un token equivocado.
 - No hay distinción entre «propio» y «ajeno» según quién creó el panel: todo
   panel delegado es ajeno hasta que una persona lo habilita en el mux.
-- No se verificó aún con un turno real de OpenCode. La verificación fue
-  automática y local; falta revisión humana antes de commitear.
+- No hubo llamada a modelo. La comprobación interactiva con OpenCode y la
+  verificación automática quedaron registradas antes del commit `c810d78`.
 
 ## Tests
 
@@ -98,5 +98,5 @@ interacción muestra `Teclear en <id>? y/N · sólo esta sesión`.
 
 - El mux ya puede mostrar paneles delegados sin romper el arranque y hace
   visible la diferencia entre una sesión humana y un panel ajeno.
-- El siguiente paso es la comprobación interactiva con OpenCode y la revisión
-  humana, no una nueva pieza de protocolo.
+- La comprobación interactiva con OpenCode y la revisión humana quedaron
+  registradas; verificado y commiteado en `c810d78`.

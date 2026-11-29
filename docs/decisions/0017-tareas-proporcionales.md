@@ -1,7 +1,7 @@
 # 0017 — Flujo propio, slice 3: tareas proporcionales
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `b49cf87`
 
 ## Contexto
 
@@ -98,7 +98,7 @@ harpe tasks prompt <id>
   `C:\Users\mange\AppData\Local\Temp\opencode\harpe-verify-target-17`. No se
   tocó `target/release`, no se cerraron ventanas ni se reinició el daemon del
   pipe por defecto.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `b49cf87`.
 
 ## Consecuencias
 

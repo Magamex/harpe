@@ -1,7 +1,7 @@
 # 0043 — Prueba 3 cerrada: captura held-out con PTY y eventos alineados
 
 Fecha: 2026-11-28
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `a9780a6`
 
 ## Contexto
 

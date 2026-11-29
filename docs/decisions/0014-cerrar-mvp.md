@@ -1,7 +1,7 @@
 # 0014 — Cerrar MVP: modo tmux puro y recursos por panel
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión y verificación interactiva
+Estado: implementado; verificado interactivamente con OpenCode y commiteado en `7dbaf95`
 
 ## Contexto
 
@@ -109,12 +109,12 @@ siguiente, empezando por memoria en archivos.
   el daemon del pipe por defecto: crea su propio pipe, dos sesiones OpenCode,
   espera a que el sampler reporte memoria para ambas, abre `harpe mux` y luego
   `harpe mux --plain`, y apaga únicamente ese daemon privado.
-- Falta la comprobación interactiva con OpenCode real: en modo normal y con
+- Comprobación interactiva con OpenCode real: en modo normal y con
   `harpe mux --plain`, repetir prompt, `Esc`, flechas, pegado, resize, foco por
   clic y prefijo, y `Ctrl+Shift+Q`; confirmar que los títulos del modo puro no
   muestran `*`/`+`/`!`, que el resumen de recursos cambia entre paneles y que
-  el picker sigue funcionando sin la columna de estado.
-- Falta también la revisión humana antes de commitear.
+  el picker sigue funcionando sin la columna de estado. Verificado y commiteado
+  en `7dbaf95`.
 
 ## Consecuencias
 

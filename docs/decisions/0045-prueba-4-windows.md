@@ -1,7 +1,7 @@
 # 0045 — Prueba 4 cerrada: tres agentes reales sobre ConPTY en Windows
 
 Fecha: 2026-11-29
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `23a2cbc`
 
 ## Contexto
 
@@ -81,4 +81,4 @@ PRUEBA4 OK: tres agentes arrancan, responden al teclado y se redimensionan en Wi
 - Claude y Codex están verificados en este entorno con esas versiones; el
   documento base los seguirá tratando como agentes documentados fuera de él.
 - No hay daemon nuevo, protocolo nuevo, hooks de producto, configuración
-  global, commit, push ni llamada a modelo propia.
+  global, push ni llamada a modelo propia; verificado y commiteado en `23a2cbc`.

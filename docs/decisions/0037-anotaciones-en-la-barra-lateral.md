@@ -1,7 +1,7 @@
 # 0037 — Flujo propio, slice 23: anotaciones en la barra lateral
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `7cfdbea`
 
 ## Contexto
 
@@ -102,5 +102,5 @@ Extracto del estado observado:
 
 - La persona ve de un vistazo cuántos hallazgos hay y si alguno es `alto`, sin
   salir del multiplexor ni abrir archivos ajenos.
-- El siguiente paso es la revisión humana de este slice; no hace falta una nueva
-  pieza de protocolo.
+- Verificado y commiteado en `7cfdbea`; no hizo falta una nueva pieza de
+  protocolo.

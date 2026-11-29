@@ -1,7 +1,7 @@
 # 0031 — Flujo propio, slice 17: próximo paso determinista
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `6bb9fea`
 
 ## Contexto
 
@@ -109,5 +109,5 @@ Salida acotada:
 
 - El flujo propio ya tiene un contrato mínimo común: estado, regla y un único
   paso válido, con el modelo reducido a ejecutar lo que la persona autoriza.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `6bb9fea`; no hizo falta una nueva pieza de
+  protocolo.

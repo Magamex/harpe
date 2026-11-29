@@ -1,7 +1,7 @@
 # 0042 — Flujo propio, slice 28: vista previa del prompt en el modal
 
 Fecha: 2026-11-28
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `56b06aa`
 
 ## Contexto
 
@@ -82,5 +82,5 @@ n / Esc                         # descarta sin tocar el panel
 
 - La persona ve qué va a pegar antes de autorizarlo, sin que el mux decida por
   ella.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `56b06aa`; no hizo falta una nueva pieza de
+  protocolo.

@@ -1,7 +1,7 @@
 # 0036 — Flujo propio, slice 22: traza de una delegación
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `5724a98`
 
 ## Contexto
 
@@ -115,5 +115,5 @@ Salida acotada (extracto):
 
 - La persona puede reconstruir qué pasó en una delegación sin abrir el audit
   crudo ni exponer secretos en un panel.
-- El siguiente paso es la revisión humana de este slice; no hace falta una nueva
-  pieza de protocolo.
+- Verificado y commiteado en `5724a98`; no hizo falta una nueva pieza de
+  protocolo.

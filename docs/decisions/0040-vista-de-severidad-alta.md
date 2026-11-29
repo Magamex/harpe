@@ -1,7 +1,7 @@
 # 0040 — Flujo propio, slice 26: vista de severidad alta en el mux
 
 Fecha: 2026-11-28
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `213a59f`
 
 ## Contexto
 
@@ -79,5 +79,5 @@ Con tres hallazgos (`1 alto`, `1 medio`, `1 bajo`), el título pasa de `a:3` a
 
 - La persona puede concentrar el título en lo que requiere atención sin perder
   la evidencia completa en la barra lateral ni en los informes.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `213a59f`; no hizo falta una nueva pieza de
+  protocolo.

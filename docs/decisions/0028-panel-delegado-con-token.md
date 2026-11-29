@@ -1,7 +1,7 @@
 # 0028 — Flujo propio, slice 14: panel delegado con token
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `677fb4a`
 
 ## Contexto
 
@@ -93,8 +93,8 @@ nuevos; los otros tres sólo añaden campos opcionales.
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --
   -D warnings`, `cargo test --workspace -j 1` y `cargo build --release`: en
   verde, con `CARGO_TARGET_DIR` aislado.
-- No se hizo ninguna llamada a modelo ni turno real de OpenCode. Falta la
-  revisión humana antes de commitear.
+- No se hizo ninguna llamada a modelo ni turno real de OpenCode. Verificado y
+  commiteado en `677fb4a`.
 
 ## Consecuencias
 

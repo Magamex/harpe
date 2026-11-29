@@ -1,7 +1,7 @@
 # 0018 — Flujo propio, slice 4: recibos de checks automáticos
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `e72a8c5`
 
 ## Contexto
 
@@ -94,7 +94,7 @@ harpe receipts --dir .harpe/receipts show <id>
   `C:\Users\mange\AppData\Local\Temp\opencode\harpe-verify-target-17`. No se
   tocó `target/release`, no se cerraron ventanas ni se reinició el daemon del
   pipe por defecto.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `e72a8c5`.
 
 ## Consecuencias
 

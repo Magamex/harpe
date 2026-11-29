@@ -1,7 +1,7 @@
 # 0041 — Flujo propio, slice 27: prompt compuesto en el panel
 
 Fecha: 2026-11-28
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `1e19cb8`
 
 ## Contexto
 
@@ -84,5 +84,5 @@ habilitado, `y` también equivale a la confirmación `y/N` de `0029`.
 
 - El flujo queda a un atajo de distancia del panel enfocado sin dejar de ser
   manual.
-- El siguiente paso es la revisión humana de este slice; no hace falta una
-  nueva pieza de protocolo.
+- Verificado y commiteado en `1e19cb8`; no hizo falta una nueva pieza de
+  protocolo.

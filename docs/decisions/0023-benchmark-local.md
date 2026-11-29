@@ -1,7 +1,7 @@
 # 0023 — Evidencia local con tareas reales
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `cc8b6f4`
 
 ## Contexto
 
@@ -112,7 +112,7 @@ Mediana de milisegundos; varianza en ms². Los bytes son del handoff.
 - Sin cambios en crates Rust: `cargo test --workspace -j 1`,
   `cargo fmt --all -- --check` y
   `cargo clippy --workspace --all-targets -- -D warnings` siguen en verde.
-- Falta revisión humana antes de commitear.
+- Verificado y commiteado en `cc8b6f4`.
 
 ## Consecuencias
 

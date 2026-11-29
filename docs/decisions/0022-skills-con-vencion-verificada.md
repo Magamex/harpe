@@ -1,7 +1,7 @@
 # 0022 — Flujo propio, slice 8: skills con convención verificada
 
 Fecha: 2026-11-27
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `2ca30ea`
 
 ## Contexto
 
@@ -114,7 +114,7 @@ frontmatter.
   desde el `SKILL.md`. El script de PowerShell necesitó claves ASCII en el
   Markdown de origen porque Windows PowerShell 5.1 lee los `.ps1` como ANSI;
   las descripciones con acentos siguen cubiertas por el test unitario.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `2ca30ea`.
 
 ## Consecuencias
 

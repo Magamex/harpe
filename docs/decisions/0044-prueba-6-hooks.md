@@ -1,7 +1,7 @@
 # 0044 — Prueba 6 cerrada: hooks verificados con prueba mínima por agente
 
 Fecha: 2026-11-28
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `3a58ade`
 
 ## Contexto
 
@@ -109,5 +109,5 @@ HOOKS OK: tabla verificada con una prueba minima por agente
   compactación ni `StopFailure`.
 - No se verifica la propagación de `HARPE_PANE_ID` desde el daemon; la sonda
   demuestra que los agentes la heredan cuando el lanzador la pone.
-- No hay llamadas a modelo propias, ni commit, push, configuración global,
-  telemetría ni cambios en el daemon o el protocolo.
+- No hay llamadas a modelo propias, push, configuración global, telemetría ni
+  cambios en el daemon o el protocolo; verificado y commiteado en `3a58ade`.

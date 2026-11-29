@@ -1,7 +1,7 @@
 # 0020 — Flujo propio, slice 6: instrucciones por agente
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `8aac57f`
 
 ## Contexto
 
@@ -130,7 +130,7 @@ Mover o borrar ese directorio apaga la pieza: sin entradas el bloque sale vacío
   `C:\Users\mange\AppData\Local\Temp\opencode\harpe-verify-target-18`. No se
   tocó `target/release` del repo, no se cerraron ventanas ni se reinició el
   daemon del pipe por defecto.
-- Falta la revisión humana antes de commitear.
+- Verificado y commiteado en `8aac57f`.
 
 ## Consecuencias
 
