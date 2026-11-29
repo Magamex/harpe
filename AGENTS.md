@@ -432,8 +432,8 @@ antiguo, incluso en otro workspace; el aviso aparece por flanco en la barra
 superior con id corto y cola acotada, alimentado por el `session.list` que ya se
 polléa. `--plain` calla los avisos. Sin daemon, protocolo, hooks, configuración
 global ni escritura. Tests primero, verificación automática en verde y
-comprobación interactiva con tres PTYs reales y decisiones de archivo; queda
-pendiente de revisión humana.
+comprobación interactiva con tres PTYs reales y decisiones de archivo;
+verificado y commiteado en `2fb2a07`.
 
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.

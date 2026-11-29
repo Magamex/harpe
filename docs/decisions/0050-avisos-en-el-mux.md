@@ -1,7 +1,7 @@
 # 0050 — Avisos de decisión en el mux
 
 Fecha: 2026-11-29
-Estado: implementado y verificado en PTY real; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `2fb2a07`
 
 ## Contexto
 
