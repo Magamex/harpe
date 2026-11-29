@@ -1,0 +1,73 @@
+{
+    "schema":  "harpe-windows-agents/v1",
+    "generated":  "2026-11-29T02:26:40.9352126Z",
+    "probe_dir":  "D:\\test\\harpe\\target\\prueba4-6c7b36c9",
+    "agents":  {
+                   "opencode":  {
+                                    "keyboard":  {
+                                                     "bytes_before":  21135,
+                                                     "bytes_after":  58932,
+                                                     "keys":  "y\\r"
+                                                 },
+                                    "command":  "C:\\nvm4w\\nodejs\\opencode.cmd --standalone",
+                                    "version":  "opencode v2.4.2",
+                                    "resize":  {
+                                                   "rows":  40,
+                                                   "ok":  true,
+                                                   "cols":  120,
+                                                   "alive":  true
+                                               },
+                                    "started":  {
+                                                    "rows":  30,
+                                                    "pid":  30816,
+                                                    "alive":  true,
+                                                    "cols":  100,
+                                                    "bytes":  21135
+                                                }
+                                },
+                   "claude":  {
+                                  "keyboard":  {
+                                                   "bytes_before":  1336,
+                                                   "bytes_after":  4027,
+                                                   "keys":  "y\\r"
+                                               },
+                                  "command":  "C:\\Users\\mange\\.local\\bin\\claude.exe",
+                                  "version":  "2.1.332 (Claude Code)",
+                                  "resize":  {
+                                                 "rows":  40,
+                                                 "ok":  true,
+                                                 "cols":  120,
+                                                 "alive":  true
+                                             },
+                                  "started":  {
+                                                  "rows":  30,
+                                                  "pid":  8840,
+                                                  "alive":  true,
+                                                  "cols":  100,
+                                                  "bytes":  1336
+                                              }
+                              },
+                   "codex":  {
+                                 "keyboard":  {
+                                                  "bytes_before":  2397,
+                                                  "bytes_after":  5410,
+                                                  "keys":  "HARPEPROBE42"
+                                              },
+                                 "command":  "C:\\nvm4w\\nodejs\\codex.cmd",
+                                 "version":  "codex-cli 0.172.0",
+                                 "resize":  {
+                                                "rows":  40,
+                                                "ok":  true,
+                                                "cols":  120,
+                                                "alive":  true
+                                            },
+                                 "started":  {
+                                                 "rows":  30,
+                                                 "pid":  34760,
+                                                 "alive":  true,
+                                                 "cols":  100,
+                                                 "bytes":  2397
+                                             }
+                             }
+               }
+}

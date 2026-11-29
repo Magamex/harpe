@@ -46,17 +46,23 @@ El documento base del proyecto está en D:\test\spike1-v2\AGENTS.md (borrador v0
 Los seis crates ya están implementados en el workspace (ver tabla). Hay un solo
 binario: `harpe`, con el daemon y la CLI de control bajo `harpe server`.
 
-Fase 0 cerrada en Windows salvo un ítem:
+Fase 0 en Windows, estado de las pruebas:
 - Prueba 1 (emulación): alacritty_terminal elegido; prototipo interactivo verificado,
-  incluido pegado y resize en el attach con OpenCode real (26/11/2026).
+  incluido pegado y resize en el attach con OpenCode real (26/11/2026). Pendiente
+  la sesión continua de 30 minutos.
 - Prueba 2 (servidor persistente): reconexión <1 s; PTY vivos al matar el cliente;
   attach interactivo verificado con prompt, Esc, flechas, pegado, resize, foco,
   clic y Ctrl+Shift+Q. Fix de framing cancel-safe en `docs/decisions/0008`.
-- Prueba 3 (detector de estado): heurísticas configurables; 100% in-sample.
-  Pendiente: captura independiente con PTY y eventos alineados.
-- Prueba 6 (hooks): OpenCode V1 y V2 cubiertos; Claude Code y Codex pendientes.
+- Prueba 3 (detector de estado): heurísticas configurables; 100% in-sample y
+  captura independiente con PTY y eventos alineados (`docs/decisions/0043`).
+- Prueba 4 (Windows): Claude Code, Codex y OpenCode arrancan vivos sobre ConPTY,
+  reciben teclado y se redimensionan a 120x40 (`docs/decisions/0045`).
+- Prueba 6 (hooks): tabla verificada con prueba mínima por agente para OpenCode
+  V1/V2, Claude Code y Codex; bloqueo por confianza de Codex comprobado
+  (`docs/decisions/0044`).
 - Prueba de resistencia de 1 h cerrada: `SOAK OK`, 28 MB estables, contadores
-  monotonicos y cero pérdidas (`scripts/soak.ps1`, 26/11/2026).
+  monotonicos y cero pérdidas (`scripts/soak.ps1`, 26/11/2026). Queda repetirla
+  con seis agentes activos (Prueba 5).
 
 MVP fase 1 en curso, primer slice terminado: `harpe agents` muestra la vista de
 agentes con estados del detector, notificaciones al quedar bloqueado y
