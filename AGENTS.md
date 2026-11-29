@@ -374,7 +374,17 @@ el mux (`docs/decisions/0040`). `harpe mux --severity high` cambia sólo el mark
 niveles en `harpe agents`, `harpe workflow state` y el prompt compuesto, y no se
 leen notas, rutas ni hashes para el título. Respeta el perfil por panel y
 `--plain` sigue ocultando el marker. Sin daemon, protocolo, hooks, configuración
-global, escritura, commit ni llamada a modelo. Verificación automática en verde;
-pendiente de revisión humana antes de commitear.
+global, escritura, commit ni llamada a modelo. Verificado y commiteado en
+`213a59f`.
+
+Vigésimo séptimo slice del flujo propio implementado: prompt compuesto en el
+panel (`docs/decisions/0041`). Con el prefijo armado, `P` compone el bloque de
+`0039` para el panel enfocado y abre un modal `y/N` antes de pegarlo. `p` sigue
+moviendo el foco y el texto se aplana a una línea para que un pegado sin
+bracketed paste no envíe un `Enter`. En un panel delegado, el mismo `y` habilita
+el panel durante esa ejecución del mux. Se reutilizan el perfil por panel, la
+traza y las anotaciones cacheadas; `--plain` no compone. Sin daemon, protocolo,
+hooks, configuración global, escritura, commit ni llamada a modelo. Verificación
+automática en verde; pendiente de revisión humana antes de commitear.
 
 Siguiente paso: revisión humana de este slice y, si se aprueba, commit local.

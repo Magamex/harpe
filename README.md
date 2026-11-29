@@ -51,8 +51,10 @@ Abre un panel por sesión viva (o pasá ids como argumentos). `Ctrl+B` arma el
 prefijo: `Espacio` cambia el layout (`even-horizontal`, `even-vertical`,
 `main-horizontal`, `main-vertical`, `tiled`), `n`/`p` o `↑`/`↓` mueven el foco,
 `0..9` elige panel, `d` y `q` salen. El clic selecciona panel y
-`Ctrl+Shift+Q` desadjunta desde cualquier panel. El prefijo se repite para
-enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el tamaño del panel
+`Ctrl+Shift+Q` desadjunta desde cualquier panel. Con el prefijo armado, `P`
+compone el prompt acotado del panel enfocado y lo pega sin `Enter`: antes de
+escribir en un panel delegado pide `y/N`. `p` sigue moviendo el foco. El prefijo
+se repite para enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el tamaño del panel
 (mínimo 40x24) y el viewport sigue al cursor, así que no se pierde lo escrito en
 paneles angostos. `Done` significa "idle esperando input": esas sesiones sí se
 redimensionan; solo un proceso muerto conserva su último frame.

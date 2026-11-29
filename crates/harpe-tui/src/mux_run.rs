@@ -16,7 +16,7 @@ use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
-use harpe_workflow::NextKind;
+use harpe_workflow::{next as next_workflow, DelegationSummary, NextKind};
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
@@ -26,18 +26,20 @@ use tokio::time::timeout;
 
 use crate::agents::{format_bytes, state_icon};
 use crate::annotations::{
-    marker_with as annotation_marker_for, AnnotationSeverity, AnnotationStatus, AnnotationWatcher,
+    marker_with as annotation_marker_for, observe as observe_annotations, AnnotationSeverity,
+    AnnotationStatus, AnnotationWatcher,
 };
+use crate::compose::{compose as compose_prompt, delegation_summary};
 use crate::input::{focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes};
 use crate::layout::LayoutMode;
 use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
-use crate::review::REVIEW_REFRESH;
+use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
 use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
-use crate::workflow::{observe, step_for};
+use crate::workflow::{observe, observe_for, step_for};
 use crate::workspaces::{
     parse_tab_spec, tab_bar_width, tab_ranges, topbar_controls, topbar_hit, TabSpec, TopbarHit,
     Workspaces, CLOSE_TAB_LABEL, NEW_TAB_LABEL,
@@ -277,6 +279,33 @@ pub fn annotation_marker(plain: bool, status: Option<&AnnotationStatus>) -> Stri
     annotation_marker_severity(plain, status, AnnotationSeverity::All)
 }
 
+/// Answer to the paste gate. Only an explicit yes writes to the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmAnswer {
+    Yes,
+    No,
+}
+
+/// The mux gate uses the same answer for a foreign panel and for a pasted
+/// prompt. Kept pure so the destructive choice is testable without a terminal.
+pub fn confirm_answer(key: KeyEvent) -> ConfirmAnswer {
+    match key.code {
+        KeyCode::Char('y' | 'Y') | KeyCode::Enter => ConfirmAnswer::Yes,
+        _ => ConfirmAnswer::No,
+    }
+}
+
+/// Flatten the multi-line report into one pasteable line. An unbracketed paste
+/// would otherwise turn each newline into a submitted turn; this keeps the
+/// same words while guaranteeing that no Enter reaches the child.
+pub fn flatten_for_paste(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Whether at least one panel still shows the review piece, including its
 /// annotations. A project `minimo` can be overridden per panel.
 fn annotations_enabled(config: Option<&ProfileConfig>) -> bool {
@@ -377,6 +406,42 @@ fn steps_for(
             (id.clone(), step_for(&inputs, &plan))
         })
         .collect()
+}
+
+/// Compose the bounded prompt for one panel on demand. It reuses the cached,
+/// profile-filtered trace and annotation observations where possible, freezes a
+/// fresh review candidate for the text, and never writes or executes anything.
+fn pane_prompt(
+    dir: &Path,
+    id: &str,
+    infos: &HashMap<String, SessionInfo>,
+    config: Option<&ProfileConfig>,
+    trace: Option<&TraceStatus>,
+) -> String {
+    let fallback = ProfileConfig::default();
+    let plan = config.unwrap_or(&fallback).plan(Some(id));
+    let mut inputs = observe_for(dir, &plan);
+    inputs.agent_state = infos
+        .get(id)
+        .map(|info| info.state.clone())
+        .unwrap_or_default();
+    let step = next_workflow(&inputs);
+    let value = match harpe_delegate::value(dir) {
+        Ok(report) => delegation_summary(&report),
+        Err(_) => DelegationSummary::default(),
+    };
+    let annotations = if plan.review_required {
+        let repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let candidate = match observe_review(&repo, dir) {
+            ReviewStatus::Ready(view) => Some(view.candidate.clone()),
+            _ => None,
+        };
+        observe_annotations(dir, candidate.as_deref())
+    } else {
+        AnnotationStatus::Off
+    };
+    let trace = trace.cloned().unwrap_or(TraceStatus::Off);
+    compose_prompt(&step, &value, &annotations, &trace, &plan.label()).prompt
 }
 
 /// Short flow label for a pane title: profile plus the bytes it would read.
@@ -553,6 +618,7 @@ pub async fn run_mux(
         bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
     }
     let mut pending_confirm: Option<String> = None;
+    let mut pending_prompt: Option<String> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -645,12 +711,26 @@ pub async fn run_mux(
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
                     if let Some(id) = pending_confirm.take() {
-                        match key.code {
-                            KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
-                                trust.confirm(&id);
+                        if confirm_answer(key) == ConfirmAnswer::Yes {
+                            // The same yes also unlocks a delegated panel for
+                            // this mux run. `confirm` ignores human panels.
+                            trust.confirm(&id);
+                            if let Some(text) = pending_prompt.take() {
+                                let index =
+                                    tree.tab().state.panes.iter().position(|pane| pane.id == id);
+                                if let Some(index) = index {
+                                    let bytes = paste_to_bytes(&text, panes[index].snapshot.modes);
+                                    send_bytes(&mut panes[index], bytes).await?;
+                                    set_notice(&mut notice, "prompt pegado (sin Enter)");
+                                } else {
+                                    set_notice(&mut notice, "panel ya no disponible");
+                                }
+                            } else {
                                 set_notice(&mut notice, "panel ajeno habilitado");
                             }
-                            _ => set_notice(&mut notice, "tecla descartada"),
+                        } else {
+                            pending_prompt = None;
+                            set_notice(&mut notice, "tecla descartada");
                         }
                         continue;
                     }
@@ -870,6 +950,27 @@ pub async fn run_mux(
                             trace_status = trace
                                 .current(Instant::now(), trace_enabled(profile_config.as_ref()));
                             pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
+                        }
+                        MuxAction::ComposePrompt => {
+                            if plain {
+                                set_notice(&mut notice, "flujo oculto en --plain");
+                                continue;
+                            }
+                            let focused = tree.tab().state.focused;
+                            let id = tree.tab().state.panes[focused].id.clone();
+                            let text = flatten_for_paste(&pane_prompt(
+                                &profile_dir,
+                                &id,
+                                &infos,
+                                profile_config.as_ref(),
+                                pane_trace.get(&id),
+                            ));
+                            // Always ask, even for a human panel. A delegated
+                            // panel needs no second gate: the same `y` unlocks
+                            // it for this mux run and pastes the block.
+                            pending_prompt = Some(text);
+                            pending_confirm = Some(id);
+                            continue;
                         }
                         MuxAction::Detach | MuxAction::Quit => return Ok(()),
                         MuxAction::Ignored => {}
@@ -1222,10 +1323,18 @@ pub async fn run_mux(
                         Block::default()
                             .borders(Borders::ALL)
                             .border_style(Style::default().fg(Color::Yellow))
-                            .title(" panel ajeno "),
+                            .title(if pending_prompt.is_some() {
+                                " pegar prompt "
+                            } else {
+                                " panel ajeno "
+                            }),
                         rect,
                     );
-                    let question = format!("Teclear en {id}? y/N · sólo esta sesión");
+                    let question = if pending_prompt.is_some() {
+                        format!("Pegar prompt en {id}? y/N · sin Enter")
+                    } else {
+                        format!("Teclear en {id}? y/N · sólo esta sesión")
+                    };
                     frame.render_widget(
                         Paragraph::new(question).style(Style::default().fg(Color::Yellow)),
                         Rect::new(rect.x + 1, rect.y + 1, rect.width.saturating_sub(2), 1),

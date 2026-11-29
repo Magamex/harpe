@@ -6,6 +6,7 @@
 //! calls a model, runs a check or changes the daemon; a person still decides
 //! what to do with the text.
 
+use harpe_delegate::ValueReport;
 use harpe_workflow::{DelegationSummary, NextKind, NextStep};
 use serde::Serialize;
 
@@ -16,6 +17,32 @@ use crate::trace::TraceStatus;
 pub const COMPOSE_SCHEMA: &str = "harpe-workflow-prompt/v1";
 /// The block is longer than a single step prompt but still fits a narrow panel.
 pub const MAX_COMPOSED_PROMPT_CHARS: usize = 4_000;
+
+/// Reduce `harpe delegate value` to plain numbers for the composed prompt. The
+/// ratio is rounded to a whole percentage; paths, notes and warnings never
+/// cross over. Shared by the CLI and the mux so both show the same numbers.
+pub fn delegation_summary(report: &ValueReport) -> DelegationSummary {
+    DelegationSummary {
+        delegations: report.delegations,
+        panels: report.panels,
+        measured: report.measured,
+        pending: report.pending,
+        valio: report.valio,
+        no_valio: report.no_valio,
+        incierto: report.incierto,
+        ratio_percent: report.ratio.and_then(|ratio| {
+            if ratio.is_finite() {
+                Some((ratio.clamp(0.0, 1.0) * 100.0).round() as u8)
+            } else {
+                None
+            }
+        }),
+        files: report.files,
+        bytes: report.bytes,
+        measured_files: report.measured_files,
+        measured_bytes: report.measured_bytes,
+    }
+}
 
 /// A bounded report carrying only numbers, declared labels and the prompt text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

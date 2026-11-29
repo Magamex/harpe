@@ -25,14 +25,13 @@ use harpe_skills::{
 };
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
 use harpe_workflow::{
-    derive as derive_workflow, handoff as workflow_handoff, next as next_workflow,
-    DelegationSummary, NEXT_SCHEMA,
+    derive as derive_workflow, handoff as workflow_handoff, next as next_workflow, NEXT_SCHEMA,
 };
 
 use harpe_tui::annotations::{
     observe as observe_annotations, AnnotationSeverity, AnnotationStatus,
 };
-use harpe_tui::compose::compose as compose_prompt;
+use harpe_tui::compose::{compose as compose_prompt, delegation_summary};
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
@@ -774,31 +773,6 @@ enum ServerCommand {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
         pipe: String,
     },
-}
-
-/// Reduce `harpe delegate value` to plain numbers for the handoff. The ratio is
-/// rounded to a whole percentage; paths, notes and warnings never cross over.
-fn delegation_summary(report: &harpe_delegate::ValueReport) -> DelegationSummary {
-    DelegationSummary {
-        delegations: report.delegations,
-        panels: report.panels,
-        measured: report.measured,
-        pending: report.pending,
-        valio: report.valio,
-        no_valio: report.no_valio,
-        incierto: report.incierto,
-        ratio_percent: report.ratio.and_then(|ratio| {
-            if ratio.is_finite() {
-                Some((ratio.clamp(0.0, 1.0) * 100.0).round() as u8)
-            } else {
-                None
-            }
-        }),
-        files: report.files,
-        bytes: report.bytes,
-        measured_files: report.measured_files,
-        measured_bytes: report.measured_bytes,
-    }
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]

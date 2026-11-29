@@ -34,6 +34,8 @@ pub enum MuxAction {
     CloseTab,
     /// Prefix + f: bypass or restore the flow for the focused panel.
     ToggleFlow,
+    /// Prefix + P: compose the bounded prompt and paste it without Enter.
+    ComposePrompt,
     /// Ctrl+Shift+Q: leave the pane and return to the agent view.
     Detach,
     Quit,
@@ -103,6 +105,7 @@ impl Prefix {
             }
             return match key.code {
                 KeyCode::Char(' ') | KeyCode::Enter => MuxAction::CycleLayout,
+                KeyCode::Char('P') => MuxAction::ComposePrompt,
                 KeyCode::Char('n') | KeyCode::Down | KeyCode::Right => MuxAction::FocusNext,
                 KeyCode::Char('p') | KeyCode::Up | KeyCode::Left => MuxAction::FocusPrev,
                 KeyCode::Char('t' | 'T') if key.modifiers.contains(KeyModifiers::SHIFT) => {
