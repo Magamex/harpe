@@ -1,7 +1,7 @@
 # 0016 — Flujo propio, slice 2: inyección controlada de memoria
 
 Fecha: 2026-11-26
-Estado: implementado; pendiente de revisión humana
+Estado: implementado, verificado con un turno real de OpenCode y commiteado en `a1fd0fc`
 
 ## Contexto
 
@@ -91,7 +91,14 @@ tocar ningún archivo.
   tocó `target/release`, no se cerraron ventanas ni se reinició el daemon del
   pipe por defecto.
 - `opencode --help` confirma `--prompt string` en la CLI interactiva V2.4.1.
-- Falta la revisión humana antes de commitear.
+- Verificación cerrada el 2026-11-28 con `scripts/memory-inject-live-check.ps1`:
+  dos sesiones reales de OpenCode V2 en un pipe privado y un directorio aislado.
+  La sesión con `--memory-dir` recibió una marca aleatoria guardada en memoria y
+  respondió con esa marca; la sesión de control, sin la opción, respondió
+  `SINMARCA` y nunca vio la marca. El script lee el scrollback por JSON-RPC,
+  comprueba que el prompt inyectado conserva la etiqueta de dato, que
+  `AGENTS.md` no cambia y que no se crea un archivo de instrucciones.
+- Revisión humana dada antes de commitear; el slice quedó en `a1fd0fc`.
 
 ## Consecuencias
 

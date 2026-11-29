@@ -114,9 +114,10 @@ Segundo slice del flujo propio implementado: inyección controlada del resumen
 resumen acotado al comando de arranque. Con OpenCode se usa `--prompt` y se
 fusiona con un prompt existente sin borrarlo; con cualquier otro CLI se usa el
 placeholder `@harpe-memory@`. No se escribe `AGENTS.md`, no se instalan hooks
-ni se toca configuración global; el protocolo del daemon no cambia. Pendiente
-de verificación con un turno real de OpenCode y de revisión humana antes de
-commitear.
+ni se toca configuración global; el protocolo del daemon no cambia. Verificado
+con un turno real de OpenCode: la sesión con `--memory-dir` vio una marca
+aleatoria guardada en memoria y la sesión de control sin la opción respondió
+`SINMARCA` (`scripts/memory-inject-live-check.ps1`). Commiteado en `a1fd0fc`.
 
 Tercer slice del flujo propio implementado: tareas proporcionales
 (`docs/decisions/0017`). Nueva crate `harpe-tasks` y CLI `harpe tasks` con

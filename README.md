@@ -562,6 +562,7 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\verify-mvp14.ps1                  # verificación interactiva en pipe privado
 .\scripts\memory-check.ps1                  # memoria en archivos, de extremo a extremo
 .\scripts\memory-inject-check.ps1           # inyección controlada en el arranque
+.\scripts\memory-inject-live-check.ps1      # inyección con turno real de OpenCode (A/B)
 .\scripts\tasks-check.ps1                   # tareas proporcionales, de extremo a extremo
 .\scripts\receipts-check.ps1                # recibos de checks, de extremo a extremo
 .\scripts\workflow-check.ps1                # estados derivados, de extremo a extremo
