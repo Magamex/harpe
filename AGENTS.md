@@ -410,8 +410,10 @@ del mux (`docs/decisions/0048`). `Prefijo+s` abre un modal `y/N` y guarda
 atómico; `harpe mux --restore-layout` recupera workspaces, tabs, foco y layout
 sin tocar el daemon ni crear sesiones. Los ids muertos o sin token se omiten y
 el archivo nunca contiene tokens, notas ni contenido. Sin daemon, protocolo,
-hooks, configuración global ni llamada a modelo. Verificación automática en
-verde; pendiente la comprobación interactiva con OpenCode.
+hooks ni configuración global. Verificación automática en verde y comprobación
+interactiva con dos paneles OpenCode reales en PTY (guardado, backup,
+restauración de workspaces/tabs/foco/layout y poda de sesión muerta);
+verificado y commiteado en `96bd658`.
 
-Siguiente paso: comprobar interactivamente `0048` con OpenCode y, después,
-definir la siguiente pieza; Fase 0 queda cerrada en lo verificable.
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.

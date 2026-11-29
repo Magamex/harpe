@@ -1,8 +1,7 @@
 # 0048 — Persistencia del layout del mux
 
 Fecha: 2026-11-29
-Estado: implementado; verificación automática en verde; comprobación
-interactiva con OpenCode pendiente
+Estado: implementado; verificado y commiteado en `96bd658`
 
 ## Contexto
 
@@ -85,11 +84,24 @@ que ocurre con el modal de prompt de `0041`.
 - `scripts/mux-layout-check.ps1`: 8 checks en verde; comprueba los contratos,
   que `--restore-layout` aparece en la ayuda, que rechaza ids explícitos antes
   de conectar y que esa negativa no escribe archivos ni cambia el HEAD.
-- Sin push, sin configuración global, sin llamadas a modelo y sin artefactos
-  fuera de `target/` y del directorio temporal de los tests.
-- Falta la comprobación interactiva con OpenCode real: guardar con `Prefijo+s`
-  y `y`, relanzar con `--restore-layout`, confirmar tabs/foco/layout y que una
-  sesión cerrada se omite con aviso.
+- Sin push, sin configuración global y sin artefactos fuera de `target/` y del
+  directorio temporal de los tests. Los checks automáticos no llaman a ningún
+  modelo; la comprobación interactiva sí usó un turno real de OpenCode.
+- Comprobación interactiva con dos sesiones reales de OpenCode sobre una pipe
+  privada y una terminal PTY, sin tocar el daemon por defecto:
+  - `Ctrl+B,c` creó un segundo tab desde el picker; `Ctrl+B,Espacio` cambió su
+    layout a `even-vertical`. `Ctrl+B,s` abrió el modal; `n` no creó el archivo
+    y `y` lo escribió con los dos tabs, el foco y ambos layouts.
+  - Una segunda escritura dejó `mux-layout.json.harpe-backup` con la versión
+    anterior (`active: 1`, `even-horizontal`) mientras el archivo vigente tenía
+    `active: 0` y el layout cambiado.
+  - Al relanzar con `--restore-layout` volvieron los dos tabs, el tab activo y
+    su layout; el panel OpenCode restaurado respondió `OK_LAYOUT_RESTORE`.
+  - Con `--tab 'alpha/repo:ID1' --tab 'beta/tests:ID2'` se guardaron dos
+    workspaces; tras cerrar `ID2` en el daemon, la restauración mostró
+    `ws 1/1`, sólo el tab `repo` con `ID1` vivo, el aviso `3 sesiones` en la
+    barra superior (recortado por el ancho disponible) y no creó sesiones.
+  - El daemon privado se apagó al terminar y no quedaron procesos `harpe`.
 
 ## Consecuencias
 
@@ -97,5 +109,5 @@ que ocurre con el modal de prompt de `0041`.
   que el daemon sepa que existen pestañas.
 - Escribir sigue siendo una decisión humana: el archivo no se toca al adjuntar,
   cambiar de tab ni desadjuntar.
-- La comprobación interactiva queda registrada como pendiente; no se afirma
-  que esté hecha hasta que una persona la ejecute.
+- La comprobación interactiva se ejecutó en un PTY real con OpenCode y quedó
+  registrada arriba; la sonda automática no sustituye a esta revisión.
