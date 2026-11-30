@@ -592,5 +592,17 @@ en PTY real con revisión alta, un hallazgo `alto`, un veredicto `valio` y un
 panel `off`: `rev:alto` y `a:alto` dieron `?1/2`, `rev:off` y `a:off` `?1/1`, y
 `d:valio` `?1/2`; verificado y commiteado en `46da91e`.
 
+Cuadragésimo quinto slice del flujo propio implementado: filtros compuestos en
+la barra lateral (`docs/decisions/0064`). Una consulta separa cláusulas con
+espacios y las une con Y: los seis prefijos declarados siguen siendo los mismos,
+el texto libre y los prefijos desconocidos se agrupan en una sola cláusula
+literal, las needles multi-palabra declaradas conservan su forma y repetir un
+prefijo exige todas sus cláusulas. No hay daemon, protocolo, hooks,
+configuración global, escritura ni llamada a modelo. Tests primero (de 18 a 22
+contratos), verificación automática en verde (`OK targets: 101`) y comprobación
+en PTY real con tres paneles y perfil mixto: `rev:alto` → `?1/2`,
+`rev:alto a:alto d:valio` → `?1/2` y `↓` → `?2/2`, `foo:codex rev:alto` →
+`?1/1` y `foo:codex rev:off` → `?0`; verificado y commiteado en `96f93f5`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
