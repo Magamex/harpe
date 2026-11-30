@@ -632,5 +632,17 @@ filas `equilibrado` con `+ rev:alto a:2 d:2 p:continuar`, fila `off` sólo
 `+ p:continuar`, `--severity high` con `a:1`, `--plain` sólo `id corto ·
 comando` y `/rev:alto` → `?1/2`; verificado y commiteado en `d5bfc03`.
 
+Cuadragésimo octavo slice del flujo propio implementado: ordenar el picker por
+aviso (`docs/decisions/0067`). Las filas con `needs_decision` o workflow
+`NeedsDecision` aparecen primero mediante una partición estable; el resto
+conserva el orden exacto del daemon y el cursor arranca en la primera fila.
+`--plain` no reordena porque oculta el estado que lo explica. Sin teclas,
+daemon, protocolo, hooks, configuración global ni escritura. Tests primero
+(`picker_filter` de 13 a 14 contratos y un contrato en `mux_run`), verificación
+automática en verde (`OK targets: 102`) y comprobación en PTY real con tres
+paneles y perfil mixto: la fila `equilibrado` con `p:decidir` quedó primera,
+`/estado:bloqueado` dio `?1/1` y en `--plain` se conservó el orden del daemon;
+verificado y commiteado en `e5f368b`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
