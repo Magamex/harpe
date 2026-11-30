@@ -693,5 +693,16 @@ a 25 contratos y `picker_filter` de 21 a 22), verificación automática en verde
 `-a:alto` → `?1/1`, `-rev:` → `?1/3` y la ayuda muestra `- excluye`; verificado
 y commiteado en `0c2db93`.
 
+Quincuagésimo tercer slice del flujo propio implementado: indicador de scroll en
+el picker (`docs/decisions/0072`). Cuando las filas visibles no caben, el título
+muestra el tramo (`1-12/14`) y el pie la posición enfocada (`?i/n`), con la
+ayuda de teclas; el formulario de sesión nueva conserva su título. Sin teclas,
+navegación, daemon, protocolo, hooks, configuración global ni escritura. Tests
+primero (`picker_filter` de 22 a 23 contratos), verificación automática en
+verde (`OK targets: 103`) y comprobación en PTY real con 14 sesiones:
+`1-12/14` y `?1/14` al abrir, `2-13/14` y `?13/14` tras doce `↓`, y
+`3-14/14`/`?14/14` al envolver a la última; verificado y commiteado en
+`d1c51da`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
