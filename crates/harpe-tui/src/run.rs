@@ -28,7 +28,7 @@ use ratatui::Terminal;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::agents::{render_dashboard_with_help, AgentDashboard};
+use crate::agents::{render_dashboard_with_help, AgentDashboard, AgentFilterMemory};
 use crate::annotations::AnnotationWatcher;
 use crate::help::{help_action, HelpAction, HelpState};
 use crate::render::{paint_to_ratatui, BackendBuffer, Crossterm28Backend, Renderer};
@@ -151,11 +151,21 @@ pub async fn run_agents(
     install_panic_restore();
     let mut client = Client::open_retry(pipe, 40).await?;
     let (cols, rows) = harpe_client::pipe::terminal_size();
+    let mut filter_memory = AgentFilterMemory::default();
     loop {
         enter_dashboard_terminal()?;
-        let outcome = dashboard_screen(&mut client, interval, workflow_dir, review_repo).await;
+        let result = dashboard_screen(
+            &mut client,
+            interval,
+            workflow_dir,
+            review_repo,
+            &filter_memory,
+        )
+        .await;
         restore_terminal();
-        match outcome? {
+        let (outcome, next_memory) = result?;
+        filter_memory = next_memory;
+        match outcome {
             DashboardExit::Quit => break,
             DashboardExit::Attach(id) => {
                 harpe_client::view::attach_view(pipe, &id, cols, rows, 60).await?;
@@ -170,10 +180,12 @@ async fn dashboard_screen(
     interval: Duration,
     workflow_dir: &Path,
     review_repo: &Path,
-) -> Result<DashboardExit> {
+    memory: &AgentFilterMemory,
+) -> Result<(DashboardExit, AgentFilterMemory)> {
     let backend = Crossterm28Backend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut dashboard = AgentDashboard::default();
+    let mut pending_restore = true;
     let mut help = HelpState::default();
     let mut notice: Option<String> = None;
     let mut review = ReviewWatcher::new(
@@ -238,6 +250,10 @@ async fn dashboard_screen(
                 dashboard.update_trace(&trace_status, None);
             }
         }
+        if pending_restore {
+            dashboard.restore_filter(memory);
+            pending_restore = false;
+        }
         terminal.draw(|frame| {
             render_dashboard_with_help(frame, frame.area(), &dashboard, &help);
             if let Some(text) = notice.as_deref() {
@@ -299,7 +315,10 @@ async fn dashboard_screen(
                         }
                         crate::help::AgentsFilterAction::Attach => {
                             if let Some(row) = dashboard.selected() {
-                                return Ok(DashboardExit::Attach(row.id.clone()));
+                                return Ok((
+                                    DashboardExit::Attach(row.id.clone()),
+                                    dashboard.filter_memory(),
+                                ));
                             }
                             continue;
                         }
@@ -331,7 +350,7 @@ async fn dashboard_screen(
                     }
                     match key.code {
                         crossterm::event::KeyCode::Char('q') | crossterm::event::KeyCode::Esc => {
-                            return Ok(DashboardExit::Quit)
+                            return Ok((DashboardExit::Quit, dashboard.filter_memory()))
                         }
                         crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
                             dashboard.select_relative(-1);
@@ -343,7 +362,10 @@ async fn dashboard_screen(
                         }
                         crossterm::event::KeyCode::Enter => {
                             if let Some(row) = dashboard.selected() {
-                                return Ok(DashboardExit::Attach(row.id.clone()));
+                                return Ok((
+                                    DashboardExit::Attach(row.id.clone()),
+                                    dashboard.filter_memory(),
+                                ));
                             }
                         }
                         _ => {}

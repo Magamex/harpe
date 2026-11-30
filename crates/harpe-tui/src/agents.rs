@@ -243,6 +243,15 @@ impl AgentFilter {
     }
 }
 
+/// What crosses an attach/detach round trip. The query is kept only while the
+/// bar was open; the id survives even with a closed filter so the sidebar can
+/// return to the same agent after a poll reorders the daemon's list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentFilterMemory {
+    pub filter: AgentFilter,
+    pub selected_id: Option<String>,
+}
+
 /// Observable dashboard state. `blocked` is private so notices stay edge
 /// triggered no matter how often the daemon is polled.
 #[derive(Debug, Default)]
@@ -412,6 +421,29 @@ impl AgentDashboard {
         self.filter.recompute(&self.rows);
         self.keep_selection_visible();
         true
+    }
+
+    /// Snapshot for an attach. The id comes from the row itself, not from
+    /// `selected()`, which is `None` when the query hides the current row.
+    pub fn filter_memory(&self) -> AgentFilterMemory {
+        AgentFilterMemory {
+            filter: self.filter.clone(),
+            selected_id: self.rows.get(self.selected).map(|row| row.id.clone()),
+        }
+    }
+
+    /// Restore the sidebar after an attach. Rows have already been refreshed
+    /// from `session.list`, so the query is reapplied and the id re-located
+    /// instead of trusting the old index.
+    pub fn restore_filter(&mut self, memory: &AgentFilterMemory) {
+        self.filter = memory.filter.clone();
+        if let Some(id) = &memory.selected_id {
+            if let Some(index) = self.rows.iter().position(|row| row.id == *id) {
+                self.selected = index;
+            }
+        }
+        self.filter.recompute(&self.rows);
+        self.keep_selection_visible();
     }
 
     /// A one-line clipboard payload for the selected agent: a bare id or the

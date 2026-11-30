@@ -303,3 +303,58 @@ fn a_prefixed_query_survives_a_poll_by_selected_id() {
     assert_eq!(dashboard.selected().unwrap().id, "bbb-codex");
     assert_eq!(dashboard.filter.visible, vec![1]);
 }
+
+#[test]
+fn detach_memory_restores_the_query_and_the_selected_id() {
+    let mut before = dashboard();
+    before.rows[0].state = "Done".to_owned();
+    before.rows[2].state = "Done".to_owned();
+    type_query(&mut before, "estado:done");
+    before.select_relative(2);
+    assert_eq!(before.selected().unwrap().id, "ccc-claude");
+    let memory = before.filter_memory();
+    assert_eq!(memory.filter.query, "estado:done");
+    assert_eq!(memory.selected_id.as_deref(), Some("ccc-claude"));
+
+    let mut after = AgentDashboard::default();
+    after.update(&[
+        info("ccc-claude", &["cmd.exe", "/c", "claude"], "Done"),
+        info("bbb-codex", &["cmd.exe", "/c", "codex"], "Working"),
+        info("aaa-opencode", &["cmd.exe", "/c", "opencode"], "Done"),
+    ]);
+    after.restore_filter(&memory);
+    assert!(after.filter.open);
+    assert_eq!(after.filter.query, "estado:done");
+    assert_eq!(after.filter.visible, vec![0, 2]);
+    assert_eq!(after.selected().unwrap().id, "ccc-claude");
+    assert_eq!(after.filter.marker(after.selected), "?1/2");
+}
+
+#[test]
+fn detaching_without_a_filter_restores_a_clean_sidebar() {
+    let before = dashboard();
+    let memory = before.filter_memory();
+    assert!(!memory.filter.open);
+    assert_eq!(memory.selected_id.as_deref(), Some("aaa-opencode"));
+
+    let mut after = AgentDashboard::default();
+    after.update(&[
+        info("bbb-codex", &["cmd.exe", "/c", "codex"], "Done"),
+        info("aaa-opencode", &["cmd.exe", "/c", "opencode"], "Working"),
+    ]);
+    after.restore_filter(&memory);
+    assert!(!after.filter.open);
+    assert!(after.filter.query.is_empty());
+    assert_eq!(after.filter.visible, vec![0, 1]);
+    assert_eq!(after.selected().unwrap().id, "aaa-opencode");
+}
+
+#[test]
+fn cancelling_before_attach_leaves_no_query_to_restore() {
+    let mut before = dashboard();
+    type_query(&mut before, "codex");
+    before.filter_cancel();
+    let memory = before.filter_memory();
+    assert!(!memory.filter.open);
+    assert!(memory.filter.query.is_empty());
+}
