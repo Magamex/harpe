@@ -1,7 +1,7 @@
 # 0057 — CLI de atajos de solo lectura
 
 Fecha: 2026-11-30
-Estado: implementado; verificado; pendiente de commit
+Estado: implementado; verificado y commiteado en `6951e36`
 
 ## Contexto
 
