@@ -17,6 +17,7 @@ use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::Frame;
 
 use crate::annotations::{format_annotations, marker as annotation_marker, AnnotationStatus};
+use crate::help::{agents_help_lines, render_help_panel, HelpState};
 use crate::review::{format_review, ReviewStatus};
 use crate::trace::{format_trace, marker as trace_marker, TraceStatus};
 use crate::workflow::filter_for_plan;
@@ -349,6 +350,20 @@ pub fn format_resources(usage: &ResourceUsage) -> String {
         format_bytes(usage.memory_bytes),
         usage.children
     )
+}
+
+/// Same dashboard, with the bounded `?` overlay drawn on top. The plain entry
+/// point keeps its old signature for callers that do not offer help.
+pub fn render_dashboard_with_help(
+    frame: &mut Frame,
+    area: Rect,
+    dashboard: &AgentDashboard,
+    help: &HelpState,
+) {
+    render_dashboard(frame, area, dashboard);
+    if help.open {
+        render_help_panel(frame, area, " Ayuda de agentes ", &agents_help_lines());
+    }
 }
 
 /// Renders the sidebar, the selected agent's detail and the notice strip.

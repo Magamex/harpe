@@ -14,6 +14,8 @@ use crossterm::style::{
 use crossterm::terminal::{Clear, ClearType as CcClear};
 use harpe_emulator::{Paint, ScreenSnapshot};
 use ratatui::backend::{Backend, ClearType, WindowSize};
+
+use crate::help::render_help_panel;
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Rect, Size};
 use ratatui::style::{Color as Rc, Modifier};
@@ -347,6 +349,7 @@ pub struct RenderStats {
 pub struct Renderer<B: Backend> {
     terminal: Terminal<B>,
     last_version: Option<u64>,
+    last_overlay: bool,
     last_draw: Option<Instant>,
     min_interval: Duration,
 }
@@ -378,6 +381,7 @@ where
         Ok(Self {
             terminal,
             last_version: None,
+            last_overlay: false,
             last_draw: None,
             min_interval: Duration::from_micros(1_000_000 / fps.max(1) as u64),
         })
@@ -389,12 +393,24 @@ where
         snapshot: &ScreenSnapshot,
         stats: &mut RenderStats,
     ) -> Result<bool> {
-        self.draw_inner(snapshot, stats, true)
+        self.draw_inner(snapshot, stats, true, None)
+    }
+
+    /// Same cache, with the fixed help panel drawn over the snapshot. Opening
+    /// or closing the overlay forces one redraw even if the PTY is idle, so the
+    /// panel never lingers after the last key.
+    pub fn draw_if_changed_with_help(
+        &mut self,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+        help: Option<(&str, &[String])>,
+    ) -> Result<bool> {
+        self.draw_inner(snapshot, stats, true, help)
     }
 
     /// Final draw: respects the version cache but ignores the FPS cap.
     pub fn draw_now(&mut self, snapshot: &ScreenSnapshot, stats: &mut RenderStats) -> Result<bool> {
-        self.draw_inner(snapshot, stats, false)
+        self.draw_inner(snapshot, stats, false, None)
     }
 
     pub fn terminal_mut(&mut self) -> &mut Terminal<B> {
@@ -406,14 +422,17 @@ where
         snapshot: &ScreenSnapshot,
         stats: &mut RenderStats,
         respect_fps: bool,
+        help: Option<(&str, &[String])>,
     ) -> Result<bool> {
-        if self.last_version == Some(snapshot.version) {
+        let overlay_on = help.is_some();
+        let overlay_changed = overlay_on != self.last_overlay;
+        if self.last_version == Some(snapshot.version) && !overlay_changed {
             stats.frames_skipped_unchanged += 1;
             return Ok(false);
         }
 
         let now = Instant::now();
-        if respect_fps {
+        if respect_fps && !overlay_changed {
             if let Some(previous) = self.last_draw {
                 if now.duration_since(previous) < self.min_interval {
                     stats.frames_skipped_fps += 1;
@@ -423,7 +442,12 @@ where
         }
 
         let started = Instant::now();
-        self.terminal.draw(|frame| paint_frame(frame, snapshot))?;
+        self.terminal.draw(|frame| {
+            paint_frame(frame, snapshot);
+            if let Some((title, lines)) = help {
+                render_help_panel(frame, frame.area(), title, lines);
+            }
+        })?;
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
 
         stats.frames_drawn += 1;
@@ -432,6 +456,7 @@ where
             stats.frame_ms_max = elapsed_ms;
         }
         self.last_version = Some(snapshot.version);
+        self.last_overlay = overlay_on;
         self.last_draw = Some(now);
         Ok(true)
     }
@@ -581,5 +606,55 @@ mod tests {
             Some(Position { x: 4, y: 0 })
         );
         assert_eq!(viewport_cursor(&snapshot, (9, 0)), None);
+    }
+
+    #[test]
+    fn el_overlay_de_ayuda_se_dibuja_y_se_quita_sin_cambiar_el_snapshot() {
+        let mut emulator = Emulator::new(24, 8, 24);
+        emulator.process(b"hola").unwrap();
+        let snapshot = emulator.snapshot();
+        let mut renderer = Renderer::new(TestBackend::new(24, 8), 10_000).unwrap();
+        let mut stats = RenderStats::default();
+
+        renderer.draw_if_changed(&snapshot, &mut stats).unwrap();
+        let lines = vec![
+            " Ayuda del visor".to_owned(),
+            "Controles".to_owned(),
+            " F1 cierra".to_owned(),
+        ];
+        assert!(renderer
+            .draw_if_changed_with_help(&snapshot, &mut stats, Some((" Ayuda ", &lines)))
+            .unwrap());
+        let with_help = flat_buffer(renderer.buffer());
+        assert!(with_help.contains("Ayuda del visor"));
+        assert!(with_help.contains("hola"));
+
+        emulator.process(b"\x1b[2Jmundo").unwrap();
+        let newer = emulator.snapshot();
+        assert!(renderer
+            .draw_if_changed_with_help(&newer, &mut stats, Some((" Ayuda ", &lines)))
+            .unwrap());
+        let with_new_output = flat_buffer(renderer.buffer());
+        assert!(with_new_output.contains("Ayuda del visor"));
+        assert!(with_new_output.contains("mundo"));
+
+        assert!(renderer
+            .draw_if_changed_with_help(&newer, &mut stats, None)
+            .unwrap());
+        let without_help = flat_buffer(renderer.buffer());
+        assert!(!without_help.contains("Ayuda del visor"));
+        assert!(without_help.contains("mundo"));
+        assert!(!renderer.draw_if_changed(&snapshot, &mut stats).unwrap());
+    }
+
+    fn flat_buffer(buffer: &ratatui::buffer::Buffer) -> String {
+        let mut out = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                out.push_str(buffer[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
     }
 }

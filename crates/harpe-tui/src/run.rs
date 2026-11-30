@@ -25,8 +25,9 @@ use ratatui::Terminal;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::agents::{render_dashboard, AgentDashboard};
+use crate::agents::{render_dashboard_with_help, AgentDashboard};
 use crate::annotations::AnnotationWatcher;
+use crate::help::{help_action, HelpAction, HelpState};
 use crate::render::{paint_to_ratatui, BackendBuffer, Crossterm28Backend, Renderer};
 use crate::review::{ReviewStatus, ReviewWatcher, REVIEW_REFRESH};
 use crate::session::{PumpOutcome, ViewSession, ViewStats};
@@ -170,6 +171,7 @@ async fn dashboard_screen(
     let backend = Crossterm28Backend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut dashboard = AgentDashboard::default();
+    let mut help = HelpState::default();
     let mut review = ReviewWatcher::new(
         review_repo.to_path_buf(),
         workflow_dir.to_path_buf(),
@@ -232,10 +234,22 @@ async fn dashboard_screen(
                 dashboard.update_trace(&trace_status, None);
             }
         }
-        terminal.draw(|frame| render_dashboard(frame, frame.area(), &dashboard))?;
+        terminal
+            .draw(|frame| render_dashboard_with_help(frame, frame.area(), &dashboard, &help))?;
 
         if event::poll(interval)? {
             match event::read()? {
+                CtEvent::Key(key) if help.open => {
+                    if help_action(key) == HelpAction::Close {
+                        help.close();
+                    }
+                }
+                CtEvent::Key(key)
+                    if key.kind == KeyEventKind::Press
+                        && key.code == crossterm::event::KeyCode::Char('?') =>
+                {
+                    help.open();
+                }
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                     crossterm::event::KeyCode::Char('q') | crossterm::event::KeyCode::Esc => {
                         return Ok(DashboardExit::Quit)
@@ -254,7 +268,8 @@ async fn dashboard_screen(
                     _ => {}
                 },
                 CtEvent::Mouse(mouse)
-                    if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    if !help.open
+                        && mouse.kind == MouseEventKind::Down(MouseButton::Left)
                         && mouse.column < 37 =>
                 {
                     dashboard.select_at(usize::from(mouse.row.saturating_sub(1) / 2));

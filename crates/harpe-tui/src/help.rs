@@ -5,15 +5,11 @@
 //! of keys and the geometry that keeps it inside any terminal.
 
 use crossterm::event::{KeyEvent, KeyEventKind};
-use ratatui::layout::Rect;
 
-/// Widest help panel. It leaves room for the panes behind it on normal screens
-/// and still fits a 64-column terminal.
-pub const HELP_MAX_WIDTH: u16 = 64;
-/// Border rows included: the table and its footer are shorter than this.
-pub const HELP_MAX_LINES: usize = 23;
-/// Longest rendered line, before clipping to the panel width.
-pub const HELP_MAX_CHARS: usize = 64;
+pub use harpe_client::help::{
+    fit_line, help_rect, is_heading, render_help_panel, HELP_MAX_CHARS, HELP_MAX_LINES,
+    HELP_MAX_WIDTH,
+};
 
 /// Whether the overlay is visible. Everything else about it is derived.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,30 +43,6 @@ pub fn help_action(key: KeyEvent) -> HelpAction {
     }
 }
 
-/// Section titles start at column zero; body lines are indented so a key can
-/// never be mistaken for a heading.
-pub fn is_heading(line: &str) -> bool {
-    !line.starts_with(' ')
-}
-
-/// Shortens one line to a panel row without cutting a UTF-8 character or
-/// leaving a newline that would spill into the next row.
-pub fn fit_line(text: &str, width: usize) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    let flat: String = text
-        .chars()
-        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-        .collect();
-    let mut chars = flat.chars();
-    let mut line: String = chars.by_ref().take(width - 1).collect();
-    if chars.next().is_some() {
-        line.push('…');
-    }
-    line
-}
-
 /// Fixed key table. The prefix comes from the CLI so the help never promises a
 /// chord that this run does not accept. No pane id, note, path or hash crosses
 /// into the overlay.
@@ -100,19 +72,17 @@ pub fn help_lines(prefix: &str) -> Vec<String> {
     ]
 }
 
-/// Centred panel capped by both the terminal and the table size. A tiny
-/// terminal gets a clipped table, never a panel outside the screen.
-pub fn help_rect(area: Rect, lines: usize) -> Rect {
-    let width = area.width.min(HELP_MAX_WIDTH);
-    let wanted = u16::try_from(lines)
-        .unwrap_or(u16::MAX)
-        .saturating_add(2)
-        .min(HELP_MAX_LINES as u16);
-    let height = area.height.min(wanted);
-    Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    )
+/// Agent sidebar keys. `?` toggles the overlay; everything else is described
+/// here without reading session ids, notes or file contents.
+pub fn agents_help_lines() -> Vec<String> {
+    vec![
+        " Ayuda de agentes · ? cierra".to_owned(),
+        "Controles".to_owned(),
+        " j / abajo     seleccionar siguiente".to_owned(),
+        " k / arriba    seleccionar anterior".to_owned(),
+        " Enter / clic  adjuntar la sesión".to_owned(),
+        " ?             abrir o cerrar esta ayuda".to_owned(),
+        " q / Esc       salir de la barra lateral".to_owned(),
+        " cualquier tecla cierra esta ayuda".to_owned(),
+    ]
 }

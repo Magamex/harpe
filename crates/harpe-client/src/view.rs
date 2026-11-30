@@ -17,6 +17,7 @@ use harpe_emulator::{CursorShape, CursorStyle, Emulator};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use serde_json::{json, Value};
 
+use crate::help::{viewer_help_action, viewer_help_lines, ViewerHelpAction, VIEWER_HELP_TITLE};
 use crate::input::{
     focus_to_bytes, is_exit_key, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes,
     wheel_action, WheelAction, WHEEL_LINES,
@@ -120,6 +121,7 @@ pub async fn attach_view_with_token(
     let started = Instant::now();
     let mut first_output_ms = 0u128;
     let mut detach_requested = false;
+    let mut help_open = false;
 
     loop {
         match tokio::time::timeout(Duration::from_millis(16), client.next_event()).await {
@@ -139,8 +141,24 @@ pub async fn attach_view_with_token(
 
         while event::poll(Duration::ZERO)? {
             let input_event = event::read()?;
+            // Only keys and resizes matter while the overlay is up. Paste,
+            // mouse and focus would otherwise leak into the child PTY.
+            if help_open && !matches!(input_event, CtEvent::Key(_) | CtEvent::Resize(_, _)) {
+                continue;
+            }
             match input_event {
                 CtEvent::Key(key) => {
+                    match viewer_help_action(key, help_open) {
+                        ViewerHelpAction::Open => {
+                            help_open = true;
+                            continue;
+                        }
+                        ViewerHelpAction::Close => {
+                            help_open = false;
+                            continue;
+                        }
+                        ViewerHelpAction::Pass => {}
+                    }
                     if is_exit_key(key) {
                         detach_requested = true;
                         break;
@@ -233,7 +251,15 @@ pub async fn attach_view_with_token(
             execute!(io::stdout(), cursor_command(snapshot.cursor.style))?;
             last_style = snapshot.cursor.style;
         }
-        renderer.draw_if_changed(&snapshot, &mut render_stats)?;
+        let help_lines = if help_open {
+            Some(viewer_help_lines())
+        } else {
+            None
+        };
+        let help = help_lines
+            .as_ref()
+            .map(|lines| (VIEWER_HELP_TITLE, lines.as_slice()));
+        renderer.draw_if_changed_with_help(&snapshot, &mut render_stats, help)?;
     }
 
     if detach_requested {

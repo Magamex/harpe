@@ -467,5 +467,17 @@ global, escritura ni dependencias. Tests primero, verificación automática en
 verde y comprobación interactiva en PTY real con prefijo por defecto y con
 `--prefix ctrl-a --plain`; verificado y commiteado en `56ca246`.
 
+Trigésimo quinto slice del flujo propio implementado: ayuda en las otras vistas
+(`docs/decisions/0054`). `harpe agents` abre su tabla con `?` y el visor adjunto
+con `F1`; cada vista documenta sólo sus teclas, con geometría y recorte
+compartidos desde `harpe-client::help`. La primera tecla se consume, el ratón y
+el pegado se descartan con el modal abierto y `Ctrl+Shift+Q` sigue desadjuntando.
+El render fuerza un redibujado al abrir y al cerrar, y conserva el modal ante
+nueva salida del hijo. Sin daemon, protocolo, hooks, configuración global,
+escritura ni dependencias. Tests primero, verificación automática en verde y
+comprobación interactiva en PTY real con dos sesiones PowerShell: `?` en la
+barra lateral, `q` cerró sin salir, `F1` (ESC O P) en el visor, `z` cerró sin
+eco y la segunda `z` sí llegó al hijo; pendiente de revisión humana.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
