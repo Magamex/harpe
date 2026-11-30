@@ -46,6 +46,30 @@ fn add_ids_to_active_tab_skips_duplicates() -> Result<()> {
 }
 
 #[test]
+fn removing_a_session_prunes_empty_groups_and_keeps_focus_valid() -> Result<()> {
+    let mut tree = tree()?;
+    tree.select_tab(1);
+    tree.workspaces[0].tabs[1].state.focused = 0;
+
+    assert_eq!(tree.remove_session("ccc"), 1);
+    assert_eq!(tree.prune_empty(), 1);
+    assert_eq!(tree.tab().name, "repo");
+    assert_eq!(tree.pane_count(), 3);
+
+    tree.workspaces[0].tabs[0].state.focused = 1;
+    assert_eq!(tree.remove_session("aaa"), 1);
+    assert_eq!(tree.tab().state.focused, 0);
+    assert_eq!(tree.active_ids(), vec!["bbb"]);
+
+    assert_eq!(tree.remove_session("bbb"), 1);
+    assert_eq!(tree.prune_empty(), 2);
+    assert_eq!(tree.pane_count(), 1);
+    assert_eq!(tree.active_ids(), vec!["ddd"]);
+    assert_eq!(tree.remove_session("desconocida"), 0);
+    Ok(())
+}
+
+#[test]
 fn close_active_tab_falls_back_to_a_neighbor() -> Result<()> {
     let mut tree = tree()?;
     tree.close_active_tab()?;

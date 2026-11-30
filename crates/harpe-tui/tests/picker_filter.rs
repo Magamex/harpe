@@ -389,6 +389,55 @@ fn the_title_and_footer_show_scroll_position_when_rows_do_not_fit() {
 }
 
 #[test]
+fn x_asks_before_closing_and_y_confirms() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('x'))),
+        PickerInput::None
+    );
+    assert_eq!(
+        picker
+            .pending_close
+            .as_ref()
+            .map(|pending| pending.id.as_str()),
+        Some("aaa")
+    );
+    assert!(picker.title(12).contains("Cerrar sesión"));
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::Close("aaa".to_owned())
+    );
+    assert!(picker.pending_close.is_none());
+}
+
+#[test]
+fn n_or_escape_cancels_the_close_prompt() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    picker.handle_key(key(KeyCode::Char('x')));
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('n'))),
+        PickerInput::None
+    );
+    assert!(picker.pending_close.is_none());
+    assert!(!picker.is_dismissed());
+
+    picker.handle_key(key(KeyCode::Char('x')));
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.pending_close.is_none());
+    assert!(!picker.is_dismissed());
+}
+
+#[test]
+fn x_is_filter_text_while_the_bar_is_open() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "x");
+
+    assert_eq!(picker.filter.query, "x");
+    assert!(picker.pending_close.is_none());
+}
+
+#[test]
 fn y_and_c_copy_the_focused_visible_id_and_command() {
     let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
     assert_eq!(

@@ -1233,6 +1233,73 @@ pub async fn run_mux(
                                     }
                                 }
                             }
+                            PickerInput::Close(id) => {
+                                if tokens.contains_key(&id)
+                                    || infos.get(&id).is_some_and(|info| info.delegated)
+                                {
+                                    set_notice(
+                                        &mut notice,
+                                        "panel delegado: usa harpe server close",
+                                    );
+                                    continue;
+                                }
+                                if !infos.contains_key(&id) {
+                                    set_notice(&mut notice, "la sesión ya no está");
+                                    continue;
+                                }
+                                if tree.locate_session(&id).is_some() && tree.pane_count() <= 1 {
+                                    set_notice(
+                                        &mut notice,
+                                        "no se puede cerrar el último panel del mux",
+                                    );
+                                    continue;
+                                }
+                                match control
+                                    .request(request("session.close", json!({ "id": &id })))
+                                    .await
+                                {
+                                    Ok(response)
+                                        if response.get("ok").and_then(Value::as_bool)
+                                            == Some(true) =>
+                                    {
+                                        infos.remove(&id);
+                                        states.remove(&id);
+                                        steps.remove(&id);
+                                        pane_annotations.remove(&id);
+                                        pane_trace.remove(&id);
+                                        let removed = tree.remove_session(&id);
+                                        let pruned = tree.prune_empty();
+                                        picker = None;
+                                        if removed > 0 || pruned > 0 {
+                                            reattach_active(
+                                                &mut panes,
+                                                &mut tree,
+                                                pipe,
+                                                &infos,
+                                                tokens,
+                                                (cols, rows),
+                                                terminal_focused,
+                                            )
+                                            .await?;
+                                        }
+                                        set_notice(&mut notice, "sesión cerrada");
+                                    }
+                                    Ok(response) => {
+                                        let reason = response
+                                            .get("error")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("sin confirmación");
+                                        set_notice(
+                                            &mut notice,
+                                            format!("no se pudo cerrar: {reason}"),
+                                        );
+                                    }
+                                    Err(error) => set_notice(
+                                        &mut notice,
+                                        format!("no se pudo cerrar: {}", error.root_cause()),
+                                    ),
+                                }
+                            }
                             PickerInput::Create(text) => {
                                 let command = match split_command_line(&text) {
                                     Ok(command)
@@ -2144,6 +2211,29 @@ pub async fn run_mux(
                                 x: cursor_x,
                                 y: cursor_y,
                             });
+                        }
+                    } else if let Some(pending) = &active.pending_close {
+                        let inner_width = rect.width.saturating_sub(2);
+                        let short: String = pending.id.chars().take(8).collect();
+                        frame.render_widget(
+                            Paragraph::new(format!("¿cerrar {short}? y/N"))
+                                .style(Style::default().fg(Color::Yellow)),
+                            Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                        );
+                        if rect.height >= 4 {
+                            frame.render_widget(
+                                Paragraph::new(pending.label.clone())
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new("y cierra · n/Esc vuelve")
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
                         }
                     } else {
                         let start = active.window_start(rows);

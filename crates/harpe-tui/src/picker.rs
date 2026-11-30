@@ -51,6 +51,9 @@ pub enum PickerInput {
     /// Already-bounded text for the system clipboard (id or command). The
     /// picker keeps the clipboard handoff in the caller, like the sidebar.
     Copy(String),
+    /// The operator confirmed closing this session. The mux checks delegation,
+    /// the last pane and the daemon; the picker never closes anything itself.
+    Close(String),
     Cancel,
 }
 
@@ -107,6 +110,14 @@ impl PickerEntry {
         };
         format!("{head} · {}", self.label)
     }
+}
+
+/// One session waiting for a close confirmation inside the picker. It stores
+/// the label only for the prompt; nothing is closed until `y`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingClose {
+    pub id: String,
+    pub label: String,
 }
 
 /// Bounded command line for the new-session form. It only collects printable
@@ -213,6 +224,8 @@ pub struct Picker {
     /// New-session form. While present, keys edit the command instead of the
     /// list; the caller decides what to do with `PickerInput::Create`.
     pub new_session: Option<NewSessionForm>,
+    /// Close confirmation. While present, only y/n/Esc are meaningful.
+    pub pending_close: Option<PendingClose>,
     dismissed: bool,
 }
 
@@ -227,6 +240,7 @@ impl Picker {
             selected: Vec::new(),
             filter,
             new_session: None,
+            pending_close: None,
             dismissed: false,
         }
     }
@@ -379,12 +393,14 @@ impl Picker {
     /// Block title. The list adds its scroll range only when the rows do not
     /// fit; the new-session form keeps its own title.
     pub fn title(&self, rows: usize) -> String {
-        let base = if self.new_session.is_some() {
+        let base = if self.pending_close.is_some() {
+            " Cerrar sesión "
+        } else if self.new_session.is_some() {
             self.mode.new_session_title()
         } else {
             self.mode.title()
         };
-        let label = if self.new_session.is_some() {
+        let label = if self.new_session.is_some() || self.pending_close.is_some() {
             String::new()
         } else {
             self.window_label(rows)
@@ -414,6 +430,7 @@ impl Picker {
     pub fn dismiss(&mut self) {
         self.filter.cancel();
         self.new_session = None;
+        self.pending_close = None;
         self.dismissed = true;
         self.selected.clear();
     }
@@ -458,6 +475,19 @@ impl Picker {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
         {
             return PickerInput::None;
+        }
+        if let Some(pending) = self.pending_close.clone() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => {
+                    self.pending_close = None;
+                    return PickerInput::Close(pending.id);
+                }
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                    self.pending_close = None;
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
         }
         if self.new_session.is_some() {
             match key.code {
@@ -539,6 +569,16 @@ impl Picker {
             }
             KeyCode::Char('y' | 'Y') => self.copy_focused(true),
             KeyCode::Char('c' | 'C') => self.copy_focused(false),
+            KeyCode::Char('x' | 'X') => {
+                let pending = self.focused_entry().map(|entry| PendingClose {
+                    id: entry.id.clone(),
+                    label: entry.label.clone(),
+                });
+                if pending.is_some() {
+                    self.pending_close = pending;
+                }
+                PickerInput::None
+            }
             KeyCode::Char(' ') => {
                 self.toggle();
                 PickerInput::None

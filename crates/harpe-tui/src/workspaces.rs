@@ -206,6 +206,35 @@ impl Workspaces {
         Ok(())
     }
 
+    /// Removes one session from every tab. Empty groups are left for
+    /// `prune_empty`; returns how many panes were removed.
+    pub fn remove_session(&mut self, id: &str) -> usize {
+        let mut removed = 0;
+        for workspace in &mut self.workspaces {
+            for tab in &mut workspace.tabs {
+                let before = tab.state.panes.len();
+                tab.state.panes.retain(|pane| pane.id != id);
+                if tab.state.panes.len() != before {
+                    removed += before - tab.state.panes.len();
+                    tab.state.focused = tab
+                        .state
+                        .focused
+                        .min(tab.state.panes.len().saturating_sub(1));
+                }
+            }
+        }
+        removed
+    }
+
+    /// Total panes across every workspace and tab, attached or not.
+    pub fn pane_count(&self) -> usize {
+        self.workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.tabs)
+            .map(|tab| tab.state.panes.len())
+            .sum()
+    }
+
     /// Drops tabs left empty after pruning dead sessions, removes empty
     /// workspaces and clamps the active indices. Returns how many groups went.
     pub fn prune_empty(&mut self) -> usize {
