@@ -508,5 +508,15 @@ interactiva en PTY real con tres marcas: `F4` mostró la barra, `jl` movió a
 el portapapeles, `F4` alternó salida, `Esc` canceló y cerró, y `echo LLEGO`
 llegó al hijo; verificado y commiteado en `beaeedb`.
 
+Trigésimo octavo slice del flujo propio implementado: CLI de atajos de solo
+lectura (`docs/decisions/0057`). `harpe keys` imprime las tablas del mux, la
+barra de agentes y el visor con `--view`, `--prefix` y `viewer` como alias de
+`visor`; las tres tablas viven ahora en `harpe-client::help`, así que los
+overlays y el volcado no pueden divergir. La salida es texto plano acotado, el
+prefijo se aplana para no inyectar líneas y el comando no arranca TUI ni daemon,
+no lee sesiones ni escribe archivos. Verificación automática en verde
+(`OK targets: 97`) y volcado real con las tres secciones; ejecutado en un
+directorio vacío sin crear entradas; verificado y commiteado en `6951e36`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
