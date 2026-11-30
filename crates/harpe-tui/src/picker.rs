@@ -5,6 +5,7 @@
 //! here lets the mouse, keyboard and overlay rendering share the same decisions.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use harpe_client::help::agents_row_clipboard;
 use harpe_client::search::MAX_QUERY_CHARS;
 use ratatui::layout::Rect;
 
@@ -47,6 +48,9 @@ pub enum PickerInput {
     /// asks the daemon to create the session and decides whether to close the
     /// picker; the picker never talks to the daemon itself.
     Create(String),
+    /// Already-bounded text for the system clipboard (id or command). The
+    /// picker keeps the clipboard handoff in the caller, like the sidebar.
+    Copy(String),
     Cancel,
 }
 
@@ -370,6 +374,31 @@ impl Picker {
         self.dismissed
     }
 
+    /// The focused row that is actually visible. Copying never reaches a row
+    /// hidden by the filter, and an empty picker copies nothing.
+    fn focused_entry(&self) -> Option<&PickerEntry> {
+        self.filter
+            .visible()
+            .iter()
+            .copied()
+            .find(|index| *index == self.cursor)
+            .and_then(|index| self.entries.get(index))
+    }
+
+    fn copy_focused(&self, id: bool) -> PickerInput {
+        match self.focused_entry() {
+            Some(entry) => {
+                let text = agents_row_clipboard(if id { &entry.id } else { &entry.label });
+                if text.is_empty() {
+                    PickerInput::None
+                } else {
+                    PickerInput::Copy(text)
+                }
+            }
+            None => PickerInput::None,
+        }
+    }
+
     /// Navigation, selection and confirm/cancel keys. Everything else is
     /// swallowed while the overlay is open. With the filter bar open, `j`/`k`
     /// are query text and only the arrow keys move the cursor. Modified
@@ -460,6 +489,8 @@ impl Picker {
                 self.move_cursor(1);
                 PickerInput::None
             }
+            KeyCode::Char('y' | 'Y') => self.copy_focused(true),
+            KeyCode::Char('c' | 'C') => self.copy_focused(false),
             KeyCode::Char(' ') => {
                 self.toggle();
                 PickerInput::None

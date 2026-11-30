@@ -1216,6 +1216,23 @@ pub async fn run_mux(
                                     .await?;
                                 }
                             }
+                            PickerInput::Copy(text) => {
+                                let bytes = text.len();
+                                match copy::write_clipboard(&text).await {
+                                    Ok(()) => {
+                                        set_notice(&mut notice, format!("copiado · {bytes} bytes"))
+                                    }
+                                    Err(error) => {
+                                        let reason: String = error
+                                            .root_cause()
+                                            .to_string()
+                                            .chars()
+                                            .take(80)
+                                            .collect();
+                                        set_notice(&mut notice, format!("portapapeles: {reason}"));
+                                    }
+                                }
+                            }
                             PickerInput::Create(text) => {
                                 let command = match split_command_line(&text) {
                                     Ok(command)

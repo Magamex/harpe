@@ -339,3 +339,57 @@ fn the_command_form_bounds_input_and_previews_the_tail() {
     assert_eq!(form.preview(5), "…xxxx");
     assert!(form.pop());
 }
+
+#[test]
+fn y_and_c_copy_the_focused_visible_id_and_command() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::Copy("aaa".to_owned())
+    );
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('c'))),
+        PickerInput::Copy("cmd.exe /c foo:codex".to_owned())
+    );
+
+    picker.move_cursor(2);
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::Copy("ccc".to_owned())
+    );
+}
+
+#[test]
+fn y_and_c_are_filter_text_while_the_bar_is_open() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "yc");
+
+    assert_eq!(picker.filter.query, "yc");
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::None
+    );
+}
+
+#[test]
+fn copy_is_silent_with_no_visible_row_and_bounds_control_characters() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "zzz");
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::None
+    );
+
+    let long = format!("\u{1b}esc{}", "x".repeat(600));
+    let mut picker = Picker::new(
+        PickerMode::NewTab,
+        vec![PickerEntry::new("id", long, "Done")],
+    );
+    match picker.handle_key(key(KeyCode::Char('c'))) {
+        PickerInput::Copy(text) => {
+            assert!(!text.contains('\u{1b}'));
+            assert!(text.chars().count() <= 512);
+        }
+        other => panic!("expected a bounded copy, got {other:?}"),
+    }
+}
