@@ -477,7 +477,7 @@ nueva salida del hijo. Sin daemon, protocolo, hooks, configuración global,
 escritura ni dependencias. Tests primero, verificación automática en verde y
 comprobación interactiva en PTY real con dos sesiones PowerShell: `?` en la
 barra lateral, `q` cerró sin salir, `F1` (ESC O P) en el visor, `z` cerró sin
-eco y la segunda `z` sí llegó al hijo; pendiente de revisión humana.
+eco y la segunda `z` sí llegó al hijo; verificado y commiteado en `c1f9c9d`.
 
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.

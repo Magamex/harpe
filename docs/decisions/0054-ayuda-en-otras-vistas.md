@@ -1,7 +1,7 @@
 # 0054 — Ayuda en las otras vistas
 
 Fecha: 2026-11-29
-Estado: implementado; verificado en PTY real; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `c1f9c9d`
 
 ## Contexto
 
