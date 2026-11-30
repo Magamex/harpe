@@ -531,5 +531,18 @@ con dos marcas: `F2`/`Prefijo+/` mostraron `?1/2`, la navegación pasó a `?2/2`
 `Enter` saltó, `Esc` cerró y el tecleo llegó al hijo en ambas vistas; verificado
 y commiteado en `0329537`.
 
+Cuadragésimo slice del flujo propio implementado: copia en la barra lateral
+(`docs/decisions/0059`). Con una fila seleccionada en `harpe agents`, `y` copia
+el id y `c` el detalle al portapapeles del sistema, reutilizando el helper de
+mux y visor; la tabla de teclas y la ayuda viven en `harpe-client::help`, así
+que `harpe keys` no puede divergir. El payload está acotado a 512 caracteres,
+sin `ESC` ni controles que puedan inyectar una línea al pegarlo, y se muestra
+un aviso de una línea con los bytes copiados. Sin daemon, protocolo, hooks,
+configuración global, dependencias ni llamada a modelo. Tests primero,
+verificación automática en verde (`OK targets: 100`) y comprobación en PTY real
+con un daemon privado: `y` copió el id, `c` las 16 líneas del detalle, la ayuda
+consumió la primera tecla y `q` cerró con `EXIT=0`; verificado y commiteado en
+`ff93863`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
