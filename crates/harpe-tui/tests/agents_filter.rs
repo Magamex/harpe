@@ -8,6 +8,7 @@ use harpe_client::search::MAX_QUERY_CHARS;
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{render_dashboard, AgentDashboard};
+use harpe_workflow::{NextKind, WorkflowState};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -79,6 +80,15 @@ fn slash_opens_and_the_bar_consumes_every_other_press() {
     );
     assert_eq!(action(KeyCode::Up, true), AgentsFilterAction::Move(-1));
     assert_eq!(action(KeyCode::Down, true), AgentsFilterAction::Move(1));
+    assert_eq!(
+        action(KeyCode::Char('j'), true),
+        AgentsFilterAction::Input('j'),
+        "j is text inside the bar; only arrows navigate"
+    );
+    assert_eq!(
+        action(KeyCode::Char('k'), true),
+        AgentsFilterAction::Input('k')
+    );
     assert_eq!(action(KeyCode::Enter, true), AgentsFilterAction::Attach);
     assert_eq!(action(KeyCode::Esc, true), AgentsFilterAction::Close);
     assert_eq!(
@@ -213,4 +223,83 @@ fn the_bar_is_drawn_over_the_sidebar_and_disappears_on_cancel() {
         .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
         .unwrap();
     assert!(!flat(&closed).contains("/codex"));
+}
+
+fn type_query(dashboard: &mut AgentDashboard, query: &str) {
+    dashboard.filter_start();
+    for ch in query.chars() {
+        dashboard.filter_push(ch);
+    }
+}
+
+#[test]
+fn estado_prefix_filters_the_detector_state_and_its_blocked_alias() {
+    let mut dashboard = dashboard();
+    dashboard.rows[1].needs_decision = true;
+
+    type_query(&mut dashboard, "ESTADO:DONE");
+    assert_eq!(dashboard.filter.query, "ESTADO:DONE");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+    assert_eq!(dashboard.selected().unwrap().id, "bbb-codex");
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "estado:bloqueado");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "estado:err");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+}
+
+#[test]
+fn flujo_and_paso_prefixes_use_the_derived_labels() {
+    let mut dashboard = dashboard();
+    dashboard.rows[0].workflow = WorkflowState::Working;
+    dashboard.rows[0].step = NextKind::Continue;
+    dashboard.rows[1].workflow = WorkflowState::Verifying;
+    dashboard.rows[1].step = NextKind::Verify;
+    dashboard.rows[2].workflow = WorkflowState::NeedsDecision;
+    dashboard.rows[2].step = NextKind::Decide;
+
+    type_query(&mut dashboard, "flujo:verif");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "FLUJO:decision");
+    assert_eq!(
+        dashboard.filter.visible,
+        vec![2],
+        "the alias reaches 'necesita decisión' without typing accents"
+    );
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "paso:decidir");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "paso:continuar");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+}
+
+#[test]
+fn an_unknown_prefix_stays_literal_instead_of_guessing_a_field() {
+    let mut dashboard = dashboard();
+    type_query(&mut dashboard, "foo:codex");
+    assert!(dashboard.filter.visible.is_empty());
+    assert_eq!(dashboard.filter.marker(dashboard.selected), "?0");
+}
+
+#[test]
+fn a_prefixed_query_survives_a_poll_by_selected_id() {
+    let mut dashboard = dashboard();
+    type_query(&mut dashboard, "estado:done");
+    assert_eq!(dashboard.selected().unwrap().id, "bbb-codex");
+
+    dashboard.update(&[
+        info("ccc-claude", &["cmd.exe", "/c", "claude"], "Working"),
+        info("bbb-codex", &["cmd.exe", "/c", "codex"], "Done"),
+        info("aaa-opencode", &["cmd.exe", "/c", "opencode"], "Error"),
+    ]);
+    assert_eq!(dashboard.selected().unwrap().id, "bbb-codex");
+    assert_eq!(dashboard.filter.visible, vec![1]);
 }

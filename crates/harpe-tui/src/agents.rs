@@ -114,6 +114,65 @@ pub struct ProfileBanner {
     pub error: Option<String>,
 }
 
+/// Which already-derived field a query addresses. An unknown prefix stays in
+/// the free text field, so a colon in a command or an id is still literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FilterField {
+    Free,
+    State,
+    Flow,
+    Step,
+}
+
+fn split_filter_query(query: &str) -> (FilterField, String) {
+    if let Some((prefix, rest)) = query.split_once(':') {
+        let field = match prefix.to_lowercase().as_str() {
+            "estado" => FilterField::State,
+            "flujo" => FilterField::Flow,
+            "paso" => FilterField::Step,
+            _ => FilterField::Free,
+        };
+        if field != FilterField::Free {
+            return (field, rest.trim().to_lowercase());
+        }
+    }
+    (FilterField::Free, query.to_lowercase())
+}
+
+/// The workflow label for NeedsDecision carries an accent; this small declared
+/// alias lets an operator type `flujo:decision` instead.
+fn flow_needle(value: &str) -> String {
+    match value {
+        "decision" | "decisión" | "necesita decision" => "necesita decisión".to_owned(),
+        _ => value.to_owned(),
+    }
+}
+
+fn matches_filter(row: &AgentRow, field: FilterField, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    match field {
+        FilterField::Free => {
+            row.id.to_lowercase().contains(needle)
+                || row.label.to_lowercase().contains(needle)
+                || row.command.to_lowercase().contains(needle)
+        }
+        FilterField::State => {
+            if needle == "bloqueado" && row.blocked() {
+                return true;
+            }
+            row.state.to_lowercase().contains(needle)
+        }
+        FilterField::Flow => row
+            .workflow
+            .to_string()
+            .to_lowercase()
+            .contains(&flow_needle(needle)),
+        FilterField::Step => row.step.label().contains(needle),
+    }
+}
+
 /// Literal row filter for the sidebar. `visible` holds indices into the
 /// dashboard's rows, never ids or text, so it can be rebuilt after every poll
 /// without changing which agent the operator was looking at.
@@ -158,15 +217,11 @@ impl AgentFilter {
             self.visible = (0..rows.len()).collect();
             return;
         }
-        let needle = self.query.to_lowercase();
+        let (field, needle) = split_filter_query(&self.query);
         self.visible = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                row.id.to_lowercase().contains(&needle)
-                    || row.label.to_lowercase().contains(&needle)
-                    || row.command.to_lowercase().contains(&needle)
-            })
+            .filter(|(_, row)| matches_filter(row, field, &needle))
             .map(|(index, _)| index)
             .collect();
     }
