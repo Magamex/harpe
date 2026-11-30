@@ -1,7 +1,7 @@
 # 0060 — Filtro literal en la barra lateral de agentes
 
 Fecha: 2026-11-30
-Estado: implementado; verificado; pendiente de commit
+Estado: implementado; verificado y commiteado en `1ad6692`
 
 ## Contexto
 
