@@ -104,10 +104,12 @@ abierto, `/` filtra con los mismos prefijos de `harpe agents` (`estado:`,
 `flujo:`, `paso:`, `rev:`, `a:`, `d:`), espacios como Y y texto libre; `Esc`
 cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; `--plain` los
-oculta y `--severity high` reduce `a:` a alto+medio. Cerrar un tab
+oculta y `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
+bloqueo aparecen primero y el resto conserva el orden del daemon; `--plain` no
+reordena. Cerrar un tab
 sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
-cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065` y
-`docs/decisions/0066`.
+cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065`,
+`docs/decisions/0066` y `docs/decisions/0067`.
 
 El layout del mux ya se puede guardar y recuperar. Con el prefijo armado, `s`
 abre un modal `y/N`: `y` escribe `.harpe/mux-layout.json` con backup y reemplazo
