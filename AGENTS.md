@@ -479,5 +479,20 @@ comprobación interactiva en PTY real con dos sesiones PowerShell: `?` en la
 barra lateral, `q` cerró sin salir, `F1` (ESC O P) en el visor, `z` cerró sin
 eco y la segunda `z` sí llegó al hijo; verificado y commiteado en `c1f9c9d`.
 
+Trigésimo sexto slice del flujo propio implementado: búsqueda literal en el
+visor adjunto (`docs/decisions/0055`). El estado de búsqueda se comparte con el
+mux desde `harpe-client::search`; `F2` abre o cierra la barra, `F3` y `Mayús+F3`
+recorren y `Enter` salta, con coincidencias congeladas y consume de teclas
+mientras la barra está abierta. Reabrir empieza limpio con `restart()`, que el
+mux también usa. La barra se dibuja en el mismo frame del snapshot y fuerza un
+redibujado al teclear, sin romper la caché en reposo. `Ctrl+Shift+Q` sigue
+desadjuntando y la ayuda del visor nombra las teclas nuevas. Sin daemon,
+protocolo, hooks, configuración global, dependencias ni llamada a modelo.
+Tests primero, verificación automática en verde y comprobación interactiva en
+PTY real con dos marcas en scrollback: `F2` mostró `?0`, teclear mostró
+`?1/2`, `F3`/`Mayús+F3` recorrieron, `Enter` saltó sin fuga, `Esc` cerró,
+reabrir mostró `?0` limpio y las teclas llegaron al hijo tras cerrar; verificado
+y commiteado en `e77ab59`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
