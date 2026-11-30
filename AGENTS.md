@@ -658,5 +658,16 @@ verificación automática en verde (`OK targets: 103`) y comprobación en PTY re
 `Prefijo+a` agregó un segundo panel y una cuarta sesión; el formulario vacío
 avisó y siguió abierto; verificado y commiteado en `6d5af47`.
 
+Quincuagésimo slice del flujo propio implementado: cwd de la sesión nueva
+(`docs/decisions/0069`). `session.create` acepta un `cwd` opcional compatible
+hacia atrás; `harpe server new --cwd <ruta>` resuelve relativas contra el
+invocador y el mux envía su propio directorio, así que un agente creado desde
+el picker arranca en el proyecto. Sólo cambia el directorio del hijo: el parser,
+el formulario, el método y `session.list` siguen igual. Tests primero
+(`server.rs` con carpeta temporal y `--cwd` en la ayuda), verificación
+automática en verde (`OK targets: 103`) y comprobación en PTY real con daemon y
+mux en directorios distintos: `cmd.exe /c cd` mostró el cwd del mux, no el del
+daemon; verificado y commiteado en `cac757a`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
