@@ -571,5 +571,15 @@ modelo. Tests primero (de 7 a 11 contratos), verificación automática en verde
 `?1/3`, la flecha pasó a `?2/3` y `Esc` conservó la fila; verificado y
 commiteado en `e7864f8`.
 
+Cuadragésimo tercer slice del flujo propio implementado: conservar el filtro al
+desadjuntar (`docs/decisions/0062`). `harpe agents` guarda en proceso la consulta
+y el id de la fila elegida y los reaplica al volver de `attach_view`, tras el
+primer poll y localizando la fila por id; `Esc` sigue limpiando la consulta. Sin
+daemon, protocolo, hooks, configuración global, escritura, dependencias ni
+llamada a modelo. Tests primero (de 11 a 14 contratos), verificación automática
+en verde (`OK targets: 101`) y comprobación en PTY real con `estado:done`: `?1/3`,
+`↓` a `?2/3`, `Enter` a `dos-codex` y retorno con el filtro tras `Ctrl+Shift+Q`;
+verificado y commiteado en `7cc1bc5`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
