@@ -35,6 +35,7 @@ use crate::copy::{
     self, copy_action, copy_marker as copy_marker_for, point_at, selection_rows, CopyAction,
     CopyState,
 };
+use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
 use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
@@ -691,6 +692,7 @@ pub async fn run_mux(
     let _guard = TerminalGuard;
 
     let (mut cols, mut rows) = harpe_client::pipe::terminal_size();
+    let prefix_label = prefix.label();
 
     // A separate control connection polls agent states; attached connections
     // only carry the output stream plus input/resize frames. It also gives us
@@ -746,6 +748,7 @@ pub async fn run_mux(
     let mut search_pane: Option<String> = None;
     let mut copy = CopyState::default();
     let mut copy_pane: Option<String> = None;
+    let mut help = HelpState::default();
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -854,6 +857,13 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if help.open && !is_detach_chord(key) {
+                        if help_action(key) == HelpAction::Close {
+                            help.close();
+                            set_notice(&mut notice, "ayuda cerrada");
+                        }
+                        continue;
+                    }
                     if copy.active && !is_detach_chord(key) {
                         let focused = tree.tab().state.focused;
                         let id = tree.tab().state.panes[focused].id.clone();
@@ -1167,6 +1177,16 @@ pub async fn run_mux(
                             set_notice(&mut notice, "modo copia · v marca · y copia · Esc sale");
                             continue;
                         }
+                        MuxAction::ShowHelp => {
+                            // The overlay is a view: no transient mode stays
+                            // active behind it and no pane receives a key.
+                            copy.exit();
+                            copy_pane = None;
+                            search.close();
+                            search_pane = None;
+                            help.open();
+                            continue;
+                        }
                         MuxAction::NextMatch | MuxAction::PrevMatch => {
                             let focused = tree.tab().state.focused;
                             let id = tree.tab().state.panes[focused].id.clone();
@@ -1384,7 +1404,7 @@ pub async fn run_mux(
                 }
                 CtEvent::Key(_) => {}
                 CtEvent::Mouse(mouse) => {
-                    if pending_confirm.is_some() || pending_save {
+                    if help.open || pending_confirm.is_some() || pending_save {
                         continue;
                     }
                     let size = terminal.size()?;
@@ -1548,7 +1568,7 @@ pub async fn run_mux(
                     send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
                 }
                 CtEvent::Paste(text) => {
-                    if picker.is_some() || pending_confirm.is_some() || pending_save {
+                    if help.open || picker.is_some() || pending_confirm.is_some() || pending_save {
                         continue;
                     }
                     let focused = tree.tab().state.focused;
@@ -1752,7 +1772,7 @@ pub async fn run_mux(
                 // The visible cursor is the focused pane's, at its viewport
                 // position. Never clamp it to the pane edge: that would draw a
                 // caret over text that has nothing to do with the child.
-                if picker.is_none() && pending_confirm.is_none() {
+                if picker.is_none() && pending_confirm.is_none() && !help.open {
                     if let Some(rect) = rects.get(focused) {
                         let pane = &panes[focused];
                         let inner = pane_area(*rect);
@@ -1909,6 +1929,35 @@ pub async fn run_mux(
                             .style(Style::default().fg(Color::Gray)),
                         Rect::new(rect.x + 1, rect.y + 2, inner, 1),
                     );
+                }
+
+                if help.open {
+                    let lines = help_lines(&prefix_label);
+                    let rect = help_rect(area, lines.len());
+                    frame.render_widget(Clear, rect);
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(format!(" ayuda · {prefix_label}+? ")),
+                        rect,
+                    );
+                    let inner_width = rect.width.saturating_sub(2);
+                    let visible = usize::from(rect.height.saturating_sub(2));
+                    for (index, line) in lines.iter().take(visible).enumerate() {
+                        let style = if index == 0 {
+                            Style::default().fg(Color::Cyan)
+                        } else if help::is_heading(line) {
+                            Style::default().fg(Color::Yellow)
+                        } else {
+                            Style::default()
+                        };
+                        frame.render_widget(
+                            Paragraph::new(help::fit_line(line, usize::from(inner_width)))
+                                .style(style),
+                            Rect::new(rect.x + 1, rect.y + 1 + index as u16, inner_width, 1),
+                        );
+                    }
                 }
 
                 if copy.active || search.open {

@@ -5,6 +5,7 @@ pub mod agents;
 pub mod annotations;
 pub mod compose;
 pub mod copy;
+pub mod help;
 pub mod input;
 pub mod layout;
 pub mod layout_store;

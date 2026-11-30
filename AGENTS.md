@@ -457,5 +457,15 @@ hooks, configuración global ni llamada a modelo. Tests primero, verificación
 automática en verde y comprobación interactiva en PTY real con copia verificada
 en el portapapeles; verificado y commiteado en `a568e39`.
 
+Trigésimo cuarto slice del flujo propio implementado: ayuda de atajos en el mux
+(`docs/decisions/0053`). `Prefijo+?` abre un modal acotado con paneles, tabs,
+workspaces, búsqueda, copia, perfil, prompt, layout y salida; cualquier tecla lo
+cierra sin llegar al PTY y `Ctrl+Shift+Q` sigue desadjuntando. La tabla es fija,
+usa el prefijo configurado en `--prefix` y cabe en terminales pequeñas; se
+muestra también en `--plain`. Sin daemon, protocolo, hooks, configuración
+global, escritura ni dependencias. Tests primero, verificación automática en
+verde y comprobación interactiva en PTY real con prefijo por defecto y con
+`--prefix ctrl-a --plain`; pendiente de revisión humana.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.

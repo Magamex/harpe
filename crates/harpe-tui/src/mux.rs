@@ -35,6 +35,8 @@ pub enum MuxAction {
     PrevMatch,
     /// Prefix + v: enter vi-like copy mode on the focused pane.
     StartCopy,
+    /// Prefix + ?: show the bounded shortcut help overlay.
+    ShowHelp,
     /// Prefix + c: open the picker to create a tab from live sessions.
     NewTab,
     /// Prefix + a: add sessions from the picker to the active tab.
@@ -80,6 +82,27 @@ impl Prefix {
 
     pub fn is_armed(&self) -> bool {
         self.armed
+    }
+
+    /// Human label for the configured chord, used by the help overlay so it
+    /// never advertises a prefix other than the one this run accepts.
+    pub fn label(&self) -> String {
+        let mut label = String::new();
+        if self.modifiers.contains(KeyModifiers::CONTROL) {
+            label.push_str("Ctrl+");
+        }
+        if self.modifiers.contains(KeyModifiers::ALT) {
+            label.push_str("Alt+");
+        }
+        if self.modifiers.contains(KeyModifiers::SUPER) {
+            label.push_str("Super+");
+        }
+        let key = match self.key {
+            KeyCode::Char(ch) => ch.to_ascii_uppercase().to_string(),
+            other => format!("{other:?}"),
+        };
+        label.push_str(&key);
+        label
     }
 
     /// Parses `ctrl-b`, `ctrl+a`, `alt-x`, etc. The default in the CLI is
@@ -137,6 +160,7 @@ impl Prefix {
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,
                 KeyCode::Char('v' | 'V') => MuxAction::StartCopy,
+                KeyCode::Char('?') => MuxAction::ShowHelp,
                 KeyCode::Char('d') => MuxAction::Detach,
                 KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
                 KeyCode::Char(digit) if digit.is_ascii_digit() => {
