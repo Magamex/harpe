@@ -443,7 +443,7 @@ saltar y `Prefijo+]`/`[` recorren con vuelta. El título lleva `?i/n`, también 
 `--plain` porque es geometría de la vista. Sin daemon, protocolo, hooks,
 configuración global ni escritura. Tests primero, verificación automática en
 verde y comprobación interactiva en PTY real con 80 líneas emitidas tras el
-attach; pendiente de revisión humana.
+attach; verificado y commiteado en `be7e2b8`.
 
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
