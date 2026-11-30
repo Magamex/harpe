@@ -563,6 +563,48 @@ fn repeated_prefixes_require_every_clause() {
 }
 
 #[test]
+fn negated_prefixes_exclude_matching_rows() {
+    let mut dashboard = composite_dashboard();
+    type_query(&mut dashboard, "-estado:done");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "rev:alto -a:alto");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "-rev:medio");
+    assert_eq!(dashboard.filter.visible, vec![0, 2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "estado:done -rev:medio");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "-rev:");
+    assert_eq!(
+        dashboard.filter.visible,
+        vec![0, 1, 2],
+        "an empty negated needle does not exclude everything"
+    );
+}
+
+#[test]
+fn a_negated_unknown_prefix_stays_literal() {
+    let mut dashboard = composite_dashboard();
+    dashboard.rows[0].command = "-foo:codex opencode".to_owned();
+    type_query(&mut dashboard, "-foo:codex");
+    assert_eq!(
+        dashboard.filter.visible,
+        vec![0],
+        "only a declared prefix after the hyphen is a negation"
+    );
+}
+
+#[test]
+fn negated_multiword_needles_keep_their_declared_form() {
+    let mut dashboard = composite_dashboard();
+    type_query(&mut dashboard, "-d:no valió");
+    assert_eq!(dashboard.filter.visible, vec![0, 2]);
+}
+
+#[test]
 fn declared_multiword_needles_keep_working_inside_a_composite() {
     let mut dashboard = dashboard();
     dashboard.rows[0].workflow = WorkflowState::NeedsDecision;

@@ -28,7 +28,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "Prefijo Ctrl+B",
         "F4",
         "copiar el id",
-        "filtrar filas",
+        "filtra",
         "estado:",
         "flujo:",
         "paso:",
@@ -37,7 +37,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "d:",
         "prefijos con espacio",
         "en picker",
-        "y/c copian",
+        "excluye",
     ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }

@@ -159,6 +159,9 @@ enum FilterField {
 struct FilterClause {
     field: FilterField,
     needle: String,
+    /// A leading `-` before a declared prefix excludes matching rows. Unknown
+    /// prefixes and free text never become negated.
+    negated: bool,
 }
 
 fn declared_prefix(prefix: &str) -> Option<FilterField> {
@@ -171,6 +174,14 @@ fn declared_prefix(prefix: &str) -> Option<FilterField> {
         "d" => Some(FilterField::Delegation),
         _ => None,
     }
+}
+
+/// Body of a negated token, without its leading `-`, only when the token
+/// actually starts with a declared prefix. `-foo:bar` and `-text` stay literal.
+fn negated_body(token: &str) -> Option<&str> {
+    let rest = token.strip_prefix('-')?;
+    let (prefix, _) = rest.split_once(':')?;
+    declared_prefix(prefix).map(|_| rest)
 }
 
 /// A few declared needles carry a space. Absorb the next token only for those
@@ -195,7 +206,11 @@ fn split_filter_query(query: &str) -> Vec<FilterClause> {
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index];
-        let parts = token.split_once(':');
+        let (negated, body) = match negated_body(token) {
+            Some(body) => (true, body),
+            None => (false, token),
+        };
+        let parts = body.split_once(':');
         let field = parts.and_then(|(prefix, _)| declared_prefix(prefix));
         if let Some(field) = field {
             let (_, rest) = parts.expect("declared prefix has a colon");
@@ -208,7 +223,15 @@ fn split_filter_query(query: &str) -> Vec<FilterClause> {
                     index += 1;
                 }
             }
-            clauses.push(FilterClause { field, needle });
+            // An empty needle never restricts, negated or not. `-rev:` must not
+            // exclude everything by accident.
+            if !needle.is_empty() {
+                clauses.push(FilterClause {
+                    field,
+                    needle,
+                    negated,
+                });
+            }
         } else {
             free.push(token);
         }
@@ -218,6 +241,7 @@ fn split_filter_query(query: &str) -> Vec<FilterClause> {
         clauses.push(FilterClause {
             field: FilterField::Free,
             needle: free.join(" ").to_lowercase(),
+            negated: false,
         });
     }
     clauses
@@ -322,9 +346,14 @@ pub fn filter_indices<'a>(rows: impl IntoIterator<Item = &'a AgentRow>, query: &
     rows.iter()
         .enumerate()
         .filter(|(_, row)| {
-            clauses
-                .iter()
-                .all(|clause| matches_filter(row, clause.field, &clause.needle))
+            clauses.iter().all(|clause| {
+                let matched = matches_filter(row, clause.field, &clause.needle);
+                if clause.negated {
+                    !matched
+                } else {
+                    matched
+                }
+            })
         })
         .map(|(index, _)| index)
         .collect()

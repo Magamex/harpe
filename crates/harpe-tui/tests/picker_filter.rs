@@ -330,6 +330,37 @@ fn n_is_filter_text_while_the_filter_bar_is_open() {
 }
 
 #[test]
+fn negated_prefixes_filter_the_picker() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+
+    type_query(&mut picker, "-rev:off");
+    assert_eq!(picker.visible_ids(), vec!["aaa", "bbb"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "-d:no valió");
+    assert_eq!(picker.visible_ids(), vec!["aaa", "ccc"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "-rev:");
+    assert_eq!(picker.visible_ids(), vec!["aaa", "bbb", "ccc"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    let mut picker = Picker::new(
+        PickerMode::NewTab,
+        vec![
+            PickerEntry::new("lit", "cmd.exe /c -foo:codex", "Done"),
+            PickerEntry::new("other", "cmd.exe /c codex", "Done"),
+        ],
+    );
+    type_query(&mut picker, "-foo:codex");
+    assert_eq!(
+        picker.visible_ids(),
+        vec!["lit"],
+        "only a declared prefix after the hyphen is a negation"
+    );
+}
+
+#[test]
 fn the_command_form_bounds_input_and_previews_the_tail() {
     let mut form = NewSessionForm::default();
     for _ in 0..MAX_COMMAND_CHARS + 10 {
