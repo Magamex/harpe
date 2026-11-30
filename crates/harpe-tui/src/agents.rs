@@ -127,22 +127,74 @@ enum FilterField {
     Delegation,
 }
 
-fn split_filter_query(query: &str) -> (FilterField, String) {
-    if let Some((prefix, rest)) = query.split_once(':') {
-        let field = match prefix.to_lowercase().as_str() {
-            "estado" => FilterField::State,
-            "flujo" => FilterField::Flow,
-            "paso" => FilterField::Step,
-            "rev" => FilterField::Review,
-            "a" => FilterField::Annotations,
-            "d" => FilterField::Delegation,
-            _ => FilterField::Free,
-        };
-        if field != FilterField::Free {
-            return (field, rest.trim().to_lowercase());
-        }
+/// One declared clause of a composite query. Free text is kept as a single
+/// clause so a phrase like `cmd.exe /c` still searches the whole command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FilterClause {
+    field: FilterField,
+    needle: String,
+}
+
+fn declared_prefix(prefix: &str) -> Option<FilterField> {
+    match prefix.to_lowercase().as_str() {
+        "estado" => Some(FilterField::State),
+        "flujo" => Some(FilterField::Flow),
+        "paso" => Some(FilterField::Step),
+        "rev" => Some(FilterField::Review),
+        "a" => Some(FilterField::Annotations),
+        "d" => Some(FilterField::Delegation),
+        _ => None,
     }
-    (FilterField::Free, query.to_lowercase())
+}
+
+/// A few declared needles carry a space. Absorb the next token only for those
+/// exact starters; everything else stays a separate clause or free text.
+fn continuation(field: FilterField, needle: &str, next: &str) -> bool {
+    match (field, needle) {
+        (FilterField::Flow, "necesita") => matches!(next, "decision" | "decisión"),
+        (FilterField::Review, "sin") => next == "candidatos",
+        (FilterField::Annotations, "sin") => next == "anotaciones",
+        (FilterField::Delegation, "sin") => next == "delegaciones",
+        (FilterField::Delegation, "no") => matches!(next, "valio" | "valió"),
+        _ => false,
+    }
+}
+
+/// Split a query into clauses joined by AND. Whitespace separates clauses; an
+/// unknown prefix is not interpreted, so `D:\path` and `foo:bar` stay literal.
+fn split_filter_query(query: &str) -> Vec<FilterClause> {
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    let mut clauses = Vec::new();
+    let mut free: Vec<&str> = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index];
+        let parts = token.split_once(':');
+        let field = parts.and_then(|(prefix, _)| declared_prefix(prefix));
+        if let Some(field) = field {
+            let (_, rest) = parts.expect("declared prefix has a colon");
+            let mut needle = rest.trim().to_lowercase();
+            if index + 1 < tokens.len() {
+                let next = tokens[index + 1].to_lowercase();
+                if continuation(field, &needle, &next) {
+                    needle.push(' ');
+                    needle.push_str(&next);
+                    index += 1;
+                }
+            }
+            clauses.push(FilterClause { field, needle });
+        } else {
+            free.push(token);
+        }
+        index += 1;
+    }
+    if !free.is_empty() {
+        clauses.push(FilterClause {
+            field: FilterField::Free,
+            needle: free.join(" ").to_lowercase(),
+        });
+    }
+    clauses
 }
 
 /// The workflow label for NeedsDecision carries an accent; this small declared
@@ -276,11 +328,15 @@ impl AgentFilter {
             self.visible = (0..rows.len()).collect();
             return;
         }
-        let (field, needle) = split_filter_query(&self.query);
+        let clauses = split_filter_query(&self.query);
         self.visible = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| matches_filter(row, field, &needle))
+            .filter(|(_, row)| {
+                clauses
+                    .iter()
+                    .all(|clause| matches_filter(row, clause.field, &clause.needle))
+            })
             .map(|(index, _)| index)
             .collect();
     }

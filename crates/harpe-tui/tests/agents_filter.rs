@@ -476,3 +476,112 @@ fn reattaching_evidence_after_a_poll_refreshes_the_visible_rows() {
         "a profile that hides review must also hide those filtered rows"
     );
 }
+
+fn composite_dashboard() -> AgentDashboard {
+    let mut dashboard = dashboard();
+    dashboard.rows[0].command = "foo:codex opencode".to_owned();
+    dashboard.rows[0].workflow = WorkflowState::Verifying;
+    dashboard.rows[0].review = ReviewStatus::Ready(review_view(Level::Alto));
+    dashboard.rows[0].annotations = AnnotationStatus::Ready(AnnotationView {
+        findings: 1,
+        high: 0,
+        medium: 0,
+        low: 1,
+        candidate: "01234567".to_owned(),
+    });
+    dashboard.rows[0].trace = TraceStatus::Ready(trace_view(1, 0));
+
+    dashboard.rows[1].workflow = WorkflowState::Verifying;
+    dashboard.rows[1].review = ReviewStatus::Ready(review_view(Level::Medio));
+    dashboard.rows[1].annotations = AnnotationStatus::Ready(AnnotationView {
+        findings: 1,
+        high: 1,
+        medium: 0,
+        low: 0,
+        candidate: "89abcdef".to_owned(),
+    });
+    dashboard.rows[1].trace = TraceStatus::Ready(trace_view(0, 1));
+
+    dashboard.rows[2].state = "Done".to_owned();
+    dashboard.rows[2].workflow = WorkflowState::NeedsDecision;
+    dashboard.rows[2].review = ReviewStatus::Ready(review_view(Level::Alto));
+    dashboard.rows[2].annotations = AnnotationStatus::Ready(AnnotationView {
+        findings: 2,
+        high: 1,
+        medium: 0,
+        low: 1,
+        candidate: "abcdef01".to_owned(),
+    });
+    dashboard.rows[2].trace = TraceStatus::Ready(trace_view(1, 0));
+    dashboard
+}
+
+#[test]
+fn declared_prefixes_compose_with_and() {
+    let mut dashboard = composite_dashboard();
+    type_query(&mut dashboard, "estado:done rev:alto");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "estado:done a:alto d:valio");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "rev:alto a:alto");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "estado:");
+    assert_eq!(dashboard.filter.visible, vec![0, 1, 2]);
+}
+
+#[test]
+fn free_text_composes_with_declared_prefixes() {
+    let mut dashboard = composite_dashboard();
+    type_query(&mut dashboard, "codex estado:done");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "opencode rev:alto");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "foo:codex rev:alto");
+    assert_eq!(
+        dashboard.filter.visible,
+        vec![0],
+        "an unknown prefix stays literal and is ANDed"
+    );
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "foo:codex rev:medio");
+    assert!(dashboard.filter.visible.is_empty());
+}
+
+#[test]
+fn repeated_prefixes_require_every_clause() {
+    let mut dashboard = composite_dashboard();
+    type_query(&mut dashboard, "a:alto a:bajo");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "d:valio d:no_valio");
+    assert!(dashboard.filter.visible.is_empty());
+}
+
+#[test]
+fn declared_multiword_needles_keep_working_inside_a_composite() {
+    let mut dashboard = dashboard();
+    dashboard.rows[0].workflow = WorkflowState::NeedsDecision;
+    dashboard.rows[0].review = ReviewStatus::NoCandidates;
+    dashboard.rows[0].trace = TraceStatus::NoEvents;
+    dashboard.rows[1].review = ReviewStatus::Ready(review_view(Level::Medio));
+    dashboard.rows[1].trace = TraceStatus::Ready(trace_view(0, 1));
+    dashboard.rows[2].review = ReviewStatus::Ready(review_view(Level::Medio));
+    dashboard.rows[2].trace = TraceStatus::Ready(trace_view(1, 0));
+
+    type_query(&mut dashboard, "flujo:necesita decision");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "rev:sin candidatos");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "d:sin delegaciones");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "d:no valió");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+}
