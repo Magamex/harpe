@@ -620,5 +620,17 @@ configuración global, escritura ni llamada a modelo. Tests primero
 `foo:codex rev:alto` → `?1/1` y `foo:codex rev:off` → `?0`; verificado y
 commiteado en `a47ee2d`.
 
+Cuadragésimo séptimo slice del flujo propio implementado: evidencia visible en
+el picker del mux (`docs/decisions/0066`). Cada fila muestra id corto, icono de
+estado, `rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; respeta
+`--plain` y `--severity high`, deja callados los estados sin evidencia y no
+copia notas, rutas, tokens ni hashes. Sin teclas, daemon, protocolo, hooks,
+configuración global, escritura ni llamada a modelo. Tests primero
+(`picker_filter` de 10 a 13 contratos), verificación automática en verde
+(`OK targets: 102`) y comprobación en PTY real con tres paneles y perfil mixto:
+filas `equilibrado` con `+ rev:alto a:2 d:2 p:continuar`, fila `off` sólo
+`+ p:continuar`, `--severity high` con `a:1`, `--plain` sólo `id corto ·
+comando` y `/rev:alto` → `?1/2`; verificado y commiteado en `d5bfc03`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
