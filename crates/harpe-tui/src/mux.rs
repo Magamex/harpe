@@ -28,6 +28,11 @@ pub enum MuxAction {
     PrevWorkspace,
     /// Prefix + g: jump to the oldest panel waiting for a decision.
     FocusNotice,
+    /// Prefix + /: open the bounded scrollback search bar on the focused pane.
+    StartSearch,
+    /// Prefix + ] / [: select the next/previous frozen match.
+    NextMatch,
+    PrevMatch,
     /// Prefix + c: open the picker to create a tab from live sessions.
     NewTab,
     /// Prefix + a: add sessions from the picker to the active tab.
@@ -126,6 +131,9 @@ impl Prefix {
                 KeyCode::Char('x') => MuxAction::CloseTab,
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
                 KeyCode::Char('g') => MuxAction::FocusNotice,
+                KeyCode::Char('/') => MuxAction::StartSearch,
+                KeyCode::Char(']') => MuxAction::NextMatch,
+                KeyCode::Char('[') => MuxAction::PrevMatch,
                 KeyCode::Char('d') => MuxAction::Detach,
                 KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
                 KeyCode::Char(digit) if digit.is_ascii_digit() => {
@@ -148,7 +156,8 @@ impl Prefix {
     }
 }
 
-fn is_detach_chord(key: KeyEvent) -> bool {
+/// Reserved exit chord, shared with modal input so it can never be swallowed.
+pub fn is_detach_chord(key: KeyEvent) -> bool {
     matches!(key.code, KeyCode::Char('q' | 'Q'))
         && key
             .modifiers

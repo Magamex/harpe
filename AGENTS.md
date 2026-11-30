@@ -435,5 +435,15 @@ global ni escritura. Tests primero, verificación automática en verde y
 comprobación interactiva con tres PTYs reales y decisiones de archivo;
 verificado y commiteado en `2fb2a07`.
 
+Trigésimo segundo slice del flujo propio implementado: búsqueda en scrollback
+(`docs/decisions/0051`). `Prefijo+/` abre una barra acotada sobre el panel
+enfocado; las coincidencias son literales, ignoran mayúsculas, unen filas
+envueltas y se congelan hasta volver a teclear. `Enter` salta, `Esc` cierra sin
+saltar y `Prefijo+]`/`[` recorren con vuelta. El título lleva `?i/n`, también en
+`--plain` porque es geometría de la vista. Sin daemon, protocolo, hooks,
+configuración global ni escritura. Tests primero, verificación automática en
+verde y comprobación interactiva en PTY real con 80 líneas emitidas tras el
+attach; pendiente de revisión humana.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.

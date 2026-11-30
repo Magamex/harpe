@@ -36,13 +36,14 @@ use crate::input::{
 };
 use crate::layout::LayoutMode;
 use crate::layout_store::{self, FILE_NAME};
-use crate::mux::{is_primary_click, MuxAction, MuxState, Prefix};
+use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
 use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
+use crate::search::SearchState;
 use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
 use crate::workflow::{observe, observe_for, step_for};
 use crate::workspaces::{
@@ -282,6 +283,16 @@ pub fn step_marker(plain: bool, step: Option<NextKind>) -> String {
         return String::new();
     }
     step.map_or_else(String::new, |kind| format!(" p:{}", kind.label()))
+}
+
+/// Search marker for a pane title. It follows the pane that owns the search,
+/// not the detector: a match count is view geometry and stays visible in
+/// `--plain`. An empty query draws no marker.
+pub fn search_marker(owner: &str, selected: Option<&str>, state: &SearchState) -> String {
+    if selected != Some(owner) || state.query.is_empty() {
+        return String::new();
+    }
+    format!(" {}", state.marker())
 }
 
 /// Compact annotation count for a pane title. `High` counts only `alto` and
@@ -715,6 +726,8 @@ pub async fn run_mux(
     let mut pending_confirm: Option<String> = None;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
+    let mut search = SearchState::default();
+    let mut search_pane: Option<String> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -823,6 +836,51 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if search.open && !is_detach_chord(key) {
+                        let focused = tree.tab().state.focused;
+                        match key.code {
+                            KeyCode::Esc => {
+                                search.close();
+                                set_notice(&mut notice, "búsqueda cerrada");
+                            }
+                            KeyCode::Enter => {
+                                search.refresh(&panes[focused].emu);
+                                match search.current() {
+                                    Some(hit) => {
+                                        panes[focused].emu.scroll_to_line(hit.line);
+                                        panes[focused].snapshot = panes[focused].emu.snapshot();
+                                        search_pane =
+                                            Some(tree.tab().state.panes[focused].id.clone());
+                                        set_notice(
+                                            &mut notice,
+                                            format!(
+                                                "coincidencia {}/{}",
+                                                search.index + 1,
+                                                search.matches.len()
+                                            ),
+                                        );
+                                    }
+                                    None => set_notice(&mut notice, "sin coincidencias"),
+                                }
+                                search.close();
+                            }
+                            KeyCode::Backspace => {
+                                if search.pop() {
+                                    search.refresh(&panes[focused].emu);
+                                }
+                            }
+                            KeyCode::Char(ch)
+                                if !key
+                                    .modifiers
+                                    .contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                                    && search.push(ch) =>
+                            {
+                                search.refresh(&panes[focused].emu);
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
                     if pending_save {
                         pending_save = false;
                         if confirm_answer(key) == ConfirmAnswer::Yes {
@@ -973,6 +1031,46 @@ pub async fn run_mux(
                             }
                             if !jumped {
                                 set_notice(&mut notice, "sin avisos pendientes");
+                            }
+                            continue;
+                        }
+                        MuxAction::StartSearch => {
+                            let focused = tree.tab().state.focused;
+                            search.query.clear();
+                            search.set_matches(Vec::new());
+                            search.open();
+                            search_pane = Some(tree.tab().state.panes[focused].id.clone());
+                            continue;
+                        }
+                        MuxAction::NextMatch | MuxAction::PrevMatch => {
+                            let focused = tree.tab().state.focused;
+                            let id = tree.tab().state.panes[focused].id.clone();
+                            if search.query.is_empty() {
+                                set_notice(&mut notice, "sin búsqueda activa");
+                                continue;
+                            }
+                            if search_pane.as_deref() != Some(id.as_str()) {
+                                search.refresh(&panes[focused].emu);
+                                search.index = 0;
+                                search_pane = Some(id);
+                            } else if action == MuxAction::NextMatch {
+                                search.next_match();
+                            } else {
+                                search.prev_match();
+                            }
+                            if let Some(hit) = search.current() {
+                                panes[focused].emu.scroll_to_line(hit.line);
+                                panes[focused].snapshot = panes[focused].emu.snapshot();
+                                set_notice(
+                                    &mut notice,
+                                    format!(
+                                        "coincidencia {}/{}",
+                                        search.index + 1,
+                                        search.matches.len()
+                                    ),
+                                );
+                            } else {
+                                set_notice(&mut notice, "sin coincidencias");
                             }
                             continue;
                         }
@@ -1408,7 +1506,7 @@ pub async fn run_mux(
                         .unwrap_or_default();
                     let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
                     let title = format!(
-                        "{}{} f:{}{}{}{} ",
+                        "{}{} f:{}{}{}{}{} ",
                         pane_title(
                             &label,
                             index,
@@ -1430,6 +1528,7 @@ pub async fn run_mux(
                         ),
                         trace_marker(plain, pane_trace.get(&meta.id)),
                         step_marker(plain, steps.get(&meta.id).copied()),
+                        search_marker(&meta.id, search_pane.as_deref(), &search),
                     );
                     let border = if index == focused {
                         Style::default().fg(Color::Cyan)
@@ -1591,6 +1690,12 @@ pub async fn run_mux(
                             .style(Style::default().fg(Color::Gray)),
                         Rect::new(rect.x + 1, rect.y + 2, inner, 1),
                     );
+                }
+
+                if search.open {
+                    let rect = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
+                    frame.render_widget(Clear, rect);
+                    frame.render_widget(Paragraph::new(search.input_line()), rect);
                 }
             })?;
             last_frame = Instant::now();

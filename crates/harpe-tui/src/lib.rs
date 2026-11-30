@@ -15,6 +15,7 @@ pub mod picker;
 pub mod render;
 pub mod review;
 pub mod run;
+pub mod search;
 pub mod session;
 pub mod trace;
 pub mod workflow;

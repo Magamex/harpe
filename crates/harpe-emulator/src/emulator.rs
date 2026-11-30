@@ -22,7 +22,7 @@ use anyhow::Result;
 
 use crate::{
     CellFlags, Cursor, CursorShape, CursorStyle, Modes, Paint, ScreenCell, ScreenSnapshot,
-    Scrollback,
+    Scrollback, SearchMatch, MAX_SEARCH_MATCHES,
 };
 
 /// Captures OSC title changes without exposing the backend's event type.
@@ -164,6 +164,69 @@ impl Emulator {
         self.scroll(Scroll::Delta(-i32::try_from(lines).unwrap_or(i32::MAX)));
     }
 
+    /// Bring a grid line (negative for scrollback) to the top of the viewport.
+    /// The target is clamped to the lines actually retained in history.
+    pub fn scroll_to_line(&mut self, line: i32) {
+        let history = self.term.grid().history_size();
+        let target = usize::try_from(line.saturating_neg())
+            .unwrap_or(usize::MAX)
+            .min(history);
+        let current = self.term.grid().display_offset();
+        let delta =
+            (target as i64 - current as i64).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        self.scroll(Scroll::Delta(delta));
+    }
+
+    /// Find literal, case-insensitive matches in history and on the visible
+    /// screen. Wrapped rows are joined so a phrase can cross a row boundary.
+    /// The result is oldest first and never longer than `limit`.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<SearchMatch> {
+        let needle = query.to_lowercase();
+        let limit = limit.min(MAX_SEARCH_MATCHES);
+        if needle.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let mut lines: Vec<(i32, String)> = Vec::new();
+        let mut wrapped = false;
+        for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+            let text = read_line_text(grid, line, cols);
+            if wrapped {
+                if let Some(last) = lines.last_mut() {
+                    last.1.push_str(&text);
+                }
+            } else {
+                lines.push((line, text));
+            }
+            wrapped = grid[Point::new(Line(line), Column(cols - 1))]
+                .flags
+                .contains(CellBit::WRAPLINE);
+        }
+
+        let mut found = Vec::new();
+        for (line, text) in lines {
+            let haystack = text.to_lowercase();
+            let mut from = 0;
+            while let Some(at) = haystack[from..].find(&needle) {
+                let byte = from + at;
+                found.push(SearchMatch {
+                    line,
+                    column: haystack[..byte].chars().count(),
+                });
+                if found.len() >= limit {
+                    return found;
+                }
+                from = byte + needle.len();
+                if from > haystack.len() {
+                    break;
+                }
+            }
+        }
+        found
+    }
+
     /// Builds an owned snapshot that does not borrow emulator state.
     pub fn snapshot(&self) -> ScreenSnapshot {
         let grid = self.term.grid();
@@ -223,6 +286,29 @@ fn collect_cells(
         }
     }
     cells
+}
+
+/// Text of one grid row, with wide-character padding skipped and trailing
+/// blanks removed. Joining rows with the backend's wrap flag reconstructs the
+/// logical line the user typed.
+fn read_line_text(grid: &Grid<Cell>, line: i32, cols: usize) -> String {
+    let mut text = String::new();
+    for column in 0..cols {
+        let cell = &grid[Point::new(Line(line), Column(column))];
+        if cell
+            .flags
+            .intersects(CellBit::WIDE_CHAR_SPACER | CellBit::LEADING_WIDE_CHAR_SPACER)
+        {
+            continue;
+        }
+        text.push(if cell.c == '\0' { ' ' } else { cell.c });
+        if let Some(combining) = cell.zerowidth() {
+            for mark in combining {
+                text.push(*mark);
+            }
+        }
+    }
+    text.trim_end().to_owned()
 }
 
 fn read_cell(cell: &Cell) -> ScreenCell {

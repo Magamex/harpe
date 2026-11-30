@@ -8,6 +8,18 @@ mod emulator;
 
 pub use emulator::Emulator;
 
+/// Upper bound on the matches returned by one search query.
+pub const MAX_SEARCH_MATCHES: usize = 500;
+
+/// One literal match found in the terminal buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchMatch {
+    /// Grid line where the match starts; negative lines are scrollback.
+    pub line: i32,
+    /// Character column within the joined logical line.
+    pub column: usize,
+}
+
 /// A foreground or background color, normalized away from `vte` types.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Paint {
