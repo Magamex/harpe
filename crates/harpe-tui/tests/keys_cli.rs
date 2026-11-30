@@ -28,6 +28,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "Prefijo Ctrl+B",
         "F4",
         "copiar el id",
+        "filtrar filas",
     ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }

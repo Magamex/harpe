@@ -1,0 +1,216 @@
+//! Contracts for the sidebar's literal filter. It is view geometry over the
+//! rows already supplied by the daemon: no session is created, attached or
+//! closed, and closing it keeps the row the operator was looking at.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use harpe_client::help::{agents_filter_action, AgentsFilterAction};
+use harpe_client::search::MAX_QUERY_CHARS;
+use harpe_server::resources::ResourceUsage;
+use harpe_server::session::SessionInfo;
+use harpe_tui::agents::{render_dashboard, AgentDashboard};
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+
+fn info(id: &str, command: &[&str], state: &str) -> SessionInfo {
+    SessionInfo {
+        id: id.to_owned(),
+        command: command.iter().map(|text| (*text).to_owned()).collect(),
+        alive: true,
+        cols: 120,
+        rows: 40,
+        state: state.to_owned(),
+        needs_decision: false,
+        lines: 42,
+        bytes: 2_048,
+        limit_lines: 10_000,
+        pid: Some(4242),
+        usage: ResourceUsage::default(),
+        delegated: false,
+    }
+}
+
+fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(code, modifiers)
+}
+
+fn action(code: KeyCode, open: bool) -> AgentsFilterAction {
+    agents_filter_action(key(code, KeyModifiers::NONE), open)
+}
+
+fn dashboard() -> AgentDashboard {
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[
+        info("aaa-opencode", &["cmd.exe", "/c", "opencode"], "Working"),
+        info("bbb-codex", &["cmd.exe", "/c", "codex"], "Done"),
+        info("ccc-claude", &["cmd.exe", "/c", "claude"], "Error"),
+    ]);
+    dashboard
+}
+
+fn flat(terminal: &Terminal<TestBackend>) -> String {
+    let buffer = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            out.push_str(buffer[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn slash_opens_and_the_bar_consumes_every_other_press() {
+    assert_eq!(action(KeyCode::Char('/'), false), AgentsFilterAction::Open);
+    assert_eq!(
+        action(KeyCode::Char('q'), false),
+        AgentsFilterAction::Ignore,
+        "outside the bar q still belongs to the sidebar"
+    );
+    let mut open = dashboard();
+    open.filter_start();
+    assert_eq!(
+        action(KeyCode::Char('q'), true),
+        AgentsFilterAction::Input('q')
+    );
+    assert_eq!(
+        action(KeyCode::Backspace, true),
+        AgentsFilterAction::Backspace
+    );
+    assert_eq!(action(KeyCode::Up, true), AgentsFilterAction::Move(-1));
+    assert_eq!(action(KeyCode::Down, true), AgentsFilterAction::Move(1));
+    assert_eq!(action(KeyCode::Enter, true), AgentsFilterAction::Attach);
+    assert_eq!(action(KeyCode::Esc, true), AgentsFilterAction::Close);
+    assert_eq!(
+        agents_filter_action(key(KeyCode::Char('y'), KeyModifiers::CONTROL), true),
+        AgentsFilterAction::Ignore
+    );
+    let release = KeyEvent::new_with_kind(
+        KeyCode::Char('c'),
+        KeyModifiers::NONE,
+        KeyEventKind::Release,
+    );
+    assert_eq!(
+        agents_filter_action(release, true),
+        AgentsFilterAction::Ignore
+    );
+}
+
+#[test]
+fn filter_is_literal_case_insensitive_over_id_label_and_command() {
+    let mut dashboard = dashboard();
+    dashboard.filter_start();
+    for ch in "CODEX".chars() {
+        dashboard.filter_push(ch);
+    }
+    assert_eq!(dashboard.filter.query, "CODEX");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+    assert_eq!(dashboard.selected().unwrap().id, "bbb-codex");
+
+    dashboard.filter_pop();
+    assert_eq!(
+        dashboard.filter.visible,
+        vec![0, 1],
+        "CODE still matches opencode and codex"
+    );
+
+    dashboard.filter_cancel();
+    assert!(dashboard.filter.query.is_empty());
+    assert_eq!(dashboard.filter.visible, vec![0, 1, 2]);
+}
+
+#[test]
+fn navigation_follows_only_visible_rows_and_cancel_keeps_the_selection() {
+    let mut dashboard = dashboard();
+    dashboard.filter_start();
+    dashboard.filter_push('o'); // opencode and codex; not claude
+    assert_eq!(dashboard.filter.visible, vec![0, 1]);
+    dashboard.select_relative(1);
+    assert_eq!(dashboard.selected().unwrap().id, "bbb-codex");
+    dashboard.select_relative(1);
+    assert_eq!(
+        dashboard.selected().unwrap().id,
+        "bbb-codex",
+        "navigation clamps inside the filtered set"
+    );
+
+    dashboard.filter_cancel();
+    assert_eq!(dashboard.selected().unwrap().id, "bbb-codex");
+    assert_eq!(dashboard.filter.visible, vec![0, 1, 2]);
+    dashboard.filter_start();
+    assert!(dashboard.filter.query.is_empty(), "reopening starts clean");
+    assert_eq!(dashboard.filter.visible, vec![0, 1, 2]);
+}
+
+#[test]
+fn a_query_with_no_match_leaves_no_selection_to_attach() {
+    let mut dashboard = dashboard();
+    dashboard.filter_start();
+    for ch in "nope".chars() {
+        dashboard.filter_push(ch);
+    }
+    assert!(dashboard.filter.visible.is_empty());
+    assert_eq!(dashboard.filter.marker(dashboard.selected), "?0");
+    assert_eq!(dashboard.selected(), None);
+}
+
+#[test]
+fn query_is_bounded() {
+    let mut dashboard = dashboard();
+    dashboard.filter_start();
+    for _ in 0..MAX_QUERY_CHARS {
+        assert!(dashboard.filter_push('x'));
+    }
+    assert_eq!(dashboard.filter.query.chars().count(), MAX_QUERY_CHARS);
+    assert!(!dashboard.filter_push('y'));
+}
+
+#[test]
+fn a_poll_keeps_the_selected_id_not_a_shifting_row_index() {
+    let mut dashboard = dashboard();
+    dashboard.select_at(1);
+    dashboard.filter_start();
+    for ch in "claude".chars() {
+        dashboard.filter_push(ch);
+    }
+    assert_eq!(dashboard.selected().unwrap().id, "ccc-claude");
+
+    dashboard.update(&[
+        info("bbb-codex", &["cmd.exe", "/c", "codex"], "Working"),
+        info("ccc-claude", &["cmd.exe", "/c", "claude"], "Done"),
+        info("aaa-opencode", &["cmd.exe", "/c", "opencode"], "Error"),
+    ]);
+    assert_eq!(dashboard.selected().unwrap().id, "ccc-claude");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+}
+
+#[test]
+fn the_bar_is_drawn_over_the_sidebar_and_disappears_on_cancel() {
+    let mut dashboard = dashboard();
+    let mut plain = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    plain
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+
+    dashboard.filter_start();
+    for ch in "codex".chars() {
+        dashboard.filter_push(ch);
+    }
+    let mut filtered = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    filtered
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    let text = flat(&filtered);
+    assert!(text.contains("/codex  ?1/1"), "{text}");
+    assert!(
+        !text.contains("up/down select"),
+        "the bar covers the sidebar footer"
+    );
+
+    dashboard.filter_cancel();
+    let mut closed = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    closed
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    assert!(!flat(&closed).contains("/codex"));
+}

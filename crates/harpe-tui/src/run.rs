@@ -271,6 +271,40 @@ async fn dashboard_screen(
                     help.open();
                 }
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    match crate::help::agents_filter_action(key, dashboard.filter.open) {
+                        crate::help::AgentsFilterAction::Open => {
+                            dashboard.filter_start();
+                            notice = None;
+                            continue;
+                        }
+                        crate::help::AgentsFilterAction::Close => {
+                            dashboard.filter_cancel();
+                            notice = None;
+                            continue;
+                        }
+                        crate::help::AgentsFilterAction::Input(ch) => {
+                            dashboard.filter_push(ch);
+                            notice = None;
+                            continue;
+                        }
+                        crate::help::AgentsFilterAction::Backspace => {
+                            dashboard.filter_pop();
+                            notice = None;
+                            continue;
+                        }
+                        crate::help::AgentsFilterAction::Move(delta) => {
+                            dashboard.select_relative(delta);
+                            notice = None;
+                            continue;
+                        }
+                        crate::help::AgentsFilterAction::Attach => {
+                            if let Some(row) = dashboard.selected() {
+                                return Ok(DashboardExit::Attach(row.id.clone()));
+                            }
+                            continue;
+                        }
+                        crate::help::AgentsFilterAction::Ignore => {}
+                    }
                     match crate::help::agents_copy_action(key) {
                         crate::help::AgentsCopyAction::Ignore => {}
                         action => {

@@ -181,6 +181,8 @@ pub fn agents_help_lines() -> Vec<String> {
         " k / arriba    seleccionar anterior".to_owned(),
         " Enter / clic  adjuntar la sesión".to_owned(),
         " ?             abrir o cerrar esta ayuda".to_owned(),
+        " /             filtrar filas por id o comando".to_owned(),
+        " Esc           cancelar el filtro; q sale".to_owned(),
         " y             copiar el id de la fila al portapapeles".to_owned(),
         " c             copiar el detalle de la fila al portapapeles".to_owned(),
         " q / Esc       salir de la barra lateral".to_owned(),
@@ -233,6 +235,52 @@ pub fn agents_row_clipboard(text: &str) -> String {
         out.push(ch);
     }
     out
+}
+
+/// The only decisions the sidebar's filter bar makes about a key press. The
+/// caller owns the rows and the selection; this table stays pure and is shared
+/// by the help overlay and `harpe keys`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentsFilterAction {
+    Open,
+    Close,
+    Input(char),
+    Backspace,
+    Move(isize),
+    Attach,
+    Ignore,
+}
+
+/// `/` opens a fresh filter. While it is open every char is typed into the
+/// query (including `q`), navigation walks the visible rows, `Enter` attaches
+/// and `Esc` cancels without changing which row is selected. Modified keys and
+/// releases are ignored so terminal shortcuts keep their meaning.
+pub fn agents_filter_action(key: KeyEvent, open: bool) -> AgentsFilterAction {
+    if key.kind == KeyEventKind::Release {
+        return AgentsFilterAction::Ignore;
+    }
+    let modified = key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+    if modified {
+        return AgentsFilterAction::Ignore;
+    }
+    if !open {
+        return if key.code == KeyCode::Char('/') {
+            AgentsFilterAction::Open
+        } else {
+            AgentsFilterAction::Ignore
+        };
+    }
+    match key.code {
+        KeyCode::Esc => AgentsFilterAction::Close,
+        KeyCode::Enter => AgentsFilterAction::Attach,
+        KeyCode::Backspace => AgentsFilterAction::Backspace,
+        KeyCode::Up | KeyCode::Char('k') => AgentsFilterAction::Move(-1),
+        KeyCode::Down | KeyCode::Char('j') => AgentsFilterAction::Move(1),
+        KeyCode::Char(ch) if !ch.is_control() => AgentsFilterAction::Input(ch),
+        _ => AgentsFilterAction::Ignore,
+    }
 }
 
 /// Concatenates the requested tables with short section names. No session id,

@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use harpe_client::search::{render_search_bar, MAX_QUERY_CHARS};
 use harpe_profile::{CostReport, ProfileConfig};
 use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
@@ -113,6 +114,80 @@ pub struct ProfileBanner {
     pub error: Option<String>,
 }
 
+/// Literal row filter for the sidebar. `visible` holds indices into the
+/// dashboard's rows, never ids or text, so it can be rebuilt after every poll
+/// without changing which agent the operator was looking at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentFilter {
+    pub open: bool,
+    pub query: String,
+    pub visible: Vec<usize>,
+}
+
+impl AgentFilter {
+    pub fn restart(&mut self) {
+        self.query.clear();
+        self.visible.clear();
+        self.open = true;
+    }
+
+    pub fn cancel(&mut self) {
+        self.open = false;
+        self.query.clear();
+        self.visible.clear();
+    }
+
+    pub fn push(&mut self, ch: char) -> bool {
+        if !self.open || self.query.chars().count() >= MAX_QUERY_CHARS {
+            return false;
+        }
+        self.query.push(ch);
+        true
+    }
+
+    pub fn pop(&mut self) -> bool {
+        if !self.open || self.query.is_empty() {
+            return false;
+        }
+        self.query.pop();
+        true
+    }
+
+    pub fn recompute(&mut self, rows: &[AgentRow]) {
+        if self.query.is_empty() {
+            self.visible = (0..rows.len()).collect();
+            return;
+        }
+        let needle = self.query.to_lowercase();
+        self.visible = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.id.to_lowercase().contains(&needle)
+                    || row.label.to_lowercase().contains(&needle)
+                    || row.command.to_lowercase().contains(&needle)
+            })
+            .map(|(index, _)| index)
+            .collect();
+    }
+
+    /// `?i/n` for the bar: the position of the selected row among the visible
+    /// ones, or `?0` when the query hides everything.
+    pub fn marker(&self, selected: usize) -> String {
+        if !self.open || self.query.is_empty() {
+            return "?0".to_owned();
+        }
+        match self.visible.iter().position(|&index| index == selected) {
+            Some(position) => format!("?{}/{}", position + 1, self.visible.len()),
+            None => "?0".to_owned(),
+        }
+    }
+
+    pub fn input_line(&self, selected: usize) -> String {
+        format!("/{}  {}", self.query, self.marker(selected))
+    }
+}
+
 /// Observable dashboard state. `blocked` is private so notices stay edge
 /// triggered no matter how often the daemon is polled.
 #[derive(Debug, Default)]
@@ -121,6 +196,7 @@ pub struct AgentDashboard {
     pub selected: usize,
     pub notices: Vec<Notice>,
     pub profile: Option<ProfileBanner>,
+    pub filter: AgentFilter,
     blocked: HashSet<String>,
 }
 
@@ -164,6 +240,7 @@ impl AgentDashboard {
     where
         F: FnMut(&SessionInfo) -> WorkflowInputs,
     {
+        let previous_id = self.rows.get(self.selected).map(|row| row.id.clone());
         self.rows = infos
             .iter()
             .map(|info| {
@@ -175,9 +252,11 @@ impl AgentDashboard {
                 row
             })
             .collect();
-        if self.selected >= self.rows.len() {
-            self.selected = self.rows.len().saturating_sub(1);
-        }
+        self.selected = previous_id
+            .and_then(|id| self.rows.iter().position(|row| row.id == id))
+            .unwrap_or_else(|| self.selected.min(self.rows.len().saturating_sub(1)));
+        self.filter.recompute(&self.rows);
+        self.keep_selection_visible();
 
         let blocked: HashSet<String> = self
             .rows
@@ -203,23 +282,81 @@ impl AgentDashboard {
         fresh
     }
 
+    fn keep_selection_visible(&mut self) {
+        if self.filter.open
+            && !self.filter.visible.is_empty()
+            && !self.filter.visible.contains(&self.selected)
+        {
+            self.selected = self.filter.visible[0];
+        }
+    }
+
     pub fn select_relative(&mut self, delta: isize) {
-        if self.rows.is_empty() {
+        let slots: Vec<usize> = if self.filter.open {
+            self.filter.visible.clone()
+        } else {
+            (0..self.rows.len()).collect()
+        };
+        if slots.is_empty() {
             self.selected = 0;
             return;
         }
-        let next = self.selected as isize + delta;
-        self.selected = next.clamp(0, self.rows.len() as isize - 1) as usize;
+        let position = slots
+            .iter()
+            .position(|&index| index == self.selected)
+            .unwrap_or(0);
+        let next = (position as isize + delta).clamp(0, slots.len() as isize - 1) as usize;
+        self.selected = slots[next];
     }
 
     pub fn select_at(&mut self, index: usize) {
-        if index < self.rows.len() {
+        let target = if self.filter.open {
+            self.filter.visible.get(index).copied()
+        } else {
+            (index < self.rows.len()).then_some(index)
+        };
+        if let Some(index) = target {
             self.selected = index;
         }
     }
 
     pub fn selected(&self) -> Option<&AgentRow> {
+        if self.filter.open && !self.filter.visible.contains(&self.selected) {
+            return None;
+        }
         self.rows.get(self.selected)
+    }
+
+    /// Opens a fresh filter. The query never survives a previous bar, and the
+    /// visible set is rebuilt immediately so the first keystroke can navigate.
+    pub fn filter_start(&mut self) {
+        self.filter.restart();
+        self.filter.recompute(&self.rows);
+        self.keep_selection_visible();
+    }
+
+    /// Closes the filter and shows every row again. The selected id is kept.
+    pub fn filter_cancel(&mut self) {
+        self.filter.cancel();
+        self.filter.recompute(&self.rows);
+    }
+
+    pub fn filter_push(&mut self, ch: char) -> bool {
+        if !self.filter.push(ch) {
+            return false;
+        }
+        self.filter.recompute(&self.rows);
+        self.keep_selection_visible();
+        true
+    }
+
+    pub fn filter_pop(&mut self) -> bool {
+        if !self.filter.pop() {
+            return false;
+        }
+        self.filter.recompute(&self.rows);
+        self.keep_selection_visible();
+        true
     }
 
     /// A one-line clipboard payload for the selected agent: a bare id or the
@@ -497,6 +634,13 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
             .title_bottom(" up/down select · enter attach · q quit "),
     );
     frame.render_widget(list, sidebar);
+    if dashboard.filter.open {
+        render_search_bar(
+            frame,
+            sidebar,
+            &dashboard.filter.input_line(dashboard.selected),
+        );
+    }
 
     let mut detail_lines = match dashboard.selected() {
         Some(row) => vec![
