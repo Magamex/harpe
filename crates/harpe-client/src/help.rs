@@ -15,6 +15,9 @@ pub const HELP_MAX_WIDTH: u16 = 64;
 pub const HELP_MAX_LINES: usize = 23;
 /// Longest table line before clipping to the panel width.
 pub const HELP_MAX_CHARS: usize = 64;
+/// Upper bound for the plain-text dump printed by `harpe keys`.
+pub const KEYS_MAX_LINES: usize = 80;
+pub const KEYS_MAX_CHARS: usize = 4000;
 
 /// Section titles start at column zero; body lines are indented.
 pub fn is_heading(line: &str) -> bool {
@@ -128,4 +131,96 @@ pub fn viewer_help_lines() -> Vec<String> {
         " cualquier tecla cierra esta ayuda".to_owned(),
         " el resto      va al proceso hijo".to_owned(),
     ]
+}
+
+/// Which fixed table `harpe keys` prints. The CLI maps its own value names to
+/// these variants; the tables themselves stay in this module so the overlays
+/// and the read-only dump cannot drift apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyView {
+    Mux,
+    Agents,
+    Viewer,
+}
+
+/// The mux table. The prefix comes from the CLI so it never promises a chord
+/// that the running mux would reject. It is flattened and capped first, so a
+/// strange prefix cannot inject extra rows into the help or the dump.
+pub fn mux_help_lines(prefix: &str) -> Vec<String> {
+    vec![
+        format!(" Prefijo {} · ? esta ayuda", fit_line(prefix, 24)),
+        "Paneles".to_owned(),
+        " n · p         panel siguiente / anterior".to_owned(),
+        " 0..9          enfocar por índice".to_owned(),
+        " Espacio       cambiar de layout".to_owned(),
+        "Tabs y workspaces".to_owned(),
+        " t · T         tab siguiente / anterior".to_owned(),
+        " w · W         workspace siguiente / anterior".to_owned(),
+        " c · a · x     crear · agregar · cerrar tab".to_owned(),
+        "Vista".to_owned(),
+        " /             buscar en scrollback".to_owned(),
+        " ] · [         coincidencia siguiente / anterior".to_owned(),
+        " v             copia: v marca · y copia · Esc sale".to_owned(),
+        " f             perfil del panel: off / anterior".to_owned(),
+        " P             prompt compuesto, con y/N".to_owned(),
+        " s             guardar layout, con y/N".to_owned(),
+        " g             aviso de decisión más antiguo".to_owned(),
+        "Salida".to_owned(),
+        " d             desadjuntar del mux".to_owned(),
+        " q · Esc       salir del mux".to_owned(),
+        " Ctrl+Shift+Q  desadjunta · cualquier tecla cierra".to_owned(),
+    ]
+}
+
+/// The agent sidebar table, also used by its `?` overlay.
+pub fn agents_help_lines() -> Vec<String> {
+    vec![
+        " Ayuda de agentes · ? cierra".to_owned(),
+        "Controles".to_owned(),
+        " j / abajo     seleccionar siguiente".to_owned(),
+        " k / arriba    seleccionar anterior".to_owned(),
+        " Enter / clic  adjuntar la sesión".to_owned(),
+        " ?             abrir o cerrar esta ayuda".to_owned(),
+        " q / Esc       salir de la barra lateral".to_owned(),
+        " cualquier tecla cierra esta ayuda".to_owned(),
+    ]
+}
+
+/// Concatenates the requested tables with short section names. No session id,
+/// note, path, hash or file content is read: the input is only a prefix.
+pub fn keys_lines(views: &[KeyView], prefix: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for view in views {
+        match view {
+            KeyView::Mux => {
+                lines.push("mux".to_owned());
+                lines.extend(mux_help_lines(prefix));
+            }
+            KeyView::Agents => {
+                lines.push("agentes".to_owned());
+                lines.extend(agents_help_lines());
+            }
+            KeyView::Viewer => {
+                lines.push("visor".to_owned());
+                lines.extend(viewer_help_lines());
+            }
+        }
+    }
+    lines.truncate(KEYS_MAX_LINES);
+    lines
+}
+
+/// Plain text for `harpe keys`, with one trailing newline and a hard cap that
+/// respects character boundaries.
+pub fn keys_text(views: &[KeyView], prefix: &str) -> String {
+    let mut text = keys_lines(views, prefix).join("\n");
+    if text.chars().count() > KEYS_MAX_CHARS {
+        text = text
+            .chars()
+            .take(KEYS_MAX_CHARS.saturating_sub(1))
+            .collect();
+        text.push('…');
+    }
+    text.push('\n');
+    text
 }

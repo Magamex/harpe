@@ -32,6 +32,7 @@ use harpe_tui::annotations::{
     observe as observe_annotations, AnnotationSeverity, AnnotationStatus,
 };
 use harpe_tui::compose::{compose as compose_prompt, delegation_summary};
+use harpe_tui::help::{keys_text, KeyView};
 use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
@@ -203,11 +204,27 @@ enum Command {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    /// Print the fixed shortcut tables without starting a TUI or daemon.
+    Keys {
+        #[arg(long, value_enum, default_value_t = KeysView::All)]
+        view: KeysView,
+        #[arg(long, default_value = "Ctrl+B")]
+        prefix: String,
+    },
     /// Control the persistent session daemon.
     Server {
         #[command(subcommand)]
         command: ServerCommand,
     },
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum KeysView {
+    Mux,
+    Agents,
+    #[value(alias = "visor")]
+    Viewer,
+    All,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1528,6 +1545,16 @@ async fn main() -> Result<()> {
                 Ok(())
             }
         },
+        Command::Keys { view, prefix } => {
+            let views = match view {
+                KeysView::Mux => vec![KeyView::Mux],
+                KeysView::Agents => vec![KeyView::Agents],
+                KeysView::Viewer => vec![KeyView::Viewer],
+                KeysView::All => vec![KeyView::Mux, KeyView::Agents, KeyView::Viewer],
+            };
+            print!("{}", keys_text(&views, &prefix));
+            Ok(())
+        }
         Command::Profile { dir, command } => match command {
             ProfileCommand::Show { panel } => {
                 let config = ProfileConfig::load(&dir)?;
