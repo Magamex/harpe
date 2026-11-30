@@ -4,7 +4,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_review::Level;
-use harpe_tui::annotations::{AnnotationStatus, AnnotationView};
+use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
 use harpe_tui::picker::{Picker, PickerEntry, PickerInput, PickerMode};
 use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_tui::trace::{TraceStatus, TraceSummary};
@@ -224,4 +224,43 @@ fn the_footer_sheds_the_hint_then_the_query_but_keeps_the_count() {
         picker.filter_line()
     );
     assert_eq!(picker.filter_footer(8), "?1/1");
+}
+
+#[test]
+fn picker_rows_show_the_evidence_the_filter_queries() {
+    let entries = evidence_entries();
+
+    assert_eq!(
+        entries[0].body_line(false, AnnotationSeverity::All),
+        "aaa + rev:alto a:2 d:1 p:verificar · cmd.exe /c foo:codex"
+    );
+    assert_eq!(
+        entries[0].body_line(false, AnnotationSeverity::High),
+        "aaa + rev:alto a:1 d:1 p:verificar · cmd.exe /c foo:codex"
+    );
+    assert_eq!(
+        entries[2].body_line(false, AnnotationSeverity::All),
+        "ccc x p:continuar · cmd.exe /c claude"
+    );
+}
+
+#[test]
+fn plain_picker_rows_keep_only_the_short_id_and_label() {
+    let entries = evidence_entries();
+
+    assert_eq!(
+        entries[0].body_line(true, AnnotationSeverity::All),
+        "aaa · cmd.exe /c foo:codex"
+    );
+}
+
+#[test]
+fn picker_rows_shorten_long_ids_and_put_markers_before_the_command() {
+    let mut entry = PickerEntry::new("a28d5ee8-7a59-4034-852c-e1c52d33f843", "opencode", "Done");
+    entry.row.review = ReviewStatus::Ready(review_view(Level::Alto));
+
+    let line = entry.body_line(false, AnnotationSeverity::All);
+    assert_eq!(line, "a28d5ee8 + rev:alto p:continuar · opencode");
+    assert!(!line.contains(" a:"));
+    assert!(!line.contains(" d:"));
 }

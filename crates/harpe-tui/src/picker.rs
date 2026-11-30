@@ -8,7 +8,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_client::search::MAX_QUERY_CHARS;
 use ratatui::layout::Rect;
 
-use crate::agents::{filter_indices, AgentRow};
+use crate::agents::{filter_indices, state_icon, AgentRow};
+use crate::annotations::{marker_with as annotation_marker, AnnotationSeverity};
+use crate::review::marker as review_marker;
+use crate::trace::marker as trace_marker;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerMode {
@@ -52,6 +55,39 @@ impl PickerEntry {
             state: row.state.clone(),
             row,
         }
+    }
+
+    /// One picker row: short id, state icon and the same screened evidence the
+    /// filter queries, then the command. Markers come before the command so a
+    /// narrow overlay clips the text, never the reason a row matched. `--plain`
+    /// hides state and evidence, like the pane title; quiet or disabled
+    /// statuses simply contribute no marker. Notes, paths, tokens and hashes
+    /// are never part of this line.
+    pub fn body_line(&self, plain: bool, severity: AnnotationSeverity) -> String {
+        let short: String = self.id.chars().take(8).collect();
+        let mut parts = Vec::new();
+        if !plain {
+            parts.push(state_icon(&self.state).to_owned());
+            let review = review_marker(&self.row.review);
+            if !review.is_empty() {
+                parts.push(review);
+            }
+            let annotations = annotation_marker(&self.row.annotations, severity);
+            if !annotations.is_empty() {
+                parts.push(annotations.trim_start().to_owned());
+            }
+            let trace = trace_marker(&self.row.trace);
+            if !trace.is_empty() {
+                parts.push(trace.trim_start().to_owned());
+            }
+            parts.push(format!("p:{}", self.row.step.label()));
+        }
+        let head = if parts.is_empty() {
+            short
+        } else {
+            format!("{short} {}", parts.join(" "))
+        };
+        format!("{head} · {}", self.label)
     }
 }
 

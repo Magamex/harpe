@@ -1999,17 +1999,8 @@ pub async fn run_mux(
                         } else {
                             Style::default()
                         };
-                        let state = visible_state(plain, Some(&entry.state));
-                        let line = if state.is_empty() {
-                            format!("{marker} {} · {}", entry.id, entry.label)
-                        } else {
-                            format!(
-                                "{marker} {} · {} · {}",
-                                entry.id,
-                                entry.label,
-                                state_icon(state)
-                            )
-                        };
+                        let line =
+                            format!("{marker} {}", entry.body_line(plain, annotation_severity));
                         frame.render_widget(
                             Paragraph::new(line).style(style),
                             Rect::new(rect.x + 1, y, rect.width.saturating_sub(2), 1),

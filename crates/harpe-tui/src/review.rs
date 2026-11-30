@@ -101,6 +101,15 @@ pub fn observe(repo: &Path, dir: &Path) -> ReviewStatus {
     }
 }
 
+/// Compact `rev:<level>` marker for rows with a ready review. Quiet, off or
+/// broken candidates stay invisible; the detail pane explains those states.
+pub fn marker(status: &ReviewStatus) -> String {
+    match status {
+        ReviewStatus::Ready(view) => format!("rev:{}", view.level.label()),
+        _ => String::new(),
+    }
+}
+
 /// One-line description for the detail pane. The full hash is never shown:
 /// eight characters are enough to identify a candidate in a narrow panel.
 pub fn format_review(status: &ReviewStatus) -> String {
