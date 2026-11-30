@@ -1,5 +1,6 @@
 //! Pipe client: control commands plus an attached interactive viewer.
 
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -106,15 +107,15 @@ pub async fn new(
     command: &[String],
     cols: Option<u16>,
     rows: Option<u16>,
+    cwd: Option<&Path>,
 ) -> Result<()> {
     let (cols, rows) = resolve_size(cols, rows, terminal_size());
     let mut client = Client::open_retry(pipe, 40).await?;
-    let response = client
-        .request(request(
-            "session.create",
-            json!({ "command": command, "cols": cols, "rows": rows }),
-        ))
-        .await?;
+    let mut params = json!({ "command": command, "cols": cols, "rows": rows });
+    if let Some(cwd) = cwd {
+        params["cwd"] = json!(cwd.to_string_lossy());
+    }
+    let response = client.request(request("session.create", params)).await?;
     if let Some(error) = response.get("error") {
         bail!("session.create failed: {error}");
     }

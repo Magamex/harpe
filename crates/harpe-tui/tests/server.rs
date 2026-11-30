@@ -4,6 +4,7 @@
 //! lives in harpe-tui so `CARGO_BIN_EXE_harpe` is available. Shell commands are
 //! built per platform so the same tests run in Windows, macOS and Linux CI.
 
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -81,21 +82,39 @@ impl Drop for Daemon {
 }
 
 async fn create_session(client: &mut Client, command: &[String]) -> Result<String> {
-    let response = client
-        .request(request(
-            "session.create",
-            json!({
-                "command": command,
-                "cols": 80,
-                "rows": 24,
-            }),
-        ))
-        .await?;
+    create_session_in(client, command, None).await
+}
+
+async fn create_session_in(
+    client: &mut Client,
+    command: &[String],
+    cwd: Option<&Path>,
+) -> Result<String> {
+    let mut params = json!({
+        "command": command,
+        "cols": 80,
+        "rows": 24,
+    });
+    if let Some(cwd) = cwd {
+        params["cwd"] = json!(cwd.to_string_lossy());
+    }
+    let response = client.request(request("session.create", params)).await?;
     let id = response
         .get("id")
         .and_then(Value::as_str)
         .with_context(|| format!("session.create failed: {response}"))?;
     Ok(id.to_owned())
+}
+
+fn pwd_command() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        shell_command("cd")
+    }
+    #[cfg(not(windows))]
+    {
+        shell_command("pwd")
+    }
 }
 
 async fn wait_for_output(client: &mut Client, needle: &str, timeout: Duration) -> Result<String> {
@@ -120,7 +139,7 @@ async fn wait_for_output(client: &mut Client, needle: &str, timeout: Duration) -
             Ok(Ok(Some(_))) => {}
             Ok(Ok(None)) => bail!("pipe closed while waiting for output"),
             Ok(Err(error)) => return Err(error),
-            Err(_) => bail!("timed out waiting for {needle:?}"),
+            Err(_) => bail!("timed out waiting for {needle:?}; received {collected:?}"),
         }
     }
 }
@@ -163,6 +182,17 @@ fn unified_binary_exposes_every_subcommand() {
             "missing {name} in server --help: {help}"
         );
     }
+
+    let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
+        .args(["server", "new", "--help"])
+        .output()
+        .expect("run harpe server new --help");
+    assert!(output.status.success(), "harpe server new --help failed");
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        help.contains("--cwd"),
+        "missing --cwd in new --help: {help}"
+    );
 }
 
 #[tokio::test]
@@ -201,6 +231,35 @@ async fn test_session_lifecycle() -> Result<()> {
     let listed = client.request(request("session.list", json!({}))).await?;
     assert_eq!(listed.as_array().map(Vec::len), Some(0));
 
+    daemon.stop().await
+}
+
+#[tokio::test]
+async fn test_session_create_honors_cwd() -> Result<()> {
+    let mut daemon = Daemon::start().await?;
+    let mut client = Client::open_retry(&daemon.pipe, 60).await?;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("harpe cwd {}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).context("create temp cwd")?;
+
+    let id = create_session_in(&mut client, &pwd_command(), Some(&dir)).await?;
+    let attached = client
+        .request(request("session.attach", json!({ "id": id })))
+        .await?;
+    assert_eq!(attached["ok"], true);
+
+    let expected = dir.to_string_lossy().to_string();
+    let output = wait_for_output(&mut client, &expected, Duration::from_secs(5)).await?;
+    assert!(
+        output.to_lowercase().contains(&expected.to_lowercase()),
+        "session did not start in {expected:?}: {output:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
     daemon.stop().await
 }
 

@@ -693,6 +693,10 @@ enum ServerCommand {
         cols: Option<u16>,
         #[arg(long)]
         rows: Option<u16>,
+        /// Working directory for the child; defaults to the daemon's directory.
+        /// A relative path is resolved against the caller's directory.
+        #[arg(long)]
+        cwd: Option<PathBuf>,
         /// Opt in to memory injection: inject a bounded digest at startup.
         #[arg(long)]
         memory_dir: Option<PathBuf>,
@@ -1599,6 +1603,7 @@ async fn main() -> Result<()> {
                 pipe,
                 cols,
                 rows,
+                cwd,
                 memory_dir,
                 profile_dir,
                 memory_limit,
@@ -1614,8 +1619,15 @@ async fn main() -> Result<()> {
                         memory_max_chars.unwrap_or(2_000),
                     ),
                 };
+                let cwd = match cwd {
+                    Some(path) if path.is_absolute() => Some(path),
+                    Some(path) => {
+                        Some(std::env::current_dir().context("resolve --cwd")?.join(path))
+                    }
+                    None => None,
+                };
                 let command = command_with_memory(command, memory_dir, limit, max_chars)?;
-                client::new(&pipe, &command, cols, rows).await
+                client::new(&pipe, &command, cols, rows, cwd.as_deref()).await
             }
             ServerCommand::Delegate {
                 pipe,

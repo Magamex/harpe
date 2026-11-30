@@ -346,7 +346,15 @@ fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
                 params.get("command").cloned().unwrap_or_else(|| json!([])),
             )?;
             let (cols, rows) = size_fields(&params)?;
-            let info = manager.create(command, cols, rows)?;
+            // Optional and backward compatible: a client that omits `cwd` keeps
+            // the daemon's working directory. A relative path is resolved by
+            // the child process against that same directory.
+            let cwd = params
+                .get("cwd")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from);
+            let info = manager.create_in(command, cols, rows, cwd.as_deref())?;
             Ok(Dispatch::Response(serde_json::to_value(info)?))
         }
         "session.attach" => {

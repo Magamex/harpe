@@ -787,6 +787,9 @@ pub async fn run_mux(
         Err(error) => (None, Some(format!("perfil.json: {}", error.root_cause()))),
     };
     let cost = CostReport::read(&profile_dir).unwrap_or_default();
+    // A new session inherits the directory where this mux was started, not the
+    // daemon's directory. If the cwd is unavailable, the daemon default stays.
+    let mux_cwd = std::env::current_dir().ok();
     // Only this client remembers what `Prefijo+f` bypassed. The file records
     // the effective override, not the mode to restore after a temporary off.
     let mut remembered_modes: HashMap<String, PanelMode> = HashMap::new();
@@ -1235,6 +1238,9 @@ pub async fn run_mux(
                                     "command": command,
                                     "cols": cols,
                                     "rows": rows,
+                                    "cwd": mux_cwd
+                                        .as_ref()
+                                        .map(|path| path.to_string_lossy().to_string()),
                                 });
                                 match control.request(request("session.create", params)).await {
                                     Ok(response) => {
@@ -2099,7 +2105,7 @@ pub async fn run_mux(
                         if rect.height >= 4 {
                             frame.render_widget(
                                 Paragraph::new(
-                                    "corre en el cwd del daemon · comillas dobles agrupan",
+                                    "corre en el cwd de este mux · comillas dobles agrupan",
                                 )
                                 .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
