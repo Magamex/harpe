@@ -544,5 +544,18 @@ con un daemon privado: `y` copió el id, `c` las 16 líneas del detalle, la ayud
 consumió la primera tecla y `q` cerró con `EXIT=0`; verificado y commiteado en
 `ff93863`.
 
+Cuadragésimo primer slice del flujo propio implementado: filtro literal en la
+barra lateral (`docs/decisions/0060`). Con `/`, `harpe agents` abre una barra
+acotada que filtra por id, etiqueta o comando, sin regex ni lectura de archivos;
+`j`/`k` recorren sólo las visibles, `Enter` adjunta y `Esc` cancela conservando
+la fila elegida por id, aunque un poll reordene las sesiones. La tabla pura y la
+ayuda viven en `harpe-client::help`, compartidas con `harpe keys` y con el
+dibujo de la barra del visor. Sin daemon, protocolo, hooks, configuración
+global, dependencias ni llamada a modelo. Tests primero, verificación
+automática en verde (`OK targets: 101`) y comprobación en PTY real con tres
+sesiones: `/codex` mostró `?1/1`, `q` se escribió en la consulta sin salir,
+`Esc` conservó la selección y `Enter` adjuntó esa fila; verificado y commiteado
+en `1ad6692`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
