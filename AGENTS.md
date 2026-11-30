@@ -581,5 +581,16 @@ en verde (`OK targets: 101`) y comprobación en PTY real con `estado:done`: `?1/
 `↓` a `?2/3`, `Enter` a `dos-codex` y retorno con el filtro tras `Ctrl+Shift+Q`;
 verificado y commiteado en `7cc1bc5`.
 
+Cuadragésimo cuarto slice del flujo propio implementado: filtro por evidencia en
+la barra lateral (`docs/decisions/0063`). La consulta de `/` acepta `rev:`, `a:`
+y `d:` sobre la revisión, las anotaciones y la traza ya derivadas por fila;
+pregunta por presencia de severidades y veredictos, respeta el perfil por panel
+(`off` es su propio estado) y no lee notas, rutas ni hashes. Los `update_*` de
+evidencia refrescan la visibilidad tras cada poll. Tests primero (de 14 a 18
+contratos), verificación automática en verde (`OK targets: 101`) y comprobación
+en PTY real con revisión alta, un hallazgo `alto`, un veredicto `valio` y un
+panel `off`: `rev:alto` y `a:alto` dieron `?1/2`, `rev:off` y `a:off` `?1/1`, y
+`d:valio` `?1/2`; verificado y commiteado en `46da91e`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
