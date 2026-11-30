@@ -518,5 +518,18 @@ no lee sesiones ni escribe archivos. Verificación automática en verde
 (`OK targets: 97`) y volcado real con las tres secciones; ejecutado en un
 directorio vacío sin crear entradas; verificado y commiteado en `6951e36`.
 
+Trigésimo noveno slice del flujo propio implementado: resaltado de coincidencias
+(`docs/decisions/0058`). `highlight_rows` mapea la lista congelada de
+`SearchMatch` a celdas del viewport y lo usan el visor y el mux: las
+coincidencias se subrayan y la seleccionada se invierte, sin tocar el texto ni
+los colores del hijo. El renderer del visor distingue ahora la búsqueda de la
+barra plana y fuerza un frame al cambiar la selección; cerrar la barra quita las
+marcas y conserva la caché en reposo. Sin teclas nuevas, daemon, protocolo,
+hooks, configuración global, dependencias ni llamada a modelo. Tests primero,
+verificación automática en verde (`OK targets: 99`) y comprobación en PTY real
+con dos marcas: `F2`/`Prefijo+/` mostraron `?1/2`, la navegación pasó a `?2/2`,
+`Enter` saltó, `Esc` cerró y el tecleo llegó al hijo en ambas vistas; verificado
+y commiteado en `0329537`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
