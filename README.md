@@ -101,7 +101,9 @@ por encima no cambia de pestaña, de panel ni cierra nada. El picker muestra
 sólo las sesiones vivas: `↑/↓` o `j/k` mueven, Espacio o clic alternan la
 selección (varias a la vez), `Enter` confirma y `Esc` cancela. Con el picker
 abierto, `/` filtra con los mismos prefijos de `harpe agents` (`estado:`,
-`flujo:`, `paso:`, `rev:`, `a:`, `d:`), espacios como Y y texto libre; `Esc`
+`flujo:`, `paso:`, `rev:`, `a:`, `d:`), espacios como Y y texto libre; un `-`
+delante de un prefijo excluye (`-rev:off`), mientras un prefijo desconocido con
+guion sigue siendo literal; `Esc`
 cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; `--plain` los
 oculta y `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
