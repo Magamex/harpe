@@ -106,10 +106,13 @@ cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; `--plain` los
 oculta y `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
 bloqueo aparecen primero y el resto conserva el orden del daemon; `--plain` no
-reordena. Cerrar un tab
+reordena. Con la barra de filtro cerrada, `n` abre un formulario para lanzar una
+sesión nueva: escribe el comando, Enter lo crea y Esc vuelve. Las comillas
+dobles agrupan espacios, las barras invertidas se conservan, no hay shell ni
+expansión, y el comando corre en el cwd del daemon. Cerrar un tab
 sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
 cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065`,
-`docs/decisions/0066` y `docs/decisions/0067`.
+`docs/decisions/0066`, `docs/decisions/0067` y `docs/decisions/0068`.
 
 El layout del mux ya se puede guardar y recuperar. Con el prefijo armado, `s`
 abre un modal `y/N`: `y` escribe `.harpe/mux-layout.json` con backup y reemplazo
