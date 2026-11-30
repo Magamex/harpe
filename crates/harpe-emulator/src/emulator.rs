@@ -22,7 +22,7 @@ use anyhow::Result;
 
 use crate::{
     CellFlags, Cursor, CursorShape, CursorStyle, Modes, Paint, ScreenCell, ScreenSnapshot,
-    Scrollback, SearchMatch, MAX_SEARCH_MATCHES,
+    Scrollback, SearchMatch, TextRange, MAX_COPY_BYTES, MAX_SEARCH_MATCHES,
 };
 
 /// Captures OSC title changes without exposing the backend's event type.
@@ -227,6 +227,52 @@ impl Emulator {
         found
     }
 
+    /// Text of one grid line, without padding or double-width spacers.
+    /// Returns `None` outside the retained history and visible screen.
+    pub fn line_text(&self, line: i32) -> Option<String> {
+        let grid = self.term.grid();
+        if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
+            return None;
+        }
+        Some(read_columns(grid, line, 0, grid.columns() - 1))
+    }
+
+    /// Copies an inclusive cell rectangle. Each grid row is one output line;
+    /// trailing blanks are trimmed and double-width spacers are skipped. The
+    /// result is cut at whole line boundaries so no UTF-8 character is split
+    /// and never exceeds [`MAX_COPY_BYTES`].
+    pub fn selected_text(&self, range: TextRange) -> String {
+        let grid = self.term.grid();
+        let first = range
+            .start_line
+            .clamp(grid.topmost_line().0, grid.bottommost_line().0);
+        let last = range.end_line.clamp(first, grid.bottommost_line().0);
+        let columns = grid.columns() - 1;
+        let mut text = String::new();
+
+        for line in first..=last {
+            let from = if line == range.start_line {
+                range.start_col.min(columns as u16)
+            } else {
+                0
+            };
+            let to = if line == range.end_line {
+                range.end_col.min(columns as u16)
+            } else {
+                columns as u16
+            };
+            let row = read_columns(grid, line, from as usize, to as usize);
+            if text.len() + row.len() + 1 > MAX_COPY_BYTES {
+                break;
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&row);
+        }
+        text
+    }
+
     /// Builds an owned snapshot that does not borrow emulator state.
     pub fn snapshot(&self) -> ScreenSnapshot {
         let grid = self.term.grid();
@@ -286,6 +332,23 @@ fn collect_cells(
         }
     }
     cells
+}
+
+/// Text of an inclusive column slice of one grid row. Cells use one column
+/// each; wide-character padding and NUL placeholders are skipped, and trailing
+/// blanks are removed so a copy does not carry the whole screen width.
+fn read_columns(grid: &Grid<Cell>, line: i32, from: usize, to: usize) -> String {
+    let mut text = String::new();
+    for column in from..=to {
+        let cell = &grid[Point::new(Line(line), Column(column))];
+        if cell.flags.contains(CellBit::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        if cell.c != '\0' {
+            text.push(cell.c);
+        }
+    }
+    text.trim_end().to_owned()
 }
 
 /// Text of one grid row, with wide-character padding skipped and trailing

@@ -33,6 +33,8 @@ pub enum MuxAction {
     /// Prefix + ] / [: select the next/previous frozen match.
     NextMatch,
     PrevMatch,
+    /// Prefix + v: enter vi-like copy mode on the focused pane.
+    StartCopy,
     /// Prefix + c: open the picker to create a tab from live sessions.
     NewTab,
     /// Prefix + a: add sessions from the picker to the active tab.
@@ -134,6 +136,7 @@ impl Prefix {
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,
+                KeyCode::Char('v' | 'V') => MuxAction::StartCopy,
                 KeyCode::Char('d') => MuxAction::Detach,
                 KeyCode::Char('q') | KeyCode::Esc => MuxAction::Quit,
                 KeyCode::Char(digit) if digit.is_ascii_digit() => {

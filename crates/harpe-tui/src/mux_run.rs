@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use crossterm::event::{
-    self, Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent,
+    self, Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use harpe_client::pipe::{request, Client};
-use harpe_emulator::{Emulator, ScreenSnapshot};
+use harpe_emulator::{Emulator, ScreenSnapshot, TextRange};
 use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::resources::ResourceUsage;
@@ -30,6 +31,10 @@ use crate::annotations::{
     AnnotationStatus, AnnotationWatcher,
 };
 use crate::compose::{compose as compose_prompt, delegation_summary};
+use crate::copy::{
+    self, copy_action, copy_marker as copy_marker_for, point_at, selection_rows, CopyAction,
+    CopyState,
+};
 use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
@@ -293,6 +298,17 @@ pub fn search_marker(owner: &str, selected: Option<&str>, state: &SearchState) -
         return String::new();
     }
     format!(" {}", state.marker())
+}
+
+/// Logical line range and last column currently available to copy mode.
+fn copy_bounds(snapshot: &ScreenSnapshot) -> (i32, i32, u16) {
+    let offset = i32::try_from(snapshot.scrollback.display_offset).unwrap_or(i32::MAX);
+    let top = offset.saturating_neg();
+    (
+        top,
+        top + i32::from(snapshot.rows) - 1,
+        snapshot.cols.saturating_sub(1),
+    )
 }
 
 /// Compact annotation count for a pane title. `High` counts only `alto` and
@@ -728,6 +744,8 @@ pub async fn run_mux(
     let mut pending_save = false;
     let mut search = SearchState::default();
     let mut search_pane: Option<String> = None;
+    let mut copy = CopyState::default();
+    let mut copy_pane: Option<String> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -836,6 +854,101 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if copy.active && !is_detach_chord(key) {
+                        let focused = tree.tab().state.focused;
+                        let id = tree.tab().state.panes[focused].id.clone();
+                        if copy_pane.as_deref() != Some(id.as_str()) {
+                            copy.exit();
+                            copy_pane = None;
+                            continue;
+                        }
+                        let (top, bottom, max_col) = copy_bounds(&panes[focused].snapshot);
+                        let action = copy_action(key, copy.anchor.is_some());
+                        match action {
+                            CopyAction::Move(lines, cols) => {
+                                copy.move_by(lines, cols, top, bottom, max_col);
+                            }
+                            CopyAction::PageUp | CopyAction::PageDown => {
+                                let up = action == CopyAction::PageUp;
+                                if up {
+                                    panes[focused].emu.scroll_page_up();
+                                } else {
+                                    panes[focused].emu.scroll_page_down();
+                                }
+                                panes[focused].snapshot = panes[focused].emu.snapshot();
+                                // The cursor follows the page: oldest visible
+                                // line going up, newest visible line coming back.
+                                let (top, bottom, max_col) = copy_bounds(&panes[focused].snapshot);
+                                copy.move_by(
+                                    if up { i32::MIN } else { i32::MAX },
+                                    0,
+                                    top,
+                                    bottom,
+                                    max_col,
+                                );
+                            }
+                            CopyAction::Select => {
+                                copy.toggle_select();
+                                set_notice(
+                                    &mut notice,
+                                    if copy.anchor.is_some() {
+                                        "selección iniciada"
+                                    } else {
+                                        "selección liberada"
+                                    },
+                                );
+                            }
+                            CopyAction::Cancel => {
+                                copy.cancel_selection();
+                                set_notice(&mut notice, "selección cancelada");
+                            }
+                            CopyAction::Exit => {
+                                copy.exit();
+                                copy_pane = None;
+                                set_notice(&mut notice, "copia cerrada");
+                            }
+                            CopyAction::Copy => {
+                                let range = if copy.anchor.is_some() {
+                                    copy.range()
+                                } else {
+                                    TextRange {
+                                        start_line: copy.head.line,
+                                        start_col: 0,
+                                        end_line: copy.head.line,
+                                        end_col: max_col,
+                                    }
+                                };
+                                let text = panes[focused].emu.selected_text(range);
+                                if text.is_empty() {
+                                    set_notice(&mut notice, "nada que copiar");
+                                } else {
+                                    let lines = text.lines().count();
+                                    let bytes = text.len();
+                                    match copy::write_clipboard(&text).await {
+                                        Ok(()) => set_notice(
+                                            &mut notice,
+                                            format!("copiadas {lines} líneas · {bytes} bytes"),
+                                        ),
+                                        Err(error) => set_notice(
+                                            &mut notice,
+                                            format!(
+                                                "portapapeles: {}",
+                                                error
+                                                    .to_string()
+                                                    .chars()
+                                                    .take(80)
+                                                    .collect::<String>()
+                                            ),
+                                        ),
+                                    }
+                                }
+                                copy.exit();
+                                copy_pane = None;
+                            }
+                            CopyAction::Ignore => {}
+                        }
+                        continue;
+                    }
                     if search.open && !is_detach_chord(key) {
                         let focused = tree.tab().state.focused;
                         match key.code {
@@ -1036,10 +1149,22 @@ pub async fn run_mux(
                         }
                         MuxAction::StartSearch => {
                             let focused = tree.tab().state.focused;
+                            copy.exit();
+                            copy_pane = None;
                             search.query.clear();
                             search.set_matches(Vec::new());
                             search.open();
                             search_pane = Some(tree.tab().state.panes[focused].id.clone());
+                            continue;
+                        }
+                        MuxAction::StartCopy => {
+                            let focused = tree.tab().state.focused;
+                            search.close();
+                            search_pane = None;
+                            let (top, _, _) = copy_bounds(&panes[focused].snapshot);
+                            copy.enter(top);
+                            copy_pane = Some(tree.tab().state.panes[focused].id.clone());
+                            set_notice(&mut notice, "modo copia · v marca · y copia · Esc sale");
                             continue;
                         }
                         MuxAction::NextMatch | MuxAction::PrevMatch => {
@@ -1265,6 +1390,7 @@ pub async fn run_mux(
                     let size = terminal.size()?;
                     let area = Rect::new(0, 0, size.width, size.height);
                     let click = is_primary_click(mouse.kind);
+                    let body = body_area(area);
 
                     if let Some(active) = picker.as_mut() {
                         if click {
@@ -1327,9 +1453,65 @@ pub async fn run_mux(
                         }
                     }
 
+                    if copy.active {
+                        let focused = tree.tab().state.focused;
+                        let id = tree.tab().state.panes[focused].id.clone();
+                        if copy_pane.as_deref() != Some(id.as_str()) {
+                            copy.exit();
+                            copy_pane = None;
+                            continue;
+                        }
+                        let rects = tree.tab().state.rects(body);
+                        if let Some(rect) = rects.get(focused).copied().map(pane_area) {
+                            let (top, bottom, max_col) = copy_bounds(&panes[focused].snapshot);
+                            let point = point_at(
+                                mouse.column,
+                                mouse.row,
+                                rect,
+                                (panes[focused].scroll_x, panes[focused].scroll_y),
+                                panes[focused].snapshot.scrollback.display_offset,
+                            );
+                            match mouse.kind {
+                                MouseEventKind::Down(MouseButton::Left) => {
+                                    if let Some(point) = point {
+                                        copy.head = point;
+                                        copy.anchor = Some(point);
+                                    }
+                                }
+                                MouseEventKind::Drag(MouseButton::Left) => {
+                                    if let Some(point) = point {
+                                        copy.head = point;
+                                        copy.move_by(0, 0, top, bottom, max_col);
+                                    }
+                                }
+                                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                                    let up = mouse.kind == MouseEventKind::ScrollUp;
+                                    let lines = WHEEL_LINES as i32;
+                                    copy.move_by(
+                                        if up { -lines } else { lines },
+                                        0,
+                                        top,
+                                        bottom,
+                                        max_col,
+                                    );
+                                    if up {
+                                        panes[focused].emu.scroll_up_lines(WHEEL_LINES);
+                                    } else {
+                                        panes[focused].emu.scroll_down_lines(WHEEL_LINES);
+                                    }
+                                    panes[focused].snapshot = panes[focused].emu.snapshot();
+                                    let (top, bottom, max_col) =
+                                        copy_bounds(&panes[focused].snapshot);
+                                    copy.move_by(0, 0, top, bottom, max_col);
+                                }
+                                _ => {}
+                            }
+                        }
+                        continue;
+                    }
+
                     // Hover and other mouse kinds never change focus. They are
                     // still forwarded to the focused pane so scroll works there.
-                    let body = body_area(area);
                     let rects = tree.tab().state.rects(body);
                     let index = if click {
                         tree.tab()
@@ -1498,6 +1680,29 @@ pub async fn run_mux(
                             (pane.scroll_x, pane.scroll_y),
                             (pane.cols, pane.rows),
                         );
+                        if copy.active && copy_pane.as_deref() == Some(metas[index].id.as_str()) {
+                            let cols = inner
+                                .width
+                                .min(pane.cols)
+                                .min(pane.snapshot.cols.saturating_sub(pane.scroll_x));
+                            let rows = inner
+                                .height
+                                .min(pane.rows)
+                                .min(pane.snapshot.rows.saturating_sub(pane.scroll_y));
+                            let buffer = frame.buffer_mut();
+                            for (row, first, last) in selection_rows(
+                                &copy,
+                                pane.snapshot.scrollback.display_offset,
+                                rows,
+                                cols,
+                                (pane.scroll_x, pane.scroll_y),
+                            ) {
+                                for col in first..=last {
+                                    buffer[(inner.x + col, inner.y + row)].modifier |=
+                                        Modifier::REVERSED;
+                                }
+                            }
+                        }
                     }
                     let meta = &metas[index];
                     let usage = infos
@@ -1506,7 +1711,7 @@ pub async fn run_mux(
                         .unwrap_or_default();
                     let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
                     let title = format!(
-                        "{}{} f:{}{}{}{}{} ",
+                        "{}{} f:{}{}{}{}{}{} ",
                         pane_title(
                             &label,
                             index,
@@ -1529,6 +1734,7 @@ pub async fn run_mux(
                         trace_marker(plain, pane_trace.get(&meta.id)),
                         step_marker(plain, steps.get(&meta.id).copied()),
                         search_marker(&meta.id, search_pane.as_deref(), &search),
+                        copy_marker_for(&meta.id, copy_pane.as_deref(), &copy),
                     );
                     let border = if index == focused {
                         Style::default().fg(Color::Cyan)
@@ -1550,9 +1756,22 @@ pub async fn run_mux(
                     if let Some(rect) = rects.get(focused) {
                         let pane = &panes[focused];
                         let inner = pane_area(*rect);
-                        if let Some(position) =
+                        let copying =
+                            copy.active && copy_pane.as_deref() == Some(metas[focused].id.as_str());
+                        let position = if copying {
+                            let row = i64::from(copy.head.line)
+                                + i64::try_from(pane.snapshot.scrollback.display_offset)
+                                    .unwrap_or(i64::MAX)
+                                - i64::from(pane.scroll_y);
+                            let col = i64::from(copy.head.col) - i64::from(pane.scroll_x);
+                            (row >= 0 && col >= 0).then_some(Position {
+                                x: col as u16,
+                                y: row as u16,
+                            })
+                        } else {
                             viewport_cursor(&pane.snapshot, (pane.scroll_x, pane.scroll_y))
-                        {
+                        };
+                        if let Some(position) = position {
                             if position.x < inner.width && position.y < inner.height {
                                 frame.set_cursor_position(Position {
                                     x: inner.x + position.x,
@@ -1692,10 +1911,15 @@ pub async fn run_mux(
                     );
                 }
 
-                if search.open {
+                if copy.active || search.open {
                     let rect = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
                     frame.render_widget(Clear, rect);
-                    frame.render_widget(Paragraph::new(search.input_line()), rect);
+                    let line = if copy.active {
+                        copy.status_line()
+                    } else {
+                        search.input_line()
+                    };
+                    frame.render_widget(Paragraph::new(line), rect);
                 }
             })?;
             last_frame = Instant::now();

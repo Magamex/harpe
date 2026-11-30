@@ -11,6 +11,9 @@ pub use emulator::Emulator;
 /// Upper bound on the matches returned by one search query.
 pub const MAX_SEARCH_MATCHES: usize = 500;
 
+/// Upper bound on the bytes returned by one copy selection.
+pub const MAX_COPY_BYTES: usize = 16 * 1024;
+
 /// One literal match found in the terminal buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchMatch {
@@ -18,6 +21,16 @@ pub struct SearchMatch {
     pub line: i32,
     /// Character column within the joined logical line.
     pub column: usize,
+}
+
+/// Inclusive grid rectangle to copy. Negative lines are scrollback; columns
+/// are zero-based cell positions, so a double-width character occupies two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextRange {
+    pub start_line: i32,
+    pub start_col: u16,
+    pub end_line: i32,
+    pub end_col: u16,
 }
 
 /// A foreground or background color, normalized away from `vte` types.

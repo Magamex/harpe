@@ -445,5 +445,17 @@ configuración global ni escritura. Tests primero, verificación automática en
 verde y comprobación interactiva en PTY real con 80 líneas emitidas tras el
 attach; verificado y commiteado en `be7e2b8`.
 
+Trigésimo tercer slice del flujo propio implementado: modo copia en el mux
+(`docs/decisions/0052`). `Prefijo+v` abre un modo vi acotado sobre el panel
+enfocado: `h/j/k/l` y flechas mueven, `v` marca, `y` o `Enter` copian al
+portapapeles del sistema y `Esc` cancela la selección antes de salir. El ratón
+selecciona con clic y arrastre, la rueda desplaza el historial de Harpe y el
+título lleva `copia`, `copia Nc` o `copia NL`, también en `--plain`. La
+extracción es propia, con topes de columnas y 16 KiB; el portapapeles usa
+herramientas del SO sin dependencias ni archivos nuevos. Sin daemon, protocolo,
+hooks, configuración global ni llamada a modelo. Tests primero, verificación
+automática en verde y comprobación interactiva en PTY real con copia verificada
+en el portapapeles; pendiente de revisión humana.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
