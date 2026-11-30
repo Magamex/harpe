@@ -9,6 +9,7 @@
 /// need the same bound. `harpe_server::session` re-exports it.
 pub const SCROLLBACK_LIMIT: usize = 10_000;
 
+pub mod copy;
 pub mod help;
 pub mod input;
 pub mod pipe;

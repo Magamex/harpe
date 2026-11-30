@@ -32,8 +32,8 @@ use crate::annotations::{
 };
 use crate::compose::{compose as compose_prompt, delegation_summary};
 use crate::copy::{
-    self, copy_action, copy_marker as copy_marker_for, point_at, selection_rows, CopyAction,
-    CopyState,
+    self, copy_action, copy_bounds, copy_marker as copy_marker_for, point_at, selection_rows,
+    CopyAction, CopyState,
 };
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
 use crate::input::{
@@ -299,17 +299,6 @@ pub fn search_marker(owner: &str, selected: Option<&str>, state: &SearchState) -
         return String::new();
     }
     format!(" {}", state.marker())
-}
-
-/// Logical line range and last column currently available to copy mode.
-fn copy_bounds(snapshot: &ScreenSnapshot) -> (i32, i32, u16) {
-    let offset = i32::try_from(snapshot.scrollback.display_offset).unwrap_or(i32::MAX);
-    let top = offset.saturating_neg();
-    (
-        top,
-        top + i32::from(snapshot.rows) - 1,
-        snapshot.cols.saturating_sub(1),
-    )
 }
 
 /// Compact annotation count for a pane title. `High` counts only `alto` and

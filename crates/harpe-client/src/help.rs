@@ -120,6 +120,7 @@ pub fn viewer_help_lines() -> Vec<String> {
         " F1            abre o cierra esta ayuda".to_owned(),
         " F2            buscar en scrollback".to_owned(),
         " F3 / Mayús+F3 coincidencia siguiente / anterior".to_owned(),
+        " F4            modo copia: v marca · y copia · Esc sale".to_owned(),
         " Ctrl+Shift+Q  desadjunta y deja vivo el PTY".to_owned(),
         " Mayús+RePág   historial local sin pantalla alternativa".to_owned(),
         " Mayús+ReAv    historial local sin pantalla alternativa".to_owned(),

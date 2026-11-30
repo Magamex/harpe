@@ -27,6 +27,7 @@ fn viewer_help_is_bounded_and_names_the_real_controls() {
         "F1",
         "F2",
         "F3",
+        "F4",
         "Ctrl+Shift+Q",
         "Mayús+RePág",
         "Mayús+ReAv",

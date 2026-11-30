@@ -8,15 +8,20 @@ use anyhow::{bail, Context, Result};
 use crossterm::cursor::{SetCursorStyle, Show};
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event as CtEvent, KeyCode, KeyModifiers,
+    MouseButton, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
-use harpe_emulator::{CursorShape, CursorStyle, Emulator};
+use harpe_emulator::{CursorShape, CursorStyle, Emulator, TextRange};
 // The recording codec is the canonical base64 representation on the wire;
 // `tests/server_conformance.rs` checks it matches `crate::protocol`.
 use harpe_pty::recording::{b64_decode, b64_encode};
 use serde_json::{json, Value};
 
+use crate::copy::{
+    clears_copy_notice, copy_bounds, point_at, selection_rows, viewer_copy_action, write_clipboard,
+    CopyAction, CopyState, ViewerCopyAction,
+};
 use crate::help::{viewer_help_action, viewer_help_lines, ViewerHelpAction, VIEWER_HELP_TITLE};
 use crate::input::{
     focus_to_bytes, is_exit_key, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes,
@@ -124,6 +129,8 @@ pub async fn attach_view_with_token(
     let mut detach_requested = false;
     let mut help_open = false;
     let mut search = SearchState::default();
+    let mut copy = CopyState::default();
+    let mut copy_notice: Option<String> = None;
 
     loop {
         match tokio::time::timeout(Duration::from_millis(16), client.next_event()).await {
@@ -145,13 +152,96 @@ pub async fn attach_view_with_token(
             let input_event = event::read()?;
             // Only keys and resizes matter while an overlay is up. Paste,
             // mouse and focus would otherwise leak into the child PTY.
-            if (help_open || search.open)
+            if (help_open || search.open || copy.active)
                 && !matches!(input_event, CtEvent::Key(_) | CtEvent::Resize(_, _))
             {
                 continue;
             }
             match input_event {
                 CtEvent::Key(key) => {
+                    if clears_copy_notice(key) {
+                        copy_notice = None;
+                    }
+                    if copy.active {
+                        if let ViewerCopyAction::Action(action) =
+                            viewer_copy_action(key, true, copy.anchor.is_some())
+                        {
+                            let snapshot = emulator.snapshot();
+                            let (top, bottom, max_col) = copy_bounds(&snapshot);
+                            match action {
+                                CopyAction::Move(lines, cols) => {
+                                    copy.move_by(lines, cols, top, bottom, max_col);
+                                }
+                                CopyAction::PageUp | CopyAction::PageDown => {
+                                    let up = action == CopyAction::PageUp;
+                                    if up {
+                                        emulator.scroll_page_up();
+                                    } else {
+                                        emulator.scroll_page_down();
+                                    }
+                                    let (top, bottom, max_col) = copy_bounds(&emulator.snapshot());
+                                    copy.move_by(
+                                        if up { i32::MIN } else { i32::MAX },
+                                        0,
+                                        top,
+                                        bottom,
+                                        max_col,
+                                    );
+                                }
+                                CopyAction::Select => copy.toggle_select(),
+                                CopyAction::Cancel => copy.cancel_selection(),
+                                CopyAction::Exit => copy.exit(),
+                                CopyAction::Copy => {
+                                    let range = if copy.anchor.is_some() {
+                                        copy.range()
+                                    } else {
+                                        TextRange {
+                                            start_line: copy.head.line,
+                                            start_col: 0,
+                                            end_line: copy.head.line,
+                                            end_col: max_col,
+                                        }
+                                    };
+                                    let text = emulator.selected_text(range);
+                                    if text.is_empty() {
+                                        copy_notice = Some("nada que copiar".to_owned());
+                                    } else {
+                                        let lines = text.lines().count();
+                                        let bytes = text.len();
+                                        match write_clipboard(&text).await {
+                                            Ok(()) => {
+                                                copy_notice = Some(format!(
+                                                    "copiadas {lines} líneas · {bytes} bytes"
+                                                ));
+                                            }
+                                            Err(error) => {
+                                                copy_notice = Some(format!(
+                                                    "portapapeles: {}",
+                                                    error
+                                                        .to_string()
+                                                        .chars()
+                                                        .take(60)
+                                                        .collect::<String>()
+                                                ));
+                                            }
+                                        }
+                                    }
+                                    copy.exit();
+                                }
+                                CopyAction::Ignore => {}
+                            }
+                        } else if matches!(
+                            viewer_copy_action(key, true, copy.anchor.is_some()),
+                            ViewerCopyAction::Exit
+                        ) {
+                            copy.exit();
+                        }
+                        // Copy mode consumes every key except the detach
+                        // chord, which still reaches the viewer below.
+                        if !is_exit_key(key) {
+                            continue;
+                        }
+                    }
                     if search.open {
                         match viewer_search_action(key, true) {
                             ViewerSearchAction::Close => search.close(),
@@ -197,8 +287,18 @@ pub async fn attach_view_with_token(
                         ViewerHelpAction::Pass => {}
                     }
                     if matches!(viewer_search_action(key, false), ViewerSearchAction::Open) {
+                        copy.exit();
                         search.restart();
                         search.refresh(&emulator);
+                        continue;
+                    }
+                    if matches!(
+                        viewer_copy_action(key, false, false),
+                        ViewerCopyAction::Open
+                    ) {
+                        search.close();
+                        let (top, _, _) = copy_bounds(&emulator.snapshot());
+                        copy.enter(top);
                         continue;
                     }
                     if is_exit_key(key) {
@@ -242,22 +342,70 @@ pub async fn attach_view_with_token(
                     }
                 }
                 CtEvent::Mouse(mouse) => {
-                    let modes = emulator.snapshot().modes;
-                    match wheel_action(mouse, modes) {
-                        WheelAction::ScrollUp => emulator.scroll_up_lines(WHEEL_LINES),
-                        WheelAction::ScrollDown => emulator.scroll_down_lines(WHEEL_LINES),
-                        WheelAction::Forward => {
-                            let bytes = mouse_to_bytes(mouse, modes);
-                            if !bytes.is_empty() {
-                                client
-                                    .send_event(json!({
-                                        "event": "input",
-                                        "data": b64_encode(&bytes),
-                                    }))
-                                    .await?;
+                    if copy.active {
+                        let snapshot = emulator.snapshot();
+                        let (top, bottom, max_col) = copy_bounds(&snapshot);
+                        let point = point_at(
+                            mouse.column,
+                            mouse.row,
+                            ratatui::layout::Rect::new(0, 0, snapshot.cols, snapshot.rows),
+                            (0, 0),
+                            snapshot.scrollback.display_offset,
+                        );
+                        match mouse.kind {
+                            MouseEventKind::Down(MouseButton::Left) => {
+                                if let Some(point) = point {
+                                    copy.head = point;
+                                    copy.anchor = Some(point);
+                                }
                             }
+                            MouseEventKind::Drag(MouseButton::Left) => {
+                                if let Some(point) = point {
+                                    copy.head = point;
+                                    copy.move_by(0, 0, top, bottom, max_col);
+                                }
+                            }
+                            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                                let up = mouse.kind == MouseEventKind::ScrollUp;
+                                copy.move_by(
+                                    if up {
+                                        -(WHEEL_LINES as i32)
+                                    } else {
+                                        WHEEL_LINES as i32
+                                    },
+                                    0,
+                                    top,
+                                    bottom,
+                                    max_col,
+                                );
+                                if up {
+                                    emulator.scroll_up_lines(WHEEL_LINES);
+                                } else {
+                                    emulator.scroll_down_lines(WHEEL_LINES);
+                                }
+                                let (top, bottom, max_col) = copy_bounds(&emulator.snapshot());
+                                copy.move_by(0, 0, top, bottom, max_col);
+                            }
+                            _ => {}
                         }
-                        WheelAction::Ignore => {}
+                    } else {
+                        let modes = emulator.snapshot().modes;
+                        match wheel_action(mouse, modes) {
+                            WheelAction::ScrollUp => emulator.scroll_up_lines(WHEEL_LINES),
+                            WheelAction::ScrollDown => emulator.scroll_down_lines(WHEEL_LINES),
+                            WheelAction::Forward => {
+                                let bytes = mouse_to_bytes(mouse, modes);
+                                if !bytes.is_empty() {
+                                    client
+                                        .send_event(json!({
+                                            "event": "input",
+                                            "data": b64_encode(&bytes),
+                                        }))
+                                        .await?;
+                                }
+                            }
+                            WheelAction::Ignore => {}
+                        }
                     }
                 }
                 CtEvent::FocusGained | CtEvent::FocusLost => {
@@ -301,6 +449,31 @@ pub async fn attach_view_with_token(
         if let Some(lines) = help_lines.as_ref() {
             let help = Some((VIEWER_HELP_TITLE, lines.as_slice()));
             renderer.draw_if_changed_with_help(&snapshot, &mut render_stats, help)?;
+        } else if copy.active || copy_notice.is_some() {
+            let status: Option<String> = if let Some(notice) = copy_notice.as_deref() {
+                Some(format!("copia · {notice}"))
+            } else if copy.active {
+                Some(copy.status_line())
+            } else {
+                None
+            };
+            let rows = if copy.active {
+                selection_rows(
+                    &copy,
+                    snapshot.scrollback.display_offset,
+                    snapshot.rows,
+                    snapshot.cols,
+                    (0, 0),
+                )
+            } else {
+                Vec::new()
+            };
+            renderer.draw_if_changed_with_copy(
+                &snapshot,
+                &mut render_stats,
+                status.as_deref(),
+                &rows,
+            )?;
         } else {
             let bar = if search.open {
                 Some(search.input_line())

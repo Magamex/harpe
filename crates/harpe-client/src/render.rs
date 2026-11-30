@@ -27,8 +27,15 @@ use serde::Serialize;
 /// the render cache lets the bar replace the help without a stale frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Overlay<'a> {
-    Help { title: &'a str, lines: &'a [String] },
+    Help {
+        title: &'a str,
+        lines: &'a [String],
+    },
     Bar(&'a str),
+    Copy {
+        status: &'a str,
+        rows: &'a [(u16, u16, u16)],
+    },
 }
 
 impl Overlay<'_> {
@@ -36,6 +43,7 @@ impl Overlay<'_> {
         match self {
             Overlay::Help { .. } => 1,
             Overlay::Bar(_) => 2,
+            Overlay::Copy { .. } => 3,
         }
     }
 }
@@ -369,6 +377,7 @@ pub struct Renderer<B: Backend> {
     last_version: Option<u64>,
     last_overlay: u8,
     last_bar: String,
+    last_copy: String,
     last_draw: Option<Instant>,
     min_interval: Duration,
 }
@@ -402,6 +411,7 @@ where
             last_version: None,
             last_overlay: 0,
             last_bar: String::new(),
+            last_copy: String::new(),
             last_draw: None,
             min_interval: Duration::from_micros(1_000_000 / fps.max(1) as u64),
         })
@@ -426,6 +436,7 @@ where
         help: Option<(&str, &[String])>,
     ) -> Result<bool> {
         self.last_bar.clear();
+        self.last_copy.clear();
         self.draw_inner(
             snapshot,
             stats,
@@ -454,7 +465,35 @@ where
         } else {
             self.last_bar.clear();
         }
+        self.last_copy.clear();
         self.draw_inner(snapshot, stats, true, bar.map(Overlay::Bar), force)
+    }
+
+    /// Same cache, with a copy-mode status line and a reversed selection drawn
+    /// over the snapshot. Moving the head changes the signature even when the
+    /// PTY is idle; closing the mode leaves the idle cache untouched.
+    pub fn draw_if_changed_with_copy(
+        &mut self,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+        status: Option<&str>,
+        rows: &[(u16, u16, u16)],
+    ) -> Result<bool> {
+        self.last_bar.clear();
+        let signature = format!("{}|{rows:?}", status.unwrap_or(""));
+        let force = status.is_some_and(|_| signature != self.last_copy);
+        if force {
+            self.last_copy = signature;
+        } else if status.is_none() {
+            self.last_copy.clear();
+        }
+        self.draw_inner(
+            snapshot,
+            stats,
+            true,
+            status.map(|text| Overlay::Copy { status: text, rows }),
+            force,
+        )
     }
 
     /// Final draw: respects the version cache but ignores the FPS cap.
@@ -499,6 +538,15 @@ where
                     render_help_panel(frame, frame.area(), title, lines);
                 }
                 Some(Overlay::Bar(text)) => render_search_bar(frame, frame.area(), text),
+                Some(Overlay::Copy { status, rows }) => {
+                    let buffer = frame.buffer_mut();
+                    for &(row, first, last) in rows {
+                        for col in first..=last {
+                            buffer[(col, row)].modifier |= Modifier::REVERSED;
+                        }
+                    }
+                    render_search_bar(frame, frame.area(), status);
+                }
                 None => {}
             }
         })?;
