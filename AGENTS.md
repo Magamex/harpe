@@ -669,5 +669,17 @@ automática en verde (`OK targets: 103`) y comprobación en PTY real con daemon 
 mux en directorios distintos: `cmd.exe /c cd` mostró el cwd del mux, no el del
 daemon; verificado y commiteado en `cac757a`.
 
+Quincuagésimo primer slice del flujo propio implementado: copiar id y comando
+desde el picker (`docs/decisions/0070`). Con la barra y el formulario cerrados,
+`y` copia el id completo de la fila enfocada y `c` su comando al portapapeles
+del sistema, con el mismo recorte de 512 caracteres y filtro de controles de
+`0059`; con la barra abierta siguen siendo texto. La ayuda compartida queda en
+`en picker / filtra (Y) · n nueva · y/c copian`. Sin daemon, protocolo, hooks,
+configuración global, archivos nuevos ni llamada a modelo. Tests primero
+(`picker_filter` de 18 a 21 contratos), verificación automática en verde
+(`OK targets: 103`) y comprobación en PTY real: `y` copió el id exacto, `c` el
+comando exacto, `/y` no cambió el portapapeles; verificado y commiteado en
+`904356e`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
