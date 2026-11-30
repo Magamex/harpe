@@ -557,5 +557,19 @@ sesiones: `/codex` mostró `?1/1`, `q` se escribió en la consulta sin salir,
 `Esc` conservó la selección y `Enter` adjuntó esa fila; verificado y commiteado
 en `1ad6692`.
 
+Cuadragésimo segundo slice del flujo propio implementado: filtro por estado en
+la barra lateral (`docs/decisions/0061`). La consulta de `/` acepta `estado:`,
+`flujo:` y `paso:` sobre campos ya derivados del detector, el workflow y el
+paso determinista; `estado:bloqueado` y `flujo:decision` son alias declarados,
+y un prefijo desconocido sigue siendo texto libre. Con la barra abierta, `j` y
+`k` se escriben y sólo las flechas navegan: se corrigió así un defecto de 0060
+que impedía teclear `flujo:`. La selección sigue anclada por id tras cada poll.
+Sin daemon, protocolo, hooks, configuración global, dependencias ni llamada a
+modelo. Tests primero (de 7 a 11 contratos), verificación automática en verde
+(`OK targets: 101`) y comprobación en PTY real con evidencia de decisión:
+`estado:done`, `flujo:decision`, `estado:bloqueado` y `paso:decidir` mostraron
+`?1/3`, la flecha pasó a `?2/3` y `Esc` conservó la fila; verificado y
+commiteado en `e7864f8`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
