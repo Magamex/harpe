@@ -1,7 +1,7 @@
 # 0063 — Filtro por evidencia en la barra lateral de agentes
 
 Fecha: 2026-11-30
-Estado: implementado; verificado y commiteado en `46da91e`
+Estado: implementado; verificado y commiteado en `46da91e`, `2f11792` y `4702a61`
 
 ## Contexto
 
