@@ -1,7 +1,7 @@
 # 0058 — Resaltar coincidencias de búsqueda en el grid
 
 Fecha: 2026-11-30
-Estado: implementado; verificado; pendiente de commit
+Estado: implementado; verificado y commiteado en `0329537`
 
 ## Contexto
 
