@@ -36,6 +36,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "a:",
         "d:",
         "prefijos con espacio",
+        "en picker",
     ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }

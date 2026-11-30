@@ -66,6 +66,7 @@ fn help_lines_are_bounded_and_name_every_mode() {
         "t · T",
         "w · W",
         "c · a · x",
+        "en picker",
         "g",
         "/",
         "]",

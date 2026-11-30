@@ -95,6 +95,32 @@ impl AgentRow {
     pub fn blocked(&self) -> bool {
         self.needs_decision || self.workflow == WorkflowState::NeedsDecision
     }
+
+    /// Minimal row for a session picker entry. The mux fills the evidence
+    /// fields from the same profile-filtered watchers it uses for panel titles;
+    /// a default row simply has no evidence yet.
+    pub fn for_picker(id: String, label: String, state: String) -> Self {
+        Self {
+            id,
+            label: label.clone(),
+            command: label,
+            state,
+            needs_decision: false,
+            workflow: WorkflowState::Working,
+            workflow_rule: "working",
+            step: NextKind::Continue,
+            alive: true,
+            lines: 0,
+            bytes: 0,
+            limit: 0,
+            pid: None,
+            usage: ResourceUsage::default(),
+            profile: String::new(),
+            review: ReviewStatus::NoCandidates,
+            annotations: AnnotationStatus::NoFindings,
+            trace: TraceStatus::NoEvents,
+        }
+    }
 }
 
 /// A decision notice is emitted only when an agent *enters* the blocked state.
@@ -284,6 +310,26 @@ fn matches_filter(row: &AgentRow, field: FilterField, needle: &str) -> bool {
     }
 }
 
+/// Indices of rows matching a composite query. The mux session picker reuses
+/// this exact function, so the sidebar and the overlay cannot disagree about a
+/// prefix, a continuation or the AND semantics. An empty query sees every row.
+pub fn filter_indices<'a>(rows: impl IntoIterator<Item = &'a AgentRow>, query: &str) -> Vec<usize> {
+    let rows: Vec<&AgentRow> = rows.into_iter().collect();
+    if query.trim().is_empty() {
+        return (0..rows.len()).collect();
+    }
+    let clauses = split_filter_query(query);
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            clauses
+                .iter()
+                .all(|clause| matches_filter(row, clause.field, &clause.needle))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
 /// Literal row filter for the sidebar. `visible` holds indices into the
 /// dashboard's rows, never ids or text, so it can be rebuilt after every poll
 /// without changing which agent the operator was looking at.
@@ -324,21 +370,7 @@ impl AgentFilter {
     }
 
     pub fn recompute(&mut self, rows: &[AgentRow]) {
-        if self.query.is_empty() {
-            self.visible = (0..rows.len()).collect();
-            return;
-        }
-        let clauses = split_filter_query(&self.query);
-        self.visible = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                clauses
-                    .iter()
-                    .all(|clause| matches_filter(row, clause.field, &clause.needle))
-            })
-            .map(|(index, _)| index)
-            .collect();
+        self.visible = filter_indices(rows.iter(), &self.query);
     }
 
     /// `?i/n` for the bar: the position of the selected row among the visible

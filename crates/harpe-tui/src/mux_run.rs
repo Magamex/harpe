@@ -17,7 +17,9 @@ use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
-use harpe_workflow::{next as next_workflow, DelegationSummary, NextKind};
+use harpe_workflow::{
+    derive as derive_workflow, next as next_workflow, DelegationSummary, NextKind, WorkflowState,
+};
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
@@ -51,7 +53,7 @@ use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
 use crate::search::{highlight_rows, SearchState};
 use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
-use crate::workflow::{observe, observe_for, step_for};
+use crate::workflow::{filter_for_plan, observe, observe_for, step_for};
 use crate::workspaces::{
     parse_tab_spec, tab_bar_width, tab_ranges, topbar_controls, topbar_hit, TabSpec, TopbarHit,
     Workspaces, CLOSE_TAB_LABEL, NEW_TAB_LABEL,
@@ -494,6 +496,59 @@ fn steps_for(
         .collect()
 }
 
+/// Evidence carried by picker rows only. It is assembled when the picker opens
+/// from the same profile-filtered observations the panel titles use, so a
+/// per-second poll never pays for an extra git diff.
+#[derive(Default)]
+struct PickerFilterEvidence {
+    steps: HashMap<String, NextKind>,
+    workflows: HashMap<String, WorkflowState>,
+    review: HashMap<String, ReviewStatus>,
+    annotations: HashMap<String, AnnotationStatus>,
+    trace: HashMap<String, TraceStatus>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn picker_evidence(
+    dir: &Path,
+    sessions: &[SessionInfo],
+    config: Option<&ProfileConfig>,
+    steps: &HashMap<String, NextKind>,
+    annotations: &HashMap<String, AnnotationStatus>,
+    trace: &HashMap<String, TraceStatus>,
+) -> PickerFilterEvidence {
+    let base = observe(dir);
+    let fallback = ProfileConfig::default();
+    let repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let review = observe_review(&repo, dir);
+    let mut evidence = PickerFilterEvidence {
+        steps: steps.clone(),
+        workflows: HashMap::new(),
+        review: HashMap::new(),
+        annotations: annotations.clone(),
+        trace: trace.clone(),
+    };
+    for info in sessions {
+        let id = &info.id;
+        let plan = config.unwrap_or(&fallback).plan(Some(id));
+        let mut inputs = base.clone();
+        inputs.agent_state = info.state.clone();
+        evidence.workflows.insert(
+            id.clone(),
+            derive_workflow(&filter_for_plan(&inputs, &plan)).state,
+        );
+        evidence.review.insert(
+            id.clone(),
+            if plan.review_required {
+                review.clone()
+            } else {
+                ReviewStatus::Off
+            },
+        );
+    }
+    evidence
+}
+
 /// Compose the bounded prompt for one panel on demand. It reuses the cached,
 /// profile-filtered trace and annotation observations where possible, freezes a
 /// fresh review candidate for the text, and never writes or executes anything.
@@ -547,27 +602,71 @@ fn flow_label(config: Option<&ProfileConfig>, cost: &CostReport, id: &str) -> St
     }
 }
 
-fn picker_entries(sessions: &[SessionInfo], plain: bool, tokens: &Tokens) -> Vec<PickerEntry> {
+#[allow(clippy::too_many_arguments)]
+fn picker_entries(
+    sessions: &[SessionInfo],
+    plain: bool,
+    tokens: &Tokens,
+    evidence: &PickerFilterEvidence,
+) -> Vec<PickerEntry> {
     sessions
         .iter()
         .filter(|info| attachable(info, tokens))
         .map(|info| {
-            PickerEntry::new(
+            let mut entry = PickerEntry::new(
                 info.id.clone(),
                 info.command.join(" "),
-                visible_state(plain, Some(&info.state)),
-            )
+                visible_state(plain, Some(&info.state)).to_owned(),
+            );
+            // The row carries the same derived fields the panel titles use.
+            // `--plain` still hides them on screen, but the filter is a client
+            // control and keeps working over screened counts and levels: no
+            // note, path, token or hash is ever copied into a row.
+            entry.row.state = info.state.clone();
+            entry.row.needs_decision = info.needs_decision;
+            entry.row.workflow = evidence
+                .workflows
+                .get(&info.id)
+                .cloned()
+                .unwrap_or(WorkflowState::Working);
+            entry.row.step = evidence
+                .steps
+                .get(&info.id)
+                .copied()
+                .unwrap_or(NextKind::Continue);
+            entry.row.review = evidence
+                .review
+                .get(&info.id)
+                .cloned()
+                .unwrap_or(ReviewStatus::NoCandidates);
+            entry.row.annotations = evidence
+                .annotations
+                .get(&info.id)
+                .cloned()
+                .unwrap_or(AnnotationStatus::NoFindings);
+            entry.row.trace = evidence
+                .trace
+                .get(&info.id)
+                .cloned()
+                .unwrap_or(TraceStatus::NoEvents);
+            entry
         })
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn open_picker(
     control: &mut Client,
     mode: PickerMode,
     infos: &mut HashMap<String, SessionInfo>,
     states: &mut HashMap<String, String>,
+    profile_dir: &Path,
+    profile_config: Option<&ProfileConfig>,
     plain: bool,
     tokens: &Tokens,
+    steps: &HashMap<String, NextKind>,
+    annotations: &HashMap<String, AnnotationStatus>,
+    trace: &HashMap<String, TraceStatus>,
 ) -> Result<Option<Picker>> {
     let sessions = fetch_sessions(control).await?;
     *infos = sessions
@@ -579,7 +678,15 @@ async fn open_picker(
         .iter()
         .map(|info| (info.id.clone(), info.state.clone()))
         .collect();
-    let entries = picker_entries(&sessions, plain, tokens);
+    let evidence = picker_evidence(
+        profile_dir,
+        &sessions,
+        profile_config,
+        steps,
+        annotations,
+        trace,
+    );
+    let entries = picker_entries(&sessions, plain, tokens, &evidence);
     if entries.is_empty() {
         return Ok(None);
     }
@@ -594,10 +701,29 @@ async fn open_picker_or_notice(
     states: &mut HashMap<String, String>,
     picker: &mut Option<Picker>,
     notice: &mut Option<(String, Instant)>,
+    profile_dir: &Path,
+    profile_config: Option<&ProfileConfig>,
     plain: bool,
     tokens: &Tokens,
+    steps: &HashMap<String, NextKind>,
+    annotations: &HashMap<String, AnnotationStatus>,
+    trace: &HashMap<String, TraceStatus>,
 ) -> Result<()> {
-    match open_picker(control, mode, infos, states, plain, tokens).await? {
+    match open_picker(
+        control,
+        mode,
+        infos,
+        states,
+        profile_dir,
+        profile_config,
+        plain,
+        tokens,
+        steps,
+        annotations,
+        trace,
+    )
+    .await?
+    {
         Some(active) => *picker = Some(active),
         None => set_notice(notice, "sin sesiones"),
     }
@@ -1038,7 +1164,7 @@ pub async fn run_mux(
                         }
                         continue;
                     }
-                    if picker.is_some() {
+                    if picker.is_some() && !is_detach_chord(key) {
                         let (handled, mode) = {
                             let active = picker.as_mut().expect("picker checked above");
                             (active.handle_key(key), active.mode)
@@ -1267,8 +1393,13 @@ pub async fn run_mux(
                                 &mut states,
                                 &mut picker,
                                 &mut notice,
+                                &profile_dir,
+                                profile_config.as_ref(),
                                 plain,
                                 tokens,
+                                &steps,
+                                &pane_annotations,
+                                &pane_trace,
                             )
                             .await?;
                         }
@@ -1280,8 +1411,13 @@ pub async fn run_mux(
                                 &mut states,
                                 &mut picker,
                                 &mut notice,
+                                &profile_dir,
+                                profile_config.as_ref(),
                                 plain,
                                 tokens,
+                                &steps,
+                                &pane_annotations,
+                                &pane_trace,
                             )
                             .await?;
                         }
@@ -1402,11 +1538,14 @@ pub async fn run_mux(
                     if let Some(active) = picker.as_mut() {
                         if click {
                             let rect = picker_rect(area);
-                            if let Some(row) =
-                                picker_row_at(mouse.column, mouse.row, rect, active.entries.len())
-                            {
-                                active.cursor = row;
-                                active.toggle();
+                            let rows = usize::from(rect.height.saturating_sub(2));
+                            let start = active.window_start(rows);
+                            let count = active.filter.visible().len().saturating_sub(start);
+                            if let Some(row) = picker_row_at(mouse.column, mouse.row, rect, count) {
+                                if let Some(index) = active.entry_at_window_row(row, rows) {
+                                    active.cursor = index;
+                                    active.toggle();
+                                }
                             }
                         }
                         continue;
@@ -1436,8 +1575,13 @@ pub async fn run_mux(
                                     &mut states,
                                     &mut picker,
                                     &mut notice,
+                                    &profile_dir,
+                                    profile_config.as_ref(),
                                     plain,
                                     tokens,
+                                    &steps,
+                                    &pane_annotations,
+                                    &pane_trace,
                                 )
                                 .await?;
                                 continue;
@@ -1830,16 +1974,25 @@ pub async fn run_mux(
                         rect,
                     );
                     let rows = usize::from(rect.height.saturating_sub(2));
-                    for (index, entry) in active.entries.iter().take(rows).enumerate() {
-                        let y = rect.y.saturating_add(1).saturating_add(index as u16);
+                    let start = active.window_start(rows);
+                    for (offset, index) in active
+                        .filter
+                        .visible()
+                        .iter()
+                        .skip(start)
+                        .take(rows)
+                        .enumerate()
+                    {
+                        let entry = &active.entries[*index];
+                        let y = rect.y.saturating_add(1).saturating_add(offset as u16);
                         let marker = if active.selected.contains(&entry.id) {
                             "●"
-                        } else if index == active.cursor {
+                        } else if *index == active.cursor {
                             ">"
                         } else {
                             " "
                         };
-                        let style = if index == active.cursor {
+                        let style = if *index == active.cursor {
                             Style::default()
                                 .fg(Color::Yellow)
                                 .add_modifier(Modifier::REVERSED)
@@ -1863,12 +2016,16 @@ pub async fn run_mux(
                         );
                     }
                     if rect.height >= 3 {
+                        let footer = if active.filter.open {
+                            active.filter_footer(usize::from(rect.width.saturating_sub(2)))
+                        } else {
+                            "↑↓ mover · espacio selecciona · Enter confirma · Esc cancela"
+                                .to_owned()
+                        };
                         frame.render_widget(
-                            Paragraph::new(
-                                "↑↓ mover · espacio selecciona · Enter confirma · Esc cancela",
-                            )
-                            .alignment(Alignment::Center)
-                            .style(Style::default().fg(Color::Gray)),
+                            Paragraph::new(footer)
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
                             Rect::new(
                                 rect.x + 1,
                                 rect.y + rect.height - 1,
@@ -2505,7 +2662,7 @@ mod tests {
             session_info("con-token", true),
         ];
         let tokens = HashMap::from([("con-token".to_owned(), "t".to_owned())]);
-        let entries = picker_entries(&sessions, false, &tokens);
+        let entries = picker_entries(&sessions, false, &tokens, &PickerFilterEvidence::default());
         assert_eq!(
             entries
                 .iter()

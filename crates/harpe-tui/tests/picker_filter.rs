@@ -1,0 +1,227 @@
+//! Contracts for the mux session picker's composite filter. It is view
+//! geometry over entries supplied by the interactive loop: no daemon, PTY,
+//! token or file is touched here.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use harpe_review::Level;
+use harpe_tui::annotations::{AnnotationStatus, AnnotationView};
+use harpe_tui::picker::{Picker, PickerEntry, PickerInput, PickerMode};
+use harpe_tui::review::{ReviewStatus, ReviewView};
+use harpe_tui::trace::{TraceStatus, TraceSummary};
+use harpe_workflow::{NextKind, WorkflowState};
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn type_query(picker: &mut Picker, query: &str) {
+    picker.handle_key(key(KeyCode::Char('/')));
+    for ch in query.chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+}
+
+fn entry(id: &str, label: &str, state: &str) -> PickerEntry {
+    PickerEntry::new(id, label, state)
+}
+
+fn review_view(level: Level) -> ReviewView {
+    ReviewView {
+        level,
+        candidate: "0123456789abcdef".to_owned(),
+        signals: 1,
+        lenses: 1,
+        independent: false,
+        files: 1,
+    }
+}
+
+fn annotations(high: usize, low: usize) -> AnnotationStatus {
+    AnnotationStatus::Ready(AnnotationView {
+        findings: high + low,
+        high,
+        medium: 0,
+        low,
+        candidate: "01234567".to_owned(),
+    })
+}
+
+fn trace(valio: usize, no_valio: usize) -> TraceStatus {
+    TraceStatus::Ready(TraceSummary {
+        events: valio + no_valio,
+        valio,
+        no_valio,
+        ..TraceSummary::default()
+    })
+}
+
+fn evidence_entries() -> Vec<PickerEntry> {
+    let mut aaa = entry("aaa", "cmd.exe /c foo:codex", "Done");
+    aaa.row.state = "Done".to_owned();
+    aaa.row.workflow = WorkflowState::Verifying;
+    aaa.row.step = NextKind::Verify;
+    aaa.row.review = ReviewStatus::Ready(review_view(Level::Alto));
+    aaa.row.annotations = annotations(1, 1);
+    aaa.row.trace = trace(1, 0);
+
+    let mut bbb = entry("bbb", "cmd.exe /c codex", "Done");
+    bbb.row.state = "Done".to_owned();
+    bbb.row.workflow = WorkflowState::Verifying;
+    bbb.row.step = NextKind::Verify;
+    bbb.row.review = ReviewStatus::Ready(review_view(Level::Medio));
+    bbb.row.annotations = annotations(1, 0);
+    bbb.row.trace = trace(0, 1);
+
+    let mut ccc = entry("ccc", "cmd.exe /c claude", "Error");
+    ccc.row.state = "Error".to_owned();
+    ccc.row.review = ReviewStatus::Off;
+    ccc.row.annotations = AnnotationStatus::Off;
+    ccc.row.trace = TraceStatus::Off;
+
+    vec![aaa, bbb, ccc]
+}
+
+#[test]
+fn slash_opens_the_filter_and_space_is_query_text() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    assert!(!picker.filter.open);
+
+    picker.handle_key(key(KeyCode::Char('/')));
+    assert!(picker.filter.open);
+    picker.handle_key(key(KeyCode::Char('s')));
+    picker.handle_key(key(KeyCode::Char(' ')));
+    picker.handle_key(key(KeyCode::Char('1')));
+    assert_eq!(picker.filter.query, "s 1");
+    assert!(picker.filter_line().starts_with("/s 1  ?"));
+
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(!picker.filter.open);
+    assert!(!picker.is_dismissed());
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::Cancel);
+    assert!(picker.is_dismissed());
+}
+
+#[test]
+fn only_visible_entries_are_confirmed() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "foo:codex");
+
+    assert_eq!(picker.visible_ids(), vec!["aaa"]);
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Enter)),
+        PickerInput::Confirm(vec!["aaa".to_owned()])
+    );
+}
+
+#[test]
+fn composite_prefixes_and_evidence_filter_the_picker() {
+    let mut picker = Picker::new(PickerMode::AddToTab, evidence_entries());
+
+    type_query(&mut picker, "estado:done rev:alto");
+    assert_eq!(picker.visible_ids(), vec!["aaa"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "rev:alto a:alto d:valio");
+    assert_eq!(picker.visible_ids(), vec!["aaa"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "a:alto a:bajo");
+    assert_eq!(picker.visible_ids(), vec!["aaa"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "foo:codex rev:alto");
+    assert_eq!(picker.visible_ids(), vec!["aaa"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "rev:off");
+    assert_eq!(picker.visible_ids(), vec!["ccc"]);
+}
+
+#[test]
+fn arrows_navigate_only_the_visible_entries() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "codex");
+
+    assert_eq!(picker.visible_ids(), vec!["aaa", "bbb"]);
+    assert_eq!(picker.cursor, 0);
+    picker.handle_key(key(KeyCode::Down));
+    assert_eq!(picker.cursor, 1);
+    picker.handle_key(key(KeyCode::Down));
+    assert_eq!(picker.cursor, 0);
+    picker.handle_key(key(KeyCode::Up));
+    assert_eq!(picker.cursor, 1);
+}
+
+#[test]
+fn a_hidden_explicit_selection_does_not_leak_into_the_confirmation() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    picker.toggle(); // aaa is explicitly selected
+    assert_eq!(picker.ids(), vec!["aaa"]);
+
+    type_query(&mut picker, "claude");
+    assert_eq!(picker.visible_ids(), vec!["ccc"]);
+    assert_eq!(picker.ids(), vec!["ccc"]);
+}
+
+#[test]
+fn closing_the_filter_restores_every_row() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "claude");
+    assert_eq!(picker.visible_ids(), vec!["ccc"]);
+
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(!picker.filter.open);
+    assert_eq!(picker.visible_ids(), vec!["aaa", "bbb", "ccc"]);
+    assert_eq!(picker.cursor, 0);
+    assert!(picker.filter_line().starts_with("/  ?1/3"));
+}
+
+#[test]
+fn the_rendered_window_follows_the_cursor() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    assert_eq!(picker.window_start(2), 0);
+
+    picker.move_cursor(1);
+    picker.move_cursor(1); // last entry; all three are visible
+    assert_eq!(picker.window_start(2), 1);
+    assert_eq!(picker.entry_at_window_row(0, 2), Some(1));
+    assert_eq!(picker.entry_at_window_row(1, 2), Some(2));
+    assert_eq!(picker.entry_at_window_row(2, 2), None);
+}
+
+#[test]
+fn a_slash_is_query_text_once_the_filter_is_open() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "/c codex");
+
+    assert_eq!(picker.filter.query, "/c codex");
+    assert_eq!(picker.visible_ids(), vec!["bbb"]);
+}
+
+#[test]
+fn modified_characters_never_enter_the_query() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    picker.handle_key(key(KeyCode::Char('/')));
+    picker.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    picker.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
+    picker.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+
+    assert!(picker.filter.query.is_empty());
+    assert_eq!(picker.visible_ids(), vec!["aaa", "bbb", "ccc"]);
+}
+
+#[test]
+fn the_footer_sheds_the_hint_then_the_query_but_keeps_the_count() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "rev:alto");
+
+    let wide = picker.filter_footer(120);
+    assert!(wide.contains("/rev:alto"));
+    assert!(wide.contains("?1/1"));
+    assert!(wide.contains('↑'));
+    assert_eq!(
+        picker.filter_footer(picker.filter_line().chars().count()),
+        picker.filter_line()
+    );
+    assert_eq!(picker.filter_footer(8), "?1/1");
+}

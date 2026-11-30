@@ -1,11 +1,14 @@
 //! Pure state for the session picker used when adding tabs or panes.
 //!
 //! The picker never talks to the daemon: the interactive loop feeds it a
-//! snapshot of `session.list`. Keeping selection and hit-testing here lets the
-//! mouse and keyboard paths share the same decisions.
+//! snapshot of `session.list`. Keeping selection, hit-testing and the filter
+//! here lets the mouse, keyboard and overlay rendering share the same decisions.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use harpe_client::search::MAX_QUERY_CHARS;
 use ratatui::layout::Rect;
+
+use crate::agents::{filter_indices, AgentRow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerMode {
@@ -30,20 +33,72 @@ pub enum PickerInput {
     Cancel,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PickerEntry {
     pub id: String,
     pub label: String,
     pub state: String,
+    /// Already-derived row used by the shared composite filter. Notes, paths
+    /// and hashes are never copied here: only the screened fields a row holds.
+    pub row: AgentRow,
 }
 
 impl PickerEntry {
     pub fn new(id: impl Into<String>, label: impl Into<String>, state: impl Into<String>) -> Self {
+        let row = AgentRow::for_picker(id.into(), label.into(), state.into());
         Self {
-            id: id.into(),
-            label: label.into(),
-            state: state.into(),
+            id: row.id.clone(),
+            label: row.label.clone(),
+            state: row.state.clone(),
+            row,
         }
+    }
+}
+
+/// The picker's bounded filter bar. It uses the same query grammar as the agent
+/// sidebar: space-separated clauses joined with AND, free text kept together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PickerFilter {
+    pub open: bool,
+    pub query: String,
+    visible: Vec<usize>,
+}
+
+impl PickerFilter {
+    pub fn restart(&mut self) {
+        self.query.clear();
+        self.visible.clear();
+        self.open = true;
+    }
+
+    pub fn cancel(&mut self) {
+        self.open = false;
+        self.query.clear();
+        self.visible.clear();
+    }
+
+    pub fn push(&mut self, ch: char) -> bool {
+        if !self.open || self.query.chars().count() >= MAX_QUERY_CHARS {
+            return false;
+        }
+        self.query.push(ch);
+        true
+    }
+
+    pub fn pop(&mut self) -> bool {
+        if !self.open || self.query.is_empty() {
+            return false;
+        }
+        self.query.pop();
+        true
+    }
+
+    pub fn recompute(&mut self, entries: &[PickerEntry]) {
+        self.visible = filter_indices(entries.iter().map(|entry| &entry.row), &self.query);
+    }
+
+    pub fn visible(&self) -> &[usize] {
+        &self.visible
     }
 }
 
@@ -53,27 +108,38 @@ pub struct Picker {
     pub entries: Vec<PickerEntry>,
     pub cursor: usize,
     pub selected: Vec<String>,
+    pub filter: PickerFilter,
     dismissed: bool,
 }
 
 impl Picker {
     pub fn new(mode: PickerMode, entries: Vec<PickerEntry>) -> Self {
+        let mut filter = PickerFilter::default();
+        filter.recompute(&entries);
         Self {
             mode,
             entries,
             cursor: 0,
             selected: Vec::new(),
+            filter,
             dismissed: false,
         }
     }
 
+    /// Navigation walks the visible rows; `cursor` stays an index into all
+    /// entries so the renderer and hit-testing keep their usual meaning.
     pub fn move_cursor(&mut self, delta: isize) {
-        if self.entries.is_empty() {
+        let visible = self.filter.visible.clone();
+        if visible.is_empty() {
             self.cursor = 0;
             return;
         }
-        let len = self.entries.len() as isize;
-        self.cursor = (self.cursor as isize + delta).rem_euclid(len) as usize;
+        let position = visible
+            .iter()
+            .position(|index| *index == self.cursor)
+            .unwrap_or(0);
+        let next = (position as isize + delta).rem_euclid(visible.len() as isize) as usize;
+        self.cursor = visible[next];
     }
 
     pub fn toggle(&mut self) {
@@ -87,26 +153,113 @@ impl Picker {
         }
     }
 
-    /// Explicit selection wins; with none, Enter uses the cursor's row.
+    /// Explicit selection wins, but never leaks a row the filter hides. When
+    /// every selected row is hidden, Enter falls back to the focused visible
+    /// row instead of confirming something the operator cannot see.
     pub fn ids(&self) -> Vec<String> {
         if self.dismissed {
             return Vec::new();
         }
-        if self.selected.is_empty() {
-            return self
-                .entries
-                .get(self.cursor)
-                .map(|entry| vec![entry.id.clone()])
-                .unwrap_or_default();
+        let visible = self.filter.visible();
+        if visible.is_empty() {
+            return Vec::new();
         }
-        self.entries
+        let focus = visible
             .iter()
+            .copied()
+            .find(|index| *index == self.cursor)
+            .unwrap_or(visible[0]);
+        let mut ids: Vec<String> = visible
+            .iter()
+            .filter_map(|index| self.entries.get(*index))
             .filter(|entry| self.selected.contains(&entry.id))
             .map(|entry| entry.id.clone())
+            .collect();
+        if ids.is_empty() {
+            ids.push(self.entries[focus].id.clone());
+        }
+        ids
+    }
+
+    /// Ids in filter order, for contracts and the overlay footer only.
+    pub fn visible_ids(&self) -> Vec<&str> {
+        self.filter
+            .visible()
+            .iter()
+            .filter_map(|index| self.entries.get(*index))
+            .map(|entry| entry.id.as_str())
             .collect()
     }
 
+    /// `?i/n` for the picker footer: the position of the focused visible row.
+    /// `?0` appears only when the query hides every row.
+    pub fn filter_marker(&self) -> String {
+        let visible = self.filter.visible();
+        if visible.is_empty() {
+            return "?0".to_owned();
+        }
+        let position = visible
+            .iter()
+            .position(|index| *index == self.cursor)
+            .map_or(0, |index| index + 1);
+        format!("?{position}/{}", visible.len())
+    }
+
+    /// `/query  ?i/n` for the picker footer. An empty query still shows all
+    /// rows, so it reports `?1/n` rather than the sidebar's closed-bar `?0`.
+    pub fn filter_line(&self) -> String {
+        let marker = self.filter_marker();
+        if self.filter.query.is_empty() {
+            format!("/  {marker}")
+        } else {
+            format!("/{}  {marker}", self.filter.query)
+        }
+    }
+
+    /// One-line footer for an overlay `width` columns wide. It sheds the
+    /// navigation hint first and then the query, but keeps the match count so
+    /// a narrow terminal still shows whether the filter found anything.
+    pub fn filter_footer(&self, width: usize) -> String {
+        let line = self.filter_line();
+        let hint = "↑↓ mover · Enter confirma · Esc cierra filtro";
+        if line.chars().count() + hint.chars().count() + 3 <= width {
+            format!("{line} · {hint}")
+        } else if line.chars().count() <= width {
+            line
+        } else {
+            self.filter_marker()
+        }
+    }
+
+    /// First visible row drawn in an overlay holding `rows` entries. Keeping
+    /// the cursor inside that window means Enter can never confirm a row the
+    /// operator cannot see.
+    pub fn window_start(&self, rows: usize) -> usize {
+        if rows == 0 {
+            return 0;
+        }
+        match self
+            .filter
+            .visible()
+            .iter()
+            .position(|index| *index == self.cursor)
+        {
+            Some(position) if position >= rows => position + 1 - rows,
+            _ => 0,
+        }
+    }
+
+    /// Map a click on the `row`-th drawn line to an entry index, applying the
+    /// same window the renderer uses.
+    pub fn entry_at_window_row(&self, row: usize, rows: usize) -> Option<usize> {
+        self.filter
+            .visible()
+            .get(self.window_start(rows).saturating_add(row))
+            .copied()
+    }
+
     pub fn dismiss(&mut self) {
+        self.filter.cancel();
         self.dismissed = true;
         self.selected.clear();
     }
@@ -116,9 +269,58 @@ impl Picker {
     }
 
     /// Navigation, selection and confirm/cancel keys. Everything else is
-    /// swallowed while the overlay is open.
+    /// swallowed while the overlay is open. With the filter bar open, `j`/`k`
+    /// are query text and only the arrow keys move the cursor. Modified
+    /// characters are left alone: Ctrl+B must not become a `b` in the query,
+    /// and the reserved detach chord is filtered by the caller.
     pub fn handle_key(&mut self, key: KeyEvent) -> PickerInput {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+        {
+            return PickerInput::None;
+        }
+        if self.filter.open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.filter.cancel();
+                    self.filter.recompute(&self.entries);
+                    self.cursor = self.filter.visible().first().copied().unwrap_or(0);
+                    return PickerInput::None;
+                }
+                KeyCode::Enter => return PickerInput::Confirm(self.ids()),
+                KeyCode::Backspace => {
+                    if self.filter.pop() {
+                        self.filter.recompute(&self.entries);
+                        self.move_cursor(0);
+                    }
+                    return PickerInput::None;
+                }
+                KeyCode::Up => {
+                    self.move_cursor(-1);
+                    return PickerInput::None;
+                }
+                KeyCode::Down => {
+                    self.move_cursor(1);
+                    return PickerInput::None;
+                }
+                KeyCode::Char(ch) => {
+                    if self.filter.push(ch) {
+                        self.filter.recompute(&self.entries);
+                        self.cursor = self.filter.visible().first().copied().unwrap_or(0);
+                    }
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
+        }
         match key.code {
+            KeyCode::Char('/') => {
+                self.filter.restart();
+                self.filter.recompute(&self.entries);
+                self.cursor = self.filter.visible().first().copied().unwrap_or(0);
+                PickerInput::None
+            }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.move_cursor(-1);
                 PickerInput::None
