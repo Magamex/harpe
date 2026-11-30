@@ -1,7 +1,7 @@
 # 0061 — Filtro por estado en la barra lateral de agentes
 
 Fecha: 2026-11-30
-Estado: implementado; verificado; pendiente de commit
+Estado: implementado; verificado y commiteado en `e7864f8`
 
 ## Contexto
 
