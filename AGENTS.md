@@ -465,7 +465,7 @@ usa el prefijo configurado en `--prefix` y cabe en terminales pequeñas; se
 muestra también en `--plain`. Sin daemon, protocolo, hooks, configuración
 global, escritura ni dependencias. Tests primero, verificación automática en
 verde y comprobación interactiva en PTY real con prefijo por defecto y con
-`--prefix ctrl-a --plain`; pendiente de revisión humana.
+`--prefix ctrl-a --plain`; verificado y commiteado en `56ca246`.
 
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
