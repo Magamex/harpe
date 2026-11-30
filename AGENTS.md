@@ -455,7 +455,7 @@ extracción es propia, con topes de columnas y 16 KiB; el portapapeles usa
 herramientas del SO sin dependencias ni archivos nuevos. Sin daemon, protocolo,
 hooks, configuración global ni llamada a modelo. Tests primero, verificación
 automática en verde y comprobación interactiva en PTY real con copia verificada
-en el portapapeles; pendiente de revisión humana.
+en el portapapeles; verificado y commiteado en `a568e39`.
 
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.

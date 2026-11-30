@@ -1,7 +1,7 @@
 # 0052 — Modo copia en el mux
 
 Fecha: 2026-11-29
-Estado: implementado; verificado en PTY real; pendiente de revisión humana
+Estado: implementado; verificado y commiteado en `a568e39`
 
 ## Contexto
 
