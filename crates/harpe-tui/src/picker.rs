@@ -10,6 +10,7 @@ use ratatui::layout::Rect;
 
 use crate::agents::{filter_indices, state_icon, AgentRow};
 use crate::annotations::{marker_with as annotation_marker, AnnotationSeverity};
+use crate::command::MAX_COMMAND_CHARS;
 use crate::review::marker as review_marker;
 use crate::trace::marker as trace_marker;
 
@@ -26,6 +27,15 @@ impl PickerMode {
             Self::AddToTab => " Agregar al tab ",
         }
     }
+
+    /// Title while the new-session form is open. It names the destination so
+    /// Enter is never ambiguous: a new tab or the current one.
+    pub fn new_session_title(self) -> &'static str {
+        match self {
+            Self::NewTab => " Nueva sesión · tab nuevo ",
+            Self::AddToTab => " Nueva sesión · agregar ",
+        }
+    }
 }
 
 /// What the picker wants the caller to do after a keystroke.
@@ -33,6 +43,10 @@ impl PickerMode {
 pub enum PickerInput {
     None,
     Confirm(Vec<String>),
+    /// Raw command line typed in the new-session form. The caller parses it,
+    /// asks the daemon to create the session and decides whether to close the
+    /// picker; the picker never talks to the daemon itself.
+    Create(String),
     Cancel,
 }
 
@@ -88,6 +102,46 @@ impl PickerEntry {
             format!("{short} {}", parts.join(" "))
         };
         format!("{head} · {}", self.label)
+    }
+}
+
+/// Bounded command line for the new-session form. It only collects printable
+/// characters; parsing and execution belong to the caller. The limit keeps a
+/// paste from becoming a memory sink in the overlay.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewSessionForm {
+    pub text: String,
+}
+
+impl NewSessionForm {
+    pub fn push(&mut self, ch: char) -> bool {
+        if self.text.chars().count() >= MAX_COMMAND_CHARS || ch.is_control() {
+            return false;
+        }
+        self.text.push(ch);
+        true
+    }
+
+    pub fn pop(&mut self) -> bool {
+        self.text.pop().is_some()
+    }
+
+    /// Tail of the command that fits in `width` characters. A long command is
+    /// shown from its end so the cursor and the most recent arguments stay
+    /// visible; the caller puts it after the `comando:` label.
+    pub fn preview(&self, width: usize) -> String {
+        if width == 0 {
+            return String::new();
+        }
+        let chars: Vec<char> = self.text.chars().collect();
+        if chars.len() <= width {
+            return self.text.clone();
+        }
+        let keep = width.saturating_sub(1);
+        let start = chars.len() - keep;
+        let mut out = String::from("…");
+        out.extend(chars.into_iter().skip(start));
+        out
     }
 }
 
@@ -152,6 +206,9 @@ pub struct Picker {
     pub cursor: usize,
     pub selected: Vec<String>,
     pub filter: PickerFilter,
+    /// New-session form. While present, keys edit the command instead of the
+    /// list; the caller decides what to do with `PickerInput::Create`.
+    pub new_session: Option<NewSessionForm>,
     dismissed: bool,
 }
 
@@ -165,6 +222,7 @@ impl Picker {
             cursor: 0,
             selected: Vec::new(),
             filter,
+            new_session: None,
             dismissed: false,
         }
     }
@@ -303,6 +361,7 @@ impl Picker {
 
     pub fn dismiss(&mut self) {
         self.filter.cancel();
+        self.new_session = None;
         self.dismissed = true;
         self.selected.clear();
     }
@@ -322,6 +381,35 @@ impl Picker {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
         {
             return PickerInput::None;
+        }
+        if self.new_session.is_some() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.new_session = None;
+                    return PickerInput::None;
+                }
+                KeyCode::Enter => {
+                    let text = self
+                        .new_session
+                        .as_ref()
+                        .map(|form| form.text.clone())
+                        .unwrap_or_default();
+                    return PickerInput::Create(text);
+                }
+                KeyCode::Backspace => {
+                    if let Some(form) = self.new_session.as_mut() {
+                        form.pop();
+                    }
+                    return PickerInput::None;
+                }
+                KeyCode::Char(ch) => {
+                    if let Some(form) = self.new_session.as_mut() {
+                        form.push(ch);
+                    }
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
         }
         if self.filter.open {
             match key.code {
@@ -374,6 +462,10 @@ impl Picker {
             }
             KeyCode::Char(' ') => {
                 self.toggle();
+                PickerInput::None
+            }
+            KeyCode::Char('n' | 'N') => {
+                self.new_session = Some(NewSessionForm::default());
                 PickerInput::None
             }
             KeyCode::Enter => PickerInput::Confirm(self.ids()),

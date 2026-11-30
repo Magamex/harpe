@@ -32,6 +32,7 @@ use crate::annotations::{
     marker_with as annotation_marker_for, observe as observe_annotations, AnnotationSeverity,
     AnnotationStatus, AnnotationWatcher,
 };
+use crate::command::split_command_line;
 use crate::compose::{compose as compose_prompt, delegation_summary};
 use crate::copy::{
     self, copy_action, copy_bounds, copy_marker as copy_marker_for, point_at, selection_rows,
@@ -1212,6 +1213,100 @@ pub async fn run_mux(
                                     .await?;
                                 }
                             }
+                            PickerInput::Create(text) => {
+                                let command = match split_command_line(&text) {
+                                    Ok(command)
+                                        if command
+                                            .first()
+                                            .is_some_and(|program| !program.is_empty()) =>
+                                    {
+                                        command
+                                    }
+                                    Ok(_) => {
+                                        set_notice(&mut notice, "comando vacío");
+                                        continue;
+                                    }
+                                    Err(message) => {
+                                        set_notice(&mut notice, message);
+                                        continue;
+                                    }
+                                };
+                                let params = json!({
+                                    "command": command,
+                                    "cols": cols,
+                                    "rows": rows,
+                                });
+                                match control.request(request("session.create", params)).await {
+                                    Ok(response) => {
+                                        if let Some(error) = response.get("error") {
+                                            let reason = error
+                                                .as_str()
+                                                .map_or_else(|| error.to_string(), str::to_owned);
+                                            set_notice(
+                                                &mut notice,
+                                                format!("no se pudo crear: {reason}"),
+                                            );
+                                            continue;
+                                        }
+                                        match serde_json::from_value::<SessionInfo>(response) {
+                                            Ok(info) => {
+                                                let id = info.id.clone();
+                                                states.insert(id.clone(), info.state.clone());
+                                                infos.insert(id.clone(), info);
+                                                picker = None;
+                                                match mode {
+                                                    PickerMode::NewTab => {
+                                                        let layout = tree.tab().state.layout;
+                                                        match tree.add_tab(vec![id], layout) {
+                                                            Ok(()) => set_notice(
+                                                                &mut notice,
+                                                                "sesión creada · tab nuevo",
+                                                            ),
+                                                            Err(error) => set_notice(
+                                                                &mut notice,
+                                                                format!(
+                                                                    "creada, pero no en tab: {}",
+                                                                    error.root_cause()
+                                                                ),
+                                                            ),
+                                                        }
+                                                    }
+                                                    PickerMode::AddToTab => {
+                                                        let added =
+                                                            tree.add_ids_to_active_tab(vec![id]);
+                                                        set_notice(
+                                                            &mut notice,
+                                                            if added == 1 {
+                                                                "sesión creada · agregada"
+                                                            } else {
+                                                                "sesión creada · ya estaba"
+                                                            },
+                                                        );
+                                                    }
+                                                }
+                                                reattach_active(
+                                                    &mut panes,
+                                                    &mut tree,
+                                                    pipe,
+                                                    &infos,
+                                                    tokens,
+                                                    (cols, rows),
+                                                    terminal_focused,
+                                                )
+                                                .await?;
+                                            }
+                                            Err(error) => set_notice(
+                                                &mut notice,
+                                                format!("respuesta inválida: {error}"),
+                                            ),
+                                        }
+                                    }
+                                    Err(error) => set_notice(
+                                        &mut notice,
+                                        format!("no se pudo crear: {}", error.root_cause()),
+                                    ),
+                                }
+                            }
                         }
                         continue;
                     }
@@ -1542,7 +1637,7 @@ pub async fn run_mux(
                     let body = body_area(area);
 
                     if let Some(active) = picker.as_mut() {
-                        if click {
+                        if click && active.new_session.is_none() {
                             let rect = picker_rect(area);
                             let rows = usize::from(rect.height.saturating_sub(2));
                             let start = active.window_start(rows);
@@ -1705,6 +1800,13 @@ pub async fn run_mux(
                     send_mouse(&mut panes[index], local_mouse(mouse, &rects, index)).await?;
                 }
                 CtEvent::Paste(text) => {
+                    if let Some(active) = picker.as_mut() {
+                        if let Some(form) = active.new_session.as_mut() {
+                            for ch in text.chars() {
+                                form.push(ch);
+                            }
+                        }
+                    }
                     if help.open || picker.is_some() || pending_confirm.is_some() || pending_save {
                         continue;
                     }
@@ -1972,64 +2074,111 @@ pub async fn run_mux(
                 if let Some(active) = picker.as_ref() {
                     let rect = picker_rect(area);
                     frame.render_widget(Clear, rect);
+                    let title = if active.new_session.is_some() {
+                        active.mode.new_session_title()
+                    } else {
+                        active.mode.title()
+                    };
                     frame.render_widget(
                         Block::default()
                             .borders(Borders::ALL)
                             .border_style(Style::default().fg(Color::Cyan))
-                            .title(active.mode.title()),
+                            .title(title),
                         rect,
                     );
-                    let rows = usize::from(rect.height.saturating_sub(2));
-                    let start = active.window_start(rows);
-                    for (offset, index) in active
-                        .filter
-                        .visible()
-                        .iter()
-                        .skip(start)
-                        .take(rows)
-                        .enumerate()
-                    {
-                        let entry = &active.entries[*index];
-                        let y = rect.y.saturating_add(1).saturating_add(offset as u16);
-                        let marker = if active.selected.contains(&entry.id) {
-                            "●"
-                        } else if *index == active.cursor {
-                            ">"
-                        } else {
-                            " "
-                        };
-                        let style = if *index == active.cursor {
-                            Style::default()
-                                .fg(Color::Yellow)
-                                .add_modifier(Modifier::REVERSED)
-                        } else {
-                            Style::default()
-                        };
-                        let line =
-                            format!("{marker} {}", entry.body_line(plain, annotation_severity));
+                    if let Some(form) = &active.new_session {
+                        let inner_width = rect.width.saturating_sub(2);
+                        let prompt = "comando: ";
+                        let available =
+                            usize::from(inner_width).saturating_sub(prompt.chars().count());
+                        let preview = form.preview(available);
                         frame.render_widget(
-                            Paragraph::new(line).style(style),
-                            Rect::new(rect.x + 1, y, rect.width.saturating_sub(2), 1),
+                            Paragraph::new(format!("{prompt}{preview}")),
+                            Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
                         );
-                    }
-                    if rect.height >= 3 {
-                        let footer = if active.filter.open {
-                            active.filter_footer(usize::from(rect.width.saturating_sub(2)))
-                        } else {
-                            "↑↓ mover · espacio selecciona · Enter confirma · Esc cancela"
-                                .to_owned()
-                        };
-                        frame.render_widget(
-                            Paragraph::new(footer)
-                                .alignment(Alignment::Center)
+                        if rect.height >= 4 {
+                            frame.render_widget(
+                                Paragraph::new(
+                                    "corre en el cwd del daemon · comillas dobles agrupan",
+                                )
                                 .style(Style::default().fg(Color::Gray)),
-                            Rect::new(
-                                rect.x + 1,
-                                rect.y + rect.height - 1,
-                                rect.width.saturating_sub(2),
-                                1,
-                            ),
-                        );
+                                Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new("Enter crea · Esc vuelve")
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
+                        let cursor_x = rect
+                            .x
+                            .saturating_add(1)
+                            .saturating_add(prompt.chars().count() as u16)
+                            .saturating_add(preview.chars().count() as u16)
+                            .min(rect.right().saturating_sub(1));
+                        let cursor_y = rect.y.saturating_add(1);
+                        if cursor_y < rect.y.saturating_add(rect.height).saturating_sub(1) {
+                            frame.set_cursor_position(Position {
+                                x: cursor_x,
+                                y: cursor_y,
+                            });
+                        }
+                    } else {
+                        let rows = usize::from(rect.height.saturating_sub(2));
+                        let start = active.window_start(rows);
+                        for (offset, index) in active
+                            .filter
+                            .visible()
+                            .iter()
+                            .skip(start)
+                            .take(rows)
+                            .enumerate()
+                        {
+                            let entry = &active.entries[*index];
+                            let y = rect.y.saturating_add(1).saturating_add(offset as u16);
+                            let marker = if active.selected.contains(&entry.id) {
+                                "●"
+                            } else if *index == active.cursor {
+                                ">"
+                            } else {
+                                " "
+                            };
+                            let style = if *index == active.cursor {
+                                Style::default()
+                                    .fg(Color::Yellow)
+                                    .add_modifier(Modifier::REVERSED)
+                            } else {
+                                Style::default()
+                            };
+                            let line =
+                                format!("{marker} {}", entry.body_line(plain, annotation_severity));
+                            frame.render_widget(
+                                Paragraph::new(line).style(style),
+                                Rect::new(rect.x + 1, y, rect.width.saturating_sub(2), 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            let footer = if active.filter.open {
+                                active.filter_footer(usize::from(rect.width.saturating_sub(2)))
+                            } else {
+                                "↑↓ mover · espacio selecciona · Enter confirma · Esc cancela"
+                                    .to_owned()
+                            };
+                            frame.render_widget(
+                                Paragraph::new(footer)
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(
+                                    rect.x + 1,
+                                    rect.y + rect.height - 1,
+                                    rect.width.saturating_sub(2),
+                                    1,
+                                ),
+                            );
+                        }
                     }
                 }
 

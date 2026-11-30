@@ -5,7 +5,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_review::Level;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
-use harpe_tui::picker::{notice_first, Picker, PickerEntry, PickerInput, PickerMode};
+use harpe_tui::command::MAX_COMMAND_CHARS;
+use harpe_tui::picker::{
+    notice_first, NewSessionForm, Picker, PickerEntry, PickerInput, PickerMode,
+};
 use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_tui::trace::{TraceStatus, TraceSummary};
 use harpe_workflow::{NextKind, WorkflowState};
@@ -282,4 +285,57 @@ fn notice_rows_keep_their_relative_order_at_the_front() {
 
 fn ids(entries: &[PickerEntry]) -> Vec<&str> {
     entries.iter().map(|entry| entry.id.as_str()).collect()
+}
+
+#[test]
+fn n_opens_the_new_session_form_and_enter_returns_its_command() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('n'))),
+        PickerInput::None
+    );
+    assert!(picker.new_session.is_some());
+
+    for ch in "cmd.exe /c echo hola".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Enter)),
+        PickerInput::Create("cmd.exe /c echo hola".to_owned())
+    );
+    // The mux closes the picker on success; until then the form stays editable.
+    assert!(picker.new_session.is_some());
+}
+
+#[test]
+fn escape_closes_the_form_without_cancelling_the_picker() {
+    let mut picker = Picker::new(PickerMode::AddToTab, evidence_entries());
+    picker.handle_key(key(KeyCode::Char('n')));
+
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.new_session.is_none());
+    assert!(!picker.is_dismissed());
+
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::Cancel);
+    assert!(picker.is_dismissed());
+}
+
+#[test]
+fn n_is_filter_text_while_the_filter_bar_is_open() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "n");
+
+    assert_eq!(picker.filter.query, "n");
+    assert!(picker.new_session.is_none());
+}
+
+#[test]
+fn the_command_form_bounds_input_and_previews_the_tail() {
+    let mut form = NewSessionForm::default();
+    for _ in 0..MAX_COMMAND_CHARS + 10 {
+        form.push('x');
+    }
+    assert_eq!(form.text.chars().count(), MAX_COMMAND_CHARS);
+    assert_eq!(form.preview(5), "…xxxx");
+    assert!(form.pop());
 }

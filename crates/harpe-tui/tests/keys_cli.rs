@@ -37,6 +37,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "d:",
         "prefijos con espacio",
         "en picker",
+        "nueva sesión",
     ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }
