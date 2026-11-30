@@ -42,6 +42,9 @@ caracteres empujaba el comando fuera del ancho del overlay.
   explica en el detalle de `harpe agents`, no en la fila del picker.
 - `d:<n>` cuenta eventos de la traza, no veredictos; el veredicto se consulta
   con `d:valio` o `d:no valió`, como en `0038` y `0063`.
+- `--severity high` extiende `0040` al picker: el título del panel y la fila
+  del picker cuentan `alto` + `medio`; `harpe agents`, `workflow state`, el
+  perfil y el archivo de hallazgos conservan los tres niveles.
 - No se añade ordenación por aviso, creación de sesiones ni negación de
   cláusulas; son piezas separadas.
 

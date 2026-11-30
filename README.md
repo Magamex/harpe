@@ -450,10 +450,11 @@ ver `docs/decisions/0037`.
 
 El mux puede estrechar ese marcador a severidad alta con `--severity high`:
 `a:<n>` cuenta sólo hallazgos `alto` y `medio`, sin mostrar los `bajo`. El valor
-por defecto (`--severity all`) sigue contando todos. Esta vista sólo cambia el
-título del panel: `harpe agents`, `harpe workflow state`, el perfil y el archivo
-de hallazgos conservan los tres niveles. En `--plain` el marcador sigue oculto y
-un panel `off` sigue sin leer anotaciones. Ver `docs/decisions/0040`.
+por defecto (`--severity all`) sigue contando todos. Esta vista cambia los
+markers del mux —el título del panel y la fila del picker—; `harpe agents`,
+`harpe workflow state`, el perfil y el archivo de hallazgos conservan los tres
+niveles. En `--plain` el marcador sigue oculto y un panel `off` sigue sin leer
+anotaciones. Ver `docs/decisions/0040` y `docs/decisions/0066`.
 
 ```powershell
 harpe mux --severity high    # a:<n> cuenta alto + medio
