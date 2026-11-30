@@ -122,6 +122,9 @@ enum FilterField {
     State,
     Flow,
     Step,
+    Review,
+    Annotations,
+    Delegation,
 }
 
 fn split_filter_query(query: &str) -> (FilterField, String) {
@@ -130,6 +133,9 @@ fn split_filter_query(query: &str) -> (FilterField, String) {
             "estado" => FilterField::State,
             "flujo" => FilterField::Flow,
             "paso" => FilterField::Step,
+            "rev" => FilterField::Review,
+            "a" => FilterField::Annotations,
+            "d" => FilterField::Delegation,
             _ => FilterField::Free,
         };
         if field != FilterField::Free {
@@ -145,6 +151,56 @@ fn flow_needle(value: &str) -> String {
     match value {
         "decision" | "decisión" | "necesita decision" => "necesita decisión".to_owned(),
         _ => value.to_owned(),
+    }
+}
+
+/// `rev:` matches the declared level of a ready review, or its quiet state.
+/// No note, hash, path or rule id is ever searched: only the level label.
+fn review_matches(status: &ReviewStatus, needle: &str) -> bool {
+    match status {
+        ReviewStatus::Off => needle == "off",
+        ReviewStatus::NoCandidates => needle == "sin" || needle == "sin candidatos",
+        ReviewStatus::Error { .. } => needle == "error",
+        ReviewStatus::Ready(view) => view.level.label().contains(needle),
+    }
+}
+
+/// `a:` asks whether a severity is present, not how many findings it has. The
+/// counts come from the same screened file as the `a:<n>` marker; notes and
+/// paths never reach the filter.
+fn annotation_matches(status: &AnnotationStatus, needle: &str) -> bool {
+    match status {
+        AnnotationStatus::Off => needle == "off",
+        AnnotationStatus::NoFindings => needle == "sin" || needle == "sin anotaciones",
+        AnnotationStatus::Error { .. } => needle == "error",
+        AnnotationStatus::Ready(view) => match needle {
+            "alto" => view.high > 0,
+            "medio" => view.medium > 0,
+            "bajo" => view.low > 0,
+            _ => false,
+        },
+    }
+}
+
+/// `d:` asks whether a screened audit count is present. Verdicts use the same
+/// names as `harpe delegate value`; unknown words match nothing instead of
+/// falling back to free text.
+fn delegation_matches(status: &TraceStatus, needle: &str) -> bool {
+    match status {
+        TraceStatus::Off => needle == "off",
+        TraceStatus::NoEvents => needle == "sin" || needle == "sin delegaciones",
+        TraceStatus::Error { .. } => needle == "error",
+        TraceStatus::Ready(view) => match needle {
+            "valio" | "valió" => view.valio > 0,
+            "no_valio" | "no valió" => view.no_valio > 0,
+            "incierto" => view.incierto > 0,
+            "aplicar" => view.apply > 0,
+            "lanzar" => view.launch > 0,
+            "resultado" => view.outcome > 0,
+            "cerrar" => view.remove > 0,
+            "eventos" => view.events > 0,
+            _ => false,
+        },
     }
 }
 
@@ -170,6 +226,9 @@ fn matches_filter(row: &AgentRow, field: FilterField, needle: &str) -> bool {
             .to_lowercase()
             .contains(&flow_needle(needle)),
         FilterField::Step => row.step.label().contains(needle),
+        FilterField::Review => review_matches(&row.review, needle),
+        FilterField::Annotations => annotation_matches(&row.annotations, needle),
+        FilterField::Delegation => delegation_matches(&row.trace, needle),
     }
 }
 
@@ -355,6 +414,14 @@ impl AgentDashboard {
         }
     }
 
+    /// File-derived evidence is attached *after* `replace_rows` recomputes the
+    /// filter. Refresh it once more so `rev:`, `a:` and `d:` see this poll's
+    /// status instead of the defaults used while rebuilding the rows.
+    fn refresh_filter(&mut self) {
+        self.filter.recompute(&self.rows);
+        self.keep_selection_visible();
+    }
+
     pub fn select_relative(&mut self, delta: isize) {
         let slots: Vec<usize> = if self.filter.open {
             self.filter.visible.clone()
@@ -527,6 +594,7 @@ impl AgentDashboard {
                 ReviewStatus::Off
             };
         }
+        self.refresh_filter();
     }
 
     /// Attach one annotation observation to every row. It follows the same
@@ -548,6 +616,7 @@ impl AgentDashboard {
                 AnnotationStatus::Off
             };
         }
+        self.refresh_filter();
     }
 
     /// Attach one delegation observation to every row. It follows the `notices`
@@ -565,6 +634,7 @@ impl AgentDashboard {
                 TraceStatus::Off
             };
         }
+        self.refresh_filter();
     }
 
     /// Show a profile load error without hiding the daemon's session state.

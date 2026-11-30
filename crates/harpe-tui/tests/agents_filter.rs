@@ -5,9 +5,13 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use harpe_client::help::{agents_filter_action, AgentsFilterAction};
 use harpe_client::search::MAX_QUERY_CHARS;
+use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tui::agents::{render_dashboard, AgentDashboard};
+use harpe_tui::annotations::{AnnotationStatus, AnnotationView};
+use harpe_tui::review::{ReviewStatus, ReviewView};
+use harpe_tui::trace::{TraceStatus, TraceSummary};
 use harpe_workflow::{NextKind, WorkflowState};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
@@ -357,4 +361,118 @@ fn cancelling_before_attach_leaves_no_query_to_restore() {
     let memory = before.filter_memory();
     assert!(!memory.filter.open);
     assert!(memory.filter.query.is_empty());
+}
+
+fn review_view(level: Level) -> ReviewView {
+    ReviewView {
+        level,
+        candidate: "0123456789abcdef".to_owned(),
+        signals: 1,
+        lenses: 1,
+        independent: false,
+        files: 1,
+    }
+}
+
+#[test]
+fn rev_prefix_filters_the_declared_review_levels() {
+    let mut dashboard = dashboard();
+    dashboard.rows[0].review = ReviewStatus::Ready(review_view(Level::Alto));
+    dashboard.rows[1].review = ReviewStatus::Ready(review_view(Level::Medio));
+    dashboard.rows[2].review = ReviewStatus::Off;
+
+    type_query(&mut dashboard, "rev:alto");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    assert_eq!(dashboard.selected().unwrap().id, "aaa-opencode");
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "REV:MED");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "rev:off");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "rev:raro");
+    assert!(dashboard.filter.visible.is_empty());
+}
+
+#[test]
+fn annotation_prefix_filters_by_present_severity() {
+    let mut dashboard = dashboard();
+    dashboard.rows[0].annotations = AnnotationStatus::Ready(AnnotationView {
+        findings: 2,
+        high: 1,
+        medium: 0,
+        low: 1,
+        candidate: "01234567".to_owned(),
+    });
+    dashboard.rows[1].annotations = AnnotationStatus::Ready(AnnotationView {
+        findings: 1,
+        high: 0,
+        medium: 1,
+        low: 0,
+        candidate: "89abcdef".to_owned(),
+    });
+    dashboard.rows[2].annotations = AnnotationStatus::NoFindings;
+
+    type_query(&mut dashboard, "a:alto");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "a:medio");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "a:bajo");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "a:sin");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "a:raro");
+    assert!(dashboard.filter.visible.is_empty());
+}
+
+fn trace_view(valio: usize, no_valio: usize) -> TraceSummary {
+    TraceSummary {
+        events: valio + no_valio,
+        valio,
+        no_valio,
+        ..TraceSummary::default()
+    }
+}
+
+#[test]
+fn delegation_prefix_filters_by_verdict_or_absence() {
+    let mut dashboard = dashboard();
+    dashboard.rows[0].trace = TraceStatus::Ready(trace_view(1, 0));
+    dashboard.rows[1].trace = TraceStatus::Ready(trace_view(0, 1));
+    dashboard.rows[2].trace = TraceStatus::NoEvents;
+
+    type_query(&mut dashboard, "d:valio");
+    assert_eq!(dashboard.filter.visible, vec![0]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "d:no_valio");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "d:sin");
+    assert_eq!(dashboard.filter.visible, vec![2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "d:incierto");
+    assert!(dashboard.filter.visible.is_empty());
+}
+
+#[test]
+fn reattaching_evidence_after_a_poll_refreshes_the_visible_rows() {
+    let mut dashboard = dashboard();
+    type_query(&mut dashboard, "rev:alto");
+
+    dashboard.update_review(&ReviewStatus::Ready(review_view(Level::Alto)), None);
+    assert_eq!(dashboard.filter.visible, vec![0, 1, 2]);
+
+    dashboard.update_review(&ReviewStatus::Off, None);
+    assert!(
+        dashboard.filter.visible.is_empty(),
+        "a profile that hides review must also hide those filtered rows"
+    );
 }
