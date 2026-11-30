@@ -129,6 +129,72 @@ pub fn fit_bar(text: &str, width: usize) -> String {
     fit_line(text, width)
 }
 
+/// Inclusive cell spans to paint for a search, in viewport coordinates.
+/// `matches` holds every visible hit; `current` is the selected subset, which
+/// gets a stronger style on top of the common one in both renderers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HighlightRows {
+    pub matches: Vec<(u16, u16, u16)>,
+    pub current: Vec<(u16, u16, u16)>,
+}
+
+/// Maps the search's frozen matches to pane cells. One character is one cell,
+/// wrapped logical lines continue on the next grid row, and spans outside the
+/// viewport or behind a horizontal scroll are dropped. The query is capped, so
+/// the work per frame is bounded even with the maximum number of matches.
+///
+/// No terminal output is read here: new child text cannot add or move a
+/// highlight until the query changes and `refresh` replaces the match list.
+pub fn highlight_rows(
+    state: &SearchState,
+    display_offset: usize,
+    rows: u16,
+    cols: u16,
+    offset: (u16, u16),
+) -> HighlightRows {
+    let mut drawn = HighlightRows::default();
+    if !state.open || state.query.is_empty() || rows == 0 || cols == 0 {
+        return drawn;
+    }
+    let width = usize::from(cols);
+    let length = state.query.chars().count().min(MAX_QUERY_CHARS);
+    if length == 0 {
+        return drawn;
+    }
+    for (index, hit) in state.matches.iter().enumerate() {
+        let selected = index == state.index;
+        let end = hit.column.saturating_add(length);
+        let first_row = (hit.column / width) as i64;
+        let last_row = ((end - 1) / width) as i64;
+        for grid_row in first_row..=last_row {
+            let from = if grid_row == first_row {
+                hit.column % width
+            } else {
+                0
+            };
+            let to = if grid_row == last_row {
+                ((end - 1) % width) + 1
+            } else {
+                width
+            };
+            let row = hit.line as i64 + grid_row + display_offset as i64 - i64::from(offset.1);
+            if row < 0 || row >= i64::from(rows) {
+                continue;
+            }
+            let first = (from as i64 - i64::from(offset.0)).max(0);
+            let last = (to as i64 - 1 - i64::from(offset.0)).min(i64::from(cols) - 1);
+            if first <= last {
+                let span = (row as u16, first as u16, last as u16);
+                drawn.matches.push(span);
+                if selected {
+                    drawn.current.push(span);
+                }
+            }
+        }
+    }
+    drawn
+}
+
 /// Draws the one-line bar at the bottom, over the snapshot already painted.
 pub fn render_search_bar(frame: &mut Frame, area: Rect, text: &str) {
     let width = area.width.min(MAX_BAR_WIDTH);

@@ -16,7 +16,7 @@ use harpe_emulator::{Paint, ScreenSnapshot};
 use ratatui::backend::{Backend, ClearType, WindowSize};
 
 use crate::help::render_help_panel;
-use crate::search::render_search_bar;
+use crate::search::{render_search_bar, HighlightRows};
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Rect, Size};
 use ratatui::style::{Color as Rc, Modifier};
@@ -36,6 +36,10 @@ pub enum Overlay<'a> {
         status: &'a str,
         rows: &'a [(u16, u16, u16)],
     },
+    Search {
+        text: &'a str,
+        marks: &'a HighlightRows,
+    },
 }
 
 impl Overlay<'_> {
@@ -44,6 +48,7 @@ impl Overlay<'_> {
             Overlay::Help { .. } => 1,
             Overlay::Bar(_) => 2,
             Overlay::Copy { .. } => 3,
+            Overlay::Search { .. } => 4,
         }
     }
 }
@@ -378,6 +383,7 @@ pub struct Renderer<B: Backend> {
     last_overlay: u8,
     last_bar: String,
     last_copy: String,
+    last_search: String,
     last_draw: Option<Instant>,
     min_interval: Duration,
 }
@@ -412,6 +418,7 @@ where
             last_overlay: 0,
             last_bar: String::new(),
             last_copy: String::new(),
+            last_search: String::new(),
             last_draw: None,
             min_interval: Duration::from_micros(1_000_000 / fps.max(1) as u64),
         })
@@ -437,6 +444,7 @@ where
     ) -> Result<bool> {
         self.last_bar.clear();
         self.last_copy.clear();
+        self.last_search.clear();
         self.draw_inner(
             snapshot,
             stats,
@@ -466,7 +474,42 @@ where
             self.last_bar.clear();
         }
         self.last_copy.clear();
+        self.last_search.clear();
         self.draw_inner(snapshot, stats, true, bar.map(Overlay::Bar), force)
+    }
+
+    /// Same cache, with the search bar and the frozen match cells painted over
+    /// the snapshot. Other matches are underlined and the selected one is
+    /// reversed. A changed query, selection or clip forces one redraw while the
+    /// PTY is idle; closing the search leaves the idle cache untouched.
+    pub fn draw_if_changed_with_search(
+        &mut self,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+        bar: Option<&str>,
+        marks: &HighlightRows,
+    ) -> Result<bool> {
+        self.last_bar.clear();
+        self.last_copy.clear();
+        let signature = format!(
+            "{}|{:?}|{:?}",
+            bar.unwrap_or(""),
+            marks.matches,
+            marks.current
+        );
+        let force = bar.is_some_and(|_| signature != self.last_search);
+        if force {
+            self.last_search = signature;
+        } else if bar.is_none() {
+            self.last_search.clear();
+        }
+        self.draw_inner(
+            snapshot,
+            stats,
+            true,
+            bar.map(|text| Overlay::Search { text, marks }),
+            force,
+        )
     }
 
     /// Same cache, with a copy-mode status line and a reversed selection drawn
@@ -480,6 +523,7 @@ where
         rows: &[(u16, u16, u16)],
     ) -> Result<bool> {
         self.last_bar.clear();
+        self.last_search.clear();
         let signature = format!("{}|{rows:?}", status.unwrap_or(""));
         let force = status.is_some_and(|_| signature != self.last_copy);
         if force {
@@ -546,6 +590,20 @@ where
                         }
                     }
                     render_search_bar(frame, frame.area(), status);
+                }
+                Some(Overlay::Search { text, marks }) => {
+                    let buffer = frame.buffer_mut();
+                    for &(row, first, last) in &marks.matches {
+                        for col in first..=last {
+                            buffer[(col, row)].modifier |= Modifier::UNDERLINED;
+                        }
+                    }
+                    for &(row, first, last) in &marks.current {
+                        for col in first..=last {
+                            buffer[(col, row)].modifier |= Modifier::REVERSED;
+                        }
+                    }
+                    render_search_bar(frame, frame.area(), text);
                 }
                 None => {}
             }

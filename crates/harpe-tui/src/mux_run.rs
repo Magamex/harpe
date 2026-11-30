@@ -49,7 +49,7 @@ use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
-use crate::search::SearchState;
+use crate::search::{highlight_rows, SearchState};
 use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
 use crate::workflow::{observe, observe_for, step_for};
 use crate::workspaces::{
@@ -1687,6 +1687,36 @@ pub async fn run_mux(
                             (pane.scroll_x, pane.scroll_y),
                             (pane.cols, pane.rows),
                         );
+                        if search.open && search_pane.as_deref() == Some(metas[index].id.as_str()) {
+                            let cols = inner
+                                .width
+                                .min(pane.cols)
+                                .min(pane.snapshot.cols.saturating_sub(pane.scroll_x));
+                            let rows = inner
+                                .height
+                                .min(pane.rows)
+                                .min(pane.snapshot.rows.saturating_sub(pane.scroll_y));
+                            let marks = highlight_rows(
+                                &search,
+                                pane.snapshot.scrollback.display_offset,
+                                rows,
+                                cols,
+                                (pane.scroll_x, pane.scroll_y),
+                            );
+                            let buffer = frame.buffer_mut();
+                            for &(row, first, last) in &marks.matches {
+                                for col in first..=last {
+                                    buffer[(inner.x + col, inner.y + row)].modifier |=
+                                        Modifier::UNDERLINED;
+                                }
+                            }
+                            for &(row, first, last) in &marks.current {
+                                for col in first..=last {
+                                    buffer[(inner.x + col, inner.y + row)].modifier |=
+                                        Modifier::REVERSED;
+                                }
+                            }
+                        }
                         if copy.active && copy_pane.as_deref() == Some(metas[index].id.as_str()) {
                             let cols = inner
                                 .width

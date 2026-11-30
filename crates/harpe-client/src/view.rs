@@ -29,7 +29,9 @@ use crate::input::{
 };
 use crate::pipe::{request, Client};
 use crate::render::{CrosstermBackend, RenderStats, Renderer};
-use crate::search::{viewer_search_action, SearchState, ViewerSearchAction};
+use crate::search::{
+    highlight_rows, viewer_search_action, HighlightRows, SearchState, ViewerSearchAction,
+};
 use crate::SCROLLBACK_LIMIT;
 
 /// Restores raw mode, mouse capture, alternate screen and cursor shape.
@@ -475,12 +477,24 @@ pub async fn attach_view_with_token(
                 &rows,
             )?;
         } else {
-            let bar = if search.open {
-                Some(search.input_line())
+            let bar = search.open.then(|| search.input_line());
+            let marks = if search.open {
+                highlight_rows(
+                    &search,
+                    snapshot.scrollback.display_offset,
+                    snapshot.rows,
+                    snapshot.cols,
+                    (0, 0),
+                )
             } else {
-                None
+                HighlightRows::default()
             };
-            renderer.draw_if_changed_with_bar(&snapshot, &mut render_stats, bar.as_deref())?;
+            renderer.draw_if_changed_with_search(
+                &snapshot,
+                &mut render_stats,
+                bar.as_deref(),
+                &marks,
+            )?;
         }
     }
 
