@@ -644,5 +644,19 @@ paneles y perfil mixto: la fila `equilibrado` con `p:decidir` quedó primera,
 `/estado:bloqueado` dio `?1/1` y en `--plain` se conservó el orden del daemon;
 verificado y commiteado en `e5f368b`.
 
+Cuadragésimo noveno slice del flujo propio implementado: crear una sesión
+desde el picker del mux (`docs/decisions/0068`). Con la barra de filtro cerrada,
+`n` abre un formulario acotado; `split_command_line` agrupa con comillas dobles,
+conserva barras invertidas y no interpreta shell, y `Enter` envía
+`session.create` con el tamaño del mux. La respuesta se inserta como una sesión
+humana y se crea un tab o se agrega al activo según el picker; los errores
+dejan el formulario abierto con un aviso. Sin teclas fuera del picker, daemon
+nuevo, protocolo, hooks, configuración global ni llamada a modelo. Tests
+primero (`new_session_command` con 5 contratos y `picker_filter` de 14 a 18),
+verificación automática en verde (`OK targets: 103`) y comprobación en PTY real:
+`Prefijo+c` + `n` + `cmd.exe /c ping ...` creó `tab2` y una tercera sesión;
+`Prefijo+a` agregó un segundo panel y una cuarta sesión; el formulario vacío
+avisó y siguió abierto; verificado y commiteado en `6d5af47`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
