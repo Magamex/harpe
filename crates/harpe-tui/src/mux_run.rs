@@ -2096,17 +2096,13 @@ pub async fn run_mux(
 
                 if let Some(active) = picker.as_ref() {
                     let rect = picker_rect(area);
+                    let rows = usize::from(rect.height.saturating_sub(2));
                     frame.render_widget(Clear, rect);
-                    let title = if active.new_session.is_some() {
-                        active.mode.new_session_title()
-                    } else {
-                        active.mode.title()
-                    };
                     frame.render_widget(
                         Block::default()
                             .borders(Borders::ALL)
                             .border_style(Style::default().fg(Color::Cyan))
-                            .title(title),
+                            .title(active.title(rows)),
                         rect,
                     );
                     if let Some(form) = &active.new_session {
@@ -2150,7 +2146,6 @@ pub async fn run_mux(
                             });
                         }
                     } else {
-                        let rows = usize::from(rect.height.saturating_sub(2));
                         let start = active.window_start(rows);
                         for (offset, index) in active
                             .filter
@@ -2184,12 +2179,7 @@ pub async fn run_mux(
                             );
                         }
                         if rect.height >= 3 {
-                            let footer = if active.filter.open {
-                                active.filter_footer(usize::from(rect.width.saturating_sub(2)))
-                            } else {
-                                "↑↓ mover · espacio selecciona · Enter confirma · Esc cancela"
-                                    .to_owned()
-                            };
+                            let footer = active.footer(usize::from(rect.width.saturating_sub(2)));
                             frame.render_widget(
                                 Paragraph::new(footer)
                                     .alignment(Alignment::Center)

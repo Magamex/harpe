@@ -372,6 +372,23 @@ fn the_command_form_bounds_input_and_previews_the_tail() {
 }
 
 #[test]
+fn the_title_and_footer_show_scroll_position_when_rows_do_not_fit() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    assert_eq!(picker.window_label(2), "1-2/3");
+    picker.move_cursor(2);
+
+    assert_eq!(picker.window_label(2), "2-3/3");
+    assert_eq!(picker.window_label(5), "");
+    assert!(picker.title(2).contains("2-3/3"));
+    assert_eq!(picker.footer(8), "?3/3");
+    assert!(picker.footer(80).contains("?3/3"));
+    assert!(picker.footer(80).contains('↑'));
+
+    picker.new_session = Some(NewSessionForm::default());
+    assert!(!picker.title(2).contains("2-3/3"));
+}
+
+#[test]
 fn y_and_c_copy_the_focused_visible_id_and_command() {
     let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
     assert_eq!(

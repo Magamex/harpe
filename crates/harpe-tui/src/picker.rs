@@ -363,6 +363,54 @@ impl Picker {
             .copied()
     }
 
+    /// Range of visible rows currently drawn, like `2-13/20`. Empty when every
+    /// row fits or when the form replaces the list.
+    pub fn window_label(&self, rows: usize) -> String {
+        let total = self.filter.visible().len();
+        if rows == 0 || total <= rows {
+            return String::new();
+        }
+        let start = self.window_start(rows);
+        let first = start + 1;
+        let last = (start + rows).min(total);
+        format!("{first}-{last}/{total}")
+    }
+
+    /// Block title. The list adds its scroll range only when the rows do not
+    /// fit; the new-session form keeps its own title.
+    pub fn title(&self, rows: usize) -> String {
+        let base = if self.new_session.is_some() {
+            self.mode.new_session_title()
+        } else {
+            self.mode.title()
+        };
+        let label = if self.new_session.is_some() {
+            String::new()
+        } else {
+            self.window_label(rows)
+        };
+        if label.is_empty() {
+            base.to_owned()
+        } else {
+            format!("{} · {label} ", base.trim_end())
+        }
+    }
+
+    /// Bottom line: the filter bar when open, otherwise the focused position
+    /// plus navigation. A narrow overlay keeps at least `?i/n`.
+    pub fn footer(&self, width: usize) -> String {
+        if self.filter.open {
+            return self.filter_footer(width);
+        }
+        let marker = self.filter_marker();
+        let hint = "↑↓ mover · espacio · Enter · Esc";
+        if marker.chars().count() + hint.chars().count() + 3 <= width {
+            format!("{marker} · {hint}")
+        } else {
+            marker
+        }
+    }
+
     pub fn dismiss(&mut self) {
         self.filter.cancel();
         self.new_session = None;
