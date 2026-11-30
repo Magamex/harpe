@@ -704,5 +704,17 @@ verde (`OK targets: 103`) y comprobación en PTY real con 14 sesiones:
 `3-14/14`/`?14/14` al envolver a la última; verificado y commiteado en
 `d1c51da`.
 
+Quincuagésimo cuarto slice del flujo propio implementado: cerrar una sesión
+desde el picker (`docs/decisions/0073`). `x` abre un modal `y/N` sobre la fila
+enfocada; `y` envía `session.close`, poda el id de todos los tabs y reengancha
+el activo, mientras `n`/`Esc` vuelven a la lista. Las sesiones delegadas se
+rechazan con un aviso y el último panel del mux no se puede cerrar. Sin
+protocolo, hooks, configuración global ni escritura. Tests primero
+(`tab_management` de 12 a 13 contratos y `picker_filter` de 23 a 26),
+verificación automática en verde (`OK targets: 103`) y comprobación en PTY real:
+con tres sesiones `n` canceló y `y` dejó dos paneles; con una sola sesión y un
+solo panel el cierre se rechazó; un panel delegado con token también se rechazó;
+verificado y commiteado en `60da18c`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
