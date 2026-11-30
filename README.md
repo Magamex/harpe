@@ -108,7 +108,9 @@ cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; `--plain` los
 oculta y `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
 bloqueo aparecen primero y el resto conserva el orden del daemon; `--plain` no
-reordena. Con la barra de filtro cerrada, `n` abre un formulario para lanzar una
+reordena. Cuando hay más filas que alto tiene el overlay, el título muestra el
+rango visible (`1-12/14`) y el pie la posición enfocada (`?13/14`). Con la barra
+de filtro cerrada, `n` abre un formulario para lanzar una
 sesión nueva: escribe el comando, Enter lo crea y Esc vuelve. Las comillas
 dobles agrupan espacios, las barras invertidas se conservan, no hay shell ni
 expansión, y el comando corre en el cwd del mux (`server new --cwd <ruta>`
