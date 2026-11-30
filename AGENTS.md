@@ -604,5 +604,21 @@ en PTY real con tres paneles y perfil mixto: `rev:alto` → `?1/2`,
 `rev:alto a:alto d:valio` → `?1/2` y `↓` → `?2/2`, `foo:codex rev:alto` →
 `?1/1` y `foo:codex rev:off` → `?0`; verificado y commiteado en `96f93f5`.
 
+Cuadragésimo sexto slice del flujo propio implementado: filtro compuesto en el
+picker del mux (`docs/decisions/0065`). `Prefijo+c`/`Prefijo+a` y el botón
+`[+] nuevo` abren un picker con barra `/` que reutiliza la gramática de `0064`
+sobre los mismos campos cribados por panel: estado, flujo, paso, revisión,
+anotaciones y traza. Sólo se dibujan y confirman filas visibles, las flechas
+recorren lo visible, `j`/`k` son texto con la barra abierta, el ratón comparte
+la ventana, `Esc` restaura todas las filas y las teclas modificadas no entran
+en la consulta. El pie conserva `?i/n` cuando falta ancho. La tabla común y
+`harpe keys --view mux` nombran `en picker`. Sin daemon, protocolo, hooks,
+configuración global, escritura ni llamada a modelo. Tests primero
+(`picker_filter` con 10 contratos), verificación automática en verde
+(`OK targets: 102`) y comprobación en PTY real con tres paneles y perfil mixto:
+`rev:alto` → `?1/2`, `↓` → `?2/2`, `rev:alto a:alto d:valio` → `?1/2`,
+`foo:codex rev:alto` → `?1/1` y `foo:codex rev:off` → `?0`; verificado y
+commiteado en `a47ee2d`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
