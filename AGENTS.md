@@ -681,5 +681,17 @@ configuración global, archivos nuevos ni llamada a modelo. Tests primero
 comando exacto, `/y` no cambió el portapapeles; verificado y commiteado en
 `904356e`.
 
+Quincuagésimo segundo slice del flujo propio implementado: negación en filtros
+(`docs/decisions/0071`). Un `-` delante de un prefijo declarado (`-rev:off`,
+`-a:alto`, `-estado:done`) excluye la cláusula; `-foo:codex` y `-texto` siguen
+siendo literales. La gramática de Y, los prefijos repetidos y las needles
+multi-palabra se conservan, y una needle vacía no excluye todo. La barra
+lateral y el picker comparten la misma implementación. Sin daemon, protocolo,
+hooks, configuración global ni escritura. Tests primero (`agents_filter` de 22
+a 25 contratos y `picker_filter` de 21 a 22), verificación automática en verde
+(`OK targets: 103`) y comprobación en PTY real: `-rev:off` → `?1/2`,
+`-a:alto` → `?1/1`, `-rev:` → `?1/3` y la ayuda muestra `- excluye`; verificado
+y commiteado en `0c2db93`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
