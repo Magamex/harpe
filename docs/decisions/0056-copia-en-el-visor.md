@@ -1,7 +1,7 @@
 # 0056 — Copia en el visor adjunto
 
 Fecha: 2026-11-30
-Estado: implementado; verificado; pendiente de commit
+Estado: implementado; verificado y commiteado en `beaeedb`
 
 ## Contexto
 
