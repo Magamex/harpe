@@ -1,7 +1,7 @@
 //! Bounded help geometry shared by the viewer and the TUI, plus the attached
 //! viewer's own F1 table. Pure code: no terminal, daemon or file is touched.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
@@ -181,9 +181,58 @@ pub fn agents_help_lines() -> Vec<String> {
         " k / arriba    seleccionar anterior".to_owned(),
         " Enter / clic  adjuntar la sesión".to_owned(),
         " ?             abrir o cerrar esta ayuda".to_owned(),
+        " y             copiar el id de la fila al portapapeles".to_owned(),
+        " c             copiar el detalle de la fila al portapapeles".to_owned(),
         " q / Esc       salir de la barra lateral".to_owned(),
         " cualquier tecla cierra esta ayuda".to_owned(),
     ]
+}
+
+/// The only copy decisions the sidebar makes. Unmodified `y` copies the id and
+/// unmodified `c` copies the detail; modifiers, releases and pastes never copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentsCopyAction {
+    Id,
+    Detail,
+    Ignore,
+}
+
+/// Maps a press to a sidebar clipboard action. The caller owns the selection
+/// and the actual clipboard handoff, so this remains a pure, testable table.
+pub fn agents_copy_action(key: KeyEvent) -> AgentsCopyAction {
+    if key.kind == KeyEventKind::Release {
+        return AgentsCopyAction::Ignore;
+    }
+    let modified = key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+    match key.code {
+        KeyCode::Char('y' | 'Y') if !modified => AgentsCopyAction::Id,
+        KeyCode::Char('c' | 'C') if !modified => AgentsCopyAction::Detail,
+        _ => AgentsCopyAction::Ignore,
+    }
+}
+
+/// Bounds for a clipboard handoff from the sidebar. Long commands and details
+/// are trimmed on character boundaries so a copied line cannot flood the
+/// clipboard or hide the id at the front.
+pub const AGENTS_ROW_CLIPBOARD_MAX_CHARS: usize = 512;
+
+/// Bounds a clipboard payload without inventing content. Line breaks are kept
+/// when the caller is copying a detail pane; other control characters and
+/// escape sequences never cross into the clipboard.
+pub fn agents_row_clipboard(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if out.chars().count() >= AGENTS_ROW_CLIPBOARD_MAX_CHARS {
+            break;
+        }
+        if ch == '\u{1b}' || (ch.is_control() && ch != '\n' && ch != '\r') {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Concatenates the requested tables with short section names. No session id,

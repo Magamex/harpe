@@ -7,9 +7,10 @@
 use crossterm::event::{KeyEvent, KeyEventKind};
 
 pub use harpe_client::help::{
-    agents_help_lines, fit_line, help_rect, is_heading, keys_lines, keys_text,
-    mux_help_lines as help_lines, render_help_panel, viewer_help_lines, KeyView, HELP_MAX_CHARS,
-    HELP_MAX_LINES, HELP_MAX_WIDTH, KEYS_MAX_CHARS, KEYS_MAX_LINES,
+    agents_copy_action, agents_help_lines, agents_row_clipboard, fit_line, help_rect, is_heading,
+    keys_lines, keys_text, mux_help_lines as help_lines, render_help_panel, viewer_help_lines,
+    AgentsCopyAction, KeyView, HELP_MAX_CHARS, HELP_MAX_LINES, HELP_MAX_WIDTH, KEYS_MAX_CHARS,
+    KEYS_MAX_LINES,
 };
 
 /// Whether an overlay is visible. Everything else about it is derived.

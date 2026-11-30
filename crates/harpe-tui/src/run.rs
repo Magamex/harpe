@@ -13,6 +13,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use harpe_client::copy::write_clipboard;
 use harpe_client::pipe::{request, Client};
 use harpe_emulator::{CellFlags, CursorShape, CursorStyle, Emulator, ScreenSnapshot};
 use harpe_profile::{CostReport, ProfileConfig};
@@ -20,7 +21,9 @@ use harpe_pty::recording::{b64_decode, read_jsonl, Event as RecordingEvent};
 use harpe_server::session::SessionInfo;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
-use ratatui::style::{Color as Rc, Modifier};
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Color as Rc, Modifier, Style};
+use ratatui::widgets::Paragraph;
 use ratatui::Terminal;
 use serde::Serialize;
 use serde_json::json;
@@ -172,6 +175,7 @@ async fn dashboard_screen(
     let mut terminal = Terminal::new(backend)?;
     let mut dashboard = AgentDashboard::default();
     let mut help = HelpState::default();
+    let mut notice: Option<String> = None;
     let mut review = ReviewWatcher::new(
         review_repo.to_path_buf(),
         workflow_dir.to_path_buf(),
@@ -234,14 +238,30 @@ async fn dashboard_screen(
                 dashboard.update_trace(&trace_status, None);
             }
         }
-        terminal
-            .draw(|frame| render_dashboard_with_help(frame, frame.area(), &dashboard, &help))?;
+        terminal.draw(|frame| {
+            render_dashboard_with_help(frame, frame.area(), &dashboard, &help);
+            if let Some(text) = notice.as_deref() {
+                let area = frame.area();
+                let width = area.width.min(text.chars().count() as u16 + 2);
+                let rect = Rect {
+                    x: area.x + area.width.saturating_sub(width),
+                    y: area.y + area.height.saturating_sub(2),
+                    width,
+                    height: 1,
+                };
+                frame.render_widget(
+                    Paragraph::new(text).style(Style::default().bg(Color::DarkGray)),
+                    rect,
+                );
+            }
+        })?;
 
         if event::poll(interval)? {
             match event::read()? {
                 CtEvent::Key(key) if help.open => {
                     if help_action(key) == HelpAction::Close {
                         help.close();
+                        notice = None;
                     }
                 }
                 CtEvent::Key(key)
@@ -250,29 +270,58 @@ async fn dashboard_screen(
                 {
                     help.open();
                 }
-                CtEvent::Key(key) if key.kind == KeyEventKind::Press => match key.code {
-                    crossterm::event::KeyCode::Char('q') | crossterm::event::KeyCode::Esc => {
-                        return Ok(DashboardExit::Quit)
-                    }
-                    crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
-                        dashboard.select_relative(-1)
-                    }
-                    crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
-                        dashboard.select_relative(1)
-                    }
-                    crossterm::event::KeyCode::Enter => {
-                        if let Some(row) = dashboard.selected() {
-                            return Ok(DashboardExit::Attach(row.id.clone()));
+                CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    match crate::help::agents_copy_action(key) {
+                        crate::help::AgentsCopyAction::Ignore => {}
+                        action => {
+                            let detail = action == crate::help::AgentsCopyAction::Detail;
+                            if let Some(text) = dashboard.clipboard(detail) {
+                                match write_clipboard(&text).await {
+                                    Ok(()) => {
+                                        notice = Some(format!(
+                                            "copiado {} · {} bytes",
+                                            if detail { "detalle" } else { "id" },
+                                            text.len()
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        notice = Some(format!(
+                                            "portapapeles: {}",
+                                            error.to_string().chars().take(80).collect::<String>()
+                                        ));
+                                    }
+                                }
+                            }
+                            continue;
                         }
                     }
-                    _ => {}
-                },
+                    match key.code {
+                        crossterm::event::KeyCode::Char('q') | crossterm::event::KeyCode::Esc => {
+                            return Ok(DashboardExit::Quit)
+                        }
+                        crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+                            dashboard.select_relative(-1);
+                            notice = None;
+                        }
+                        crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+                            dashboard.select_relative(1);
+                            notice = None;
+                        }
+                        crossterm::event::KeyCode::Enter => {
+                            if let Some(row) = dashboard.selected() {
+                                return Ok(DashboardExit::Attach(row.id.clone()));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 CtEvent::Mouse(mouse)
                     if !help.open
                         && mouse.kind == MouseEventKind::Down(MouseButton::Left)
                         && mouse.column < 37 =>
                 {
                     dashboard.select_at(usize::from(mouse.row.saturating_sub(1) / 2));
+                    notice = None;
                 }
                 _ => {}
             }

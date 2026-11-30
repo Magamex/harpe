@@ -17,7 +17,7 @@ use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::Frame;
 
 use crate::annotations::{format_annotations, marker as annotation_marker, AnnotationStatus};
-use crate::help::{agents_help_lines, render_help_panel, HelpState};
+use crate::help::{agents_help_lines, agents_row_clipboard, render_help_panel, HelpState};
 use crate::review::{format_review, ReviewStatus};
 use crate::trace::{format_trace, marker as trace_marker, TraceStatus};
 use crate::workflow::filter_for_plan;
@@ -220,6 +220,56 @@ impl AgentDashboard {
 
     pub fn selected(&self) -> Option<&AgentRow> {
         self.rows.get(self.selected)
+    }
+
+    /// A one-line clipboard payload for the selected agent: a bare id or the
+    /// bounded detail pane. No note, token or secret is added, and neither
+    /// payload can inject a newline into a pasted shell command.
+    pub fn clipboard(&self, detail: bool) -> Option<String> {
+        let row = self.selected()?;
+        let text = if detail {
+            format!(
+                "id: {}\ncommand: {}\nstate: {}\nflujo: {} ({})\npaso: {}{}\nrevisión: {}\nanotaciones: {}\ndelegación: {}\nresources: {}\npid: {}\nneeds decision: {}\nscrollback: {}/{} lines · {}\nalive: {}{}",
+                row.id,
+                agents_row_clipboard(&row.command),
+                row.state,
+                row.workflow,
+                row.workflow_rule,
+                row.step.label(),
+                if row.step.is_human() {
+                    " (decisión humana)"
+                } else {
+                    ""
+                },
+                format_review(&row.review),
+                format_annotations(&row.annotations),
+                bound_detail(&format_trace(&row.trace), MAX_TRACE_DETAIL_CHARS),
+                format_resources(&row.usage),
+                row.pid.map_or("?".to_owned(), |pid| pid.to_string()),
+                if row.blocked() { "yes" } else { "no" },
+                row.lines,
+                row.limit,
+                format_bytes(row.bytes as u64),
+                if row.alive { "yes" } else { "no" },
+                match &self.profile {
+                    Some(banner) => match banner.error.as_deref() {
+                        Some(error) => format!("\nperfil: error: {error}"),
+                        None => format!(
+                            "\nperfil: {} · panels: {} · costo: {}\npanel: {} · activo: {}",
+                            banner.project,
+                            banner.overrides,
+                            banner.cost,
+                            row.profile,
+                            format_bytes(banner.enabled_bytes)
+                        ),
+                    },
+                    None => String::new(),
+                }
+            )
+        } else {
+            row.id.clone()
+        };
+        Some(agents_row_clipboard(&text))
     }
 
     /// Attach the project profile, per-panel overrides and file-derived cost.

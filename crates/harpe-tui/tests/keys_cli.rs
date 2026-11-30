@@ -21,7 +21,14 @@ fn default_prints_the_three_tables_without_a_daemon() {
     let (stdout, stderr, ok) = keys(&[]);
     assert!(ok, "stderr: {stderr}");
     assert!(stderr.is_empty());
-    for needle in ["mux", "agentes", "visor", "Prefijo Ctrl+B", "F4"] {
+    for needle in [
+        "mux",
+        "agentes",
+        "visor",
+        "Prefijo Ctrl+B",
+        "F4",
+        "copiar el id",
+    ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }
     assert!(stdout.lines().count() > 30);
