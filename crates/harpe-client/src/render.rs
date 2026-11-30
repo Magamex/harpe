@@ -16,11 +16,29 @@ use harpe_emulator::{Paint, ScreenSnapshot};
 use ratatui::backend::{Backend, ClearType, WindowSize};
 
 use crate::help::render_help_panel;
+use crate::search::render_search_bar;
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Rect, Size};
 use ratatui::style::{Color as Rc, Modifier};
 use ratatui::{Frame, Terminal};
 use serde::Serialize;
+
+/// One overlay drawn over the snapshot in the same frame. Keeping the kind in
+/// the render cache lets the bar replace the help without a stale frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlay<'a> {
+    Help { title: &'a str, lines: &'a [String] },
+    Bar(&'a str),
+}
+
+impl Overlay<'_> {
+    fn kind(&self) -> u8 {
+        match self {
+            Overlay::Help { .. } => 1,
+            Overlay::Bar(_) => 2,
+        }
+    }
+}
 
 /// Minimal ratatui backend that talks only to crossterm 0.28.
 ///
@@ -349,7 +367,8 @@ pub struct RenderStats {
 pub struct Renderer<B: Backend> {
     terminal: Terminal<B>,
     last_version: Option<u64>,
-    last_overlay: bool,
+    last_overlay: u8,
+    last_bar: String,
     last_draw: Option<Instant>,
     min_interval: Duration,
 }
@@ -381,7 +400,8 @@ where
         Ok(Self {
             terminal,
             last_version: None,
-            last_overlay: false,
+            last_overlay: 0,
+            last_bar: String::new(),
             last_draw: None,
             min_interval: Duration::from_micros(1_000_000 / fps.max(1) as u64),
         })
@@ -393,7 +413,7 @@ where
         snapshot: &ScreenSnapshot,
         stats: &mut RenderStats,
     ) -> Result<bool> {
-        self.draw_inner(snapshot, stats, true, None)
+        self.draw_inner(snapshot, stats, true, None, false)
     }
 
     /// Same cache, with the fixed help panel drawn over the snapshot. Opening
@@ -405,12 +425,41 @@ where
         stats: &mut RenderStats,
         help: Option<(&str, &[String])>,
     ) -> Result<bool> {
-        self.draw_inner(snapshot, stats, true, help)
+        self.last_bar.clear();
+        self.draw_inner(
+            snapshot,
+            stats,
+            true,
+            help.map(|(title, lines)| Overlay::Help { title, lines }),
+            false,
+        )
+    }
+
+    /// Same cache, with the search bar drawn over the snapshot. Switching
+    /// between the bar and the help panel also forces one redraw.
+    pub fn draw_if_changed_with_bar(
+        &mut self,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+        bar: Option<&str>,
+    ) -> Result<bool> {
+        // Typing changes the bar while the PTY snapshot stays on the same
+        // version, so the text itself must invalidate the draw cache. With no
+        // bar, the cache stays intact so idle frames remain skipped.
+        let force = bar.is_some_and(|text| text != self.last_bar.as_str());
+        if let Some(text) = bar {
+            if force {
+                self.last_bar = text.to_owned();
+            }
+        } else {
+            self.last_bar.clear();
+        }
+        self.draw_inner(snapshot, stats, true, bar.map(Overlay::Bar), force)
     }
 
     /// Final draw: respects the version cache but ignores the FPS cap.
     pub fn draw_now(&mut self, snapshot: &ScreenSnapshot, stats: &mut RenderStats) -> Result<bool> {
-        self.draw_inner(snapshot, stats, false, None)
+        self.draw_inner(snapshot, stats, false, None, false)
     }
 
     pub fn terminal_mut(&mut self) -> &mut Terminal<B> {
@@ -422,10 +471,11 @@ where
         snapshot: &ScreenSnapshot,
         stats: &mut RenderStats,
         respect_fps: bool,
-        help: Option<(&str, &[String])>,
+        overlay: Option<Overlay<'_>>,
+        force: bool,
     ) -> Result<bool> {
-        let overlay_on = help.is_some();
-        let overlay_changed = overlay_on != self.last_overlay;
+        let kind = overlay.as_ref().map_or(0, Overlay::kind);
+        let overlay_changed = kind != self.last_overlay || force;
         if self.last_version == Some(snapshot.version) && !overlay_changed {
             stats.frames_skipped_unchanged += 1;
             return Ok(false);
@@ -444,8 +494,12 @@ where
         let started = Instant::now();
         self.terminal.draw(|frame| {
             paint_frame(frame, snapshot);
-            if let Some((title, lines)) = help {
-                render_help_panel(frame, frame.area(), title, lines);
+            match overlay {
+                Some(Overlay::Help { title, lines }) => {
+                    render_help_panel(frame, frame.area(), title, lines);
+                }
+                Some(Overlay::Bar(text)) => render_search_bar(frame, frame.area(), text),
+                None => {}
             }
         })?;
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -456,7 +510,7 @@ where
             stats.frame_ms_max = elapsed_ms;
         }
         self.last_version = Some(snapshot.version);
-        self.last_overlay = overlay_on;
+        self.last_overlay = kind;
         self.last_draw = Some(now);
         Ok(true)
     }
@@ -645,6 +699,65 @@ mod tests {
         assert!(!without_help.contains("Ayuda del visor"));
         assert!(without_help.contains("mundo"));
         assert!(!renderer.draw_if_changed(&snapshot, &mut stats).unwrap());
+    }
+
+    #[test]
+    fn la_barra_de_busqueda_reemplaza_a_la_ayuda_sin_dejar_restos() {
+        let mut emulator = Emulator::new(24, 8, 24);
+        emulator.process(b"hola").unwrap();
+        let snapshot = emulator.snapshot();
+        let mut renderer = Renderer::new(TestBackend::new(24, 8), 10_000).unwrap();
+        let mut stats = RenderStats::default();
+        let lines = vec![" Ayuda del visor".to_owned()];
+
+        renderer
+            .draw_if_changed_with_help(&snapshot, &mut stats, Some((" Ayuda ", &lines)))
+            .unwrap();
+        assert!(flat_buffer(renderer.buffer()).contains("Ayuda del visor"));
+
+        assert!(renderer
+            .draw_if_changed_with_bar(&snapshot, &mut stats, Some("/zz  ?1/1"))
+            .unwrap());
+        let with_bar = flat_buffer(renderer.buffer());
+        assert!(with_bar.contains("/zz  ?1/1"));
+        assert!(!with_bar.contains("Ayuda del visor"));
+
+        assert!(renderer
+            .draw_if_changed_with_bar(&snapshot, &mut stats, Some("/zza  ?1/1"))
+            .unwrap());
+        assert!(flat_buffer(renderer.buffer()).contains("/zza  ?1/1"));
+
+        assert!(renderer
+            .draw_if_changed_with_bar(&snapshot, &mut stats, None)
+            .unwrap());
+        let without_overlays = flat_buffer(renderer.buffer());
+        assert!(!without_overlays.contains("/zz  ?1/1"));
+        assert!(without_overlays.contains("hola"));
+    }
+
+    #[test]
+    fn la_barra_cerrada_no_rompe_la_cache_de_frames() {
+        let mut emulator = Emulator::new(24, 8, 24);
+        emulator.process(b"hola").unwrap();
+        let snapshot = emulator.snapshot();
+        let mut renderer = Renderer::new(TestBackend::new(24, 8), 10_000).unwrap();
+        let mut stats = RenderStats::default();
+
+        renderer
+            .draw_if_changed_with_bar(&snapshot, &mut stats, Some("/a  ?1/1"))
+            .unwrap();
+        renderer
+            .draw_if_changed_with_bar(&snapshot, &mut stats, None)
+            .unwrap();
+        let skipped = stats.frames_skipped_unchanged;
+
+        assert!(!renderer
+            .draw_if_changed_with_bar(&snapshot, &mut stats, None)
+            .unwrap());
+        assert!(!renderer
+            .draw_if_changed_with_bar(&snapshot, &mut stats, None)
+            .unwrap());
+        assert_eq!(stats.frames_skipped_unchanged, skipped + 2);
     }
 
     fn flat_buffer(buffer: &ratatui::buffer::Buffer) -> String {

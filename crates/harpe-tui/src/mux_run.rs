@@ -1161,9 +1161,7 @@ pub async fn run_mux(
                             let focused = tree.tab().state.focused;
                             copy.exit();
                             copy_pane = None;
-                            search.query.clear();
-                            search.set_matches(Vec::new());
-                            search.open();
+                            search.restart();
                             search_pane = Some(tree.tab().state.panes[focused].id.clone());
                             continue;
                         }

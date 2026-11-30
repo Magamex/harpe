@@ -25,6 +25,8 @@ fn viewer_help_is_bounded_and_names_the_real_controls() {
     let joined = lines.join("\n");
     for token in [
         "F1",
+        "F2",
+        "F3",
         "Ctrl+Shift+Q",
         "Mayús+RePág",
         "Mayús+ReAv",

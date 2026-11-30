@@ -24,6 +24,7 @@ use crate::input::{
 };
 use crate::pipe::{request, Client};
 use crate::render::{CrosstermBackend, RenderStats, Renderer};
+use crate::search::{viewer_search_action, SearchState, ViewerSearchAction};
 use crate::SCROLLBACK_LIMIT;
 
 /// Restores raw mode, mouse capture, alternate screen and cursor shape.
@@ -122,6 +123,7 @@ pub async fn attach_view_with_token(
     let mut first_output_ms = 0u128;
     let mut detach_requested = false;
     let mut help_open = false;
+    let mut search = SearchState::default();
 
     loop {
         match tokio::time::timeout(Duration::from_millis(16), client.next_event()).await {
@@ -141,13 +143,48 @@ pub async fn attach_view_with_token(
 
         while event::poll(Duration::ZERO)? {
             let input_event = event::read()?;
-            // Only keys and resizes matter while the overlay is up. Paste,
+            // Only keys and resizes matter while an overlay is up. Paste,
             // mouse and focus would otherwise leak into the child PTY.
-            if help_open && !matches!(input_event, CtEvent::Key(_) | CtEvent::Resize(_, _)) {
+            if (help_open || search.open)
+                && !matches!(input_event, CtEvent::Key(_) | CtEvent::Resize(_, _))
+            {
                 continue;
             }
             match input_event {
                 CtEvent::Key(key) => {
+                    if search.open {
+                        match viewer_search_action(key, true) {
+                            ViewerSearchAction::Close => search.close(),
+                            ViewerSearchAction::Jump => {
+                                if let Some(found) = search.current() {
+                                    emulator.scroll_to_line(found.line);
+                                }
+                            }
+                            ViewerSearchAction::Next => {
+                                search.next_match();
+                            }
+                            ViewerSearchAction::Prev => {
+                                search.prev_match();
+                            }
+                            ViewerSearchAction::Input(ch) => {
+                                if search.push(ch) {
+                                    search.refresh(&emulator);
+                                }
+                            }
+                            ViewerSearchAction::Backspace => {
+                                if search.pop() {
+                                    search.refresh(&emulator);
+                                }
+                            }
+                            ViewerSearchAction::Open | ViewerSearchAction::Ignore => {}
+                            ViewerSearchAction::Pass => {}
+                        }
+                        // The detach chord still reaches the viewer; every
+                        // other key is consumed by the bar.
+                        if !is_exit_key(key) {
+                            continue;
+                        }
+                    }
                     match viewer_help_action(key, help_open) {
                         ViewerHelpAction::Open => {
                             help_open = true;
@@ -158,6 +195,11 @@ pub async fn attach_view_with_token(
                             continue;
                         }
                         ViewerHelpAction::Pass => {}
+                    }
+                    if matches!(viewer_search_action(key, false), ViewerSearchAction::Open) {
+                        search.restart();
+                        search.refresh(&emulator);
+                        continue;
                     }
                     if is_exit_key(key) {
                         detach_requested = true;
@@ -256,10 +298,17 @@ pub async fn attach_view_with_token(
         } else {
             None
         };
-        let help = help_lines
-            .as_ref()
-            .map(|lines| (VIEWER_HELP_TITLE, lines.as_slice()));
-        renderer.draw_if_changed_with_help(&snapshot, &mut render_stats, help)?;
+        if let Some(lines) = help_lines.as_ref() {
+            let help = Some((VIEWER_HELP_TITLE, lines.as_slice()));
+            renderer.draw_if_changed_with_help(&snapshot, &mut render_stats, help)?;
+        } else {
+            let bar = if search.open {
+                Some(search.input_line())
+            } else {
+                None
+            };
+            renderer.draw_if_changed_with_bar(&snapshot, &mut render_stats, bar.as_deref())?;
+        }
     }
 
     if detach_requested {

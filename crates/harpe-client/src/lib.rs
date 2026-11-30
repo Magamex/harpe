@@ -14,4 +14,5 @@ pub mod input;
 pub mod pipe;
 pub mod protocol;
 pub mod render;
+pub mod search;
 pub mod view;
