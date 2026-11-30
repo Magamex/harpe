@@ -110,7 +110,9 @@ reordena. Con la barra de filtro cerrada, `n` abre un formulario para lanzar una
 sesión nueva: escribe el comando, Enter lo crea y Esc vuelve. Las comillas
 dobles agrupan espacios, las barras invertidas se conservan, no hay shell ni
 expansión, y el comando corre en el cwd del mux (`server new --cwd <ruta>`
-permite elegirlo desde la CLI). Cerrar un tab
+permite elegirlo desde la CLI). `y` copia el id de la fila enfocada y `c` su
+comando al portapapeles del sistema, con el mismo recorte de 512 caracteres y
+sin controles que la barra lateral. Cerrar un tab
 sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
 cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065`,
 `docs/decisions/0066`, `docs/decisions/0067` y `docs/decisions/0068`.
