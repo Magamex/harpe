@@ -494,5 +494,19 @@ PTY real con dos marcas en scrollback: `F2` mostró `?0`, teclear mostró
 reabrir mostró `?0` limpio y las teclas llegaron al hijo tras cerrar; verificado
 y commiteado en `e77ab59`.
 
+Trigésimo séptimo slice del flujo propio implementado: copia en el visor adjunto
+(`docs/decisions/0056`). El estado puro del modo copia se comparte con el mux
+desde `harpe-client::copy`; `F4` abre y cierra, `h/j/k/l` y flechas mueven, `v`
+marca, `y` copia al portapapeles del SO y `Esc` cancela y luego sale. La
+selección se pinta invertida sobre el snapshot y la barra de estado fuerza un
+frame sin romper la caché en reposo; el aviso de copia sobrevive al key-release.
+El visor consume las teclas salvo `Ctrl+Shift+Q` y la ayuda nombra `F4`. Sin
+daemon, protocolo, hooks, configuración global, dependencias ni llamada a
+modelo. Tests primero, verificación automática en verde y comprobación
+interactiva en PTY real con tres marcas: `F4` mostró la barra, `jl` movió a
+`línea 1 col 1`, `khvj$` marcó, `y` copió dos líneas y 19 bytes verificados en
+el portapapeles, `F4` alternó salida, `Esc` canceló y cerró, y `echo LLEGO`
+llegó al hijo; verificado y commiteado en `beaeedb`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
