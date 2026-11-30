@@ -47,7 +47,9 @@ use crate::layout_store::{self, FILE_NAME};
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
 use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
-use crate::picker::{picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode};
+use crate::picker::{
+    notice_first, picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode,
+};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
@@ -609,7 +611,7 @@ fn picker_entries(
     tokens: &Tokens,
     evidence: &PickerFilterEvidence,
 ) -> Vec<PickerEntry> {
-    sessions
+    let mut entries: Vec<PickerEntry> = sessions
         .iter()
         .filter(|info| attachable(info, tokens))
         .map(|info| {
@@ -651,7 +653,11 @@ fn picker_entries(
                 .unwrap_or(TraceStatus::NoEvents);
             entry
         })
-        .collect()
+        .collect();
+    if !plain {
+        notice_first(&mut entries);
+    }
+    entries
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2660,6 +2666,33 @@ mod tests {
                 .map(|entry| entry.id.as_str())
                 .collect::<Vec<_>>(),
             ["humano", "con-token"]
+        );
+    }
+
+    #[test]
+    fn picker_puts_notices_first_unless_plain() {
+        let mut second = session_info("second", false);
+        second.needs_decision = true;
+        let sessions = vec![session_info("first", false), second];
+        let tokens = HashMap::new();
+        let evidence = PickerFilterEvidence::default();
+
+        let readable = picker_entries(&sessions, false, &tokens, &evidence);
+        assert_eq!(
+            readable
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["second", "first"]
+        );
+
+        let plain = picker_entries(&sessions, true, &tokens, &evidence);
+        assert_eq!(
+            plain
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second"]
         );
     }
 

@@ -91,6 +91,13 @@ impl PickerEntry {
     }
 }
 
+/// Stable partition for the session picker: rows that need a decision come
+/// first and everything else keeps the daemon order. The mux skips it in
+/// `--plain`, where the state that explains the order is hidden.
+pub fn notice_first(entries: &mut [PickerEntry]) {
+    entries.sort_by_key(|entry| !entry.row.blocked());
+}
+
 /// The picker's bounded filter bar. It uses the same query grammar as the agent
 /// sidebar: space-separated clauses joined with AND, free text kept together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

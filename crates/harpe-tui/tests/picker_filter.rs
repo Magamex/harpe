@@ -5,7 +5,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_review::Level;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
-use harpe_tui::picker::{Picker, PickerEntry, PickerInput, PickerMode};
+use harpe_tui::picker::{notice_first, Picker, PickerEntry, PickerInput, PickerMode};
 use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_tui::trace::{TraceStatus, TraceSummary};
 use harpe_workflow::{NextKind, WorkflowState};
@@ -263,4 +263,23 @@ fn picker_rows_shorten_long_ids_and_put_markers_before_the_command() {
     assert_eq!(line, "a28d5ee8 + rev:alto p:continuar · opencode");
     assert!(!line.contains(" a:"));
     assert!(!line.contains(" d:"));
+}
+
+#[test]
+fn notice_rows_keep_their_relative_order_at_the_front() {
+    let mut entries = evidence_entries();
+    notice_first(&mut entries);
+    assert_eq!(ids(&entries), ["aaa", "bbb", "ccc"]);
+
+    entries[2].row.needs_decision = true;
+    notice_first(&mut entries);
+    assert_eq!(ids(&entries), ["ccc", "aaa", "bbb"]);
+
+    entries[1].row.workflow = WorkflowState::NeedsDecision;
+    notice_first(&mut entries);
+    assert_eq!(ids(&entries), ["ccc", "aaa", "bbb"]);
+}
+
+fn ids(entries: &[PickerEntry]) -> Vec<&str> {
+    entries.iter().map(|entry| entry.id.as_str()).collect()
 }
