@@ -589,6 +589,10 @@ contener un secreto; el error no la reproduce. `incierto` no entra en la
 proporción. No se lanza ningún modelo ni se decide automáticamente; ver
 `docs/decisions/0030`.
 
+Las líneas `remove` no cuentan como delegación: no abren fila ni crean un motivo
+`sin motivo`. `pending` sigue significando "sin veredicto", así que un veredicto
+puede registrarse después de retirar. Ver `docs/decisions/0089`.
+
 ### Traza de una delegación
 
 El mismo audit se puede leer como una línea de tiempo acotada. `trace` reconstruye
