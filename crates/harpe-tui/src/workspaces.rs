@@ -5,6 +5,8 @@
 //! be tested without a terminal; the interactive loop attaches only the
 //! active tab's sessions.
 
+use std::collections::HashSet;
+
 use anyhow::{bail, Result};
 use ratatui::layout::Rect;
 
@@ -222,6 +224,37 @@ impl Workspaces {
                         .min(tab.state.panes.len().saturating_sub(1));
                 }
             }
+        }
+        removed
+    }
+
+    /// Every session in every tab, attached or not.
+    pub fn all_ids(&self) -> Vec<String> {
+        self.workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.tabs)
+            .flat_map(|tab| &tab.state.panes)
+            .map(|pane| pane.id.clone())
+            .collect()
+    }
+
+    /// Removes panes whose session is no longer in `live`, but never empties
+    /// the tree: if every pane is dead, the dead frames stay so the mux keeps a
+    /// valid layout and the operator can still detach. Returns how many panes
+    /// went; `prune_empty` removes the groups they leave behind.
+    pub fn retain_sessions(&mut self, live: &HashSet<String>) -> usize {
+        let ids = self.all_ids();
+        let removable: Vec<String> = ids
+            .iter()
+            .filter(|id| !live.contains(*id))
+            .cloned()
+            .collect();
+        if removable.is_empty() || removable.len() == ids.len() {
+            return 0;
+        }
+        let mut removed = 0;
+        for id in removable {
+            removed += self.remove_session(&id);
         }
         removed
     }

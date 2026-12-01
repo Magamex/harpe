@@ -1,5 +1,7 @@
 //! Contracts for interactive tab creation, closing and session picking.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use harpe_tui::layout::LayoutMode;
@@ -66,6 +68,24 @@ fn removing_a_session_prunes_empty_groups_and_keeps_focus_valid() -> Result<()> 
     assert_eq!(tree.pane_count(), 1);
     assert_eq!(tree.active_ids(), vec!["ddd"]);
     assert_eq!(tree.remove_session("desconocida"), 0);
+    Ok(())
+}
+
+#[test]
+fn retain_sessions_removes_dead_panes_but_not_the_last_layout() -> Result<()> {
+    let mut tree = tree()?;
+    let live: HashSet<String> = ["aaa", "ccc", "ddd"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(tree.retain_sessions(&live), 1);
+    assert!(!tree.all_ids().iter().any(|id| id == "bbb"));
+    assert_eq!(tree.pane_count(), 3);
+
+    let all_live: HashSet<String> = tree.all_ids().into_iter().collect();
+    assert_eq!(tree.retain_sessions(&all_live), 0);
+    assert_eq!(tree.retain_sessions(&HashSet::new()), 0);
+    assert_eq!(tree.pane_count(), 3, "all-dead keeps the layout valid");
     Ok(())
 }
 

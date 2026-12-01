@@ -1278,12 +1278,34 @@ pub async fn run_mux(
                                     &pane_trace,
                                 )
                                 .await?;
+                                let live: HashSet<String> = infos.keys().cloned().collect();
+                                let removed = tree.retain_sessions(&live);
+                                let pruned = tree.prune_empty();
+                                if removed > 0 || pruned > 0 {
+                                    reattach_active(
+                                        &mut panes,
+                                        &mut tree,
+                                        pipe,
+                                        &infos,
+                                        tokens,
+                                        (cols, rows),
+                                        terminal_focused,
+                                    )
+                                    .await?;
+                                }
                                 if entries.is_empty() {
                                     picker = None;
                                     set_notice(&mut notice, "sin sesiones");
                                 } else if let Some(active) = picker.as_mut() {
                                     active.replace_entries(entries);
-                                    set_notice(&mut notice, "picker actualizado");
+                                    set_notice(
+                                        &mut notice,
+                                        if removed > 0 {
+                                            format!("picker actualizado · {removed} muertos")
+                                        } else {
+                                            "picker actualizado".to_owned()
+                                        },
+                                    );
                                 }
                             }
                             PickerInput::Close(ids) => {
