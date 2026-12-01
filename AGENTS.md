@@ -776,5 +776,15 @@ verificación automática en verde (`OK targets: 103`) y comprobación en PTY re
 dos de tres cerradas con `X`+`y` y aviso `2 sesiones`; el último panel se
 rechazó; verificado y commiteado en `b2dad07`.
 
+Sexagésimo primer slice del flujo propio implementado: reconciliar paneles
+muertos al refrescar (`docs/decisions/0080`). `r` calcula los ids vivos,
+`retain_sessions` quita los paneles ausentes, poda tabs/workspaces vacíos y
+reengancha el activo; si todo está muerto conserva el layout y avisa
+`sin sesiones`. Sin daemon nuevo, protocolo, hooks, configuración global ni
+escritura. Tests primero (`tab_management` de 13 a 14), verificación automática
+en verde (`OK targets: 103`) y comprobación en PTY real: una sesión cerrada por
+CLI desapareció del tab tras `r` y quedó la otra; verificado y commiteado en
+`3c006a7`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
