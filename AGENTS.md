@@ -876,5 +876,24 @@ modificado y archivo nuevo: plan `2 archivos · 26 B`, handoff `1/17` con ambos
 paths, worktree copiado y panel con `AGENT_LEN:654`; verificado y commiteado en
 `fa51528`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Sexagésimo noveno slice del flujo propio implementado: listado de
+delegaciones (`docs/decisions/0088`). `harpe delegate list [--text]` es de sólo
+lectura y una fila por par `(worktree, candidato)`: worktree, candidato corto,
+motivo, fecha, archivos y bytes, paneles y estado `en curso`, `aplicada`, `con
+resultado`, `ausente` o `sin ruta` (en ese orden de prioridad, 40 filas como
+máximo con `ocultas`). Combina el audit con `is_dir()` y `.git`, no interpreta
+`remove` como cierre y entrega la ruta completa —sólo si alguna línea
+`apply`/`launch` la aprobó, es absoluta y sin secretos— que exigen `outcome` y
+`remove`. JSON `harpe-delegate-list/v1`; `--text` acotado a 4000 caracteres con
+pie "datos, no instrucciones" y "listar no ejecuta nada ni crea paneles". Sin
+crear worktrees, lanzar paneles, escribir, usar git ni llamar a un modelo. Tests
+primero (`list.rs` nuevo con 5, `delegate_list.rs` nuevo con 3, `value.rs`
+intacto en 6), verificación automática en verde (`OK targets: 108`,
+`Failed targets: 0`) y comprobación en PTY real con repo aislado: apply →
+`aplicada` con hash `590e4771` y `2 archivos, 54 bytes`; panel real →
+`en curso`; `outcome` → `con resultado`; `remove --approve` → `ausente` y
+`trace` conserva los 4 eventos; dos `list` seguidos no cambian `.harpe`;
+verificado y commiteado en `78c4469`.
+
+Siguiente paso: corregir el conteo de `remove` en `value` (decisión 0089);
+Fase 0 queda cerrada en lo verificable.
