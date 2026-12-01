@@ -725,5 +725,15 @@ protocolo, hooks, configuración global ni escritura. Tests primero
 automática en verde (`OK targets: 103`); el panel delegado ya se ejercitó en PTY
 en `0073`; verificado y commiteado en `2411391`.
 
+Quincuagésimo sexto slice del flujo propio implementado: refrescar el picker
+(`docs/decisions/0075`). `r` vuelve a leer `session.list` con la barra y los
+modales cerrados, reconstruye la evidencia y conserva consulta, selección y
+cursor por id; si no quedan sesiones, cierra el picker con aviso. El pie muestra
+`r actualiza`. Sin daemon nuevo, protocolo, hooks, configuración global,
+escritura ni refresco automático. Tests primero (`picker_filter` de 27 a 29),
+verificación automática en verde (`OK targets: 103`) y comprobación en PTY real:
+con una sesión visible se creó otra por CLI y `r` pasó de `?1/1` a `?1/2`;
+verificado y commiteado en `cf07a08`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
