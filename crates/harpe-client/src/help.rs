@@ -184,7 +184,7 @@ pub fn agents_help_lines() -> Vec<String> {
         " ?             abrir o cerrar esta ayuda".to_owned(),
         " /             filtra; prefijos con espacio (Y) · - excluye".to_owned(),
         " estado:/flujo:/paso:  filtrar por estado derivado".to_owned(),
-        " rev:/a:/d:     filtrar por evidencia de archivos".to_owned(),
+        " rev:/a:/d:     evidencia; delegado: si/no".to_owned(),
         " Esc           cerrar; ↑/↓ navegan el filtro".to_owned(),
         " y             copiar el id de la fila al portapapeles".to_owned(),
         " c             copiar el detalle de la fila al portapapeles".to_owned(),

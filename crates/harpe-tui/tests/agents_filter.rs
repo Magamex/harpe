@@ -598,6 +598,27 @@ fn a_negated_unknown_prefix_stays_literal() {
 }
 
 #[test]
+fn delegado_prefix_filters_the_trust_flag() {
+    let mut dashboard = dashboard();
+    dashboard.rows[1].delegated = true;
+
+    type_query(&mut dashboard, "delegado:si");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "DELEGADO:SÍ");
+    assert_eq!(dashboard.filter.visible, vec![1]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "delegado:no");
+    assert_eq!(dashboard.filter.visible, vec![0, 2]);
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "delegado:otro");
+    assert!(dashboard.filter.visible.is_empty());
+    dashboard.filter_cancel();
+    type_query(&mut dashboard, "-delegado:si");
+    assert_eq!(dashboard.filter.visible, vec![0, 2]);
+}
+
+#[test]
 fn negated_multiword_needles_keep_their_declared_form() {
     let mut dashboard = composite_dashboard();
     type_query(&mut dashboard, "-d:no valió");

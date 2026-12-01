@@ -156,6 +156,8 @@ enum FilterField {
     Review,
     Annotations,
     Delegation,
+    /// Trust flag: `delegado:si` or `delegado:no`, independent of the trace.
+    Delegated,
 }
 
 /// One declared clause of a composite query. Free text is kept as a single
@@ -177,6 +179,7 @@ fn declared_prefix(prefix: &str) -> Option<FilterField> {
         "rev" => Some(FilterField::Review),
         "a" => Some(FilterField::Annotations),
         "d" => Some(FilterField::Delegation),
+        "delegado" => Some(FilterField::Delegated),
         _ => None,
     }
 }
@@ -336,6 +339,11 @@ fn matches_filter(row: &AgentRow, field: FilterField, needle: &str) -> bool {
         FilterField::Review => review_matches(&row.review, needle),
         FilterField::Annotations => annotation_matches(&row.annotations, needle),
         FilterField::Delegation => delegation_matches(&row.trace, needle),
+        FilterField::Delegated => match needle {
+            "si" | "sí" | "yes" | "true" => row.delegated,
+            "no" | "false" => !row.delegated,
+            _ => false,
+        },
     }
 }
 

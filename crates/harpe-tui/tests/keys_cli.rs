@@ -35,6 +35,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "rev:",
         "a:",
         "d:",
+        "delegado:",
         "prefijos con espacio",
         "en picker",
         "excluye",

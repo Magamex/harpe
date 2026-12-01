@@ -31,8 +31,27 @@ fn agents_help_names_sidebar_keys_and_stays_bounded() {
     assert!(lines.len() <= 14);
     assert!(lines.iter().all(|line| line.chars().count() <= 64));
     for token in [
-        "?", "/", "j", "k", "Enter", "clic", "q", "Esc", "cierra", "filtrar", "estado:", "flujo:",
-        "paso:", "rev:", "a:", "d:", "prefijos", "(Y)", "y", "c",
+        "?",
+        "/",
+        "j",
+        "k",
+        "Enter",
+        "clic",
+        "q",
+        "Esc",
+        "cierra",
+        "filtrar",
+        "estado:",
+        "flujo:",
+        "paso:",
+        "rev:",
+        "a:",
+        "d:",
+        "delegado:",
+        "prefijos",
+        "(Y)",
+        "y",
+        "c",
     ] {
         assert!(joined.contains(token), "missing {token:?} in {joined}");
     }

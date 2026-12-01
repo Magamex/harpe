@@ -444,6 +444,25 @@ fn refresh_keeps_the_query_selection_and_focus_by_id() {
 }
 
 #[test]
+fn delegado_prefix_filters_the_picker() {
+    let mut entries = evidence_entries();
+    entries[0].delegated = true;
+    entries[0].row.delegated = true;
+    let mut picker = Picker::new(PickerMode::NewTab, entries);
+
+    type_query(&mut picker, "delegado:si");
+    assert_eq!(picker.visible_ids(), vec!["aaa"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "delegado:no");
+    assert_eq!(picker.visible_ids(), vec!["bbb", "ccc"]);
+    picker.handle_key(key(KeyCode::Esc));
+
+    type_query(&mut picker, "-delegado:si");
+    assert_eq!(picker.visible_ids(), vec!["bbb", "ccc"]);
+}
+
+#[test]
 fn x_asks_before_closing_and_y_confirms() {
     let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
     assert_eq!(
