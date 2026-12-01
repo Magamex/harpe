@@ -600,6 +600,21 @@ contenido o sin audit se rechaza. Si el proceso que retenía el directorio acaba
 de cerrarse, el primer intento puede fallar y la CLI limpia después. Ver
 `docs/decisions/0099`.
 
+`harpe delegate prune` lista las inscripciones huérfanas de git (un worktree
+borrado a mano deja su administración): dry-run por defecto en JSON o `--text`,
+marcando las auditadas por Harpe y las desconocidas. Con `--approve` poda
+repo-wide y se niega si hay desconocidas salvo `--include-unknown`; nunca toca
+un worktree vivo, no audita y no cambia `list`/`value`/`trace`. Si el directorio
+todavía existe (`.git` borrado), usa `delegate remove` para el directorio. Ver
+`docs/decisions/0103`.
+
+```powershell
+harpe delegate prune                              # dry-run, JSON
+harpe delegate prune --text                       # dry-run listo para leer
+harpe delegate prune --approve                    # poda lo auditado
+harpe delegate prune --approve --include-unknown  # poda también lo ajeno
+```
+
 Desde el mux, `b` sobre una fila delegada abre `Retirar delegación` con id, el
 programa y la ruta que el daemon borrará; tras `y`, pide `session.retire`, que
 cierra el panel con su token y borra el worktree con el mismo motor que
