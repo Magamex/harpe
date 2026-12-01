@@ -716,5 +716,14 @@ con tres sesiones `n` canceló y `y` dejó dos paneles; con una sola sesión y u
 solo panel el cierre se rechazó; un panel delegado con token también se rechazó;
 verificado y commiteado en `60da18c`.
 
+Quincuagésimo quinto slice del flujo propio implementado: marcar paneles
+delegados en el picker (`docs/decisions/0074`). `PickerEntry` copia
+`SessionInfo.delegated` y la fila añade `[delegado]` antes del comando, también
+en `--plain`, sin revelar token, motivo ni worktree. No hay teclas, daemon,
+protocolo, hooks, configuración global ni escritura. Tests primero
+(`picker_filter` de 26 a 27 y el contrato de `picker_entries`), verificación
+automática en verde (`OK targets: 103`); el panel delegado ya se ejercitó en PTY
+en `0073`; verificado y commiteado en `2411391`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
