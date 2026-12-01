@@ -42,7 +42,7 @@ use crate::copy::{
     self, copy_action, copy_bounds, copy_marker as copy_marker_for, point_at, selection_rows,
     CopyAction, CopyState,
 };
-use crate::delegation::with_handoff;
+use crate::delegation::{project_paths, with_handoff};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
 use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
@@ -817,7 +817,7 @@ fn delegate_request(repo: &Path, form: &DelegateFormRequest) -> DelegateRequest 
         allow_inside: false,
         depth: 0,
         panels: 0,
-        paths: Vec::new(),
+        paths: project_paths(repo),
     }
 }
 
@@ -831,7 +831,7 @@ fn delegate_apply_request(repo: &Path, pending: &PendingDelegate) -> DelegateReq
         allow_inside: false,
         depth: 0,
         panels: 0,
-        paths: Vec::new(),
+        paths: pending.paths.clone(),
     }
 }
 
@@ -1534,6 +1534,7 @@ pub async fn run_mux(
                                     command,
                                     reason: plan.reason.label().to_owned(),
                                     task: plan.task.clone(),
+                                    paths: request.paths.clone(),
                                     worktree: plan.worktree,
                                     candidate: plan.candidate,
                                     files: plan.files,
@@ -2614,28 +2615,63 @@ pub async fn run_mux(
                     );
                     if let Some(pending) = &active.pending_delegate {
                         let inner_width = rect.width.saturating_sub(2);
-                        let lines = pending.summary();
                         let visible = usize::from(rect.height.saturating_sub(2));
-                        for (index, line) in
-                            lines.iter().take(visible.saturating_sub(1)).enumerate()
-                        {
-                            let style = if index == 0 {
-                                Style::default().fg(Color::Yellow)
-                            } else {
-                                Style::default().fg(Color::Gray)
-                            };
-                            frame.render_widget(
-                                Paragraph::new(line.as_str()).style(style),
-                                Rect::new(rect.x + 1, rect.y + 1 + index as u16, inner_width, 1),
-                            );
-                        }
-                        if rect.height >= 3 {
-                            frame.render_widget(
-                                Paragraph::new("y crea worktree y panel · n/Esc vuelve")
+                        if active.handoff_view {
+                            let lines = pending.handoff_lines(usize::from(inner_width).max(1));
+                            let page = visible.saturating_sub(1).max(1);
+                            let start = active.handoff_scroll.min(lines.len().saturating_sub(page));
+                            for (index, line) in lines.iter().skip(start).take(page).enumerate() {
+                                frame.render_widget(
+                                    Paragraph::new(line.as_str())
+                                        .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(
+                                        rect.x + 1,
+                                        rect.y + 1 + index as u16,
+                                        inner_width,
+                                        1,
+                                    ),
+                                );
+                            }
+                            if rect.height >= 3 {
+                                frame.render_widget(
+                                    Paragraph::new(format!(
+                                        "v resumen · y crea · n/Esc vuelve · {}/{}",
+                                        start + 1,
+                                        lines.len()
+                                    ))
                                     .alignment(Alignment::Center)
                                     .style(Style::default().fg(Color::Gray)),
-                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
-                            );
+                                    Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                                );
+                            }
+                        } else {
+                            let lines = pending.summary();
+                            for (index, line) in
+                                lines.iter().take(visible.saturating_sub(1)).enumerate()
+                            {
+                                let style = if index == 0 {
+                                    Style::default().fg(Color::Yellow)
+                                } else {
+                                    Style::default().fg(Color::Gray)
+                                };
+                                frame.render_widget(
+                                    Paragraph::new(line.as_str()).style(style),
+                                    Rect::new(
+                                        rect.x + 1,
+                                        rect.y + 1 + index as u16,
+                                        inner_width,
+                                        1,
+                                    ),
+                                );
+                            }
+                            if rect.height >= 3 {
+                                frame.render_widget(
+                                    Paragraph::new("v handoff · y crea · n/Esc vuelve")
+                                        .alignment(Alignment::Center)
+                                        .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                                );
+                            }
                         }
                     } else if let Some(form) = &active.delegate_form {
                         let inner_width = rect.width.saturating_sub(2);
@@ -3673,6 +3709,7 @@ mod tests {
             command: vec!["opencode".to_owned()],
             reason: "explorar".to_owned(),
             task: Some("t1".to_owned()),
+            paths: vec!["src/lib.rs".to_owned()],
             worktree: PathBuf::from("C:/repo-harpe-t1"),
             candidate: "a".repeat(64),
             files: 1,
@@ -3687,6 +3724,7 @@ mod tests {
         );
         assert_eq!(request.reason.as_deref(), Some("explorar"));
         assert_eq!(request.task.as_deref(), Some("t1"));
+        assert_eq!(request.paths, ["src/lib.rs"]);
         assert_eq!(request.dir, Path::new("C:/repo/.harpe"));
     }
 }

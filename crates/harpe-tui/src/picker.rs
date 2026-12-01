@@ -322,6 +322,7 @@ pub struct PendingDelegate {
     pub command: Vec<String>,
     pub reason: String,
     pub task: Option<String>,
+    pub paths: Vec<String>,
     pub worktree: PathBuf,
     pub candidate: String,
     pub files: usize,
@@ -371,6 +372,33 @@ impl PendingDelegate {
         lines.push(format!("comando: {program} · handoff oculto"));
         if let Some(warning) = self.warnings.first() {
             lines.push(format!("aviso: {}", flat_bounded(warning, 56)));
+        }
+        lines
+    }
+
+    /// Wrapped handoff lines for the on-demand view. The text is already
+    /// bounded by `delegate::plan`; this only replaces control characters and
+    /// wraps at `width` so the modal can scroll it.
+    pub fn handoff_lines(&self, width: usize) -> Vec<String> {
+        let width = width.max(1);
+        let mut lines = Vec::new();
+        for raw in self.prompt.lines() {
+            let mut rest: Vec<char> = raw
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            if rest.is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            while !rest.is_empty() {
+                let take = rest.len().min(width);
+                let chunk: String = rest.drain(..take).collect();
+                lines.push(chunk);
+            }
+        }
+        if lines.is_empty() {
+            lines.push(String::new());
         }
         lines
     }
@@ -545,6 +573,9 @@ pub struct Picker {
     /// Delegation form and its read-only plan confirmation.
     pub delegate_form: Option<DelegateForm>,
     pub pending_delegate: Option<PendingDelegate>,
+    /// On-demand handoff view inside the delegate confirmation.
+    pub handoff_view: bool,
+    pub handoff_scroll: usize,
     /// Close confirmation. While present, only y/n/Esc are meaningful.
     pub pending_close: Option<PendingClose>,
     dismissed: bool,
@@ -563,6 +594,8 @@ impl Picker {
             new_session: None,
             delegate_form: None,
             pending_delegate: None,
+            handoff_view: false,
+            handoff_scroll: 0,
             pending_close: None,
             dismissed: false,
         }
@@ -572,12 +605,16 @@ impl Picker {
     /// text; no plan is computed and nothing is written.
     pub fn begin_delegate_form(&mut self, command: String) {
         self.delegate_form = Some(DelegateForm::new(command));
+        self.handoff_view = false;
+        self.handoff_scroll = 0;
     }
 
     /// Attach the read-only plan after the mux computed it. The form stays
     /// behind the confirmation so `n`/Esc can return to the edited values.
     pub fn begin_delegate_confirm(&mut self, pending: PendingDelegate) {
         self.pending_delegate = Some(pending);
+        self.handoff_view = false;
+        self.handoff_scroll = 0;
     }
 
     /// Swap the rows after a refresh, keeping the filter query and the focused
@@ -751,7 +788,11 @@ impl Picker {
     /// fit; the new-session form keeps its own title.
     pub fn title(&self, rows: usize) -> String {
         let base = if self.pending_delegate.is_some() {
-            " Delegar · confirmar "
+            if self.handoff_view {
+                " Delegar · handoff "
+            } else {
+                " Delegar · confirmar "
+            }
         } else if let Some(pending) = &self.pending_close {
             if pending.ids.len() > 1 {
                 " Cerrar sesiones "
@@ -806,6 +847,8 @@ impl Picker {
         self.new_session = None;
         self.delegate_form = None;
         self.pending_delegate = None;
+        self.handoff_view = false;
+        self.handoff_scroll = 0;
         self.pending_close = None;
         self.dismissed = true;
         self.selected.clear();
@@ -904,6 +947,18 @@ impl Picker {
                 }
                 KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                     self.pending_delegate = None;
+                    return PickerInput::None;
+                }
+                KeyCode::Char('v' | 'V') => {
+                    self.handoff_view = !self.handoff_view;
+                    return PickerInput::None;
+                }
+                KeyCode::Char('j') | KeyCode::Down if self.handoff_view => {
+                    self.handoff_scroll = self.handoff_scroll.saturating_add(1);
+                    return PickerInput::None;
+                }
+                KeyCode::Char('k') | KeyCode::Up if self.handoff_view => {
+                    self.handoff_scroll = self.handoff_scroll.saturating_sub(1);
                     return PickerInput::None;
                 }
                 _ => return PickerInput::None,

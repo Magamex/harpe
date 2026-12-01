@@ -766,6 +766,7 @@ fn pending_delegate() -> PendingDelegate {
         command: vec!["opencode".to_owned(), "HANDOFF".to_owned()],
         reason: "explorar".to_owned(),
         task: Some("t1".to_owned()),
+        paths: vec!["src/lib.rs".to_owned()],
         worktree: PathBuf::from("C:/repo-harpe-t1"),
         candidate: "0123456789abcdef".to_owned(),
         files: 3,
@@ -883,4 +884,30 @@ fn capital_d_is_query_text_while_the_filter_bar_is_open() {
     type_query(&mut picker, "D");
     assert_eq!(picker.filter.query, "D");
     assert!(picker.delegate_form.is_none());
+}
+
+#[test]
+fn handoff_is_shown_on_demand_and_scrolls() {
+    let mut pending = pending_delegate();
+    pending.prompt = "uno\ndos\ntres\ncuatro".to_owned();
+    let lines = pending.handoff_lines(3);
+    assert!(lines.iter().all(|line| line.chars().count() <= 3));
+    assert!(lines.iter().any(|line| line == "uno"), "{lines:?}");
+
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.begin_delegate_form("opencode".to_owned());
+    picker.begin_delegate_confirm(pending);
+    assert!(picker.title(10).contains("confirmar"));
+    picker.handle_key(key(KeyCode::Char('v')));
+    assert!(picker.handoff_view);
+    assert!(picker.title(10).contains("handoff"));
+    picker.handle_key(key(KeyCode::Char('j')));
+    assert_eq!(picker.handoff_scroll, 1);
+    picker.handle_key(key(KeyCode::Char('k')));
+    assert_eq!(picker.handoff_scroll, 0);
+    picker.handle_key(key(KeyCode::Char('v')));
+    assert!(!picker.handoff_view);
+    picker.handle_key(key(KeyCode::Char('n')));
+    assert!(picker.pending_delegate.is_none());
+    assert!(picker.delegate_form.is_some());
 }

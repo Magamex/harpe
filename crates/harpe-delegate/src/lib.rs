@@ -437,6 +437,37 @@ fn target(input: &Request, candidate: &str, task: Option<&str>) -> Result<PathBu
     Ok(parent.join(format!("{name}-harpe-{short}")))
 }
 
+/// Copy the frozen candidate paths from the working tree into the fresh
+/// worktree. A path that no longer exists deletes the checked-out copy, so a
+/// deletion in the working tree is also reflected. Paths must stay inside the
+/// repository; no commit is created.
+fn copy_candidate(repo: &Path, worktree: &Path, paths: &[String]) -> Result<()> {
+    let mut sorted = paths.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    for raw in sorted {
+        let relative = Path::new(&raw);
+        ensure!(
+            relative
+                .components()
+                .all(|component| matches!(component, Component::Normal(_) | Component::CurDir)),
+            "candidate path must stay inside the repository: {raw}"
+        );
+        let source = repo.join(relative);
+        let target = worktree.join(relative);
+        if source.is_file() {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("create {}", parent.display()))?;
+            }
+            fs::copy(&source, &target).with_context(|| format!("copy {}", source.display()))?;
+        } else if !source.exists() && target.is_file() {
+            fs::remove_file(&target).with_context(|| format!("remove {}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Build a plan without writing anything. A missing motive, an unsafe target
 /// or a limit being hit are actionable errors, not silent fallbacks.
 pub fn plan(input: &Request) -> Result<Plan> {
@@ -611,6 +642,12 @@ pub fn apply(input: &Request, approved: bool) -> Result<Applied> {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         bail!("git worktree add falló: {}", bound(&stderr));
     }
+
+    // A worktree starts at HEAD, but a frozen candidate can include uncommitted
+    // or untracked files. Copy those exact paths so the delegated panel sees
+    // the same working tree that was hashed, without creating a commit.
+    copy_candidate(&input.repo, &outcome.worktree, &input.paths)
+        .context("copiar el candidato al worktree")?;
 
     let prompt_path = outcome.worktree.join(PROMPT_FILE);
     fs::write(&prompt_path, &outcome.prompt)

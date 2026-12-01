@@ -353,6 +353,31 @@ fn apply_creates_a_worktree_a_prompt_and_an_audit_line() {
 }
 
 #[test]
+fn apply_copies_the_frozen_working_tree_into_the_worktree() {
+    let root = TempDir::new("copiar");
+    let repo = root.join("repo");
+    init_repo(&repo);
+    fs::write(repo.join("README.md"), "cambio sin commit\n").unwrap();
+    let added = write(&repo, "src/nuevo.txt", "nuevo\n");
+    let mut input = request(&root);
+    input.reason = Some("explorar".to_owned());
+    input.paths = paths(&["README.md", &added]);
+
+    let applied = apply(&input, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(applied.worktree.join("README.md")).unwrap(),
+        "cambio sin commit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(applied.worktree.join("src/nuevo.txt")).unwrap(),
+        "nuevo\n"
+    );
+    let status = git(&repo, &["status", "--porcelain"]);
+    assert!(status.contains("README.md"), "{status}");
+    assert!(status.contains("src/"), "{status}");
+}
+
+#[test]
 fn apply_refuses_an_existing_destination_without_touching_it() {
     let root = TempDir::new("existente");
     init_repo(&root.join("repo"));
