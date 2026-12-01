@@ -115,7 +115,9 @@ peor; la negación permite pedir "al menos media". Con la barra cerrada, `o`
 recorre el orden `daemon → memoria → cpu` (descendente) y el pie muestra
 `orden: memoria` o `orden: cpu`. `D` sobre la fila enfocada abre el formulario
 de delegación: comando, motivo (`explorar`/`paralelo`/`verificar`) y tarea
-opcional; la lista de rutas arranca completa (`[x]`), `Tab` llega a `rutas`,
+opcional, que es una lista de las tareas de `.harpe/tasks` con `sin tarea` por
+defecto (`Tab` llega, `j`/`k` elige y `Enter` planifica; no se escribe texto);
+la lista de rutas arranca completa (`[x]`), `Tab` llega a `rutas`,
 Espacio marca o desmarca y `a` alterna todas; `Enter` planifica con exactamente
 lo marcado y `y/N` crea un worktree aislado y un panel con token en memoria. Sin
 foco se ve `rutas: N/M · Tab para elegir`. El candidato sale del diff y de los
@@ -554,6 +556,10 @@ Ver `docs/decisions/0090`.
 En el formulario del picker, la selección de rutas es lo que se hashea, confirma
 y copia (`0087`), y un archivo desmarcado no viaja al worktree; el default de la
 CLI (`0090`) no cambia. Ver `docs/decisions/0093`.
+
+`--task` con un id que no existe ahora falla con
+`la tarea <id> no existe en <dir>/tasks`, en vez de mandar un handoff sin
+documento. Ver `docs/decisions/0094`.
 
 El worktree se crea como hermano del repo, nunca dentro salvo `--allow-inside`
 (con aviso de confusión), y pasa por los guardarraíles: las rutas sensibles se
