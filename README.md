@@ -126,7 +126,9 @@ sin controles que la barra lateral. `x` pide `y/N` y cierra esa sesión si es
 humana y no es el último panel del mux; `X` cierra las filas seleccionadas con
 la misma confirmación. Los paneles delegados se dejan a
 `harpe server close`. `r` vuelve a leer `session.list`, conserva la consulta y la
-selección por id y muestra las sesiones creadas o cerradas fuera del mux. Cerrar
+selección por id, muestra las sesiones creadas o cerradas fuera del mux y poda
+los paneles de las que ya no están; si todas desaparecieron, conserva el layout
+para poder desadjuntar. Cerrar
 un tab
 sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
 cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065`,
