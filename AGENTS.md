@@ -949,5 +949,22 @@ daemon, layout ni archivos; el mapa es por ejecución. Tests primero
 conserva `cerrar`, `x`/`X` no retiran, y fuga del comando inyectado corregida y
 revalidada; verificado y commiteado en `a17997b`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+Septuagésimo tercer slice del flujo propio implementado: texto largo legible en
+el mux (`docs/decisions/0092`). La ruta de la confirmación de retiro se envuelve
+con `wrap_route` en hasta 4 líneas (aplana controles, corta tras `\` o `/` y
+marca con `…` si sobra), sin tocar la geometría del modal ni las filas del
+picker; el aviso superior acota con `clip_tail`: un texto sin separadores
+conserva el principio y añade `…`, y uno con ruta conserva la cola y antepone
+`…`. `…` queda como marcador del cromo; `tail_preview` conserva su `.` por
+`0068`, `flat_bounded` pasa a `pub(crate)`, el aviso sigue efímero y de una
+línea y no se copia la ruta al portapapeles. Sin teclas, daemon, protocolo,
+hooks ni dependencias. Tests primero (`picker_filter` de 45 a 46, lib de
+`harpe-tui` de 32 a 33, `keys_cli` 3), `OK targets: 109` y PTY real: ruta de 113
+caracteres en 3 líneas a 118 y 80 columnas; 186 en 4 líneas; `…` a 60 columnas;
+`sesión ce…` para texto y `…-dd9b80db` para ruta; el tramo de 244–260 no se pudo
+probar por `Filename too long` de `git init` en Windows y lo cubre el test;
+verificado y commiteado en `4474e68`.
+
+Siguiente paso: definir la siguiente pieza (candidato: selección manual de paths
+en el modal de delegación, excluida por 0087); Fase 0 queda cerrada en lo
 verificable.
