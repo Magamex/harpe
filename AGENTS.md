@@ -808,5 +808,18 @@ configuración global ni escritura de instrucciones. Tests primero
 creada con `n` y `opencode` llevó `--prompt` con `Usar sysinfo`; verificado y
 commiteado en `f5bacd8`.
 
+Sexagésimo cuarto slice del flujo propio implementado: recursos coloreados por
+umbral (`docs/decisions/0083`). El título del panel, la fila del picker y el
+detalle de `harpe agents` colorean sólo el segmento de recursos: amarillo desde
+512 MiB o 50% de CPU, rojo desde 1 GiB o 90%; los hijos no suben la banda y
+`Normal` queda sin color. `--plain` conserva el color porque es presentación de
+los recursos, no estado del detector. El texto y el orden no cambian; tampoco
+hay muestreo, daemon, protocolo, hooks, configuración global ni escritura.
+Tests primero (`resource_levels` con 5 contratos, `body_parts` en
+`picker_filter` y dos contratos de span en `mux_run`), verificación automática
+en verde (`OK targets: 105`) y comprobación en PTY real con memoria de
+773.6 MiB y CPU de 98.4% en la misma lista; verificado y commiteado en
+`877d8b2`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
