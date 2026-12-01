@@ -1154,5 +1154,18 @@ verificación real: dry-run, `--approve`, desconocida rechazada con su error,
 `--include-unknown`, `existe: true` con `.git` borrado, panel vivo intacto y
 `apply` al mismo slug recuperado; verificado y commiteado en `b4fbce8`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Octogésimo quinto slice del flujo propio implementado: aviso del inventario con
+detalle (`docs/decisions/0104`). `inventory_footer(width)` deja el pie corto con
+` · i detalle` cuando el aviso no cabe (sin sufijo si cabe), e `i` abre
+`inventory_detail`: título `Aviso · detalle`, texto completo envuelto por
+carácter en las mismas 14 líneas, pie `y copia · i/Esc vuelve`. En el detalle,
+`y` emite `Copy` con el aviso entero y muestra `copiado: N bytes`; con él
+abierto sólo `y`/`i`/`Esc` actúan. El aviso sigue acotado a 160, sin scroll,
+historial ni copia automática, y no cambia `keys_cli`/`help_overlay` ni la
+geometría. Tests primero (`picker_filter` de 56 a 58), `OK targets: 110` y
+verificación real: pie corto, detalle de 2 líneas con UUID completo,
+`copiado: 97 bytes`, 80 columnas con la causa completa, aviso corto sin sufijo y
+cursor conservado; verificado y commiteado en `0522166`.
+
+Siguiente paso: definir la siguiente pieza (candidato: corrida larga de 1 h con
+seis agentes del soak de delegación); Fase 0 queda cerrada en lo verificable.
