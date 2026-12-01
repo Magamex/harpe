@@ -755,5 +755,16 @@ configuración global ni escritura. Tests primero (`agents_filter` de 25 a 26 y
 delegado: `delegado:si` y `delegado:no` dieron `?1/1` y `-delegado:si` dejó al
 humano; verificado y commiteado en `a343c75`.
 
+Quincuagésimo noveno slice del flujo propio implementado: cwd editable en el
+formulario de sesión nueva (`docs/decisions/0078`). El formulario tiene
+`comando` y `cwd`, `Tab`/`BackTab` cambian de campo, `Enter` crea y `Esc`
+vuelve; cwd vacío usa el del mux y una ruta relativa se resuelve contra él.
+Límites 400/260 y el mismo `session.create` de `0069`. Sin daemon nuevo,
+protocolo, hooks, configuración global ni escritura. Tests primero
+(`picker_filter` de 31 a 32), verificación automática en verde
+(`OK targets: 103`) y comprobación en PTY real con daemon y mux en directorios
+distintos: el panel creado mostró la carpeta `other` elegida en el formulario;
+verificado y commiteado en `40598d2`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
