@@ -123,6 +123,11 @@ pub enum PickerInput {
     /// The operator asked for the delegation inventory. The mux reads
     /// `delegate list` and hands the picker a compact view.
     Inventory,
+    /// A row of the inventory without a live panel asked to be retired. The
+    /// mux checks again that no session uses its worktree.
+    InventoryRetire(InventoryRow),
+    /// The operator confirmed retiring that inventory row.
+    InventoryRetireConfirmed(PathBuf),
     /// The operator finished the verdict modal with a bounded note.
     RecordOutcome {
         id: String,
@@ -708,6 +713,14 @@ pub struct InventoryView {
     pub warnings: Vec<String>,
 }
 
+/// Inventory row waiting for the `y/N` confirmation of a local retire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingInventoryRetire {
+    pub worktree: PathBuf,
+    pub name: String,
+    pub estado: String,
+}
+
 /// Longest working directory accepted by the form.
 pub const MAX_CWD_CHARS: usize = 260;
 
@@ -883,6 +896,8 @@ pub struct Picker {
     pub inventory: Option<InventoryView>,
     pub inventory_cursor: usize,
     pub inventory_notice: Option<String>,
+    /// Inventory row waiting for the `y/N` retire confirmation.
+    pub pending_inventory_retire: Option<PendingInventoryRetire>,
     dismissed: bool,
 }
 
@@ -907,6 +922,7 @@ impl Picker {
             inventory: None,
             inventory_cursor: 0,
             inventory_notice: None,
+            pending_inventory_retire: None,
             dismissed: false,
         }
     }
@@ -969,11 +985,11 @@ impl Picker {
         self.inventory_notice = Some(flat_bounded(&text.into(), 160));
     }
 
-    /// Footer of the inventory: the last copy result, or the key hint.
+    /// Footer of the inventory: the last copy/retire result, or the key hint.
     pub fn inventory_footer(&self) -> String {
         self.inventory_notice
             .clone()
-            .unwrap_or_else(|| "j/k mover · y copia ruta · r recarga · L/Esc vuelve".to_owned())
+            .unwrap_or_else(|| "b retira · y copia ruta · r recarga · L/Esc vuelve".to_owned())
     }
 
     pub fn move_inventory(&mut self, delta: isize) {
@@ -995,6 +1011,32 @@ impl Picker {
         row.worktree
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned())
+    }
+
+    pub fn focused_inventory_row(&self) -> Option<&InventoryRow> {
+        self.inventory.as_ref()?.rows.get(self.inventory_cursor)
+    }
+
+    /// Open the `y/N` modal for one audited inventory row.
+    pub fn begin_inventory_retire(&mut self, row: InventoryRow) {
+        let Some(worktree) = row.worktree else {
+            return;
+        };
+        let name = worktree
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("sin ruta")
+            .to_owned();
+        self.pending_inventory_retire = Some(PendingInventoryRetire {
+            worktree,
+            name,
+            estado: row.estado,
+        });
+    }
+
+    pub fn cancel_inventory_retire(&mut self) {
+        self.pending_inventory_retire = None;
     }
 
     /// Swap the rows after a refresh, keeping the filter query and the focused
@@ -1167,6 +1209,9 @@ impl Picker {
     /// Block title. The list adds its scroll range only when the rows do not
     /// fit; the new-session form keeps its own title.
     pub fn title(&self, rows: usize) -> String {
+        if self.pending_inventory_retire.is_some() {
+            return " Retirar del inventario ".to_owned();
+        }
         if self.inventory.is_some() {
             return " Delegaciones ".to_owned();
         }
@@ -1249,6 +1294,7 @@ impl Picker {
         self.inventory = None;
         self.inventory_cursor = 0;
         self.inventory_notice = None;
+        self.pending_inventory_retire = None;
         self.dismissed = true;
         self.selected.clear();
     }
@@ -1424,12 +1470,26 @@ impl Picker {
                 _ => return PickerInput::None,
             }
         }
+        if let Some(pending) = self.pending_inventory_retire.clone() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => {
+                    self.pending_inventory_retire = None;
+                    return PickerInput::InventoryRetireConfirmed(pending.worktree);
+                }
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                    self.pending_inventory_retire = None;
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
+        }
         if self.inventory.is_some() {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('L') => {
                     self.inventory = None;
                     self.inventory_cursor = 0;
                     self.inventory_notice = None;
+                    self.pending_inventory_retire = None;
                     return PickerInput::None;
                 }
                 KeyCode::Char('j') | KeyCode::Down => {
@@ -1441,6 +1501,15 @@ impl Picker {
                     return PickerInput::None;
                 }
                 KeyCode::Char('r') => return PickerInput::Inventory,
+                KeyCode::Char('b') => {
+                    return match self.focused_inventory_row().cloned() {
+                        Some(row) if row.worktree.is_some() => PickerInput::InventoryRetire(row),
+                        _ => {
+                            self.set_inventory_notice("sin ruta; no se retira");
+                            PickerInput::None
+                        }
+                    };
+                }
                 KeyCode::Char('y') => {
                     return match self.focused_inventory_route() {
                         Some(route) => PickerInput::Copy(route),

@@ -14,7 +14,7 @@ use crossterm::event::{
 use harpe_client::pipe::{request, Client};
 use harpe_delegate::{
     apply as apply_delegation, list as delegation_list, plan as plan_delegation,
-    record as record_delegation, Request as DelegateRequest,
+    record as record_delegation, remove as remove_delegation, Request as DelegateRequest,
 };
 use harpe_emulator::{Emulator, ScreenSnapshot, TextRange};
 use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
@@ -893,6 +893,53 @@ fn retire_pending(
             .cloned()
             .unwrap_or_else(|| pending.command.clone()),
     })
+}
+
+/// Path comparison shared with the CLI: separators and case do not matter.
+fn worktree_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// Live delegated sessions whose worktree matches, sorted by id. A human
+/// session never counts, even if it carries the same path.
+fn live_delegations<'a>(
+    worktree: &Path,
+    infos: &'a HashMap<String, SessionInfo>,
+) -> Vec<&'a SessionInfo> {
+    let wanted = worktree_key(worktree);
+    let mut found: Vec<&SessionInfo> = infos
+        .values()
+        .filter(|info| info.delegated && info.alive)
+        .filter(|info| {
+            info.worktree
+                .as_deref()
+                .is_some_and(|candidate| worktree_key(candidate) == wanted)
+        })
+        .collect();
+    found.sort_by(|left, right| left.id.cmp(&right.id));
+    found
+}
+
+fn live_worktree<'a>(
+    worktree: &Path,
+    infos: &'a HashMap<String, SessionInfo>,
+) -> Option<&'a SessionInfo> {
+    live_delegations(worktree, infos).into_iter().next()
+}
+
+/// Footer text when an inventory row still has a live panel.
+fn live_panel_notice(info: &SessionInfo, tokens: &Tokens) -> String {
+    if tokens.contains_key(&info.id) {
+        return "panel vivo; usa b en la lista de sesiones".to_owned();
+    }
+    let short: String = info.id.chars().take(8).collect();
+    format!(
+        "panel vivo {short}; usa harpe server retire {} --token <token>",
+        info.id
+    )
 }
 
 /// The worktree and repo of a delegated panel, needed to write the local
@@ -1879,6 +1926,110 @@ pub async fn run_mux(
                                         &mut notice,
                                         format!("delegaciones: {}", error.root_cause()),
                                     ),
+                                }
+                            }
+                            PickerInput::InventoryRetire(row) => {
+                                let Some(worktree) = row.worktree.clone() else {
+                                    if let Some(active) = picker.as_mut() {
+                                        active.set_inventory_notice("sin ruta; no se retira");
+                                    }
+                                    continue;
+                                };
+                                let live = live_delegations(&worktree, &infos);
+                                if live.len() > 1 {
+                                    if let Some(active) = picker.as_mut() {
+                                        active.set_inventory_notice(
+                                            "varias sesiones vivas sobre esa ruta; no se retira",
+                                        );
+                                    }
+                                    continue;
+                                }
+                                if let Some(info) = live_worktree(&worktree, &infos) {
+                                    let message = live_panel_notice(info, tokens);
+                                    if let Some(active) = picker.as_mut() {
+                                        active.set_inventory_notice(message);
+                                    }
+                                    continue;
+                                }
+                                if let Some(active) = picker.as_mut() {
+                                    active.begin_inventory_retire(row);
+                                }
+                            }
+                            PickerInput::InventoryRetireConfirmed(worktree) => {
+                                // Repeat the check against a fresh session.list
+                                // right before the local motor runs.
+                                let fresh = control
+                                    .request(request("session.list", json!({})))
+                                    .await
+                                    .ok()
+                                    .and_then(|response| {
+                                        serde_json::from_value::<Vec<SessionInfo>>(response).ok()
+                                    });
+                                let Some(fresh) = fresh else {
+                                    if let Some(active) = picker.as_mut() {
+                                        active.cancel_inventory_retire();
+                                        active.set_inventory_notice(
+                                            "no se pudo releer session.list; no se retira",
+                                        );
+                                    }
+                                    continue;
+                                };
+                                let fresh: HashMap<String, SessionInfo> = fresh
+                                    .into_iter()
+                                    .map(|info| (info.id.clone(), info))
+                                    .collect();
+                                let live = live_delegations(&worktree, &fresh);
+                                if live.len() > 1 {
+                                    if let Some(active) = picker.as_mut() {
+                                        active.cancel_inventory_retire();
+                                        active.set_inventory_notice(
+                                            "varias sesiones vivas sobre esa ruta; no se retira",
+                                        );
+                                    }
+                                    continue;
+                                }
+                                if let Some(info) = live_worktree(&worktree, &fresh) {
+                                    let message = live_panel_notice(info, tokens);
+                                    if let Some(active) = picker.as_mut() {
+                                        active.cancel_inventory_retire();
+                                        active.set_inventory_notice(message);
+                                    }
+                                    continue;
+                                }
+                                let Some(repo) = mux_cwd.clone() else {
+                                    set_notice(&mut notice, "delegaciones: cwd desconocido");
+                                    continue;
+                                };
+                                match remove_delegation(
+                                    &repo,
+                                    &repo.join(".harpe"),
+                                    &worktree,
+                                    true,
+                                ) {
+                                    Ok(_) => {
+                                        let message = retire_notice(&worktree);
+                                        if let Some(active) = picker.as_mut() {
+                                            active.cancel_inventory_retire();
+                                            match delegation_list(&repo.join(".harpe")) {
+                                                Ok(inventory) => active
+                                                    .show_inventory(inventory_view(&inventory)),
+                                                Err(error) => active.set_inventory_notice(format!(
+                                                    "delegaciones: {}",
+                                                    error.root_cause()
+                                                )),
+                                            }
+                                            active.set_inventory_notice(message);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        if let Some(active) = picker.as_mut() {
+                                            active.cancel_inventory_retire();
+                                            active.set_inventory_notice(format!(
+                                                "no se retiró: {}",
+                                                error.root_cause()
+                                            ));
+                                        }
+                                    }
                                 }
                             }
                             PickerInput::BeginDelegate(command) => {
@@ -3461,6 +3612,43 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
+                    } else if let Some(pending) = &active.pending_inventory_retire {
+                        let inner_width = rect.width.saturating_sub(2);
+                        let inner = usize::from(inner_width).max(1);
+                        let mut lines = vec![
+                            flat_bounded(
+                                &format!("¿retirar {}? · no tiene panel", pending.name),
+                                inner,
+                            ),
+                            flat_bounded(&format!("estado: {}", pending.estado), inner),
+                        ];
+                        lines.extend(wrap_route(
+                            &pending.worktree.display().to_string(),
+                            inner,
+                            4,
+                        ));
+                        for (index, line) in lines.iter().enumerate() {
+                            let y = rect.y.saturating_add(1).saturating_add(index as u16);
+                            if y >= rect.y.saturating_add(rect.height).saturating_sub(1) {
+                                break;
+                            }
+                            frame.render_widget(
+                                Paragraph::new(line.clone()).style(if index == 0 {
+                                    Style::default().fg(Color::Yellow)
+                                } else {
+                                    Style::default().fg(Color::Gray)
+                                }),
+                                Rect::new(rect.x + 1, y, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new("y borra el worktree · n/Esc vuelve")
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
                     } else if let Some(view) = &active.inventory {
                         let inner_width = rect.width.saturating_sub(2);
                         let lines = inventory_lines(view, usize::from(inner_width));
@@ -4637,5 +4825,26 @@ mod tests {
                 .any(|line| line == "Sin delegaciones"),
             "missing empty text"
         );
+    }
+
+    #[test]
+    fn live_worktree_matches_only_a_live_delegated_session() {
+        let mut delegated = session_info("panel-1", true);
+        delegated.worktree = Some(PathBuf::from("C:/Repo/Harpe/Wt"));
+        let mut human = session_info("humano-1", false);
+        human.worktree = Some(PathBuf::from("c:/repo/harpe/wt"));
+        let infos = HashMap::from([
+            ("panel-1".to_owned(), delegated),
+            ("humano-1".to_owned(), human),
+        ]);
+
+        let found = live_worktree(Path::new("c:\\repo\\harpe\\wt\\"), &infos).unwrap();
+        assert_eq!(found.id, "panel-1");
+        assert!(live_worktree(Path::new("C:/otro"), &infos).is_none());
+
+        let mut dead = session_info("panel-2", true);
+        dead.alive = false;
+        let infos = HashMap::from([("panel-2".to_owned(), dead)]);
+        assert!(live_worktree(Path::new("C:/repo-harpe-t1"), &infos).is_none());
     }
 }

@@ -2,7 +2,7 @@
 //! geometry over entries supplied by the interactive loop: no daemon, PTY,
 //! token or file is touched here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_delegate::Verdict;
@@ -1376,4 +1376,64 @@ fn y_copies_the_full_route_from_the_inventory() {
         picker.handle_key(key(KeyCode::Char('y'))),
         PickerInput::None
     );
+}
+
+#[test]
+fn the_inventory_b_confirms_a_row_without_a_panel() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(inventory_view());
+    match picker.handle_key(key(KeyCode::Char('b'))) {
+        PickerInput::InventoryRetire(row) => {
+            assert_eq!(
+                row.worktree.as_deref(),
+                Some(Path::new("C:/repos/harpe/repo-harpe-tarea"))
+            );
+            picker.begin_inventory_retire(row);
+        }
+        other => panic!("expected InventoryRetire, got {other:?}"),
+    }
+    assert!(picker.title(10).contains("Retirar del inventario"));
+    match picker.handle_key(key(KeyCode::Char('y'))) {
+        PickerInput::InventoryRetireConfirmed(path) => {
+            assert_eq!(path, PathBuf::from("C:/repos/harpe/repo-harpe-tarea"));
+        }
+        other => panic!("expected InventoryRetireConfirmed, got {other:?}"),
+    }
+    assert!(picker.pending_inventory_retire.is_none());
+
+    picker.show_inventory(inventory_view());
+    if let PickerInput::InventoryRetire(row) = picker.handle_key(key(KeyCode::Char('b'))) {
+        picker.begin_inventory_retire(row);
+    }
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('n'))),
+        PickerInput::None
+    );
+    assert!(picker.pending_inventory_retire.is_none());
+
+    picker.show_inventory(inventory_view());
+    if let PickerInput::InventoryRetire(row) = picker.handle_key(key(KeyCode::Char('b'))) {
+        picker.begin_inventory_retire(row);
+    }
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.pending_inventory_retire.is_none());
+
+    // A `sin ruta` row never opens the modal.
+    picker.show_inventory(inventory_view());
+    picker.handle_key(key(KeyCode::Char('j')));
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('b'))),
+        PickerInput::None
+    );
+    assert!(picker.pending_inventory_retire.is_none());
+    assert!(picker.inventory_footer().contains("sin ruta; no se retira"));
+}
+
+#[test]
+fn the_inventory_footer_names_b_and_keeps_the_copy_hint() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(inventory_view());
+    let footer = picker.inventory_footer();
+    assert!(footer.contains("b retira"), "{footer}");
+    assert!(footer.contains("y copia ruta"), "{footer}");
 }
