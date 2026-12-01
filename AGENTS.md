@@ -1071,5 +1071,22 @@ delegaciones, `y` copia 59 bytes idénticos a `list`, `r` actualiza, filtro
 abierto escribe `L`, 46 filas con `6 ocultas` y vacío `Sin delegaciones`;
 verificado y commiteado en `d5905ce`.
 
+Octogésimo slice del flujo propio implementado: residuo de un worktree a medias
+(`docs/decisions/0099`). `remove` acepta, sólo cuando el destino no tiene
+`.git`, un directorio real, vacío, no sensible y con una línea `apply`/`launch`
+en el audit para esa ruta; lo borra con `remove_dir` (nunca `remove_dir_all`) y
+audita `remove`. Si `git worktree remove --force` falla y el destino quedó así,
+recupera en la misma llamada; con contenido devuelve el error y no audita. El
+camino con `.git` y el formato del audit no cambian, y `session.retire` se
+beneficia sin tocar el protocolo: si el proceso recién cerrado retiene el
+directorio, devuelve `closed:true` con el error (`os error 32`) y un
+`delegate remove --approve` posterior limpia el residuo. Sin comando, tecla,
+prune ni cambio en `apply`. Tests primero (`delegate` de 19 a 21, `value` 7,
+`list` 5,
+`delegated_panel` 5), `OK targets: 109` y verificación real: residuo vacío `Ok`,
+con contenido rechazado, sin audit rechazado, fallo real con `os error 32` y
+limpieza posterior, y `retire` con `closed:true`; verificado y commiteado en
+`4b32363`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
