@@ -1036,6 +1036,21 @@ Tests primero (`delegated_panel` de 4 a 5, lib de `harpe-server` de 10 a 11,
 token/approve, humano e id desconocido con `closed:false` y fallo de borrado con
 `closed:true`; verificado y commiteado en `79b8c48`.
 
-Siguiente paso: definir la siguiente pieza (candidato: registrar el veredicto
-desde el mux, ahora que `session.list` expone el worktree); Fase 0 queda cerrada
-en lo verificable.
+Septuagésimo octavo slice del flujo propio implementado: veredicto desde el mux
+(`docs/decisions/0097`). `SessionInfo` gana `repo` aditivo (delegado sí, humano
+`null`), y `V` sobre una fila delegada abre un modal de dos pasos (1 valió /
+2 no valió / 3 incierto y nota obligatoria de hasta 200, sin controles ni
+secretos); registra con `harpe_delegate::record` y `candidate: None` en
+`repo/.harpe`, cierra con el aviso `resultado: …` y un error deja corregir sin
+perder la nota. Se corrigió el fallo de Tester: el evento `RecordOutcome` salía
+sin el id y el modal se limpiaba antes; ahora lleva `{id, verdict, note}` y
+espera el `Ok`. Sin tocar `value`, `list`, `trace` ni `outcome`; sin daemon ni
+modelo. Tests primero (`picker_filter` de 50 a 52, lib de `harpe-tui` de 36 a
+37, `delegated_panel` 5, `keys_cli` 3 con `V valora` en la ayuda de 61
+caracteres, `help_overlay` 6), `OK targets: 109` y verificación real: `value` de
+`pending: 1` a `valio: 1 · ratio: 1.0`, `2`/`3` con `no_valio`/`incierto`,
+errores sin eco, reinicio con `--token`, un panel de otro repo escribiendo en su
+`.harpe` y `b` conservando el resultado; verificado y commiteado en `0d794ec`.
+
+Siguiente paso: definir la siguiente pieza (candidato: inventario de
+`delegate list` en el picker); Fase 0 queda cerrada en lo verificable.
