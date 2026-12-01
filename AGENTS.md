@@ -861,5 +861,20 @@ primero (`picker_filter` de 38 a 43, `delegation_handoff` con 3 contratos, 2 en
 confirmación, `tab2` con `[ajeno]`, token en memoria y gate `y/N`; verificado y
 commiteado en `e6ef0e1`.
 
+Sexagésimo octavo slice del flujo propio implementado: candidato real y handoff
+a demanda (`docs/decisions/0087`). El plan del picker congela el diff contra
+`HEAD` más archivos no rastreados, sin `.harpe/`, y `delegate::apply` copia esos
+paths al worktree sin commit; el candidato que se muestra, se hashea y se copia
+es el mismo. En la confirmación, `v` abre el handoff completo envuelto al ancho,
+`j`/`k` lo desplazan y `v` vuelve al resumen; el cuerpo nunca aparece en la
+vista normal ni se filtra en tokens o rutas de auditoría. Sin motivo automático,
+selección manual de paths, modelo, protocolo, hooks ni configuración global.
+Tests primero (`picker_filter` de 43 a 44, `delegation_handoff` de 3 a 4,
+contrato de copia en `harpe-delegate` y paths en `mux_run`), verificación
+automática en verde (`OK targets: 106`) y comprobación en PTY real con README
+modificado y archivo nuevo: plan `2 archivos · 26 B`, handoff `1/17` con ambos
+paths, worktree copiado y panel con `AGENT_LEN:654`; verificado y commiteado en
+`fa51528`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
