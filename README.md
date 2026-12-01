@@ -561,7 +561,9 @@ Desde el mux, `b` sobre una fila delegada abre `Retirar delegación` con id,
 comando original y ruta; tras `y`, cierra el panel con su token y borra el
 worktree con el mismo motor que `delegate remove`. Sólo la delegación lanzada
 por ese mux: ningún worktree ajeno, y sin token el cierre sigue pidiendo
-`--token`. Ver `docs/decisions/0091`.
+`--token`. La confirmación envuelve la ruta en varias líneas dentro del mismo
+modal y el aviso superior marca el recorte con `…` (los avisos con ruta
+conservan la cola). Ver `docs/decisions/0091` y `docs/decisions/0092`.
 
 ### Panel delegado con token
 
