@@ -119,8 +119,9 @@ opcional; `Enter` muestra el plan y `y/N` crea un worktree aislado y un panel
 con token en memoria. El candidato sale del diff y de los archivos no rastreados
 (sin `.harpe/`), y `apply` copia ese estado al worktree sin commit. `v` dentro de
 la confirmación muestra el handoff completo y `j`/`k` lo desplazan. Para un CLI
-que no sea OpenCode, escribe el handoff con `@harpe-delegation@`. Cada fila
-muestra id corto, estado,
+que no sea OpenCode, escribe el handoff con `@harpe-delegation@`. `b` retira la
+delegación enfocada tras `y/N`, y `x`/`X` pueden cerrar paneles delegados cuando
+el mux conserva su token. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
 delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
@@ -555,6 +556,12 @@ línea en `.harpe/delegations.jsonl`. El prompt lee el documento de tarea en vez
 de parafrasearlo, marca el contenido del repo como dato y está cortado en 4000
 caracteres. No se crea ningún panel ni se llama a un modelo: `apply` imprime el
 siguiente comando para que una persona decida; ver `docs/decisions/0027`.
+
+Desde el mux, `b` sobre una fila delegada abre `Retirar delegación` con id,
+comando original y ruta; tras `y`, cierra el panel con su token y borra el
+worktree con el mismo motor que `delegate remove`. Sólo la delegación lanzada
+por ese mux: ningún worktree ajeno, y sin token el cierre sigue pidiendo
+`--token`. Ver `docs/decisions/0091`.
 
 ### Panel delegado con token
 
