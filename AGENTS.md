@@ -931,6 +931,23 @@ comprobación real con repo aislado: `plan` → `2 archivos`, `41 B`, hash
 handoff; PTY real con el mismo `d0ccf104 · 2 archivos · 41 B` y `v` en
 `1/17`; verificado y commiteado en `f083520`.
 
-Siguiente paso: definir la siguiente pieza (candidato: retirar un worktree
-delegado desde el mux, con decisión propia); Fase 0 queda cerrada en lo
+Septuagésimo segundo slice del flujo propio implementado: retirar desde el mux
+(`docs/decisions/0091`). El mux guarda en memoria un mapa id → worktree más el
+comando ORIGINAL de la respuesta de `session.delegate`, y lo limpia al cerrar o
+retirar; con ese token, `x`/`X` pueden cerrar paneles delegados (misma regla de
+no cerrar el último panel del mux). `b` (no `R`, que es refresco) abre
+`Retirar delegación` con id, comando original y ruta, y tras `y/N` cierra el
+panel y luego borra el worktree con el mismo motor de `delegate remove`; sólo
+filas delegadas con worktree conocido, nunca humanas ni selección múltiple; sin
+worktree avisa `worktree desconocido; usa harpe delegate list`, y sin token el
+cierre sigue pidiendo `--token`. No registra `outcome` ni toca protocolo,
+daemon, layout ni archivos; el mapa es por ejecución. Tests primero
+(`picker_filter` de 44 a 45, `keys_cli` 3, `help_overlay` 6, lib de
+`harpe-tui` de 31 a 32, `delegated_panel` 4), verificación automática en verde
+(`OK targets: 109`) y comprobación en PTY real con daemon y repo aislado: panel
+`[ajeno]`, `b` con comando original, `y` → `ausente` y `activas: 0`, `trace`
+conserva `cerrar`, `x`/`X` no retiran, y fuga del comando inyectado corregida y
+revalidada; verificado y commiteado en `a17997b`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
