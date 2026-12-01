@@ -97,6 +97,12 @@ ocultas se desadjuntan al cambiar y vuelven a conectarse al volver. Si no se
 pasan `--tab`, todo sigue funcionando como un único tab con los ids dados (o
 con todas las sesiones vivas). Ver `docs/decisions/0011`.
 
+Los avisos efímeros (4 s) se muestran en una línea amarilla bajo la barra, a
+ancho completo, sin tapar modales ni redimensionar paneles; un clic sobre esa
+línea la descarta. Los avisos con ruta muestran el nombre del worktree
+(`retirada: <nombre>`), y la ruta completa sigue en `delegate list` y `trace`.
+Ver `docs/decisions/0095`.
+
 La gestión de tabs ya no requiere reiniciar: en la barra superior, el botón
 `[+] nuevo` crea un tab con las sesiones que elijas y `[x] cerrar` cierra el tab
 activo. Con el prefijo armado, `c` y `x` hacen lo mismo, y `a` agrega sesiones
