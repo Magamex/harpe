@@ -664,3 +664,95 @@ fn copy_is_silent_with_no_visible_row_and_bounds_control_characters() {
         other => panic!("expected a bounded copy, got {other:?}"),
     }
 }
+
+fn resource_entry(id: &str, memory_mib: u64, cpu_percent: f32) -> PickerEntry {
+    let mut entry = PickerEntry::new(id, format!("cmd.exe /c {id}"), "Done");
+    entry.row.usage = ResourceUsage {
+        memory_bytes: memory_mib * 1024 * 1024,
+        cpu_percent,
+        children: 0,
+    };
+    entry
+}
+
+fn filtered_ids(entries: Vec<PickerEntry>, query: &str) -> Vec<String> {
+    let mut picker = Picker::new(PickerMode::NewTab, entries);
+    type_query(&mut picker, query);
+    picker
+        .visible_ids()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn resource_prefixes_filter_by_the_same_bands_as_the_colour() {
+    let entries = vec![
+        resource_entry("normal", 100, 1.0),
+        resource_entry("warnmem", 600, 1.0),
+        resource_entry("highmem", 1100, 1.0),
+        resource_entry("highcpu", 100, 95.0),
+    ];
+
+    assert_eq!(filtered_ids(entries.clone(), "memoria:alta"), ["highmem"]);
+    assert_eq!(filtered_ids(entries.clone(), "mem:media"), ["warnmem"]);
+    assert_eq!(filtered_ids(entries.clone(), "cpu:alta"), ["highcpu"]);
+    assert_eq!(
+        filtered_ids(entries.clone(), "consumo:alto"),
+        ["highmem", "highcpu"]
+    );
+    assert_eq!(
+        filtered_ids(entries.clone(), "-memoria:baja"),
+        ["warnmem", "highmem"]
+    );
+    assert_eq!(
+        filtered_ids(entries.clone(), "-consumo:bajo"),
+        ["warnmem", "highmem", "highcpu"]
+    );
+    assert_eq!(
+        filtered_ids(entries.clone(), "memoria:baja"),
+        ["normal", "highcpu"]
+    );
+    assert!(filtered_ids(entries, "memoria:enorme").is_empty());
+}
+
+#[test]
+fn o_cycles_sort_by_memory_cpu_and_daemon_order() {
+    let entries = vec![
+        resource_entry("a", 300, 10.0),
+        resource_entry("b", 900, 5.0),
+        resource_entry("c", 100, 95.0),
+    ];
+    let mut picker = Picker::new(PickerMode::NewTab, entries);
+    assert_eq!(picker.visible_ids(), ["a", "b", "c"]);
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('o'))),
+        PickerInput::None
+    );
+    assert_eq!(picker.visible_ids(), ["b", "a", "c"]);
+    assert!(
+        picker.footer(80).contains("orden: memoria"),
+        "{}",
+        picker.footer(80)
+    );
+    // The focused row follows its id, not its old index.
+    assert_eq!(picker.ids(), ["a"]);
+
+    picker.handle_key(key(KeyCode::Char('o')));
+    assert_eq!(picker.visible_ids(), ["c", "a", "b"]);
+    assert!(picker.footer(80).contains("orden: cpu"));
+
+    picker.handle_key(key(KeyCode::Char('o')));
+    assert_eq!(picker.visible_ids(), ["a", "b", "c"]);
+    assert!(!picker.footer(80).contains("orden:"));
+}
+
+#[test]
+fn o_is_query_text_while_the_filter_bar_is_open() {
+    let entries = vec![resource_entry("a", 300, 10.0)];
+    let mut picker = Picker::new(PickerMode::NewTab, entries);
+    type_query(&mut picker, "o");
+    assert_eq!(picker.filter.query, "o");
+    assert_eq!(picker.filter.sort.label(), "daemon");
+}

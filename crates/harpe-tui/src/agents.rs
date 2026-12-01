@@ -158,6 +158,10 @@ enum FilterField {
     Delegation,
     /// Trust flag: `delegado:si` or `delegado:no`, independent of the trace.
     Delegated,
+    /// Resource bands: `memoria:`, `cpu:` and the combined `consumo:`.
+    Memory,
+    Cpu,
+    Consumption,
 }
 
 /// One declared clause of a composite query. Free text is kept as a single
@@ -180,6 +184,9 @@ fn declared_prefix(prefix: &str) -> Option<FilterField> {
         "a" => Some(FilterField::Annotations),
         "d" => Some(FilterField::Delegation),
         "delegado" => Some(FilterField::Delegated),
+        "memoria" | "mem" => Some(FilterField::Memory),
+        "cpu" => Some(FilterField::Cpu),
+        "consumo" => Some(FilterField::Consumption),
         _ => None,
     }
 }
@@ -314,6 +321,18 @@ fn delegation_matches(status: &TraceStatus, needle: &str) -> bool {
     }
 }
 
+/// `memoria:`, `cpu:` and `consumo:` accept the three bands. "alta" is only
+/// the high band; a sample in `High` does not also match `media`. Use negation
+/// (`-memoria:baja`) to ask for "at least medium".
+fn usage_band_matches(level: ResourceLevel, needle: &str) -> bool {
+    match needle {
+        "alta" | "alto" => level == ResourceLevel::High,
+        "media" | "medio" => level == ResourceLevel::Warn,
+        "baja" | "bajo" => level == ResourceLevel::Normal,
+        _ => false,
+    }
+}
+
 fn matches_filter(row: &AgentRow, field: FilterField, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
@@ -344,6 +363,9 @@ fn matches_filter(row: &AgentRow, field: FilterField, needle: &str) -> bool {
             "no" | "false" => !row.delegated,
             _ => false,
         },
+        FilterField::Memory => usage_band_matches(memory_level(&row.usage), needle),
+        FilterField::Cpu => usage_band_matches(cpu_level(&row.usage), needle),
+        FilterField::Consumption => usage_band_matches(resource_level(&row.usage), needle),
     }
 }
 
@@ -817,30 +839,42 @@ pub const CPU_WARN_PERCENT: f32 = 50.0;
 /// Summed CPU at or above this percentage turns the resource segment red.
 pub const CPU_HIGH_PERCENT: f32 = 90.0;
 
-/// Worst band across memory and summed CPU. Descendant count is context, not a
-/// consumption signal, so it never raises the level. A non-finite CPU sample is
-/// read as zero, like the formatter does.
-pub fn resource_level(usage: &ResourceUsage) -> ResourceLevel {
-    let memory = if usage.memory_bytes >= MEMORY_HIGH_BYTES {
+/// CPU exactly as the views read it: finite, non-negative, zero otherwise.
+pub fn normalized_cpu(usage: &ResourceUsage) -> f32 {
+    if usage.cpu_percent.is_finite() {
+        usage.cpu_percent.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// Memory band alone. `512 MiB` is the warning edge and `1 GiB` the high edge.
+pub fn memory_level(usage: &ResourceUsage) -> ResourceLevel {
+    if usage.memory_bytes >= MEMORY_HIGH_BYTES {
         ResourceLevel::High
     } else if usage.memory_bytes >= MEMORY_WARN_BYTES {
         ResourceLevel::Warn
     } else {
         ResourceLevel::Normal
-    };
-    let cpu_value = if usage.cpu_percent.is_finite() {
-        usage.cpu_percent.max(0.0)
-    } else {
-        0.0
-    };
-    let cpu = if cpu_value >= CPU_HIGH_PERCENT {
+    }
+}
+
+/// Summed-CPU band alone. Values above 100% stay in the high band.
+pub fn cpu_level(usage: &ResourceUsage) -> ResourceLevel {
+    let cpu = normalized_cpu(usage);
+    if cpu >= CPU_HIGH_PERCENT {
         ResourceLevel::High
-    } else if cpu_value >= CPU_WARN_PERCENT {
+    } else if cpu >= CPU_WARN_PERCENT {
         ResourceLevel::Warn
     } else {
         ResourceLevel::Normal
-    };
-    memory.max(cpu)
+    }
+}
+
+/// Worst band across memory and summed CPU. Descendant count is context, not a
+/// consumption signal, so it never raises the level.
+pub fn resource_level(usage: &ResourceUsage) -> ResourceLevel {
+    memory_level(usage).max(cpu_level(usage))
 }
 
 /// `None` keeps the terminal's default foreground for normal samples.

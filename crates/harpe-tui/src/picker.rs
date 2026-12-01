@@ -9,7 +9,7 @@ use harpe_client::help::agents_row_clipboard;
 use harpe_client::search::MAX_QUERY_CHARS;
 use ratatui::layout::Rect;
 
-use crate::agents::{filter_indices, format_resources, state_icon, AgentRow};
+use crate::agents::{filter_indices, format_resources, normalized_cpu, state_icon, AgentRow};
 use crate::annotations::{marker_with as annotation_marker, AnnotationSeverity};
 use crate::command::MAX_COMMAND_CHARS;
 use crate::review::marker as review_marker;
@@ -36,6 +36,55 @@ impl PickerMode {
             Self::NewTab => " Nueva sesión · tab nuevo ",
             Self::AddToTab => " Nueva sesión · agregar ",
         }
+    }
+}
+
+/// Order of the picker rows. `Daemon` keeps the snapshot order (with the
+/// notice-first partition the mux applies); memory and CPU sort descending and
+/// keep daemon order for ties. Explicit sorting replaces notice-first: the
+/// operator asked for consumption, so the title/footer names the choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PickerSort {
+    #[default]
+    Daemon,
+    Memory,
+    Cpu,
+}
+
+impl PickerSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Daemon => "daemon",
+            Self::Memory => "memoria",
+            Self::Cpu => "cpu",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Daemon => Self::Memory,
+            Self::Memory => Self::Cpu,
+            Self::Cpu => Self::Daemon,
+        }
+    }
+}
+
+/// Sort the visible indices without moving the entries themselves. `sort_by`
+/// is stable, so equal samples keep the daemon order.
+fn sort_visible(visible: &mut [usize], entries: &[PickerEntry], sort: PickerSort) {
+    match sort {
+        PickerSort::Daemon => {}
+        PickerSort::Memory => visible.sort_by(|left, right| {
+            entries[*right]
+                .row
+                .usage
+                .memory_bytes
+                .cmp(&entries[*left].row.usage.memory_bytes)
+        }),
+        PickerSort::Cpu => visible.sort_by(|left, right| {
+            normalized_cpu(&entries[*right].row.usage)
+                .total_cmp(&normalized_cpu(&entries[*left].row.usage))
+        }),
     }
 }
 
@@ -265,6 +314,7 @@ pub fn notice_first(entries: &mut [PickerEntry]) {
 pub struct PickerFilter {
     pub open: bool,
     pub query: String,
+    pub sort: PickerSort,
     visible: Vec<usize>,
 }
 
@@ -299,6 +349,11 @@ impl PickerFilter {
 
     pub fn recompute(&mut self, entries: &[PickerEntry]) {
         self.visible = filter_indices(entries.iter().map(|entry| &entry.row), &self.query);
+        sort_visible(&mut self.visible, entries, self.sort);
+    }
+
+    pub fn cycle_sort(&mut self) {
+        self.sort = self.sort.next();
     }
 
     pub fn visible(&self) -> &[usize] {
@@ -537,7 +592,12 @@ impl Picker {
             return self.filter_footer(width);
         }
         let marker = self.filter_marker();
-        let hint = "r actualiza · ↑↓ · espacio · Enter · Esc";
+        let marker = if self.filter.sort == PickerSort::Daemon {
+            marker
+        } else {
+            format!("{marker} · orden: {}", self.filter.sort.label())
+        };
+        let hint = "o orden · r actualiza · ↑↓ · espacio · Enter · Esc";
         if marker.chars().count() + hint.chars().count() + 3 <= width {
             format!("{marker} · {hint}")
         } else {
@@ -736,6 +796,21 @@ impl Picker {
             }
             KeyCode::Char('y' | 'Y') => self.copy_focused(true),
             KeyCode::Char('c' | 'C') => self.copy_focused(false),
+            KeyCode::Char('o' | 'O') => {
+                let focused = self.focused_entry().map(|entry| entry.id.clone());
+                self.filter.cycle_sort();
+                self.filter.recompute(&self.entries);
+                self.cursor = focused
+                    .as_deref()
+                    .and_then(|id| {
+                        self.filter.visible().iter().copied().find(|index| {
+                            self.entries.get(*index).is_some_and(|entry| entry.id == id)
+                        })
+                    })
+                    .or_else(|| self.filter.visible().first().copied())
+                    .unwrap_or(0);
+                PickerInput::None
+            }
             KeyCode::Char('r' | 'R') => PickerInput::Refresh,
             KeyCode::Char('x') => {
                 self.begin_close(false);
