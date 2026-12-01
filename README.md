@@ -115,9 +115,12 @@ peor; la negación permite pedir "al menos media". Con la barra cerrada, `o`
 recorre el orden `daemon → memoria → cpu` (descendente) y el pie muestra
 `orden: memoria` o `orden: cpu`. `D` sobre la fila enfocada abre el formulario
 de delegación: comando, motivo (`explorar`/`paralelo`/`verificar`) y tarea
-opcional; `Enter` muestra el plan y `y/N` crea un worktree aislado y un panel
-con token en memoria. El candidato sale del diff y de los archivos no rastreados
-(sin `.harpe/`), y `apply` copia ese estado al worktree sin commit. `v` dentro de
+opcional; la lista de rutas arranca completa (`[x]`), `Tab` llega a `rutas`,
+Espacio marca o desmarca y `a` alterna todas; `Enter` planifica con exactamente
+lo marcado y `y/N` crea un worktree aislado y un panel con token en memoria. Sin
+foco se ve `rutas: N/M · Tab para elegir`. El candidato sale del diff y de los
+archivos no rastreados (sin `.harpe/`), y `apply` copia ese estado al worktree
+sin commit. `v` dentro de
 la confirmación muestra el handoff completo y `j`/`k` lo desplazan. Para un CLI
 que no sea OpenCode, escribe el handoff con `@harpe-delegation@`. `b` retira la
 delegación enfocada tras `y/N`, y `x`/`X` pueden cerrar paneles delegados cuando
@@ -547,6 +550,10 @@ vacío (`HEAD` limpio) y no se combina con `--path`. Un repo limpio sigue siendo
 exploratorio (`0 archivos · 0 B`, sin error). `apply` escribe en el worktree su
 propio `.harpe-delegation.md`, que es el handoff y no un archivo del candidato.
 Ver `docs/decisions/0090`.
+
+En el formulario del picker, la selección de rutas es lo que se hashea, confirma
+y copia (`0087`), y un archivo desmarcado no viaja al worktree; el default de la
+CLI (`0090`) no cambia. Ver `docs/decisions/0093`.
 
 El worktree se crea como hermano del repo, nunca dentro salvo `--allow-inside`
 (con aviso de confusión), y pasa por los guardarraíles: las rutas sensibles se
