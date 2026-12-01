@@ -1082,11 +1082,26 @@ beneficia sin tocar el protocolo: si el proceso recién cerrado retiene el
 directorio, devuelve `closed:true` con el error (`os error 32`) y un
 `delegate remove --approve` posterior limpia el residuo. Sin comando, tecla,
 prune ni cambio en `apply`. Tests primero (`delegate` de 19 a 21, `value` 7,
-`list` 5,
-`delegated_panel` 5), `OK targets: 109` y verificación real: residuo vacío `Ok`,
-con contenido rechazado, sin audit rechazado, fallo real con `os error 32` y
-limpieza posterior, y `retire` con `closed:true`; verificado y commiteado en
-`4b32363`.
+`list` 5, `delegated_panel` 5), `OK targets: 109` y verificación real: residuo
+vacío `Ok`, con contenido rechazado, sin audit rechazado, fallo real con
+`os error 32` y limpieza posterior, y `retire` con `closed:true`; verificado y
+commiteado en `4b32363`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Octogésimo primer slice del flujo propio implementado: rollback de `apply`
+(`docs/decisions/0100`). Copia, prompt y audit se agrupan en un bloque que
+devuelve `Result<Applied>`; si falla cualquiera, `git worktree remove --force`
+deshace el worktree recién creado y se devuelve el error original, sin auditar,
+así que el audit sigue siendo el último paso y la única fuente de delegaciones
+completas. Si el rollback también falla, el error conserva el original y agrega
+`no se pudo deshacer el worktree <ruta>; bórralo a mano…`, sin sugerir
+`delegate remove` porque `0099` no acepta un residuo con contenido. Un `add`
+fallido no borra nada y un destino existente se rechaza antes, intacto; sin
+cambios en `remove`, `list`, `value` ni `trace`. Tests primero (`delegate` de 21
+a 22, `value` 7, `list` 5, `delegated_panel` 5), `OK targets: 109` y
+verificación real: `.harpe` como archivo → error y worktree deshecho; el mux
+muestra el aviso sin worktree; watcher forzando el fallo del rollback con el
+mensaje exacto; destino existente intacto; verificado y commiteado en
+`f8c962a`.
+
+Siguiente paso: definir la siguiente pieza (candidato: prueba de resistencia del
+flujo completo); Fase 0 queda cerrada en lo verificable.
