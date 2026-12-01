@@ -760,14 +760,16 @@ pub fn apply(input: &Request, approved: bool) -> Result<Applied> {
     })
 }
 
-/// Remove a worktree this motor created. The prompt is untracked, so git needs
-/// `--force`; `--approve` is the explicit confirmation for that loss.
+/// Remove a worktree this motor created. A healthy worktree (with `.git`) is
+/// removed with git, as before. Without `.git`, only an audited empty
+/// directory is accepted: the audit proves Harpe created it, and an empty
+/// residue carries no user work. `remove_dir` never deletes content.
 pub fn remove(repo: &Path, dir: &Path, worktree: &Path, approved: bool) -> Result<Removed> {
     if !approved {
         bail!("se requiere --approve para borrar un worktree");
     }
     let candidate = absolute(repo, worktree);
-    if candidate == absolute(repo, Path::new(".")) || !candidate.join(".git").exists() {
+    if candidate == absolute(repo, Path::new(".")) {
         bail!("no es un worktree gestionado: {}", candidate.display());
     }
     let guard = check_target(repo, worktree, true)?;
@@ -778,32 +780,99 @@ pub fn remove(repo: &Path, dir: &Path, worktree: &Path, approved: bool) -> Resul
             guard.reason.as_deref().unwrap_or("ruta sensible")
         );
     }
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["worktree", "remove", "--force"])
-        .arg(&guard.path)
-        .output()
-        .with_context(|| "run git worktree remove")?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        bail!("git worktree remove falló: {}", bound(&stderr));
+
+    if candidate.join(".git").exists() {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["worktree", "remove", "--force"])
+            .arg(&guard.path)
+            .output()
+            .with_context(|| "run git worktree remove")?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            // A failed removal often leaves an empty directory with no `.git`.
+            // If what remains is a valid residue, clean it here; otherwise the
+            // original error stands and nothing is audited.
+            if residue_ready(repo, dir, &candidate)? {
+                fs::remove_dir(&candidate)
+                    .with_context(|| format!("remove {}", candidate.display()))?;
+                return finish_remove(dir, guard.path);
+            }
+            bail!("git worktree remove falló: {}", bound(&stderr));
+        }
+        return finish_remove(dir, guard.path);
     }
+
+    // Without `.git` only an audited, empty, real directory is a residue.
+    if !residue_ready(repo, dir, &candidate)? {
+        bail!(
+            "el worktree {} no es un residuo vacío auditado; no se borra",
+            candidate.display()
+        );
+    }
+    fs::remove_dir(&candidate).with_context(|| format!("remove {}", candidate.display()))?;
+    finish_remove(dir, guard.path)
+}
+
+/// `true` only for an existing real directory (not a symlink), empty, with an
+/// `apply`/`launch` line in the local audit. Guard rails ran before this.
+fn residue_ready(repo: &Path, dir: &Path, candidate: &Path) -> Result<bool> {
+    if !candidate.exists() {
+        return Ok(false);
+    }
+    let metadata = fs::symlink_metadata(candidate)
+        .with_context(|| format!("metadata {}", candidate.display()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Ok(false);
+    }
+    let mut entries =
+        fs::read_dir(candidate).with_context(|| format!("read {}", candidate.display()))?;
+    if entries.next().is_some() {
+        return Ok(false);
+    }
+    audited_worktree(repo, dir, candidate)
+}
+
+fn finish_remove(dir: &Path, worktree: PathBuf) -> Result<Removed> {
     let audit_path = audit(
         dir,
         json!({
             "schema": SCHEMA,
             "action": "remove",
             "date": date(),
-            "worktree": guard.path,
+            "worktree": worktree,
             "approved": true,
         }),
     )?;
     Ok(Removed {
         schema: SCHEMA.to_owned(),
-        worktree: guard.path,
+        worktree,
         audit_path,
     })
+}
+
+/// The audit is the proof that Harpe created this worktree. Paths are compared
+/// absolute and normalised, as the CLI and the daemon may spell them
+/// differently on Windows.
+fn audited_worktree(repo: &Path, dir: &Path, candidate: &Path) -> Result<bool> {
+    let (_, lines) = read_entries(dir)?;
+    let wanted = path_key(candidate);
+    for line in &lines {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if !is_launch(&entry) {
+            continue;
+        }
+        let Some(path) = entry["worktree"].as_str().filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        if path_key(&absolute(repo, Path::new(path))) == wanted {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Compare worktree paths written by the CLI and by the daemon, which may use

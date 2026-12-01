@@ -399,6 +399,57 @@ fn apply_refuses_an_existing_destination_without_touching_it() {
 }
 
 #[test]
+fn remove_cleans_an_audited_empty_residue() {
+    let root = TempDir::new("residuo-vacio");
+    init_repo(&root.join("repo"));
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let applied = apply(&input, true).unwrap();
+    fs::remove_dir_all(&applied.worktree).unwrap();
+    fs::create_dir_all(&applied.worktree).unwrap();
+
+    let removed = remove(&input.repo, &input.dir, &applied.worktree, true).unwrap();
+    assert!(!removed.worktree.exists());
+    assert!(input.repo.join("README.md").exists());
+    let audit = fs::read_to_string(&removed.audit_path).unwrap();
+    assert!(audit.lines().any(|line| {
+        line.contains("\"action\":\"remove\"") && line.contains("\"approved\":true")
+    }));
+}
+
+#[test]
+fn remove_refuses_an_empty_directory_without_an_audit_or_with_content() {
+    let root = TempDir::new("residuo-seco");
+    init_repo(&root.join("repo"));
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let applied = apply(&input, true).unwrap();
+
+    // Registered but not empty: refused, untouched and not audited.
+    fs::remove_dir_all(&applied.worktree).unwrap();
+    fs::create_dir_all(&applied.worktree).unwrap();
+    fs::write(applied.worktree.join("resto.txt"), "x").unwrap();
+    let before = fs::read_to_string(&applied.audit_path).unwrap();
+    let error = remove(&input.repo, &input.dir, &applied.worktree, true)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("residuo"), "{error}");
+    assert!(applied.worktree.join("resto.txt").exists());
+    assert_eq!(fs::read_to_string(&applied.audit_path).unwrap(), before);
+
+    // Empty but never audited: refused too.
+    let ghost = root.join("repo-harpe-fantasma");
+    fs::create_dir_all(&ghost).unwrap();
+    let error = remove(&input.repo, &input.dir, &ghost, true)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("residuo"), "{error}");
+    assert!(ghost.exists());
+}
+
+#[test]
 fn remove_needs_approval_and_leaves_the_repo_alone() {
     let root = TempDir::new("retirar");
     init_repo(&root.join("repo"));
