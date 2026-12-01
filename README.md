@@ -108,7 +108,8 @@ libre; `delegado:si` y `delegado:no` separan paneles ajenos de humanos. Un `-`
 delante de un prefijo excluye (`-rev:off`), mientras un prefijo desconocido con
 guion sigue siendo literal; `Esc`
 cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
-`rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; las filas
+`rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
+memoria/CPU/hijos antes del comando; las filas
 delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
 el marcador de delegación; `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
 bloqueo aparecen primero y el resto conserva el orden del daemon; `--plain` no
