@@ -150,8 +150,9 @@ permite elegirlo desde la CLI). `y` copia el id de la fila enfocada y `c` su
 comando al portapapeles del sistema, con el mismo recorte de 512 caracteres y
 sin controles que la barra lateral. `x` pide `y/N` y cierra esa sesión si es
 humana y no es el último panel del mux; `X` cierra las filas seleccionadas con
-la misma confirmación. Los paneles delegados se dejan a
-`harpe server close`. `r` vuelve a leer `session.list`, conserva la consulta y la
+la misma confirmación. Los paneles delegados se cierran con `x`/`X` cuando el mux
+conserva su token, y `b` los retira; sin token, el cierre sigue pidiendo
+`--token`. `r` vuelve a leer `session.list`, conserva la consulta y la
 selección por id, muestra las sesiones creadas o cerradas fuera del mux y poda
 los paneles de las que ya no están; si todas desaparecieron, conserva el layout
 para poder desadjuntar. Cerrar
@@ -576,13 +577,16 @@ de parafrasearlo, marca el contenido del repo como dato y está cortado en 4000
 caracteres. No se crea ningún panel ni se llama a un modelo: `apply` imprime el
 siguiente comando para que una persona decida; ver `docs/decisions/0027`.
 
-Desde el mux, `b` sobre una fila delegada abre `Retirar delegación` con id,
-comando original y ruta; tras `y`, cierra el panel con su token y borra el
-worktree con el mismo motor que `delegate remove`. Sólo la delegación lanzada
-por ese mux: ningún worktree ajeno, y sin token el cierre sigue pidiendo
-`--token`. La confirmación envuelve la ruta en varias líneas dentro del mismo
-modal y el aviso superior marca el recorte con `…` (los avisos con ruta
-conservan la cola). Ver `docs/decisions/0091` y `docs/decisions/0092`.
+Desde el mux, `b` sobre una fila delegada abre `Retirar delegación` con id, el
+programa y la ruta que el daemon borrará; tras `y`, pide `session.retire`, que
+cierra el panel con su token y borra el worktree con el mismo motor que
+`delegate remove`. Funciona también tras reiniciar el mux si el panel se adjuntó
+con `--token`, y un fallo de borrado deja el panel cerrado con el aviso. Sólo
+paneles delegados: un humano o un worktree ajeno no se tocan, y sin token el
+cierre sigue pidiendo `--token`. La confirmación envuelve la ruta en varias
+líneas dentro del mismo modal y el aviso superior marca el recorte con `…` (los
+avisos con ruta conservan la cola). Ver `docs/decisions/0091`,
+`docs/decisions/0092` y `docs/decisions/0096`.
 
 ### Panel delegado con token
 
@@ -600,6 +604,7 @@ harpe server delegate --parent <id> --worktree <ruta> --repo <ruta> `
 harpe server delegate-send --id <id> --token <token> --approve --data 'texto'
 harpe server attach <id> --token <token>
 harpe server close <id> --token <token> --approve
+harpe server retire <id> --token <token> --approve
 ```
 
 El daemon comprueba el motivo, que el handoff esté acotado y llegue al comando,
@@ -607,6 +612,12 @@ el SHA-256 del candidato, los guardarraíles del worktree y los límites de dos
 niveles y dos paneles por tarea. El mux acepta esos tokens con `--token
 ID=TOKEN` y pide confirmación antes de teclear en un panel ajeno; ver
 `docs/decisions/0028` y `docs/decisions/0029`.
+
+`harpe server retire` cierra el panel y borra su worktree con el mismo motor que
+`delegate remove`; el id es posicional, como en `server close`, y exige token y
+`--approve`. `session.list` expone `worktree` sólo para los paneles delegados
+(los humanos lo dan como `null`), sin token ni handoff. Ver
+`docs/decisions/0096`.
 
 ### Valor de la delegación
 
