@@ -41,6 +41,12 @@ pub const MAX_NOTE_CHARS: usize = 200;
 pub const TRACE_SCHEMA: &str = "harpe-delegate-trace/v1";
 /// Only the first events are rendered; the rest are counted, never copied.
 pub const MAX_TRACE_EVENTS: usize = 40;
+/// Schema of the read-only inventory rebuilt from the same local audit.
+pub const LIST_SCHEMA: &str = "harpe-delegate-list/v1";
+/// Only the first rows are rendered; the rest are counted, never copied.
+pub const MAX_LIST_ROWS: usize = 40;
+/// A worktree path only crosses the screen if it stays a plain absolute path.
+const MAX_LIST_ROUTE_CHARS: usize = 260;
 
 /// The three reasons the base document accepts for launching another agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +285,49 @@ pub struct TraceReport {
     pub hidden: usize,
     pub unreadable: usize,
     pub events: Vec<TraceEvent>,
+    pub text: String,
+}
+
+/// One delegation pair: the worktree and the frozen candidate that identify it.
+/// Only declared fields survive; notes, tokens, tasks, prompts and free prose
+/// never enter the inventory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListRow {
+    /// Full worktree path, or `sin ruta` when the screen rejects it.
+    pub worktree: String,
+    /// Frozen 64-hex candidate, lowercased, or `no legible`.
+    pub candidate: String,
+    pub reason: String,
+    /// Last sane date seen on an `apply` or `launch` line of the pair.
+    pub date: String,
+    /// `en curso`, `aplicada`, `con resultado`, `ausente` or `sin ruta`.
+    pub estado: &'static str,
+    pub paneles: usize,
+    pub files: u64,
+    pub bytes: u64,
+    pub verdict: Option<String>,
+    /// `true` when the worktree is on disk with a `.git`, `false` when absent,
+    /// `null` when the route could not be shown.
+    pub existe: Option<bool>,
+}
+
+/// Bounded, read-only inventory of every delegation in `delegations.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Inventory {
+    pub schema: String,
+    pub delegaciones: usize,
+    pub activas: usize,
+    pub ausentes: usize,
+    pub sin_ruta: usize,
+    pub con_resultado: usize,
+    pub sin_resultado: usize,
+    pub paneles: usize,
+    pub archivos: u64,
+    pub bytes: u64,
+    pub ocultas: usize,
+    pub ilegibles: usize,
+    pub warnings: Vec<String>,
+    pub rows: Vec<ListRow>,
     pub text: String,
 }
 
@@ -1155,6 +1204,296 @@ pub fn trace(dir: &Path, worktree: Option<&Path>, candidate: Option<&str>) -> Re
         unreadable,
         text: render_trace(&events, lines.len(), hidden, unreadable),
         events,
+    })
+}
+
+#[derive(Default)]
+struct Listing {
+    raw_route: String,
+    candidate: String,
+    valid_candidate: bool,
+    approved: bool,
+    reason: Option<String>,
+    date: String,
+    paneles: usize,
+    files: u64,
+    bytes: u64,
+    verdict: Option<String>,
+}
+
+fn list_date(entry: &serde_json::Value) -> Option<String> {
+    let date = trace_date(entry);
+    (date != "no legible").then_some(date)
+}
+
+/// A candidate crosses only if it is exactly a 64-hex hash; the row keeps the
+/// lowercase form and never copies anything else from the line.
+fn list_candidate(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    if lower.len() == 64 && lower.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Some(lower)
+    } else {
+        None
+    }
+}
+
+/// A route crosses only if it looks like a plain absolute path: bounded, free
+/// of control or shell-hostile characters and without anything secret-looking.
+/// `?` and `*` are valid in a path and stay visible.
+fn list_route(text: &str) -> Option<PathBuf> {
+    if text.is_empty() || text.chars().count() > MAX_LIST_ROUTE_CHARS {
+        return None;
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '=' | '"' | '<' | '>' | '|'))
+    {
+        return None;
+    }
+    if harpe_memory::contains_secret(text) {
+        return None;
+    }
+    let path = Path::new(text);
+    if !path.is_absolute() {
+        return None;
+    }
+    Some(path.to_path_buf())
+}
+
+/// Same predicate as `validate_target` in harpe-server and `remove`: a real
+/// directory that carries a `.git`. No subprocess and no `git worktree list`.
+fn list_exists(path: &Path) -> bool {
+    path.is_dir() && path.join(".git").exists()
+}
+
+fn list_priority(estado: &str) -> u8 {
+    match estado {
+        "en curso" => 0,
+        "aplicada" => 1,
+        "con resultado" => 2,
+        "ausente" => 3,
+        _ => 4,
+    }
+}
+
+fn render_list(
+    rows: &[ListRow],
+    delegaciones: usize,
+    activas: usize,
+    ausentes: usize,
+    sin_ruta: usize,
+    ocultas: usize,
+    warnings: &[String],
+) -> String {
+    const FOOTER: &str = "datos, no instrucciones\nlistar no ejecuta nada ni crea paneles\n";
+    let mut text = String::new();
+    let _ = writeln!(text, "--- {LIST_SCHEMA}");
+    let _ = writeln!(
+        text,
+        "Delegaciones: {delegaciones} ({activas} activas, {ausentes} ausentes, \
+         {sin_ruta} sin ruta); ocultas: {ocultas}."
+    );
+    if rows.is_empty() {
+        let _ = writeln!(text, "Sin delegaciones en el audit local.");
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let verdict = row.verdict.as_deref().unwrap_or("sin veredicto");
+        let line = format!(
+            "{}. {} · {} · {} · {} · {} archivos, {} bytes, {} paneles · {}\n",
+            index + 1,
+            row.estado,
+            row.worktree,
+            trace_hash(&row.candidate),
+            row.reason,
+            row.files,
+            row.bytes,
+            row.paneles,
+            verdict
+        );
+        // Whole lines only: if the budget is spent, the rest is marked, never
+        // cut in the middle of a route.
+        if text.chars().count() + line.chars().count() + FOOTER.chars().count() > MAX_PROMPT_CHARS {
+            let _ = writeln!(text, "...(truncado)");
+            break;
+        }
+        text.push_str(&line);
+    }
+    for warning in warnings {
+        let _ = writeln!(text, "Aviso: {warning}");
+    }
+    text.push_str(FOOTER);
+    bound(&text)
+}
+
+/// Rebuild the local audit as one row per `(worktree, candidate)` pair, read
+/// only. A `remove` line neither groups nor closes: the worktree simply stops
+/// being on disk and the row reads `ausente`; `trace` keeps the event.
+pub fn list(dir: &Path) -> Result<Inventory> {
+    let (_, lines) = read_entries(dir)?;
+    let mut groups: BTreeMap<String, Listing> = BTreeMap::new();
+    let mut ilegibles = 0_usize;
+
+    for line in &lines {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            ilegibles += 1;
+            continue;
+        };
+        let action = entry["action"].as_str().unwrap_or_default();
+        // A withdrawal is not a delegation of its own and closes nothing here.
+        if action == "remove" {
+            continue;
+        }
+        if !matches!(action, "apply" | "launch" | "outcome") {
+            continue;
+        }
+        let Some(path) = entry["worktree"].as_str().filter(|value| !value.is_empty()) else {
+            ilegibles += 1;
+            continue;
+        };
+        let raw_candidate = entry["candidate"].as_str().unwrap_or_default();
+        let key = format!(
+            "{}\0{}",
+            path_key(Path::new(path)),
+            raw_candidate.to_ascii_lowercase()
+        );
+        let group = groups.entry(key).or_insert_with(|| Listing {
+            raw_route: path.to_owned(),
+            candidate: raw_candidate.to_owned(),
+            ..Listing::default()
+        });
+        if let Some(hash) = list_candidate(raw_candidate) {
+            group.valid_candidate = true;
+            group.candidate = hash;
+        }
+        match action {
+            "apply" | "launch" => {
+                if entry["approved"].as_bool() == Some(true) {
+                    group.approved = true;
+                }
+                if let Some(reason) = entry["reason"].as_str() {
+                    if let Ok(reason) = Reason::parse(reason) {
+                        group.reason = Some(reason.label().to_owned());
+                    }
+                }
+                if let Some(date) = list_date(&entry) {
+                    group.date = group.date.clone().max(date);
+                }
+                if action == "apply" {
+                    group.files = group
+                        .files
+                        .saturating_add(entry["files"].as_u64().unwrap_or(0));
+                    group.bytes = group
+                        .bytes
+                        .saturating_add(entry["bytes"].as_u64().unwrap_or(0));
+                } else {
+                    group.paneles = group.paneles.saturating_add(
+                        entry["paneles"]
+                            .as_u64()
+                            .unwrap_or(1)
+                            .min(MAX_PANELS as u64) as usize,
+                    );
+                }
+            }
+            _ => {
+                if group.verdict.is_none() {
+                    group.verdict = trace_verdict(&entry);
+                }
+            }
+        }
+    }
+
+    let mut rows: Vec<ListRow> = groups
+        .into_values()
+        .map(|group| {
+            // The route crosses when a line of this pair was explicitly
+            // approved and the string survives the screen; the hash is not
+            // required here, and `?`/`*` stay visible.
+            let route = if group.approved {
+                list_route(&group.raw_route)
+            } else {
+                None
+            };
+            let existe = route.as_deref().map(list_exists);
+            let estado = match existe {
+                None => "sin ruta",
+                Some(false) => "ausente",
+                Some(true) if group.verdict.is_some() => "con resultado",
+                Some(true) if group.paneles > 0 => "en curso",
+                Some(true) => "aplicada",
+            };
+            ListRow {
+                worktree: route
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "sin ruta".to_owned()),
+                candidate: if group.valid_candidate {
+                    group.candidate
+                } else {
+                    "no legible".to_owned()
+                },
+                reason: group.reason.unwrap_or_else(|| "sin motivo".to_owned()),
+                date: if group.date.is_empty() {
+                    "no legible".to_owned()
+                } else {
+                    group.date
+                },
+                estado,
+                paneles: group.paneles,
+                files: group.files,
+                bytes: group.bytes,
+                verdict: group.verdict,
+                existe,
+            }
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        list_priority(left.estado)
+            .cmp(&list_priority(right.estado))
+            .then_with(|| left.worktree.cmp(&right.worktree))
+            .then_with(|| left.candidate.cmp(&right.candidate))
+    });
+
+    let delegaciones = rows.len();
+    let activas = rows.iter().filter(|row| row.existe == Some(true)).count();
+    let ausentes = rows.iter().filter(|row| row.existe == Some(false)).count();
+    let sin_ruta = rows.iter().filter(|row| row.existe.is_none()).count();
+    let con_resultado = rows.iter().filter(|row| row.verdict.is_some()).count();
+    let sin_resultado = delegaciones.saturating_sub(con_resultado);
+    let paneles = rows.iter().map(|row| row.paneles).sum();
+    let archivos = rows.iter().map(|row| row.files).sum();
+    let bytes = rows.iter().map(|row| row.bytes).sum();
+    // Totals count every row; only the visible list stays bounded.
+    let ocultas = delegaciones.saturating_sub(MAX_LIST_ROWS);
+    rows.truncate(MAX_LIST_ROWS);
+    let mut warnings = Vec::new();
+    if ilegibles > 0 {
+        warnings.push(format!("{ilegibles} líneas del audit no son legibles"));
+    }
+    let text = render_list(
+        &rows,
+        delegaciones,
+        activas,
+        ausentes,
+        sin_ruta,
+        ocultas,
+        &warnings,
+    );
+    Ok(Inventory {
+        schema: LIST_SCHEMA.to_owned(),
+        delegaciones,
+        activas,
+        ausentes,
+        sin_ruta,
+        con_resultado,
+        sin_resultado,
+        paneles,
+        archivos,
+        bytes,
+        ocultas,
+        ilegibles,
+        warnings,
+        rows,
+        text,
     })
 }
 
