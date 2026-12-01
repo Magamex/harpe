@@ -530,11 +530,22 @@ tiempo.
 ```powershell
 harpe delegate reasons                                 # motivos y condiciones, JSON
 harpe delegate plan --task <id>                        # plan acotado, sin escribir
+harpe delegate plan --path <ruta>                      # candidato: sólo esa ruta, sin ampliar
 harpe delegate prompt --task <id>                      # handoff que apunta al documento
 harpe delegate check --task <id>                       # destino, límites y guardarraíles
 harpe delegate apply --task <id> --approve             # crea worktree y prompt
+harpe delegate apply --task <id> --approve --no-candidate  # vacío explícito: HEAD limpio
 harpe delegate remove --worktree <ruta> --approve      # retira el worktree
 ```
+
+Sin `--path`, `plan`, `prompt`, `check` y `apply` congelan el candidato real: el
+diff contra `HEAD` más los archivos no rastreados, descartando `.harpe/` y
+`.harpe-delegation.md`, la misma regla que el formulario del picker. `--path`
+manda y no se amplía. `--no-candidate` pide de forma explícita el candidato
+vacío (`HEAD` limpio) y no se combina con `--path`. Un repo limpio sigue siendo
+exploratorio (`0 archivos · 0 B`, sin error). `apply` escribe en el worktree su
+propio `.harpe-delegation.md`, que es el handoff y no un archivo del candidato.
+Ver `docs/decisions/0090`.
 
 El worktree se crea como hermano del repo, nunca dentro salvo `--allow-inside`
 (con aviso de confusión), y pasa por los guardarraíles: las rutas sensibles se
