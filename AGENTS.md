@@ -983,5 +983,24 @@ marcadas, `0/3` → `0 archivos`, 22 rutas con ventana de 8 filas y 80 columnas
 sin filas pisadas; observaciones menores (aviso recortado en barra angosta y
 cursor sólo por color); verificado y commiteado en `520a1a2`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Septuagésimo quinto slice del flujo propio implementado: tarea elegida y
+validada (`docs/decisions/0094`). `D` abre el formulario con `project_paths` y
+la lista de `TaskStore::new(repo/.harpe/tasks)`; cada opción es
+`TaskChoice { id, title }`, la fila 0 es `sin tarea` y el campo tarea pasa de
+texto libre a lista en ventana (con foco
+`tareas: N · j/k elige · Enter planifica`; sin foco `tarea: <id> · <título>`).
+El modal no crece: tareas usa `height - 5` y rutas `height - 6`, y `tareas: N`
+cuenta también `sin tarea`. Un store ilegible abre con `sin tarea` y aviso, sin
+bloquear el plan. El motor valida en `harpe_delegate::plan`: un `--task`
+inexistente falla con `la tarea <id> no existe en <dir>/tasks` (con el `--dir`
+tal como se pasó) y no escribe; sin tarea no hay error y el handoff apunta a la
+ruta absoluta del documento, sin mostrar su cuerpo. Sin daemon, protocolo,
+modelo, hooks ni configuración global. Tests primero (`delegate` de 18 a 19,
+`picker_filter` de 48 a 50, lib de `harpe-tui` de 33 a 34, `delegation_handoff`
+4, `keys_cli` 3), `OK targets: 109` y PTY real: 2 tareas reales, `v` con
+`Documento de la tarea: <ruta>`, `--task no-existe` falla sin escribir, store
+vacío y corrupto, y 10 tareas con ventana de 9 filas y pie intacto a 80
+columnas; verificado y commiteado en `4d11866`.
+
+Siguiente paso: dar al aviso del mux una superficie legible (hoy queda en ~10
+columnas con varios tabs); Fase 0 queda cerrada en lo verificable.
