@@ -138,8 +138,12 @@ registra el veredicto en `<repo>/.harpe`, que se refleja en `value` y `list`; si
 nota no registra y un error deja corregir en el modal. Ver
 `docs/decisions/0097`. `L` abre el inventario `Delegaciones`: un resumen y una
 fila por delegación con estado, nombre del worktree, motivo, hash y costos;
-`j`/`k` mueve, `y` copia la ruta completa, `r` recarga y `L`/`Esc` vuelven. Es
-de sólo lectura: retirar es `b` y valorar es `V`. Ver `docs/decisions/0098`.
+`j`/`k` mueve, `y` copia la ruta completa, `r` recarga y `L`/`Esc` vuelven.
+Desde el inventario, `b` retira una fila SIN panel vivo tras `y/N` con el mismo
+motor de `delegate remove`; con panel vivo (o varias sesiones sobre la ruta)
+avisa y no toca nada, y `sin ruta` no se retira; el pie indica `b retira`.
+Valorar sigue siendo `V` en la lista de sesiones. Ver `docs/decisions/0098` y
+`docs/decisions/0102`.
 Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
