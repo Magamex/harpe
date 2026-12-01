@@ -766,5 +766,15 @@ protocolo, hooks, configuración global ni escritura. Tests primero
 distintos: el panel creado mostró la carpeta `other` elegida en el formulario;
 verificado y commiteado en `40598d2`.
 
+Sexagésimo slice del flujo propio implementado: cerrar varias sesiones
+seleccionadas (`docs/decisions/0079`). `x` cierra la fila enfocada y `X` las
+filas visibles seleccionadas (o la enfocada si no hay selección), con una sola
+confirmación `y/N`, deduplicación, rechazo de delegados y del lote que vaciaría
+el mux, cierre secuencial y poda del árbol. Sin protocolo nuevo, hooks,
+configuración global ni escritura. Tests primero (`picker_filter` de 31 a 33),
+verificación automática en verde (`OK targets: 103`) y comprobación en PTY real:
+dos de tres cerradas con `X`+`y` y aviso `2 sesiones`; el último panel se
+rechazó; verificado y commiteado en `b2dad07`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
