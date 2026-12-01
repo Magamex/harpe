@@ -735,5 +735,14 @@ verificación automática en verde (`OK targets: 103`) y comprobación en PTY re
 con una sesión visible se creó otra por CLI y `r` pasó de `?1/1` a `?1/2`;
 verificado y commiteado en `cf07a08`.
 
+Quincuagésimo séptimo slice del flujo propio implementado: marcar delegados en
+la barra lateral (`docs/decisions/0076`). `AgentRow` conserva
+`SessionInfo.delegated`, la fila muestra `[delegado]` y la línea `state:` añade
+`· delegado: sí` sin empujar el detalle; el picker conserva su propio flag. Sin
+teclas, daemon, protocolo, hooks, configuración global ni escritura. Tests
+primero (`agents_dashboard` de 18 a 19 contratos), verificación automática en
+verde (`OK targets: 103`); el panel delegado ya se ejercitó en PTY en `0073`;
+verificado y commiteado en `76292fb`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
