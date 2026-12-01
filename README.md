@@ -119,7 +119,9 @@ permite elegirlo desde la CLI). `y` copia el id de la fila enfocada y `c` su
 comando al portapapeles del sistema, con el mismo recorte de 512 caracteres y
 sin controles que la barra lateral. `x` pide `y/N` y cierra esa sesión si es
 humana y no es el último panel del mux; los paneles delegados se dejan a
-`harpe server close`. Cerrar un tab
+`harpe server close`. `r` vuelve a leer `session.list`, conserva la consulta y la
+selección por id y muestra las sesiones creadas o cerradas fuera del mux. Cerrar
+un tab
 sólo desadjunta: no mata la sesión en el daemon. El último tab no se puede
 cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065`,
 `docs/decisions/0066`, `docs/decisions/0067` y `docs/decisions/0068`.
