@@ -965,6 +965,23 @@ caracteres en 3 líneas a 118 y 80 columnas; 186 en 4 líneas; `…` a 60 column
 probar por `Filename too long` de `git init` en Windows y lo cubre el test;
 verificado y commiteado en `4474e68`.
 
-Siguiente paso: definir la siguiente pieza (candidato: selección manual de paths
-en el modal de delegación, excluida por 0087); Fase 0 queda cerrada en lo
+Septuagésimo cuarto slice del flujo propio implementado: selección manual de
+paths (`docs/decisions/0093`). `D` emite `BeginDelegate` y el mux abre el
+formulario con una foto de `project_paths(repo)` y todas las rutas marcadas
+(`PathChoice`); `Tab`/`BackTab` recorren comando, motivo, tarea y `rutas`, donde
+`j`/`k` o flechas mueven, Espacio marca o desmarca, `a` alterna todas y `Enter`
+planifica con exactamente lo marcado. `DelegateFormRequest.paths` alimenta
+`delegate_request`, así que plan, hash, confirmación y `apply` usan la misma
+selección (invariante de `0087`). La ventana vive dentro del modal de 14 líneas
+sin geometría nueva, sin foco se ve `rutas: N/M · Tab para elegir`, cero
+marcadas es válido (`0 archivos · 0 B`), la lista es una foto (un archivo nuevo
+no aparece hasta reabrir), no se persiste y la CLI (`0090`) no cambia. Tests
+primero (`picker_filter` de 46 a 48, unitario de `delegate_request`,
+`delegation_handoff` 4, `keys_cli` 3), `OK targets: 109` y PTY real: 3 rutas,
+`2/3` → hash `d0ccf104…` igual al del CLI con `--path`, worktree sólo con las
+marcadas, `0/3` → `0 archivos`, 22 rutas con ventana de 8 filas y 80 columnas
+sin filas pisadas; observaciones menores (aviso recortado en barra angosta y
+cursor sólo por color); verificado y commiteado en `520a1a2`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
