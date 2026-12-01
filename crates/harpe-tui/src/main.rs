@@ -6,9 +6,10 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use harpe_delegate::{
     apply as apply_delegation, candidate_paths as delegation_candidate_paths,
-    list as delegation_list, plan as plan_delegation, reasons as delegation_reasons,
-    record as record_delegation, remove as remove_delegation, trace as delegation_trace,
-    value as delegation_value, Request as DelegateRequest, Verdict as DelegationVerdict,
+    list as delegation_list, plan as plan_delegation, prune as prune_delegation,
+    reasons as delegation_reasons, record as record_delegation, remove as remove_delegation,
+    trace as delegation_trace, value as delegation_value, Request as DelegateRequest,
+    Verdict as DelegationVerdict,
 };
 use harpe_instructions::{
     apply_block, digest, render_block, resolve_target, AddRequest as InstructionRequest,
@@ -450,6 +451,18 @@ enum DelegateCommand {
         /// Explicit confirmation for a destructive action.
         #[arg(long)]
         approve: bool,
+    },
+    /// List, and optionally prune, git worktree entries whose directory is gone.
+    Prune {
+        /// Execute `git worktree prune`; without it this is a dry-run.
+        #[arg(long)]
+        approve: bool,
+        /// Also accept prunable entries that are not in the delegation audit.
+        #[arg(long)]
+        include_unknown: bool,
+        /// Print a readable block instead of the JSON report.
+        #[arg(long)]
+        text: bool,
     },
     /// Append a human verdict about one delegation; never inferred by a model.
     Outcome {
@@ -1180,6 +1193,19 @@ async fn main() -> Result<()> {
                 DelegateCommand::Remove { worktree, approve } => {
                     let outcome = remove_delegation(&repo, &dir, &worktree, approve)?;
                     println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    Ok(())
+                }
+                DelegateCommand::Prune {
+                    approve,
+                    include_unknown,
+                    text,
+                } => {
+                    let report = prune_delegation(&repo, &dir, approve, include_unknown)?;
+                    if text {
+                        print!("{}", report.text);
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    }
                     Ok(())
                 }
                 DelegateCommand::Outcome {

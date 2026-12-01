@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use harpe_delegate::{apply, plan, reasons, remove, Reason, Request, SCHEMA};
+use harpe_delegate::{apply, plan, prune, reasons, remove, Reason, Request, PRUNE_SCHEMA, SCHEMA};
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
 
 struct TempDir {
@@ -476,6 +476,115 @@ fn remove_refuses_an_empty_directory_without_an_audit_or_with_content() {
         .to_string();
     assert!(error.contains("residuo"), "{error}");
     assert!(ghost.exists());
+}
+
+#[test]
+fn prune_dry_run_lists_an_audited_missing_worktree_without_touching_it() {
+    let root = TempDir::new("prune-dry");
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let applied = apply(&input, true).unwrap();
+
+    let live = root.join("repo-harpe-live");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            live.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    fs::remove_dir_all(&applied.worktree).unwrap();
+    let audit = fs::read_to_string(&applied.audit_path).unwrap();
+
+    let report = prune(&repo, &input.dir, false, false).unwrap();
+    assert_eq!(report.schema, PRUNE_SCHEMA);
+    assert!(!report.approved);
+    assert_eq!(report.prunable, 1);
+    assert_eq!(report.audited, 1);
+    assert_eq!(report.unknown, 0);
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].worktree, applied.worktree);
+    assert!(report.entries[0].audited);
+    assert!(!report.entries[0].exists);
+    assert!(!report.entries.iter().any(|entry| entry.worktree == live));
+
+    let listed = git(&repo, &["worktree", "list", "--porcelain"]);
+    let listed = listed.replace('\\', "/").to_ascii_lowercase();
+    let expected = applied
+        .worktree
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    assert!(listed.contains(&expected), "listed: {listed}");
+    assert_eq!(fs::read_to_string(&applied.audit_path).unwrap(), audit);
+}
+
+#[test]
+fn prune_approve_refuses_unknown_and_include_unknown_prunes_all() {
+    let root = TempDir::new("prune-approve");
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let id = create_unclear_task(&root);
+    let mut input = request(&root);
+    input.task = Some(id);
+    let applied = apply(&input, true).unwrap();
+
+    let manual = root.join("repo-harpe-manual");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            manual.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let live = root.join("repo-harpe-live");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            live.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    fs::remove_dir_all(&applied.worktree).unwrap();
+    fs::remove_dir_all(&manual).unwrap();
+    let audit = fs::read_to_string(&applied.audit_path).unwrap();
+
+    let error = prune(&repo, &input.dir, true, false)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no auditadas"), "{error}");
+    let listed = git(&repo, &["worktree", "list", "--porcelain"]);
+    let listed = listed.replace('\\', "/").to_ascii_lowercase();
+    let manual_key = manual
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    assert!(listed.contains(&manual_key), "listed: {listed}");
+
+    let report = prune(&repo, &input.dir, true, true).unwrap();
+    assert!(report.approved);
+    assert_eq!(report.unknown, 1);
+    assert_eq!(report.remaining, 0);
+    let listed = git(&repo, &["worktree", "list", "--porcelain"]);
+    let count = listed
+        .lines()
+        .filter(|line| line.starts_with("worktree "))
+        .count();
+    assert_eq!(count, 2, "main and the live worktree remain");
+    assert!(live.join(".git").exists());
+    assert_eq!(fs::read_to_string(&applied.audit_path).unwrap(), audit);
 }
 
 #[test]

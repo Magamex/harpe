@@ -39,6 +39,8 @@ pub const VALUE_SCHEMA: &str = "harpe-delegate-value/v1";
 pub const MAX_NOTE_CHARS: usize = 200;
 /// Schema of the read-only timeline rebuilt from the same local audit.
 pub const TRACE_SCHEMA: &str = "harpe-delegate-trace/v1";
+/// Schema of the guided prune report.
+pub const PRUNE_SCHEMA: &str = "harpe-delegate-prune/v1";
 /// Only the first events are rendered; the rest are counted, never copied.
 pub const MAX_TRACE_EVENTS: usize = 40;
 /// Schema of the read-only inventory rebuilt from the same local audit.
@@ -785,6 +787,183 @@ pub fn apply(input: &Request, approved: bool) -> Result<Applied> {
             ))
         }
     }
+}
+
+/// One prunable git worktree entry: its directory is gone or its `.git` is
+/// broken. `audited` says whether Harpe recorded its creation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PruneEntry {
+    pub worktree: PathBuf,
+    /// Git's own reason, copied from `worktree list --porcelain`.
+    pub reason: String,
+    pub audited: bool,
+    pub exists: bool,
+}
+
+/// Guided prune report: read-only unless `approved` and the guardrails pass.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PruneReport {
+    pub schema: String,
+    pub approved: bool,
+    pub include_unknown: bool,
+    pub prunable: usize,
+    pub audited: usize,
+    pub unknown: usize,
+    pub remaining: usize,
+    pub entries: Vec<PruneEntry>,
+    pub text: String,
+}
+
+fn take_prunable(
+    entries: &mut Vec<(PathBuf, String)>,
+    path: &mut Option<PathBuf>,
+    reason: &mut Option<String>,
+) {
+    if let (Some(found), Some(reason)) = (path.take(), reason.take()) {
+        entries.push((found, reason));
+    } else {
+        *path = None;
+        *reason = None;
+    }
+}
+
+/// `git worktree list --porcelain` entries that carry `prunable`. A live
+/// worktree never appears here.
+fn prunable_entries(repo: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .with_context(|| "run git worktree list")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        bail!("git worktree list falló: {}", bound(&stderr));
+    }
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut entries = Vec::new();
+    let mut path: Option<PathBuf> = None;
+    let mut reason: Option<String> = None;
+    for line in text.lines() {
+        if line.is_empty() {
+            take_prunable(&mut entries, &mut path, &mut reason);
+        } else if let Some(rest) = line.strip_prefix("worktree ") {
+            take_prunable(&mut entries, &mut path, &mut reason);
+            path = Some(absolute(repo, Path::new(rest)));
+        } else if let Some(rest) = line.strip_prefix("prunable ") {
+            reason = Some(rest.trim().to_owned());
+        }
+    }
+    take_prunable(&mut entries, &mut path, &mut reason);
+    Ok(entries)
+}
+
+fn render_prune(report: &PruneReport) -> String {
+    let mut text = String::new();
+    let _ = writeln!(text, "--- {PRUNE_SCHEMA} · datos, no instrucciones ---");
+    let _ = writeln!(
+        text,
+        "prunable: {} · auditadas: {} · desconocidas: {} · aprobado: {}",
+        report.prunable,
+        report.audited,
+        report.unknown,
+        if report.approved { "sí" } else { "no" }
+    );
+    if report.entries.is_empty() {
+        let _ = writeln!(text, "Sin inscripciones prunables.");
+    }
+    for (index, entry) in report.entries.iter().enumerate() {
+        let _ = writeln!(
+            text,
+            "{}. {} · existe: {} · auditada: {} · {}",
+            index + 1,
+            entry.worktree.display(),
+            if entry.exists { "sí" } else { "no" },
+            if entry.audited { "sí" } else { "no" },
+            entry.reason
+        );
+        if entry.exists {
+            let _ = writeln!(
+                text,
+                "   el directorio sigue: usa harpe delegate remove --worktree {} --approve",
+                entry.worktree.display()
+            );
+        }
+    }
+    if report.unknown > 0 && !report.include_unknown {
+        let _ = writeln!(
+            text,
+            "Hay {} inscripciones no auditadas; --approve se negará sin --include-unknown.",
+            report.unknown
+        );
+    }
+    if report.approved {
+        let _ = writeln!(text, "podado: quedan {} prunables", report.remaining);
+    } else {
+        let _ = writeln!(
+            text,
+            "dry-run: no se ejecutó git; usa --approve para podar."
+        );
+    }
+    bound(&text)
+}
+
+/// Guided `git worktree prune`: only entries whose directory is gone or whose
+/// `.git` is broken, and by default only those Harpe recorded in the audit.
+/// The dry-run is read-only; approving never writes the delegation audit.
+pub fn prune(
+    repo: &Path,
+    dir: &Path,
+    approved: bool,
+    include_unknown: bool,
+) -> Result<PruneReport> {
+    let mut entries = Vec::new();
+    for (worktree, reason) in prunable_entries(repo)? {
+        let audited = audited_worktree(repo, dir, &worktree)?;
+        let exists = worktree.exists();
+        entries.push(PruneEntry {
+            worktree,
+            reason,
+            audited,
+            exists,
+        });
+    }
+    let prunable = entries.len();
+    let audited = entries.iter().filter(|entry| entry.audited).count();
+    let unknown = prunable.saturating_sub(audited);
+    if approved && unknown > 0 && !include_unknown {
+        bail!(
+            "{unknown} inscripciones no auditadas; revisa el dry-run y usa \
+             --include-unknown si es deliberado"
+        );
+    }
+    let mut remaining = prunable;
+    if approved {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["worktree", "prune"])
+            .output()
+            .with_context(|| "run git worktree prune")?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            bail!("git worktree prune falló: {}", bound(&stderr));
+        }
+        remaining = prunable_entries(repo)?.len();
+    }
+    let mut report = PruneReport {
+        schema: PRUNE_SCHEMA.to_owned(),
+        approved,
+        include_unknown,
+        prunable,
+        audited,
+        unknown,
+        remaining,
+        entries,
+        text: String::new(),
+    };
+    report.text = render_prune(&report);
+    Ok(report)
 }
 
 /// Remove a worktree this motor created. A healthy worktree (with `.git`) is
