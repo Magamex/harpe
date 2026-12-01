@@ -1139,5 +1139,20 @@ con 7 filas: A retirada, B avisada y retirada por su sesión, C avisada con id,
 ausente vacío limpiado, ausente sin directorio rechazado y ambigua rechazada;
 verificado y commiteado en `f2c6361`.
 
-Siguiente paso: definir la siguiente pieza (candidato: `git worktree prune`
-guiado para worktrees ausentes); Fase 0 queda cerrada en lo verificable.
+Octogésimo cuarto slice del flujo propio implementado: poda de inscripciones
+huérfanas (`docs/decisions/0103`).
+`harpe delegate prune [--approve] [--include-unknown] [--text]` lee
+`git worktree list --porcelain`, se queda con las entradas `prunable` (nunca un
+worktree vivo) y en dry-run, sin ejecutar git, imprime
+`harpe-delegate-prune/v1` con `prunable`, `audited`, `unknown`, `existe` y las
+entradas. `--approve` exige que todo esté auditado salvo `--include-unknown`; la
+poda es repo-wide, no audita, no cambia `list`/`value`/`trace` y vuelve a listar
+`remaining`. Un residuo con `.git` borrado y directorio existente se marca
+`existe: true` y se remite a `delegate remove`. Tests primero (`delegate` de 22
+a 24, `delegate_prune.rs` nuevo con 2), target nuevo (`OK targets: 110`) y
+verificación real: dry-run, `--approve`, desconocida rechazada con su error,
+`--include-unknown`, `existe: true` con `.git` borrado, panel vivo intacto y
+`apply` al mismo slug recuperado; verificado y commiteado en `b4fbce8`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.
