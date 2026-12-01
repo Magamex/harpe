@@ -627,6 +627,7 @@ fn picker_entries(
             // note, path, token or hash is ever copied into a row.
             entry.row.state = info.state.clone();
             entry.row.needs_decision = info.needs_decision;
+            entry.delegated = info.delegated;
             entry.row.workflow = evidence
                 .workflows
                 .get(&info.id)
@@ -2919,6 +2920,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["humano", "con-token"]
         );
+        let human = entries.iter().find(|entry| entry.id == "humano").unwrap();
+        let delegated = entries
+            .iter()
+            .find(|entry| entry.id == "con-token")
+            .unwrap();
+        assert!(!human.delegated);
+        assert!(delegated.delegated);
+        assert!(delegated
+            .body_line(false, AnnotationSeverity::All)
+            .contains("[delegado]"));
     }
 
     #[test]

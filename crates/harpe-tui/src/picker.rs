@@ -62,6 +62,9 @@ pub struct PickerEntry {
     pub id: String,
     pub label: String,
     pub state: String,
+    /// Delegated panels keep their trust marker in the picker; it is a
+    /// permission fact, not agent state, so `--plain` keeps it visible.
+    pub delegated: bool,
     /// Already-derived row used by the shared composite filter. Notes, paths
     /// and hashes are never copied here: only the screened fields a row holds.
     pub row: AgentRow,
@@ -74,6 +77,7 @@ impl PickerEntry {
             id: row.id.clone(),
             label: row.label.clone(),
             state: row.state.clone(),
+            delegated: false,
             row,
         }
     }
@@ -103,11 +107,14 @@ impl PickerEntry {
             }
             parts.push(format!("p:{}", self.row.step.label()));
         }
-        let head = if parts.is_empty() {
+        let mut head = if parts.is_empty() {
             short
         } else {
             format!("{short} {}", parts.join(" "))
         };
+        if self.delegated {
+            head.push_str(" [delegado]");
+        }
         format!("{head} · {}", self.label)
     }
 }

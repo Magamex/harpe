@@ -389,6 +389,19 @@ fn the_title_and_footer_show_scroll_position_when_rows_do_not_fit() {
 }
 
 #[test]
+fn delegated_rows_keep_the_marker_in_normal_and_plain_modes() {
+    let mut entry = PickerEntry::new("id", "cmd.exe /c opencode", "Done");
+    entry.delegated = true;
+
+    assert!(entry
+        .body_line(false, AnnotationSeverity::All)
+        .contains("[delegado]"));
+    assert!(entry
+        .body_line(true, AnnotationSeverity::All)
+        .contains("[delegado]"));
+}
+
+#[test]
 fn x_asks_before_closing_and_y_confirms() {
     let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
     assert_eq!(
