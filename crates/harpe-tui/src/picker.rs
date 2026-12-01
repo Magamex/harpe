@@ -4,12 +4,16 @@
 //! snapshot of `session.list`. Keeping selection, hit-testing and the filter
 //! here lets the mouse, keyboard and overlay rendering share the same decisions.
 
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_client::help::agents_row_clipboard;
 use harpe_client::search::MAX_QUERY_CHARS;
 use ratatui::layout::Rect;
 
-use crate::agents::{filter_indices, format_resources, normalized_cpu, state_icon, AgentRow};
+use crate::agents::{
+    filter_indices, format_bytes, format_resources, normalized_cpu, state_icon, AgentRow,
+};
 use crate::annotations::{marker_with as annotation_marker, AnnotationSeverity};
 use crate::command::MAX_COMMAND_CHARS;
 use crate::memory::MemoryPreview;
@@ -108,6 +112,12 @@ pub enum PickerInput {
     /// Reload `session.list` and rebuild rows, preserving the query and the
     /// selected id. The mux owns the request and the evidence rebuild.
     Refresh,
+    /// The operator finished the delegate form. The mux builds a read-only
+    /// plan and asks for `y/N`; nothing has been written yet.
+    PlanDelegate(DelegateFormRequest),
+    /// The operator approved the plan. The mux applies the worktree and asks
+    /// the daemon for a delegated panel; the picker only carries the values.
+    Delegate(PendingDelegate),
     Cancel,
 }
 
@@ -196,6 +206,173 @@ impl PickerEntry {
         tail.push_str(" · ");
         tail.push_str(&self.label);
         (head, resources, tail)
+    }
+}
+
+/// Longest motive accepted by the delegate form.
+pub const MAX_DELEGATE_REASON_CHARS: usize = 20;
+/// Longest task id accepted by the delegate form.
+pub const MAX_DELEGATE_TASK_CHARS: usize = 80;
+
+/// Tail of a field that fits in `width` characters. A long value is shown from
+/// its end so the cursor and the most recent path/arguments stay visible.
+fn tail_preview(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= width {
+        return text.to_owned();
+    }
+    let keep = width.saturating_sub(1);
+    let start = chars.len() - keep;
+    let mut out = String::from("…");
+    out.extend(chars.into_iter().skip(start));
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelegateField {
+    Command,
+    Reason,
+    Task,
+}
+
+/// Bounded inputs for a delegation. The mux turns this into a plan; the form
+/// itself never touches the filesystem, git or the daemon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegateForm {
+    pub command: String,
+    pub reason: String,
+    pub task: String,
+    pub field: DelegateField,
+}
+
+impl DelegateForm {
+    pub fn new(command: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
+            reason: "explorar".to_owned(),
+            task: String::new(),
+            field: DelegateField::Command,
+        }
+    }
+
+    fn active_mut(&mut self) -> (&mut String, usize) {
+        match self.field {
+            DelegateField::Command => (&mut self.command, MAX_COMMAND_CHARS),
+            DelegateField::Reason => (&mut self.reason, MAX_DELEGATE_REASON_CHARS),
+            DelegateField::Task => (&mut self.task, MAX_DELEGATE_TASK_CHARS),
+        }
+    }
+
+    pub fn push(&mut self, ch: char) -> bool {
+        let (target, limit) = self.active_mut();
+        if target.chars().count() >= limit || ch.is_control() {
+            return false;
+        }
+        target.push(ch);
+        true
+    }
+
+    pub fn pop(&mut self) -> bool {
+        let (target, _) = self.active_mut();
+        target.pop().is_some()
+    }
+
+    pub fn toggle_field(&mut self) {
+        self.field = match self.field {
+            DelegateField::Command => DelegateField::Reason,
+            DelegateField::Reason => DelegateField::Task,
+            DelegateField::Task => DelegateField::Command,
+        };
+    }
+
+    pub fn preview(&self, field: DelegateField, width: usize) -> String {
+        let text = match field {
+            DelegateField::Command => &self.command,
+            DelegateField::Reason => &self.reason,
+            DelegateField::Task => &self.task,
+        };
+        tail_preview(text, width)
+    }
+
+    pub fn request(&self) -> DelegateFormRequest {
+        DelegateFormRequest {
+            command: self.command.clone(),
+            reason: self.reason.clone(),
+            task: self.task.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegateFormRequest {
+    pub command: String,
+    pub reason: String,
+    pub task: String,
+}
+
+/// A completed, read-only plan waiting for `y/N`. It carries the already
+/// injected command and the bounded handoff; the picker shows a summary but
+/// never the handoff body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingDelegate {
+    pub parent: String,
+    pub command: Vec<String>,
+    pub reason: String,
+    pub task: Option<String>,
+    pub worktree: PathBuf,
+    pub candidate: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub warnings: Vec<String>,
+    pub prompt: String,
+}
+
+fn flat_bounded(text: &str, max: usize) -> String {
+    let mut out: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    if out.chars().count() > max {
+        out = out.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+    }
+    out
+}
+
+impl PendingDelegate {
+    /// Lines for the confirmation modal. Notes, prompt body, tokens and the
+    /// full command are not copied beyond the bounded command summary.
+    pub fn summary(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let task = self
+            .task
+            .as_deref()
+            .map(|task| format!(" · tarea: {}", flat_bounded(task, 24)))
+            .unwrap_or_default();
+        lines.push(format!("motivo: {}{task}", flat_bounded(&self.reason, 24)));
+        lines.push(format!(
+            "worktree: {}",
+            flat_bounded(&self.worktree.display().to_string(), 56)
+        ));
+        lines.push(format!(
+            "candidato: {} · {} archivos · {}",
+            self.candidate.chars().take(8).collect::<String>(),
+            self.files,
+            format_bytes(self.bytes)
+        ));
+        let program = self
+            .command
+            .first()
+            .map(|program| flat_bounded(program, 48))
+            .unwrap_or_default();
+        lines.push(format!("comando: {program} · handoff oculto"));
+        if let Some(warning) = self.warnings.first() {
+            lines.push(format!("aviso: {}", flat_bounded(warning, 56)));
+        }
+        lines
     }
 }
 
@@ -291,18 +468,7 @@ impl NewSessionForm {
             NewSessionField::Command => &self.command,
             NewSessionField::Cwd => &self.cwd,
         };
-        if width == 0 {
-            return String::new();
-        }
-        let chars: Vec<char> = text.chars().collect();
-        if chars.len() <= width {
-            return text.clone();
-        }
-        let keep = width.saturating_sub(1);
-        let start = chars.len() - keep;
-        let mut out = String::from("…");
-        out.extend(chars.into_iter().skip(start));
-        out
+        tail_preview(text, width)
     }
 }
 
@@ -376,6 +542,9 @@ pub struct Picker {
     /// New-session form. While present, keys edit the command instead of the
     /// list; the caller decides what to do with `PickerInput::Create`.
     pub new_session: Option<NewSessionForm>,
+    /// Delegation form and its read-only plan confirmation.
+    pub delegate_form: Option<DelegateForm>,
+    pub pending_delegate: Option<PendingDelegate>,
     /// Close confirmation. While present, only y/n/Esc are meaningful.
     pub pending_close: Option<PendingClose>,
     dismissed: bool,
@@ -392,9 +561,23 @@ impl Picker {
             selected: Vec::new(),
             filter,
             new_session: None,
+            delegate_form: None,
+            pending_delegate: None,
             pending_close: None,
             dismissed: false,
         }
+    }
+
+    /// Open the delegate form on the focused row's command. It only collects
+    /// text; no plan is computed and nothing is written.
+    pub fn begin_delegate_form(&mut self, command: String) {
+        self.delegate_form = Some(DelegateForm::new(command));
+    }
+
+    /// Attach the read-only plan after the mux computed it. The form stays
+    /// behind the confirmation so `n`/Esc can return to the edited values.
+    pub fn begin_delegate_confirm(&mut self, pending: PendingDelegate) {
+        self.pending_delegate = Some(pending);
     }
 
     /// Swap the rows after a refresh, keeping the filter query and the focused
@@ -567,7 +750,9 @@ impl Picker {
     /// Block title. The list adds its scroll range only when the rows do not
     /// fit; the new-session form keeps its own title.
     pub fn title(&self, rows: usize) -> String {
-        let base = if let Some(pending) = &self.pending_close {
+        let base = if self.pending_delegate.is_some() {
+            " Delegar · confirmar "
+        } else if let Some(pending) = &self.pending_close {
             if pending.ids.len() > 1 {
                 " Cerrar sesiones "
             } else {
@@ -575,10 +760,16 @@ impl Picker {
             }
         } else if self.new_session.is_some() {
             self.mode.new_session_title()
+        } else if self.delegate_form.is_some() {
+            " Delegar sesión "
         } else {
             self.mode.title()
         };
-        let label = if self.new_session.is_some() || self.pending_close.is_some() {
+        let label = if self.new_session.is_some()
+            || self.pending_close.is_some()
+            || self.delegate_form.is_some()
+            || self.pending_delegate.is_some()
+        {
             String::new()
         } else {
             self.window_label(rows)
@@ -602,7 +793,7 @@ impl Picker {
         } else {
             format!("{marker} · orden: {}", self.filter.sort.label())
         };
-        let hint = "o orden · r actualiza · ↑↓ · espacio · Enter · Esc";
+        let hint = "o orden · D delega · r · ↑↓ · espacio · Enter · Esc";
         if marker.chars().count() + hint.chars().count() + 3 <= width {
             format!("{marker} · {hint}")
         } else {
@@ -613,6 +804,8 @@ impl Picker {
     pub fn dismiss(&mut self) {
         self.filter.cancel();
         self.new_session = None;
+        self.delegate_form = None;
+        self.pending_delegate = None;
         self.pending_close = None;
         self.dismissed = true;
         self.selected.clear();
@@ -701,6 +894,59 @@ impl Picker {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
         {
             return PickerInput::None;
+        }
+        if let Some(pending) = self.pending_delegate.clone() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => {
+                    self.pending_delegate = None;
+                    self.delegate_form = None;
+                    return PickerInput::Delegate(pending);
+                }
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                    self.pending_delegate = None;
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
+        }
+        if self.delegate_form.is_some() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.delegate_form = None;
+                    return PickerInput::None;
+                }
+                KeyCode::Enter => {
+                    let request = self
+                        .delegate_form
+                        .as_ref()
+                        .map(DelegateForm::request)
+                        .unwrap_or(DelegateFormRequest {
+                            command: String::new(),
+                            reason: String::new(),
+                            task: String::new(),
+                        });
+                    return PickerInput::PlanDelegate(request);
+                }
+                KeyCode::Tab | KeyCode::BackTab => {
+                    if let Some(form) = self.delegate_form.as_mut() {
+                        form.toggle_field();
+                    }
+                    return PickerInput::None;
+                }
+                KeyCode::Backspace => {
+                    if let Some(form) = self.delegate_form.as_mut() {
+                        form.pop();
+                    }
+                    return PickerInput::None;
+                }
+                KeyCode::Char(ch) => {
+                    if let Some(form) = self.delegate_form.as_mut() {
+                        form.push(ch);
+                    }
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
         }
         if let Some(pending) = self.pending_close.clone() {
             match key.code {
@@ -831,6 +1077,13 @@ impl Picker {
             }
             KeyCode::Char('n' | 'N') => {
                 self.new_session = Some(NewSessionForm::default());
+                PickerInput::None
+            }
+            KeyCode::Char('D') => {
+                if let Some(entry) = self.focused_entry() {
+                    let command = entry.label.clone();
+                    self.begin_delegate_form(command);
+                }
                 PickerInput::None
             }
             KeyCode::Enter => PickerInput::Confirm(self.ids()),

@@ -867,7 +867,7 @@ async fn main() -> Result<()> {
             if restore_layout && (!tabs.is_empty() || !ids.is_empty()) {
                 anyhow::bail!("--restore-layout no se combina con --tab ni ids de sesión");
             }
-            let tokens = parse_token_bindings(&token_args)?;
+            let mut tokens = parse_token_bindings(&token_args)?;
             let prefix = Prefix::parse(&prefix)?;
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
             let specs = resolve_tabs(&pipe, tabs, ids).await?;
@@ -882,7 +882,7 @@ async fn main() -> Result<()> {
                 profile_dir,
                 memory_dir,
                 restore_layout,
-                &tokens,
+                &mut tokens,
             )
             .await
         }

@@ -2,14 +2,17 @@
 //! geometry over entries supplied by the interactive loop: no daemon, PTY,
 //! token or file is touched here.
 
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
 use harpe_tui::command::MAX_COMMAND_CHARS;
 use harpe_tui::picker::{
-    notice_first, NewSessionField, NewSessionForm, NewSessionRequest, Picker, PickerEntry,
-    PickerInput, PickerMode, MAX_CWD_CHARS,
+    notice_first, DelegateField, NewSessionField, NewSessionForm, NewSessionRequest,
+    PendingDelegate, Picker, PickerEntry, PickerInput, PickerMode, MAX_CWD_CHARS,
+    MAX_DELEGATE_REASON_CHARS, MAX_DELEGATE_TASK_CHARS,
 };
 use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_tui::trace::{TraceStatus, TraceSummary};
@@ -755,4 +758,129 @@ fn o_is_query_text_while_the_filter_bar_is_open() {
     type_query(&mut picker, "o");
     assert_eq!(picker.filter.query, "o");
     assert_eq!(picker.filter.sort.label(), "daemon");
+}
+
+fn pending_delegate() -> PendingDelegate {
+    PendingDelegate {
+        parent: "parent".to_owned(),
+        command: vec!["opencode".to_owned(), "HANDOFF".to_owned()],
+        reason: "explorar".to_owned(),
+        task: Some("t1".to_owned()),
+        worktree: PathBuf::from("C:/repo-harpe-t1"),
+        candidate: "0123456789abcdef".to_owned(),
+        files: 3,
+        bytes: 2048,
+        warnings: vec!["worktree fuera del repo".to_owned()],
+        prompt: "HANDOFF SECRETO".to_owned(),
+    }
+}
+
+#[test]
+fn d_opens_the_delegate_form_with_the_focused_command() {
+    let mut picker = Picker::new(
+        PickerMode::NewTab,
+        vec![entry("id", "opencode --model x", "Done")],
+    );
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('D'))),
+        PickerInput::None
+    );
+    let form = picker.delegate_form.as_ref().expect("form");
+    assert_eq!(form.command, "opencode --model x");
+    assert_eq!(form.reason, "explorar");
+    assert_eq!(form.field, DelegateField::Command);
+    assert!(picker.title(10).contains("Delegar"));
+}
+
+#[test]
+fn delegate_form_tabs_and_enter_returns_the_bounded_request() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.handle_key(key(KeyCode::Char('D')));
+    picker.handle_key(key(KeyCode::Tab));
+    assert_eq!(
+        picker.delegate_form.as_ref().map(|form| form.field),
+        Some(DelegateField::Reason)
+    );
+    for _ in 0.."explorar".chars().count() {
+        picker.handle_key(key(KeyCode::Backspace));
+    }
+    for ch in "verificar".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    picker.handle_key(key(KeyCode::Tab));
+    assert_eq!(
+        picker.delegate_form.as_ref().map(|form| form.field),
+        Some(DelegateField::Task)
+    );
+    for ch in "t1".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+
+    match picker.handle_key(key(KeyCode::Enter)) {
+        PickerInput::PlanDelegate(request) => {
+            assert_eq!(request.command, "opencode");
+            assert_eq!(request.reason, "verificar");
+            assert_eq!(request.task, "t1");
+        }
+        other => panic!("expected a plan request, got {other:?}"),
+    }
+
+    // Bounds are per field, not per form.
+    let mut form = harpe_tui::picker::DelegateForm::new("x");
+    form.field = DelegateField::Reason;
+    for _ in 0..MAX_DELEGATE_REASON_CHARS + 5 {
+        form.push('r');
+    }
+    assert_eq!(form.reason.chars().count(), MAX_DELEGATE_REASON_CHARS);
+    form.field = DelegateField::Task;
+    for _ in 0..MAX_DELEGATE_TASK_CHARS + 5 {
+        form.push('t');
+    }
+    assert_eq!(form.task.chars().count(), MAX_DELEGATE_TASK_CHARS);
+}
+
+#[test]
+fn delegate_confirmation_requires_y_and_n_returns_to_the_form() {
+    let pending = pending_delegate();
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.begin_delegate_form("opencode".to_owned());
+    picker.begin_delegate_confirm(pending.clone());
+    assert!(picker.title(10).contains("confirmar"));
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('n'))),
+        PickerInput::None
+    );
+    assert!(picker.pending_delegate.is_none());
+    assert!(picker.delegate_form.is_some());
+
+    picker.begin_delegate_confirm(pending.clone());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::Delegate(pending)
+    );
+    assert!(picker.pending_delegate.is_none());
+    assert!(picker.delegate_form.is_none());
+}
+
+#[test]
+fn delegate_summary_never_copies_the_handoff_body() {
+    let pending = pending_delegate();
+    let lines = pending.summary();
+    let text = lines.join("\n");
+    assert!(text.contains("motivo: explorar"), "{text}");
+    assert!(text.contains("t1"), "{text}");
+    assert!(text.contains("repo-harpe-t1"), "{text}");
+    assert!(text.contains("2.0 KiB"), "{text}");
+    assert!(text.contains("handoff oculto"), "{text}");
+    assert!(!text.contains("SECRETO"), "{text}");
+    assert!(!text.contains("HANDOFF"), "{text}");
+}
+
+#[test]
+fn capital_d_is_query_text_while_the_filter_bar_is_open() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    type_query(&mut picker, "D");
+    assert_eq!(picker.filter.query, "D");
+    assert!(picker.delegate_form.is_none());
 }

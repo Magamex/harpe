@@ -32,25 +32,36 @@ pub fn prompt_with_context(context: &str, max_chars: usize) -> String {
 
 /// Return a new command with the digest injected. The input is left untouched.
 pub fn inject_prompt(command: &[String], prompt: &str) -> Result<Vec<String>> {
+    inject_prompt_with(command, prompt, PLACEHOLDER)
+}
+
+/// Same injection with a caller-owned placeholder. `inject_prompt` keeps the
+/// memory placeholder; delegation uses its own so the two handoffs cannot
+/// substitute each other by accident.
+pub fn inject_prompt_with(
+    command: &[String],
+    prompt: &str,
+    placeholder: &str,
+) -> Result<Vec<String>> {
     if command.is_empty() {
         bail!("command must not be empty");
     }
 
     let mut injected = command.to_vec();
-    if injected.iter().any(|arg| arg.contains(PLACEHOLDER)) {
+    if injected.iter().any(|arg| arg.contains(placeholder)) {
         for arg in &mut injected {
-            if arg.contains(PLACEHOLDER) {
-                *arg = arg.replace(PLACEHOLDER, prompt);
+            if arg.contains(placeholder) {
+                *arg = arg.replace(placeholder, prompt);
             }
         }
         return Ok(injected);
     }
 
     if !is_opencode(&injected[0]) {
-        bail!("memory injection needs {PLACEHOLDER} in the command or an OpenCode command");
+        bail!("prompt injection needs {placeholder} in the command or an OpenCode command");
     }
     if injected.get(1).is_some_and(|arg| arg == "run") {
-        bail!("opencode run does not accept --prompt; use interactive opencode or {PLACEHOLDER}");
+        bail!("opencode run does not accept --prompt; use interactive opencode or {placeholder}");
     }
 
     if let Some(index) = injected
@@ -107,6 +118,16 @@ mod tests {
         let injected = inject_prompt(&args(&["opencode", "--prompt"]), "MEM").unwrap();
         assert_eq!(injected[1], "--prompt");
         assert_eq!(injected[2], "MEM");
+    }
+
+    #[test]
+    fn a_custom_placeholder_does_not_match_the_memory_one() {
+        let command = args(&["cmd.exe", "/c", "echo", "@harpe-delegation@"]);
+        let injected = inject_prompt_with(&command, "HANDOFF", "@harpe-delegation@").unwrap();
+        assert_eq!(injected.last().unwrap(), "HANDOFF");
+
+        let memory = args(&["cmd.exe", "/c", "echo", "@harpe-memory@"]);
+        assert!(inject_prompt_with(&memory, "HANDOFF", "@harpe-delegation@").is_err());
     }
 
     fn args(values: &[&str]) -> Vec<String> {

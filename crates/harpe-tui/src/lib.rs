@@ -6,6 +6,7 @@ pub mod annotations;
 pub mod command;
 pub mod compose;
 pub mod copy;
+pub mod delegation;
 pub mod help;
 pub mod input;
 pub mod layout;
