@@ -744,5 +744,16 @@ primero (`agents_dashboard` de 18 a 19 contratos), verificación automática en
 verde (`OK targets: 103`); el panel delegado ya se ejercitó en PTY en `0073`;
 verificado y commiteado en `76292fb`.
 
+Quincuagésimo octavo slice del flujo propio implementado: filtro por delegación
+(`docs/decisions/0077`). Nuevo prefijo declarado `delegado:` con `si/sí/yes/
+true` y `no/false`, sobre `AgentRow.delegated`; compone con Y, prefijos
+repetidos, needles vacías y negación (`-delegado:si`). La ayuda de agentes lo
+nombra sin crecer y el picker hereda el motor. Sin daemon, protocolo, hooks,
+configuración global ni escritura. Tests primero (`agents_filter` de 25 a 26 y
+`picker_filter` de 30 a 31), verificación automática en verde
+(`OK targets: 103`) y comprobación en PTY real con un panel humano y otro
+delegado: `delegado:si` y `delegado:no` dieron `?1/1` y `-delegado:si` dejó al
+humano; verificado y commiteado en `a343c75`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
