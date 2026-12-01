@@ -44,10 +44,10 @@ impl PickerMode {
 pub enum PickerInput {
     None,
     Confirm(Vec<String>),
-    /// Raw command line typed in the new-session form. The caller parses it,
-    /// asks the daemon to create the session and decides whether to close the
-    /// picker; the picker never talks to the daemon itself.
-    Create(String),
+    /// Command and optional cwd typed in the new-session form. The caller
+    /// parses the command, asks the daemon to create the session and decides
+    /// whether to close the picker; the picker never talks to the daemon.
+    Create(NewSessionRequest),
     /// Already-bounded text for the system clipboard (id or command). The
     /// picker keeps the clipboard handoff in the caller, like the sidebar.
     Copy(String),
@@ -130,37 +130,91 @@ pub struct PendingClose {
     pub label: String,
 }
 
-/// Bounded command line for the new-session form. It only collects printable
-/// characters; parsing and execution belong to the caller. The limit keeps a
-/// paste from becoming a memory sink in the overlay.
+/// Longest working directory accepted by the form.
+pub const MAX_CWD_CHARS: usize = 260;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewSessionField {
+    Command,
+    Cwd,
+}
+
+/// What the form hands to the mux. An empty `cwd` means the mux's directory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewSessionRequest {
+    pub command: String,
+    pub cwd: String,
+}
+
+/// Bounded command line and optional working directory for a new session. The
+/// parser and the daemon call stay in the mux; this type only collects text.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewSessionForm {
-    pub text: String,
+    pub command: String,
+    pub cwd: String,
+    pub field: NewSessionField,
+}
+
+impl Default for NewSessionForm {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            cwd: String::new(),
+            field: NewSessionField::Command,
+        }
+    }
 }
 
 impl NewSessionForm {
+    fn active_mut(&mut self) -> (&mut String, usize) {
+        match self.field {
+            NewSessionField::Command => (&mut self.command, MAX_COMMAND_CHARS),
+            NewSessionField::Cwd => (&mut self.cwd, MAX_CWD_CHARS),
+        }
+    }
+
     pub fn push(&mut self, ch: char) -> bool {
-        if self.text.chars().count() >= MAX_COMMAND_CHARS || ch.is_control() {
+        let (target, limit) = self.active_mut();
+        if target.chars().count() >= limit || ch.is_control() {
             return false;
         }
-        self.text.push(ch);
+        target.push(ch);
         true
     }
 
     pub fn pop(&mut self) -> bool {
-        self.text.pop().is_some()
+        let (target, _) = self.active_mut();
+        target.pop().is_some()
     }
 
-    /// Tail of the command that fits in `width` characters. A long command is
-    /// shown from its end so the cursor and the most recent arguments stay
-    /// visible; the caller puts it after the `comando:` label.
-    pub fn preview(&self, width: usize) -> String {
+    pub fn toggle_field(&mut self) {
+        self.field = match self.field {
+            NewSessionField::Command => NewSessionField::Cwd,
+            NewSessionField::Cwd => NewSessionField::Command,
+        };
+    }
+
+    pub fn request(&self) -> NewSessionRequest {
+        NewSessionRequest {
+            command: self.command.clone(),
+            cwd: self.cwd.clone(),
+        }
+    }
+
+    /// Tail of a field that fits in `width` characters. A long value is shown
+    /// from its end so the cursor and the most recent path/arguments stay
+    /// visible.
+    pub fn preview(&self, field: NewSessionField, width: usize) -> String {
+        let text = match field {
+            NewSessionField::Command => &self.command,
+            NewSessionField::Cwd => &self.cwd,
+        };
         if width == 0 {
             return String::new();
         }
-        let chars: Vec<char> = self.text.chars().collect();
+        let chars: Vec<char> = text.chars().collect();
         if chars.len() <= width {
-            return self.text.clone();
+            return text.clone();
         }
         let keep = width.saturating_sub(1);
         let start = chars.len() - keep;
@@ -528,12 +582,18 @@ impl Picker {
                     return PickerInput::None;
                 }
                 KeyCode::Enter => {
-                    let text = self
+                    let request = self
                         .new_session
                         .as_ref()
-                        .map(|form| form.text.clone())
+                        .map(NewSessionForm::request)
                         .unwrap_or_default();
-                    return PickerInput::Create(text);
+                    return PickerInput::Create(request);
+                }
+                KeyCode::Tab | KeyCode::BackTab => {
+                    if let Some(form) = self.new_session.as_mut() {
+                        form.toggle_field();
+                    }
+                    return PickerInput::None;
                 }
                 KeyCode::Backspace => {
                     if let Some(form) = self.new_session.as_mut() {

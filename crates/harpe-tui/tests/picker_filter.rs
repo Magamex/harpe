@@ -7,7 +7,8 @@ use harpe_review::Level;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
 use harpe_tui::command::MAX_COMMAND_CHARS;
 use harpe_tui::picker::{
-    notice_first, NewSessionForm, Picker, PickerEntry, PickerInput, PickerMode,
+    notice_first, NewSessionField, NewSessionForm, NewSessionRequest, Picker, PickerEntry,
+    PickerInput, PickerMode, MAX_CWD_CHARS,
 };
 use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_tui::trace::{TraceStatus, TraceSummary};
@@ -301,7 +302,10 @@ fn n_opens_the_new_session_form_and_enter_returns_its_command() {
     }
     assert_eq!(
         picker.handle_key(key(KeyCode::Enter)),
-        PickerInput::Create("cmd.exe /c echo hola".to_owned())
+        PickerInput::Create(NewSessionRequest {
+            command: "cmd.exe /c echo hola".to_owned(),
+            cwd: String::new(),
+        })
     );
     // The mux closes the picker on success; until then the form stays editable.
     assert!(picker.new_session.is_some());
@@ -366,9 +370,37 @@ fn the_command_form_bounds_input_and_previews_the_tail() {
     for _ in 0..MAX_COMMAND_CHARS + 10 {
         form.push('x');
     }
-    assert_eq!(form.text.chars().count(), MAX_COMMAND_CHARS);
-    assert_eq!(form.preview(5), "…xxxx");
+    assert_eq!(form.command.chars().count(), MAX_COMMAND_CHARS);
+    assert_eq!(form.preview(NewSessionField::Command, 5), "…xxxx");
     assert!(form.pop());
+
+    form.toggle_field();
+    for _ in 0..MAX_CWD_CHARS + 10 {
+        form.push('y');
+    }
+    assert_eq!(form.cwd.chars().count(), MAX_CWD_CHARS);
+    assert_eq!(form.preview(NewSessionField::Cwd, 5), "…yyyy");
+}
+
+#[test]
+fn tab_moves_to_the_cwd_field_and_enter_returns_both() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    picker.handle_key(key(KeyCode::Char('n')));
+    for ch in "cmd.exe /c echo hola".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    picker.handle_key(key(KeyCode::Tab));
+    for ch in "D:\\work".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Enter)),
+        PickerInput::Create(NewSessionRequest {
+            command: "cmd.exe /c echo hola".to_owned(),
+            cwd: "D:\\work".to_owned(),
+        })
+    );
 }
 
 #[test]

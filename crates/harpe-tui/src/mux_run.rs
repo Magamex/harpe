@@ -49,7 +49,8 @@ use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix}
 use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{
-    notice_first, picker_rect, picker_row_at, Picker, PickerEntry, PickerInput, PickerMode,
+    notice_first, picker_rect, picker_row_at, NewSessionField, Picker, PickerEntry, PickerInput,
+    PickerMode,
 };
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
@@ -1352,8 +1353,8 @@ pub async fn run_mux(
                                     ),
                                 }
                             }
-                            PickerInput::Create(text) => {
-                                let command = match split_command_line(&text) {
+                            PickerInput::Create(new_session) => {
+                                let command = match split_command_line(&new_session.command) {
                                     Ok(command)
                                         if command
                                             .first()
@@ -1370,11 +1371,25 @@ pub async fn run_mux(
                                         continue;
                                     }
                                 };
+                                let typed_cwd = new_session.cwd.trim();
+                                let cwd = if typed_cwd.is_empty() {
+                                    mux_cwd.clone()
+                                } else {
+                                    let path = PathBuf::from(typed_cwd);
+                                    Some(if path.is_absolute() {
+                                        path
+                                    } else {
+                                        mux_cwd
+                                            .as_ref()
+                                            .map(|base| base.join(&path))
+                                            .unwrap_or(path)
+                                    })
+                                };
                                 let params = json!({
                                     "command": command,
                                     "cols": cols,
                                     "rows": rows,
-                                    "cwd": mux_cwd
+                                    "cwd": cwd
                                         .as_ref()
                                         .map(|path| path.to_string_lossy().to_string()),
                                 });
@@ -2226,21 +2241,42 @@ pub async fn run_mux(
                     );
                     if let Some(form) = &active.new_session {
                         let inner_width = rect.width.saturating_sub(2);
-                        let prompt = "comando: ";
-                        let available =
-                            usize::from(inner_width).saturating_sub(prompt.chars().count());
-                        let preview = form.preview(available);
+                        let command_prompt = "comando: ";
+                        let cwd_prompt = "cwd: ";
+                        let command_available =
+                            usize::from(inner_width).saturating_sub(command_prompt.chars().count());
+                        let cwd_available =
+                            usize::from(inner_width).saturating_sub(cwd_prompt.chars().count());
+                        let command_preview =
+                            form.preview(NewSessionField::Command, command_available);
+                        let cwd_preview = form.preview(NewSessionField::Cwd, cwd_available);
+                        let command_style = if form.field == NewSessionField::Command {
+                            Style::default().fg(Color::Yellow)
+                        } else {
+                            Style::default()
+                        };
+                        let cwd_style = if form.field == NewSessionField::Cwd {
+                            Style::default().fg(Color::Yellow)
+                        } else {
+                            Style::default()
+                        };
                         frame.render_widget(
-                            Paragraph::new(format!("{prompt}{preview}")),
+                            Paragraph::new(format!("{command_prompt}{command_preview}"))
+                                .style(command_style),
                             Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
                         );
                         if rect.height >= 4 {
                             frame.render_widget(
-                                Paragraph::new(
-                                    "corre en el cwd de este mux · comillas dobles agrupan",
-                                )
-                                .style(Style::default().fg(Color::Gray)),
+                                Paragraph::new(format!("{cwd_prompt}{cwd_preview}"))
+                                    .style(cwd_style),
                                 Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 5 {
+                            frame.render_widget(
+                                Paragraph::new("Tab campo · cwd vacío = cwd de este mux")
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + 3, inner_width, 1),
                             );
                         }
                         if rect.height >= 3 {
@@ -2251,13 +2287,19 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
+                        let (prompt, preview, line) = match form.field {
+                            NewSessionField::Command => {
+                                (command_prompt, command_preview.as_str(), 1)
+                            }
+                            NewSessionField::Cwd => (cwd_prompt, cwd_preview.as_str(), 2),
+                        };
                         let cursor_x = rect
                             .x
                             .saturating_add(1)
                             .saturating_add(prompt.chars().count() as u16)
                             .saturating_add(preview.chars().count() as u16)
                             .min(rect.right().saturating_sub(1));
-                        let cursor_y = rect.y.saturating_add(1);
+                        let cursor_y = rect.y.saturating_add(line);
                         if cursor_y < rect.y.saturating_add(rect.height).saturating_sub(1) {
                             frame.set_cursor_position(Position {
                                 x: cursor_x,
