@@ -785,6 +785,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "harpe-client",
+ "harpe-delegate",
  "harpe-detector",
  "harpe-emulator",
  "harpe-guard",

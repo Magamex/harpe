@@ -29,6 +29,7 @@ fn infos(delegated: &[&str]) -> HashMap<String, harpe_server::session::SessionIn
                     pid: None,
                     usage: Default::default(),
                     delegated: true,
+                    worktree: Some(std::path::PathBuf::from("C:/repo-harpe-t1")),
                 },
             )
         })

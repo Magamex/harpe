@@ -1,8 +1,8 @@
 //! Persistent sessions: one PTY worker thread, bounded scrollback and
 //! independent subscribers that survive client disconnects.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -135,6 +135,10 @@ pub struct SessionInfo {
     /// foreign without ever receiving a token in this public view.
     #[serde(default)]
     pub delegated: bool,
+    /// Worktree of a delegated panel, so a client can show the same path the
+    /// daemon removes. Human sessions keep it null.
+    #[serde(default)]
+    pub worktree: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -147,6 +151,13 @@ pub struct SessionStats {
     pub limit_lines: usize,
     pub pid: Option<u32>,
     pub usage: ResourceUsage,
+}
+
+/// Result of a successful `session.retire`.
+#[derive(Debug, Clone)]
+pub struct Retired {
+    pub worktree: PathBuf,
+    pub audit_path: PathBuf,
 }
 
 impl Session {
@@ -268,6 +279,7 @@ impl Session {
             pid: inner.pid,
             usage: inner.usage,
             delegated: false,
+            worktree: None,
         }
     }
 
@@ -470,7 +482,7 @@ impl SessionManager {
             delegation::MAX_PANELS
         );
 
-        let info = self.create_in(
+        let mut info = self.create_in(
             request.command.clone(),
             request.cols,
             request.rows,
@@ -484,8 +496,11 @@ impl SessionManager {
             depth,
             panels,
             worktree: request.worktree.clone(),
+            repo: request.repo.clone(),
         };
         delegations.insert(info.id.clone(), entry.clone());
+        info.delegated = true;
+        info.worktree = Some(request.worktree.clone());
         Ok((info, entry))
     }
 
@@ -535,16 +550,19 @@ impl SessionManager {
     }
 
     pub fn list(&self) -> Vec<SessionInfo> {
-        // Take the delegated ids first: a panel creation holds this lock while
+        // Take the delegated map first: a panel creation holds this lock while
         // it locks `sessions`, so nesting them here in the other order could
         // deadlock.
-        let delegated: HashSet<String> = lock(&self.delegations).keys().cloned().collect();
+        let delegated = lock(&self.delegations).clone();
         let sessions = lock(&self.sessions);
         let mut infos: Vec<_> = sessions
             .iter()
             .map(|(id, session)| {
                 let mut info = session.info(id);
-                info.delegated = delegated.contains(id);
+                if let Some(entry) = delegated.get(id) {
+                    info.delegated = true;
+                    info.worktree = Some(entry.worktree.clone());
+                }
                 info
             })
             .collect();
@@ -567,6 +585,27 @@ impl SessionManager {
     pub fn close_with(&self, id: &str, token: Option<&str>, approve: bool) -> Result<bool> {
         self.require_approval(id, token, approve)?;
         Ok(self.close(id))
+    }
+
+    /// Close a delegated panel and remove its worktree with the same motor as
+    /// the CLI. The panel closes first: if the removal fails, the worktree
+    /// stays on disk and the error goes back to the client.
+    pub fn retire(&self, id: &str, token: Option<&str>, approve: bool) -> Result<Retired> {
+        let entry = self.delegation(id).with_context(|| {
+            format!("la sesión {id} no es un panel delegado; usa session.close")
+        })?;
+        self.require_approval(id, token, approve)?;
+        self.close(id);
+        let removed = harpe_delegate::remove(
+            &entry.repo,
+            &entry.repo.join(".harpe"),
+            &entry.worktree,
+            true,
+        )?;
+        Ok(Retired {
+            worktree: entry.worktree,
+            audit_path: removed.audit_path,
+        })
     }
 
     pub fn clear(&self) {
@@ -649,5 +688,28 @@ mod tests {
         inner.detector.mark_closed();
         inner.state = inner.detector.state();
         assert_eq!(inner.state, AgentState::Closed);
+    }
+
+    #[tokio::test]
+    async fn retire_refuses_a_human_session_without_touching_it() {
+        let manager = SessionManager::default();
+        let command = if cfg!(windows) {
+            vec!["cmd.exe".to_owned(), "/c".to_owned(), "exit".to_owned()]
+        } else {
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit".to_owned()]
+        };
+        let info = manager.create(command, 80, 24).unwrap();
+        assert!(info.worktree.is_none());
+
+        let error = manager
+            .retire(&info.id, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no es un panel delegado"), "{error}");
+        assert!(
+            manager.list().iter().any(|entry| entry.id == info.id),
+            "the human session was touched"
+        );
+        manager.close(&info.id);
     }
 }

@@ -14,6 +14,8 @@ harpe-detector = { path = "../harpe-detector" }
 harpe-client = { path = "../harpe-client" }
 # Sensitive-path denial for delegated worktrees (MIT OR Apache-2.0).
 harpe-guard = { path = "../harpe-guard" }
+# Delegation motor: worktree removal and its local audit (MIT OR Apache-2.0).
+harpe-delegate = { path = "../harpe-delegate" }
 # tokio 1.x is MIT (workspace dependency).
 tokio = { workspace = true }
 # serde 1.x is MIT OR Apache-2.0 (workspace dependency).

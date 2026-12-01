@@ -32,6 +32,7 @@ fn info(id: &str, command: &[&str], state: &str, needs_decision: bool) -> Sessio
             children: 2,
         },
         delegated: false,
+        worktree: None,
     }
 }
 

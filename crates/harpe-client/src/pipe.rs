@@ -165,6 +165,27 @@ pub async fn close_with(pipe: &str, id: &str, token: Option<&str>, approve: bool
     Ok(())
 }
 
+/// Close a delegated panel and remove its worktree. Needs its token and
+/// explicit approval; the daemon removes the same path the CLI would.
+pub async fn retire(pipe: &str, id: &str, token: Option<&str>, approve: bool) -> Result<()> {
+    let mut client = Client::open_retry(pipe, 40).await?;
+    let response = client
+        .request(request(
+            "session.retire",
+            json!({
+                "id": id,
+                "token": token,
+                "approve": approve,
+            }),
+        ))
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    if response.get("ok") != Some(&Value::Bool(true)) {
+        bail!("session.retire failed: {response}");
+    }
+    Ok(())
+}
+
 /// Send one explicit, approved control message of keys to a delegated panel.
 pub async fn delegate_send(
     pipe: &str,

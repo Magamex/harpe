@@ -83,8 +83,34 @@ impl Sandbox {
         ));
         let repo = root.join("repo");
         let worktree = root.join("repo-harpe-tarea");
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
-        std::fs::create_dir_all(worktree.join(".git")).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        // A real repo and a real worktree: `session.retire` uses the same
+        // `git worktree remove --force` as the CLI.
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "harpe@example.test"]);
+        git(&["config", "user.name", "Harpe Test"]);
+        std::fs::write(repo.join("README.md"), "semilla\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "-q", "-m", "seed"]);
+        git(&[
+            "worktree",
+            "add",
+            "--detach",
+            display(&worktree).as_str(),
+            "HEAD",
+        ]);
         Self {
             root,
             repo,
@@ -596,6 +622,139 @@ async fn unsafe_delegations_are_refused_without_spawning_a_panel() -> Result<()>
 
     let after = client.request(request("session.list", json!({}))).await?;
     assert_eq!(after.as_array().map(Vec::len), Some(expected));
+
+    assert_eq!(
+        client
+            .request(request("session.close", json!({ "id": parent })))
+            .await?["ok"],
+        true
+    );
+    daemon.stop().await
+}
+
+#[tokio::test]
+async fn retiring_a_delegated_panel_closes_it_and_removes_its_worktree() -> Result<()> {
+    let mut daemon = Daemon::start().await?;
+    let sandbox = Sandbox::new("retirar");
+    let mut client = Client::open_retry(&daemon.pipe, 60).await?;
+    let parent = create_parent(&mut client).await?;
+    let prompt = "HANDOFF_RETIRE";
+    let created = delegate(
+        &mut client,
+        delegate_params(
+            &parent,
+            None,
+            &sandbox,
+            &interactive_script(prompt),
+            prompt,
+            "explorar",
+            Some("tarea-1"),
+            Some(&"a".repeat(64)),
+        ),
+    )
+    .await?;
+    let id = created["id"]
+        .as_str()
+        .context("delegation failed")?
+        .to_owned();
+    let token = created["token"]
+        .as_str()
+        .context("delegation did not return a token")?
+        .to_owned();
+
+    // The public view carries the worktree for a delegated panel only.
+    let listed = client.request(request("session.list", json!({}))).await?;
+    let entries = listed.as_array().context("session.list is not an array")?;
+    let panel = entries
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .context("delegated panel missing from session.list")?;
+    let human = entries
+        .iter()
+        .find(|entry| entry["id"] == parent)
+        .context("parent missing from session.list")?;
+    assert_eq!(panel["worktree"], json!(display(&sandbox.worktree)));
+    assert_eq!(human["worktree"], Value::Null);
+
+    // Neither the token alone nor approval alone retires the panel.
+    let denied = client
+        .request(request("session.retire", json!({ "id": id })))
+        .await?;
+    assert_eq!(denied["ok"], false);
+    assert!(denied["error"].as_str().unwrap_or("").contains("token"));
+    let denied = client
+        .request(request(
+            "session.retire",
+            json!({ "id": id, "token": token }),
+        ))
+        .await?;
+    assert_eq!(denied["ok"], false);
+    assert!(denied["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("aprobación"));
+    let listed = client.request(request("session.list", json!({}))).await?;
+    assert!(listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["id"] == id));
+
+    let retired = client
+        .request(request(
+            "session.retire",
+            json!({ "id": id, "token": token, "approve": true }),
+        ))
+        .await?;
+    assert_eq!(retired["ok"], true, "{retired}");
+    assert_eq!(retired["worktree"], json!(display(&sandbox.worktree)));
+    assert!(!sandbox.worktree.exists(), "worktree still on disk");
+    let audit = std::fs::read_to_string(sandbox.repo.join(".harpe/delegations.jsonl"))?;
+    assert!(audit.contains("\"action\":\"remove\""), "{audit}");
+
+    let listed = client.request(request("session.list", json!({}))).await?;
+    let entries = listed.as_array().unwrap();
+    assert!(!entries.iter().any(|entry| entry["id"] == id));
+    assert!(
+        entries.iter().any(|entry| entry["id"] == parent),
+        "the parent was closed"
+    );
+
+    // A second retire of the same id fails: the delegation is gone.
+    let again = client
+        .request(request(
+            "session.retire",
+            json!({ "id": id, "token": token, "approve": true }),
+        ))
+        .await?;
+    assert_eq!(again["ok"], false);
+    assert!(again["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("no es un panel delegado"));
+
+    // An unknown id is not "closed": nothing was a delegated panel.
+    let unknown = client
+        .request(request(
+            "session.retire",
+            json!({ "id": "no-existe", "token": "x", "approve": true }),
+        ))
+        .await?;
+    assert_eq!(unknown["ok"], false);
+    assert_eq!(unknown["closed"], false);
+    assert!(unknown["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("no es un panel delegado"));
+    let listed = client.request(request("session.list", json!({}))).await?;
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == parent),
+        "an unknown retire touched the live session"
+    );
 
     assert_eq!(
         client

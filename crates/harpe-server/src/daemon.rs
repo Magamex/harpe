@@ -35,7 +35,7 @@ type UnboundedChunkReceiver = tokio::sync::mpsc::UnboundedReceiver<OutputChunk>;
 enum Dispatch {
     Response(Value),
     Attach(
-        SessionInfo,
+        Box<SessionInfo>,
         Option<String>,
         u64,
         Vec<u8>,
@@ -364,7 +364,7 @@ fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
             let session = manager.get(&id).context("session not found")?;
             let (sub, snapshot, next_offset, rx) = session.attach()?;
             Ok(Dispatch::Attach(
-                session.info(&id),
+                Box::new(session.info(&id)),
                 token,
                 sub,
                 snapshot,
@@ -430,6 +430,31 @@ fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
             let approve = params["approve"].as_bool().unwrap_or(false);
             let closed = manager.close_with(&id, token.as_deref(), approve)?;
             Ok(Dispatch::Response(json!({ "ok": closed })))
+        }
+        "session.retire" => {
+            let id = required_id(&params)?;
+            let token = optional_string(&params, "token");
+            let approve = params["approve"].as_bool().unwrap_or(false);
+            let worktree = manager.delegation(&id).map(|entry| entry.worktree);
+            match manager.retire(&id, token.as_deref(), approve) {
+                Ok(retired) => Ok(Dispatch::Response(json!({
+                    "ok": true,
+                    "worktree": retired.worktree,
+                    "audit_path": retired.audit_path,
+                }))),
+                Err(error) => {
+                    // The panel closes before the removal: `closed` tells the
+                    // client whether only the worktree is left. An unknown id
+                    // or a human session never counts as closed.
+                    let closed = worktree.is_some() && manager.get(&id).is_none();
+                    Ok(Dispatch::Response(json!({
+                        "ok": false,
+                        "closed": closed,
+                        "error": error.root_cause().to_string(),
+                        "worktree": worktree,
+                    })))
+                }
+            }
         }
         "session.stats" => {
             let id = required_id(&params)?;

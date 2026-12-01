@@ -46,6 +46,9 @@ pub struct Delegation {
     pub depth: usize,
     pub panels: usize,
     pub worktree: PathBuf,
+    /// Repository that owns the worktree; the daemon uses it to remove the
+    /// same path the CLI would remove.
+    pub repo: PathBuf,
 }
 
 /// Parse a wire request without trusting any field.

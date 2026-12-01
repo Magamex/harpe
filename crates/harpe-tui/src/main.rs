@@ -786,6 +786,16 @@ enum ServerCommand {
         #[arg(long)]
         approve: bool,
     },
+    /// Close a delegated panel and remove its worktree; needs --token and --approve.
+    Retire {
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        id: String,
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long)]
+        approve: bool,
+    },
     /// Attach the daemon-side viewer (Ctrl+Shift+Q detaches).
     Attach {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
@@ -1714,6 +1724,12 @@ async fn main() -> Result<()> {
                 token,
                 approve,
             } => client::close_with(&pipe, &id, token.as_deref(), approve).await,
+            ServerCommand::Retire {
+                pipe,
+                id,
+                token,
+                approve,
+            } => client::retire(&pipe, &id, token.as_deref(), approve).await,
             ServerCommand::Attach {
                 pipe,
                 id,

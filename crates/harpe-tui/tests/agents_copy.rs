@@ -24,6 +24,7 @@ fn info(id: &str, command: &[&str], state: &str) -> SessionInfo {
         pid: Some(4242),
         usage: ResourceUsage::default(),
         delegated: false,
+        worktree: None,
     }
 }
 
