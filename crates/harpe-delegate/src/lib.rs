@@ -930,6 +930,13 @@ pub fn value(dir: &Path) -> Result<ValueReport> {
             unreadable += 1;
             continue;
         };
+        // A withdrawal is not a delegation: it carries no candidate, so it
+        // must not open a phantom group nor a "sin motivo" row. It is not
+        // attributed to the previous pair either: one worktree may have had
+        // two, and `pending` still means "without a verdict", not "open".
+        if entry["action"].as_str() == Some("remove") {
+            continue;
+        }
         let Some(path) = entry["worktree"].as_str().filter(|value| !value.is_empty()) else {
             unreadable += 1;
             continue;

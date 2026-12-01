@@ -278,6 +278,34 @@ fn the_report_counts_daemon_launches_and_ignores_bad_lines() {
 }
 
 #[test]
+fn a_remove_line_never_counts_as_a_pending_delegation() {
+    let root = TempDir::new("retiro");
+    let dir = root.join("harpe");
+    fs::create_dir_all(&dir).unwrap();
+    let candidate = "d".repeat(64);
+    let worktree = root.join("repo-harpe-retirada");
+    let path = worktree.to_string_lossy().replace('\\', "/");
+    let body = format!(
+        concat!(
+            "{{\"schema\":\"harpe-delegate/v1\",\"action\":\"apply\",\"reason\":\"explorar\",\"candidate\":\"{c}\",\"worktree\":\"{w}\",\"files\":2,\"bytes\":12}}\n",
+            "{{\"schema\":\"harpe-delegate/v1\",\"action\":\"remove\",\"worktree\":\"{w}\",\"approved\":true}}\n",
+        ),
+        c = candidate,
+        w = path,
+    );
+    fs::write(dir.join("delegations.jsonl"), body).unwrap();
+
+    let report = value(&dir).unwrap();
+    assert_eq!(report.delegations, 1);
+    assert_eq!(report.pending, 1);
+    assert_eq!(report.by_reason.len(), 1);
+    assert_eq!(report.by_reason[0].reason, "explorar");
+    assert_eq!(report.files, 2);
+    assert_eq!(report.bytes, 12);
+    assert!(report.warnings.is_empty());
+}
+
+#[test]
 fn an_unclear_task_still_names_explorar_for_the_report() {
     let root = TempDir::new("tarea");
     init_repo(&root.join("repo"));
