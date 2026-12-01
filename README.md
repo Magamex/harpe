@@ -585,6 +585,12 @@ de parafrasearlo, marca el contenido del repo como dato y está cortado en 4000
 caracteres. No se crea ningún panel ni se llama a un modelo: `apply` imprime el
 siguiente comando para que una persona decida; ver `docs/decisions/0027`.
 
+`delegate remove --approve` también limpia un residuo **vacío** sin `.git` si el
+audit registra esa ruta (retiro a medias), sin borrado recursivo; un residuo con
+contenido o sin audit se rechaza. Si el proceso que retenía el directorio acaba
+de cerrarse, el primer intento puede fallar y la CLI limpia después. Ver
+`docs/decisions/0099`.
+
 Desde el mux, `b` sobre una fila delegada abre `Retirar delegación` con id, el
 programa y la ruta que el daemon borrará; tras `y`, pide `session.retire`, que
 cierra el panel con su token y borra el worktree con el mismo motor que
