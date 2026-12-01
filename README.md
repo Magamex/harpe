@@ -181,7 +181,13 @@ Para inyectarlo al crear una sesión, usa `--memory-dir`:
 ```powershell
 harpe server new --memory-dir .harpe/memory -- opencode
 harpe server new --memory-dir .harpe/memory -- cmd.exe /c "echo @harpe-memory@"
+harpe mux --memory-dir .harpe/memory
 ```
+
+La última forma aplica el mismo resumen a las sesiones creadas con `n` desde el
+picker del mux; los límites salen del perfil efectivo (`profile.json`) o de los
+valores por defecto. `harpe server new` y el picker comparten la inyección:
+OpenCode recibe `--prompt` y cualquier otro comando usa el placeholder.
 
 Con OpenCode se añade `--prompt`; si ya habías puesto `--prompt`, el resumen se
 antepone sin borrar tu texto. Con cualquier otro comando, coloca
