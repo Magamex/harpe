@@ -895,5 +895,23 @@ intacto en 6), verificación automática en verde (`OK targets: 108`,
 `trace` conserva los 4 eventos; dos `list` seguidos no cambian `.harpe`;
 verificado y commiteado en `78c4469`.
 
-Siguiente paso: corregir el conteo de `remove` en `value` (decisión 0089);
-Fase 0 queda cerrada en lo verificable.
+Septuagésimo slice del flujo propio implementado: `remove` no crea una
+delegación en `value` (`docs/decisions/0089`). Las líneas `action == "remove"`
+se descartan antes de agrupar: ya no abren un grupo `sin motivo`, ni suman a
+`delegations` ni a `pending`; un `remove` huérfano se ignora sin aviso y la
+anomalía se ve en `list`. `pending` conserva su significado de "sin veredicto",
+así que un veredicto puede registrarse después de retirar, y el esquema
+`harpe-delegate-value/v1` no cambia: sólo bajan los conteos. No se toca
+`remove`, ni `list` ni `trace`, ni el audit. Tests primero (`value.rs` de 6 a 7
+con `a_remove_line_never_counts_as_a_pending_delegation`; `list` 5/5 y
+`delegate_list` 3/3 intactos), verificación automática en verde
+(`OK targets: 108`, `Failed targets: 0`) y comprobación en repo aislado:
+`value` tras `apply --path README.md` → `delegations: 1 · pending: 1 ·
+by_reason: [explorar] · files: 1 · bytes: 28 · ratio: null`; tras
+`remove --approve` los números son idénticos y sin `sin motivo`; un `outcome`
+posterior con `valio` → `measured: 1 · pending: 0 · ratio: 1.0`; `.harpe`
+idéntico antes y después de cada `value`; verificado y commiteado en `22f367e`.
+
+Siguiente paso: definir la siguiente pieza (candidato: retirar un worktree
+delegado desde el mux, con decisión propia); Fase 0 queda cerrada en lo
+verificable.
