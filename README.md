@@ -136,7 +136,11 @@ el mux conserva su token. `V` sobre una fila delegada abre un modal de dos pasos
 (1 valió / 2 no valió / 3 incierto y una nota de hasta 200 caracteres) y
 registra el veredicto en `<repo>/.harpe`, que se refleja en `value` y `list`; sin
 nota no registra y un error deja corregir en el modal. Ver
-`docs/decisions/0097`. Cada fila muestra id corto, estado,
+`docs/decisions/0097`. `L` abre el inventario `Delegaciones`: un resumen y una
+fila por delegación con estado, nombre del worktree, motivo, hash y costos;
+`j`/`k` mueve, `y` copia la ruta completa, `r` recarga y `L`/`Esc` vuelven. Es
+de sólo lectura: retirar es `b` y valorar es `V`. Ver `docs/decisions/0098`.
+Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
 delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
