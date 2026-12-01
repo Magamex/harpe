@@ -27,6 +27,7 @@ fn info(id: &str, needs_decision: bool, alive: bool) -> SessionInfo {
         usage: ResourceUsage::default(),
         delegated: false,
         worktree: None,
+        repo: None,
     }
 }
 

@@ -13,7 +13,8 @@ use crossterm::event::{
 };
 use harpe_client::pipe::{request, Client};
 use harpe_delegate::{
-    apply as apply_delegation, plan as plan_delegation, Request as DelegateRequest,
+    apply as apply_delegation, plan as plan_delegation, record as record_delegation,
+    Request as DelegateRequest,
 };
 use harpe_emulator::{Emulator, ScreenSnapshot, TextRange};
 use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
@@ -894,6 +895,16 @@ fn retire_pending(
     })
 }
 
+/// The worktree and repo of a delegated panel, needed to write the local
+/// verdict in `<repo>/.harpe`. A human panel or a delegated one without the
+/// public paths has no target.
+fn outcome_target(id: &str, infos: &HashMap<String, SessionInfo>) -> Option<(PathBuf, PathBuf)> {
+    let info = infos.get(id)?;
+    let worktree = info.worktree.clone()?;
+    let repo = info.repo.clone()?;
+    Some((worktree, repo))
+}
+
 /// Params for `session.close`. A delegated panel carries its one-shot token and
 /// the explicit approval; a human panel carries neither value.
 fn close_params(id: &str, tokens: &Tokens) -> Value {
@@ -1702,6 +1713,53 @@ pub async fn run_mux(
                                     );
                                 }
                             }
+                            PickerInput::Outcome(id) => {
+                                if outcome_target(&id, &infos).is_none() {
+                                    set_notice(
+                                        &mut notice,
+                                        "worktree desconocido; usa harpe delegate outcome",
+                                    );
+                                    continue;
+                                }
+                                if let Some(active) = picker.as_mut() {
+                                    active.begin_outcome(id);
+                                }
+                            }
+                            PickerInput::RecordOutcome { id, verdict, note } => {
+                                let Some((worktree, repo)) = outcome_target(&id, &infos) else {
+                                    let message =
+                                        "worktree desconocido; usa harpe delegate outcome";
+                                    if let Some(active) = picker.as_mut() {
+                                        active.set_outcome_error(message);
+                                    } else {
+                                        set_notice(&mut notice, message);
+                                    }
+                                    continue;
+                                };
+                                // Same local audit and validations as the CLI
+                                // `delegate outcome`; no daemon method.
+                                match record_delegation(
+                                    &repo.join(".harpe"),
+                                    &worktree,
+                                    None,
+                                    verdict,
+                                    &note,
+                                ) {
+                                    Ok(_) => {
+                                        picker = None;
+                                        set_notice(
+                                            &mut notice,
+                                            format!("resultado: {}", verdict.label()),
+                                        );
+                                    }
+                                    Err(error) => {
+                                        if let Some(active) = picker.as_mut() {
+                                            active
+                                                .set_outcome_error(error.root_cause().to_string());
+                                        }
+                                    }
+                                }
+                            }
                             PickerInput::BeginDelegate(command) => {
                                 let Some(repo) = mux_cwd.clone() else {
                                     set_notice(&mut notice, "delegar: cwd desconocido");
@@ -1911,6 +1969,7 @@ pub async fn run_mux(
                                                     usage: ResourceUsage::default(),
                                                     delegated: true,
                                                     worktree: Some(worktree.clone()),
+                                                    repo: Some(repo.clone()),
                                                 },
                                             );
                                             states.insert(id.clone(), "Unknown".to_owned());
@@ -3181,6 +3240,43 @@ pub async fn run_mux(
                                 y: cursor_y,
                             });
                         }
+                    } else if let Some(pending) = &active.pending_outcome {
+                        let inner_width = rect.width.saturating_sub(2);
+                        if pending.verdict.is_none() {
+                            frame.render_widget(
+                                Paragraph::new(
+                                    "¿valió? 1 valió · 2 no valió · 3 incierto · Esc vuelve",
+                                )
+                                .style(Style::default().fg(Color::Yellow)),
+                                Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                            );
+                        } else {
+                            frame.render_widget(
+                                Paragraph::new(pending.note_line(usize::from(inner_width)))
+                                    .style(Style::default().fg(Color::Yellow)),
+                                Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                            );
+                            if let Some(error) = &pending.error {
+                                if rect.height >= 4 {
+                                    frame.render_widget(
+                                        Paragraph::new(flat_bounded(
+                                            error,
+                                            usize::from(inner_width),
+                                        ))
+                                        .style(Style::default().fg(Color::Red)),
+                                        Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
+                                    );
+                                }
+                            }
+                            if rect.height >= 3 {
+                                frame.render_widget(
+                                    Paragraph::new("Enter registra · Esc vuelve")
+                                        .alignment(Alignment::Center)
+                                        .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                                );
+                            }
+                        }
                     } else if let Some(pending) = &active.pending_retire {
                         let inner_width = rect.width.saturating_sub(2);
                         let short: String = pending.id.chars().take(8).collect();
@@ -3916,6 +4012,7 @@ mod tests {
             usage: Default::default(),
             delegated,
             worktree: delegated.then(|| PathBuf::from("C:/repo-harpe-t1")),
+            repo: delegated.then(|| PathBuf::from("C:/repo")),
         }
     }
 
@@ -4265,5 +4362,21 @@ mod tests {
         let nameless = retire_notice(Path::new(""));
         assert_eq!(nameless, "retirada: worktree");
         assert!(nameless.chars().count() <= 80);
+    }
+
+    #[test]
+    fn outcome_target_needs_the_worktree_and_repo_of_a_delegated_panel() {
+        let infos = HashMap::from([("panel".to_owned(), session_info("panel", true))]);
+        let (worktree, repo) = outcome_target("panel", &infos).unwrap();
+        assert_eq!(worktree, Path::new("C:/repo-harpe-t1"));
+        assert_eq!(repo, Path::new("C:/repo"));
+
+        let infos = HashMap::from([("humano".to_owned(), session_info("humano", false))]);
+        assert!(outcome_target("humano", &infos).is_none());
+
+        let mut info = session_info("panel", true);
+        info.worktree = None;
+        let infos = HashMap::from([("panel".to_owned(), info)]);
+        assert!(outcome_target("panel", &infos).is_none());
     }
 }

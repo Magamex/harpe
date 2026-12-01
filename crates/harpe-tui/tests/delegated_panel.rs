@@ -674,7 +674,9 @@ async fn retiring_a_delegated_panel_closes_it_and_removes_its_worktree() -> Resu
         .find(|entry| entry["id"] == parent)
         .context("parent missing from session.list")?;
     assert_eq!(panel["worktree"], json!(display(&sandbox.worktree)));
+    assert_eq!(panel["repo"], json!(display(&sandbox.repo)));
     assert_eq!(human["worktree"], Value::Null);
+    assert_eq!(human["repo"], Value::Null);
 
     // Neither the token alone nor approval alone retires the panel.
     let denied = client

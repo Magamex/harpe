@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_client::help::agents_row_clipboard;
 use harpe_client::search::MAX_QUERY_CHARS;
+use harpe_delegate::{Verdict, MAX_NOTE_CHARS};
 use ratatui::layout::Rect;
 
 use crate::agents::{
@@ -116,6 +117,15 @@ pub enum PickerInput {
     /// The operator confirmed retiring this delegated panel. The mux closes
     /// the session and then removes the worktree.
     RetireConfirmed(String),
+    /// The operator asked to value the focused delegated panel. The mux
+    /// checks the worktree and repo before opening the two-step modal.
+    Outcome(String),
+    /// The operator finished the verdict modal with a bounded note.
+    RecordOutcome {
+        id: String,
+        verdict: Verdict,
+        note: String,
+    },
     /// Reload `session.list` and rebuild rows, preserving the query and the
     /// selected id. The mux owns the request and the evidence rebuild.
     Refresh,
@@ -647,6 +657,26 @@ pub struct PendingRetire {
     pub command: String,
 }
 
+/// Two-step human verdict for one delegated panel. `verdict: None` is the
+/// first step; the note is edited in the second step and nothing is written
+/// until the operator presses Enter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingOutcome {
+    pub id: String,
+    pub verdict: Option<Verdict>,
+    pub note: String,
+    pub error: Option<String>,
+}
+
+impl PendingOutcome {
+    /// `nota (N/200): ...` with the tail visible while typing.
+    pub fn note_line(&self, width: usize) -> String {
+        let prompt = format!("nota ({}/{}): ", self.note.chars().count(), MAX_NOTE_CHARS);
+        let available = width.saturating_sub(prompt.chars().count()).max(1);
+        format!("{prompt}{}", tail_preview(&self.note, available))
+    }
+}
+
 /// Longest working directory accepted by the form.
 pub const MAX_CWD_CHARS: usize = 260;
 
@@ -815,6 +845,8 @@ pub struct Picker {
     /// Retire confirmation for one delegated panel. While present, only
     /// y/n/Esc are meaningful.
     pub pending_retire: Option<PendingRetire>,
+    /// Two-step verdict modal for one delegated panel.
+    pub pending_outcome: Option<PendingOutcome>,
     dismissed: bool,
 }
 
@@ -835,6 +867,7 @@ impl Picker {
             handoff_scroll: 0,
             pending_close: None,
             pending_retire: None,
+            pending_outcome: None,
             dismissed: false,
         }
     }
@@ -865,6 +898,25 @@ impl Picker {
     /// never opens this prompt.
     pub fn begin_retire_confirm(&mut self, pending: PendingRetire) {
         self.pending_retire = Some(pending);
+    }
+
+    /// Open the two-step verdict modal after the mux found the worktree and
+    /// the repo that owns it. Nothing is written until Enter.
+    pub fn begin_outcome(&mut self, id: String) {
+        self.pending_outcome = Some(PendingOutcome {
+            id,
+            verdict: None,
+            note: String::new(),
+            error: None,
+        });
+    }
+
+    /// Keep the modal open and show the bounded error from `record`, without
+    /// echoing the note.
+    pub fn set_outcome_error(&mut self, message: impl Into<String>) {
+        if let Some(pending) = self.pending_outcome.as_mut() {
+            pending.error = Some(flat_bounded(&message.into(), 160));
+        }
     }
 
     /// Swap the rows after a refresh, keeping the filter query and the focused
@@ -1037,6 +1089,9 @@ impl Picker {
     /// Block title. The list adds its scroll range only when the rows do not
     /// fit; the new-session form keeps its own title.
     pub fn title(&self, rows: usize) -> String {
+        if let Some(pending) = &self.pending_outcome {
+            return format!(" Resultado · {} ", pending.id);
+        }
         let base = if self.pending_delegate.is_some() {
             if self.handoff_view {
                 " Delegar · handoff "
@@ -1065,6 +1120,7 @@ impl Picker {
         let label = if self.new_session.is_some()
             || self.pending_close.is_some()
             || self.pending_retire.is_some()
+            || self.pending_outcome.is_some()
             || self.delegate_form.is_some()
             || self.pending_delegate.is_some()
         {
@@ -1108,6 +1164,7 @@ impl Picker {
         self.handoff_scroll = 0;
         self.pending_close = None;
         self.pending_retire = None;
+        self.pending_outcome = None;
         self.dismissed = true;
         self.selected.clear();
     }
@@ -1217,6 +1274,67 @@ impl Picker {
                 }
                 KeyCode::Char('k') | KeyCode::Up if self.handoff_view => {
                     self.handoff_scroll = self.handoff_scroll.saturating_sub(1);
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
+        }
+        if let Some(pending) = self.pending_outcome.clone() {
+            if pending.verdict.is_none() {
+                let verdict = match key.code {
+                    KeyCode::Char('1') => Some(Verdict::Valio),
+                    KeyCode::Char('2') => Some(Verdict::NoValio),
+                    KeyCode::Char('3') => Some(Verdict::Incierto),
+                    _ => None,
+                };
+                if let Some(verdict) = verdict {
+                    if let Some(active) = self.pending_outcome.as_mut() {
+                        active.verdict = Some(verdict);
+                        active.error = None;
+                    }
+                } else if key.code == KeyCode::Esc {
+                    self.pending_outcome = None;
+                }
+                return PickerInput::None;
+            }
+            match key.code {
+                KeyCode::Esc => {
+                    self.pending_outcome = None;
+                    return PickerInput::None;
+                }
+                KeyCode::Enter => {
+                    let note = pending.note.trim().to_owned();
+                    if note.is_empty() {
+                        if let Some(active) = self.pending_outcome.as_mut() {
+                            active.error = Some("la nota no puede estar vacía".to_owned());
+                        }
+                        return PickerInput::None;
+                    }
+                    let Some(verdict) = pending.verdict else {
+                        return PickerInput::None;
+                    };
+                    // Keep the modal until the mux confirms the record: a
+                    // failed `record` needs the note on screen to correct it.
+                    return PickerInput::RecordOutcome {
+                        id: pending.id,
+                        verdict,
+                        note,
+                    };
+                }
+                KeyCode::Backspace => {
+                    if let Some(active) = self.pending_outcome.as_mut() {
+                        active.note.pop();
+                        active.error = None;
+                    }
+                    return PickerInput::None;
+                }
+                KeyCode::Char(ch) => {
+                    if let Some(active) = self.pending_outcome.as_mut() {
+                        if !ch.is_control() && active.note.chars().count() < MAX_NOTE_CHARS {
+                            active.note.push(ch);
+                            active.error = None;
+                        }
+                    }
                     return PickerInput::None;
                 }
                 _ => return PickerInput::None,
@@ -1489,6 +1607,10 @@ impl Picker {
             KeyCode::Char('D') => match self.focused_entry() {
                 Some(entry) => PickerInput::BeginDelegate(entry.label.clone()),
                 None => PickerInput::None,
+            },
+            KeyCode::Char('V') => match self.focused_entry() {
+                Some(entry) if entry.delegated => PickerInput::Outcome(entry.id.clone()),
+                _ => PickerInput::None,
             },
             KeyCode::Enter => PickerInput::Confirm(self.ids()),
             KeyCode::Esc => {

@@ -139,6 +139,10 @@ pub struct SessionInfo {
     /// daemon removes. Human sessions keep it null.
     #[serde(default)]
     pub worktree: Option<PathBuf>,
+    /// Repository that owns the worktree. Clients use it to write the local
+    /// verdict in `<repo>/.harpe`; human sessions keep it null.
+    #[serde(default)]
+    pub repo: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -280,6 +284,7 @@ impl Session {
             usage: inner.usage,
             delegated: false,
             worktree: None,
+            repo: None,
         }
     }
 
@@ -501,6 +506,7 @@ impl SessionManager {
         delegations.insert(info.id.clone(), entry.clone());
         info.delegated = true;
         info.worktree = Some(request.worktree.clone());
+        info.repo = Some(request.repo.clone());
         Ok((info, entry))
     }
 
@@ -562,6 +568,7 @@ impl SessionManager {
                 if let Some(entry) = delegated.get(id) {
                     info.delegated = true;
                     info.worktree = Some(entry.worktree.clone());
+                    info.repo = Some(entry.repo.clone());
                 }
                 info
             })

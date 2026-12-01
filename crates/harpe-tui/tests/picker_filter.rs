@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use harpe_delegate::Verdict;
 use harpe_review::Level;
 use harpe_server::resources::ResourceUsage;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
@@ -1193,4 +1194,83 @@ fn the_task_window_follows_the_cursor_and_bounds_titles() {
     assert!(row.chars().count() <= 24);
     assert!(row.ends_with('…'));
     assert!(row.starts_with("> t99 "));
+}
+
+#[test]
+fn v_asks_for_an_outcome_only_on_a_delegated_row() {
+    let mut delegated = entry("panel-1", "opencode", "Done");
+    delegated.delegated = true;
+    let human = entry("humano-1", "bash", "Running");
+    let mut picker = Picker::new(PickerMode::NewTab, vec![delegated, human]);
+
+    picker.move_cursor(1);
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('V'))),
+        PickerInput::None
+    );
+
+    picker.move_cursor(-1);
+    match picker.handle_key(key(KeyCode::Char('V'))) {
+        PickerInput::Outcome(id) => {
+            assert_eq!(id, "panel-1");
+            picker.begin_outcome(id);
+        }
+        other => panic!("expected Outcome, got {other:?}"),
+    }
+    assert!(
+        picker.title(10).contains("Resultado · panel-1"),
+        "{}",
+        picker.title(10)
+    );
+}
+
+#[test]
+fn outcome_modal_takes_a_verdict_then_a_note() {
+    let mut picker = Picker::new(
+        PickerMode::NewTab,
+        vec![entry("panel-1", "opencode", "Done")],
+    );
+    picker.begin_outcome("panel-1".to_owned());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('1'))),
+        PickerInput::None
+    );
+    assert_eq!(
+        picker.pending_outcome.as_ref().unwrap().verdict,
+        Some(Verdict::Valio)
+    );
+
+    for ch in "sirvió".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    picker.handle_key(key(KeyCode::Backspace));
+    assert_eq!(picker.pending_outcome.as_ref().unwrap().note, "sirvi");
+
+    match picker.handle_key(key(KeyCode::Enter)) {
+        PickerInput::RecordOutcome { id, verdict, note } => {
+            assert_eq!(id, "panel-1");
+            assert_eq!(verdict, Verdict::Valio);
+            assert_eq!(note, "sirvi");
+            // The picker keeps the modal until the mux answers: a failed
+            // record still has the note on screen to correct it.
+            assert!(picker.pending_outcome.is_some());
+        }
+        other => panic!("expected RecordOutcome, got {other:?}"),
+    }
+    // The mux closes the modal on success.
+    picker.pending_outcome = None;
+
+    // Esc cancels without writing.
+    picker.begin_outcome("panel-1".to_owned());
+    picker.handle_key(key(KeyCode::Char('2')));
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.pending_outcome.is_none());
+
+    // An empty note never emits and leaves the error visible.
+    picker.begin_outcome("panel-1".to_owned());
+    picker.handle_key(key(KeyCode::Char('3')));
+    assert_eq!(picker.handle_key(key(KeyCode::Enter)), PickerInput::None);
+    let pending = picker.pending_outcome.as_ref().expect("still open");
+    assert!(pending.error.is_some());
+    assert_eq!(pending.note, "");
 }

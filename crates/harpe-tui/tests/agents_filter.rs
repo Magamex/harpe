@@ -32,6 +32,7 @@ fn info(id: &str, command: &[&str], state: &str) -> SessionInfo {
         usage: ResourceUsage::default(),
         delegated: false,
         worktree: None,
+        repo: None,
     }
 }
 
