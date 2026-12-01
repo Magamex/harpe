@@ -109,7 +109,11 @@ abierto, `/` filtra con los mismos prefijos de `harpe agents` (`estado:`,
 libre; `delegado:si` y `delegado:no` separan paneles ajenos de humanos. Un `-`
 delante de un prefijo excluye (`-rev:off`), mientras un prefijo desconocido con
 guion sigue siendo literal; `Esc`
-cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
+cierra la barra y restaura todas las filas. `memoria:` (o `mem:`) y `cpu:`
+filtran por banda (`alta`, `media`, `baja`) y `consumo:` combina ambas con la
+peor; la negación permite pedir "al menos media". Con la barra cerrada, `o`
+recorre el orden `daemon → memoria → cpu` (descendente) y el pie muestra
+`orden: memoria` o `orden: cpu`. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
 delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
