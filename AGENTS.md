@@ -821,5 +821,18 @@ en verde (`OK targets: 105`) y comprobación en PTY real con memoria de
 773.6 MiB y CPU de 98.4% en la misma lista; verificado y commiteado en
 `877d8b2`.
 
+Sexagésimo quinto slice del flujo propio implementado: filtrar y ordenar por
+consumo en el picker (`docs/decisions/0084`). `memoria:`/`mem:` filtra memoria,
+`cpu:` filtra CPU sumada y `consumo:` el peor de ambos, con bandas `alta`,
+`media` y `baja` tomadas de `0083`; la negación sigue funcionando. `o` cicla
+`daemon → memoria → cpu`, ordena descendente con empates estables y conserva el
+foco por id; el pie muestra `orden: ...` y el orden explícito reemplaza la
+prioridad de avisos. Con la barra abierta `o` es texto. Sin daemon, protocolo,
+hooks, configuración global, escritura ni muestreo nuevo. Tests primero
+(`picker_filter` de 35 a 38), verificación automática en verde
+(`OK targets: 105`) y comprobación en PTY real con 773.7 MiB, 100.0% y la base:
+`orden: memoria`/`orden: cpu`, `memoria:media`, `cpu:alta` y `-consumo:bajo`
+devolvieron las filas esperadas; verificado y commiteado en `aada442`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
