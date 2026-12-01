@@ -628,6 +628,7 @@ fn picker_entries(
             entry.row.state = info.state.clone();
             entry.row.needs_decision = info.needs_decision;
             entry.delegated = info.delegated;
+            entry.row.delegated = info.delegated;
             entry.row.workflow = evidence
                 .workflows
                 .get(&info.id)

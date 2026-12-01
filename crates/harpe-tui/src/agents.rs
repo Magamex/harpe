@@ -45,6 +45,9 @@ pub struct AgentRow {
     pub command: String,
     pub state: String,
     pub needs_decision: bool,
+    /// Delegated panel: shown in the sidebar as `[delegado]`. It is a
+    /// permission fact, not agent state, so `--plain` does not hide it.
+    pub delegated: bool,
     /// State derived from files plus the detector, with its rule id.
     pub workflow: WorkflowState,
     pub workflow_rule: &'static str,
@@ -74,6 +77,7 @@ impl AgentRow {
             command: info.command.join(" "),
             state: info.state.clone(),
             needs_decision: info.needs_decision,
+            delegated: info.delegated,
             workflow: WorkflowState::Working,
             workflow_rule: "working",
             step: NextKind::Continue,
@@ -106,6 +110,7 @@ impl AgentRow {
             command: label,
             state,
             needs_decision: false,
+            delegated: false,
             workflow: WorkflowState::Working,
             workflow_rule: "working",
             step: NextKind::Continue,
@@ -858,6 +863,12 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                 Span::styled(format!(" {icon} "), style),
                 Span::styled(row.label.clone(), style),
             ];
+            if row.delegated {
+                head.push(Span::styled(
+                    " [delegado]",
+                    Style::default().fg(Color::Cyan),
+                ));
+            }
             if let ReviewStatus::Ready(view) = &row.review {
                 let review_style = if selected {
                     style
@@ -920,7 +931,15 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
         Some(row) => vec![
             Line::from(format!("id: {}", row.id)),
             Line::from(format!("command: {}", row.command)),
-            Line::from(format!("state: {}", row.state)),
+            Line::from(format!(
+                "state: {}{}",
+                row.state,
+                if row.delegated {
+                    " · delegado: sí"
+                } else {
+                    ""
+                }
+            )),
             Line::from(format!("flujo: {} ({})", row.workflow, row.workflow_rule)),
             Line::from(format!(
                 "paso: {}{}",

@@ -220,6 +220,23 @@ fn profile_banner_is_visible_and_panel_override_is_labeled() {
 }
 
 #[test]
+fn delegated_rows_are_marked_and_detail_says_so() {
+    let mut delegated = info("del", &["opencode"], "Working", false);
+    delegated.delegated = true;
+    let mut dashboard = AgentDashboard::default();
+    dashboard.update(&[delegated]);
+
+    assert!(dashboard.rows[0].delegated);
+    let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
+    terminal
+        .draw(|frame| render_dashboard(frame, frame.area(), &dashboard))
+        .unwrap();
+    let text = flat(&terminal);
+    assert!(text.contains("[delegado]"), "{text}");
+    assert!(text.contains("delegado: sí"), "{text}");
+}
+
+#[test]
 fn render_shows_sidebar_detail_and_notice() {
     let mut dashboard = AgentDashboard::default();
     dashboard.update(&[
