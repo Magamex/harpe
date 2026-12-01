@@ -105,8 +105,9 @@ abierto, `/` filtra con los mismos prefijos de `harpe agents` (`estado:`,
 delante de un prefijo excluye (`-rev:off`), mientras un prefijo desconocido con
 guion sigue siendo literal; `Esc`
 cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
-`rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; `--plain` los
-oculta y `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
+`rev:<nivel>`, `a:<n>`, `d:<n>` y `p:<paso>` antes del comando; las filas
+delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
+el marcador de delegación; `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
 bloqueo aparecen primero y el resto conserva el orden del daemon; `--plain` no
 reordena. Cuando hay más filas que alto tiene el overlay, el título muestra el
 rango visible (`1-12/14`) y el pie la posición enfocada (`?13/14`). Con la barra
