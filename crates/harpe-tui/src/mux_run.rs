@@ -45,6 +45,7 @@ use crate::input::{
 };
 use crate::layout::LayoutMode;
 use crate::layout_store::{self, FILE_NAME};
+use crate::memory::with_memory;
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
 use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
@@ -811,6 +812,7 @@ pub async fn run_mux(
     plain: bool,
     annotation_severity: AnnotationSeverity,
     profile_dir: PathBuf,
+    memory_dir: Option<PathBuf>,
     restore_layout: bool,
     tokens: &Tokens,
 ) -> Result<()> {
@@ -819,6 +821,10 @@ pub async fn run_mux(
         Err(error) => (None, Some(format!("perfil.json: {}", error.root_cause()))),
     };
     let cost = CostReport::read(&profile_dir).unwrap_or_default();
+    let (memory_limit, memory_max_chars) = match profile_config.as_ref() {
+        Some(config) => config.plan(None).memory_budget(None, None),
+        None => (10, 2_000),
+    };
     // A new session inherits the directory where this mux was started, not the
     // daemon's directory. If the cwd is unavailable, the daemon default stays.
     let mux_cwd = std::env::current_dir().ok();
@@ -1433,6 +1439,21 @@ pub async fn run_mux(
                                     }
                                     Err(message) => {
                                         set_notice(&mut notice, message);
+                                        continue;
+                                    }
+                                };
+                                let command = match with_memory(
+                                    command,
+                                    memory_dir.as_deref(),
+                                    memory_limit,
+                                    memory_max_chars,
+                                ) {
+                                    Ok(command) => command,
+                                    Err(error) => {
+                                        set_notice(
+                                            &mut notice,
+                                            format!("memoria: {}", error.root_cause()),
+                                        );
                                         continue;
                                     }
                                 };

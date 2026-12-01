@@ -10,6 +10,7 @@ pub mod help;
 pub mod input;
 pub mod layout;
 pub mod layout_store;
+pub mod memory;
 pub mod mux;
 pub mod mux_run;
 pub mod notices;

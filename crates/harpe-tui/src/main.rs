@@ -13,7 +13,6 @@ use harpe_instructions::{
     apply_block, digest, render_block, resolve_target, AddRequest as InstructionRequest,
     InstructionStore,
 };
-use harpe_memory::inject::{inject_prompt, prompt_with_context, CONTEXT_LABEL};
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_profile::{panel_path, CostReport, PanelMode, Profile, ProfileConfig};
 use harpe_receipts::{ChecksConfig, ReceiptStore};
@@ -34,6 +33,7 @@ use harpe_tui::annotations::{
 use harpe_tui::compose::{compose as compose_prompt, delegation_summary};
 use harpe_tui::help::{keys_text, KeyView};
 use harpe_tui::layout::LayoutMode;
+use harpe_tui::memory::with_memory;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
 use harpe_tui::panel_trust::parse_token_bindings;
@@ -113,6 +113,9 @@ enum Command {
         /// Root with `profile.json`; no global config is written.
         #[arg(long, default_value = ".harpe")]
         profile_dir: PathBuf,
+        /// Opt in to memory injection for sessions created from the picker.
+        #[arg(long)]
+        memory_dir: Option<PathBuf>,
         /// Restore the saved layout from `profile_dir` instead of --tab/ids.
         /// Read-only: dead sessions are dropped, none are created.
         #[arg(long)]
@@ -855,6 +858,7 @@ async fn main() -> Result<()> {
             plain,
             severity,
             profile_dir,
+            memory_dir,
             restore_layout,
             ids,
         } => {
@@ -876,6 +880,7 @@ async fn main() -> Result<()> {
                 plain,
                 severity,
                 profile_dir,
+                memory_dir,
                 restore_layout,
                 &tokens,
             )
@@ -1626,7 +1631,7 @@ async fn main() -> Result<()> {
                     }
                     None => None,
                 };
-                let command = command_with_memory(command, memory_dir, limit, max_chars)?;
+                let command = with_memory(command, memory_dir.as_deref(), limit, max_chars)?;
                 client::new(&pipe, &command, cols, rows, cwd.as_deref()).await
             }
             ServerCommand::Delegate {
@@ -1737,32 +1742,6 @@ fn read_checks(repo: &Path, checks: Option<PathBuf>) -> Result<ChecksConfig> {
         }),
         Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
     }
-}
-
-/// Add the bounded memory digest to the command only when asked to.
-///
-/// No instruction file is written: the digest travels as an argument, labelled
-/// as data. An empty store is a no-op so an opt-in flag never adds noise.
-fn command_with_memory(
-    command: Vec<String>,
-    dir: Option<PathBuf>,
-    limit: usize,
-    max_chars: usize,
-) -> Result<Vec<String>> {
-    let Some(dir) = dir else {
-        return Ok(command);
-    };
-    if limit == 0 || max_chars == 0 {
-        return Ok(command);
-    }
-    let store = MemoryStore::new(dir);
-    if store.list()?.is_empty() {
-        return Ok(command);
-    }
-    let budget = max_chars.saturating_sub(CONTEXT_LABEL.chars().count());
-    let digest = store.context(limit, budget)?;
-    let prompt = prompt_with_context(&digest, max_chars);
-    inject_prompt(&command, &prompt)
 }
 
 fn write_json<T: serde::Serialize>(path: &std::path::Path, value: &T) -> Result<()> {

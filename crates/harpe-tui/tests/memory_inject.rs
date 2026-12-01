@@ -1,0 +1,105 @@
+//! Contracts for injecting the bounded project-memory digest into a command.
+//! The helper is pure beyond reading the memory store: no session is created
+//! and no file is written.
+
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use harpe_memory::{AddRequest, MemoryStore};
+use harpe_tui::memory::with_memory;
+
+fn temp_memory() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "harpe-memory-inject-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn add_entry(store: &MemoryStore) {
+    store
+        .add(&AddRequest {
+            title: "Motor de emulación".to_owned(),
+            kind: "decision".to_owned(),
+            why: "compatibilidad".to_owned(),
+            tags: vec!["terminal".to_owned()],
+            body: "Usar alacritty_terminal.".to_owned(),
+            now: SystemTime::now(),
+        })
+        .unwrap();
+}
+
+fn args(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+#[test]
+fn no_directory_or_an_empty_store_leaves_the_command_untouched() {
+    let command = args(&["cmd.exe", "/c", "echo", "@harpe-memory@"]);
+    assert_eq!(
+        with_memory(command.clone(), None, 10, 2000).unwrap(),
+        command
+    );
+
+    let dir = temp_memory();
+    let empty = with_memory(command.clone(), Some(&dir), 10, 2000).unwrap();
+    assert_eq!(empty, command);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_placeholder_receives_the_bounded_context() {
+    let dir = temp_memory();
+    add_entry(&MemoryStore::new(&dir));
+    let command = args(&["cmd.exe", "/c", "echo", "@harpe-memory@"]);
+
+    let injected = with_memory(command, Some(&dir), 10, 2000).unwrap();
+    let prompt = injected.last().unwrap();
+    assert!(prompt.contains("Contexto de memoria de Harpe"));
+    assert!(prompt.contains("Motor de emulación"));
+    assert!(prompt.len() <= 2000);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opencode_gets_or_extends_prompt_and_run_is_rejected() {
+    let dir = temp_memory();
+    add_entry(&MemoryStore::new(&dir));
+
+    let injected = with_memory(
+        args(&["opencode", "--prompt", "hola"]),
+        Some(&dir),
+        10,
+        2000,
+    )
+    .unwrap();
+    assert_eq!(injected[1], "--prompt");
+    assert!(injected[2].contains("Motor de emulación"));
+    assert!(injected[2].ends_with("hola"));
+
+    assert!(with_memory(args(&["opencode", "run", "hola"]), Some(&dir), 10, 2000).is_err());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_zero_budget_or_limit_disables_injection() {
+    let dir = temp_memory();
+    add_entry(&MemoryStore::new(&dir));
+    let command = args(&["cmd.exe", "/c", "echo", "@harpe-memory@"]);
+    assert_eq!(
+        with_memory(command.clone(), Some(&dir), 0, 2000).unwrap(),
+        command
+    );
+    assert_eq!(
+        with_memory(command.clone(), Some(&dir), 10, 0).unwrap(),
+        command
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
