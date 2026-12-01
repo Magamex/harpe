@@ -11,9 +11,9 @@ use harpe_server::resources::ResourceUsage;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
 use harpe_tui::command::MAX_COMMAND_CHARS;
 use harpe_tui::picker::{
-    notice_first, wrap_route, DelegateField, NewSessionField, NewSessionForm, NewSessionRequest,
-    PendingDelegate, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice, MAX_CWD_CHARS,
-    MAX_DELEGATE_REASON_CHARS,
+    notice_first, wrap_route, DelegateField, InventoryRow, InventoryView, NewSessionField,
+    NewSessionForm, NewSessionRequest, PendingDelegate, Picker, PickerEntry, PickerInput,
+    PickerMode, TaskChoice, MAX_CWD_CHARS, MAX_DELEGATE_REASON_CHARS,
 };
 use harpe_tui::review::{ReviewStatus, ReviewView};
 use harpe_tui::trace::{TraceStatus, TraceSummary};
@@ -1273,4 +1273,107 @@ fn outcome_modal_takes_a_verdict_then_a_note() {
     let pending = picker.pending_outcome.as_ref().expect("still open");
     assert!(pending.error.is_some());
     assert_eq!(pending.note, "");
+}
+
+fn inventory_view() -> InventoryView {
+    InventoryView {
+        rows: vec![
+            InventoryRow {
+                estado: "con resultado".to_owned(),
+                reason: "explorar".to_owned(),
+                candidate: "abababab".to_owned(),
+                files: 2,
+                bytes: 40,
+                panels: 1,
+                verdict: Some("valió".to_owned()),
+                worktree: Some(PathBuf::from("C:/repos/harpe/repo-harpe-tarea")),
+            },
+            InventoryRow {
+                estado: "sin ruta".to_owned(),
+                reason: "sin motivo".to_owned(),
+                candidate: "no legible".to_owned(),
+                files: 0,
+                bytes: 0,
+                panels: 0,
+                verdict: None,
+                worktree: None,
+            },
+        ],
+        delegaciones: 2,
+        abiertas: 1,
+        ausentes: 0,
+        sin_ruta: 1,
+        ocultas: 0,
+        warnings: vec!["1 aviso".to_owned()],
+    }
+}
+
+#[test]
+fn l_opens_the_delegation_inventory_and_returns() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('L'))),
+        PickerInput::Inventory
+    );
+
+    picker.show_inventory(inventory_view());
+    assert_eq!(picker.title(10), " Delegaciones ");
+    assert_eq!(picker.inventory_cursor, 0);
+    picker.handle_key(key(KeyCode::Char('j')));
+    assert_eq!(picker.inventory_cursor, 1);
+    picker.handle_key(key(KeyCode::Char('j')));
+    assert_eq!(picker.inventory_cursor, 1, "the cursor clamps to the list");
+    picker.handle_key(key(KeyCode::Char('k')));
+    assert_eq!(picker.inventory_cursor, 0);
+    picker.handle_key(key(KeyCode::Down));
+    assert_eq!(picker.inventory_cursor, 1);
+    picker.handle_key(key(KeyCode::Up));
+    assert_eq!(picker.inventory_cursor, 0);
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('r'))),
+        PickerInput::Inventory
+    );
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('L'))),
+        PickerInput::None
+    );
+    assert!(picker.inventory.is_none());
+
+    picker.show_inventory(inventory_view());
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.inventory.is_none());
+}
+
+#[test]
+fn y_copies_the_full_route_from_the_inventory() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(inventory_view());
+    match picker.handle_key(key(KeyCode::Char('y'))) {
+        PickerInput::Copy(route) => assert_eq!(route, "C:/repos/harpe/repo-harpe-tarea"),
+        other => panic!("expected Copy, got {other:?}"),
+    }
+
+    // The mux reports the clipboard result in the footer.
+    picker.set_inventory_notice("copiado: 42 bytes");
+    assert!(picker.inventory_footer().contains("copiado: 42 bytes"));
+
+    // A `sin ruta` row copies nothing.
+    picker.handle_key(key(KeyCode::Char('j')));
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::None
+    );
+
+    // An empty inventory (the summary only) copies nothing either.
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(InventoryView {
+        rows: Vec::new(),
+        ..inventory_view()
+    });
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::None
+    );
 }

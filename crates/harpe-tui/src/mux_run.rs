@@ -13,8 +13,8 @@ use crossterm::event::{
 };
 use harpe_client::pipe::{request, Client};
 use harpe_delegate::{
-    apply as apply_delegation, plan as plan_delegation, record as record_delegation,
-    Request as DelegateRequest,
+    apply as apply_delegation, list as delegation_list, plan as plan_delegation,
+    record as record_delegation, Request as DelegateRequest,
 };
 use harpe_emulator::{Emulator, ScreenSnapshot, TextRange};
 use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
@@ -58,8 +58,8 @@ use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{
     flat_bounded, notice_first, picker_rect, picker_row_at, wrap_route, DelegateField,
-    DelegateFormRequest, NewSessionField, PendingDelegate, PendingRetire, Picker, PickerEntry,
-    PickerInput, PickerMode, TaskChoice,
+    DelegateFormRequest, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
+    PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
@@ -905,6 +905,96 @@ fn outcome_target(id: &str, infos: &HashMap<String, SessionInfo>) -> Option<(Pat
     Some((worktree, repo))
 }
 
+/// Compact view of `delegate list` for the picker. The full worktree is kept
+/// only for `y`; rows with `sin ruta` keep no path.
+fn inventory_view(inventory: &harpe_delegate::Inventory) -> InventoryView {
+    InventoryView {
+        rows: inventory
+            .rows
+            .iter()
+            .map(|row| InventoryRow {
+                estado: row.estado.to_owned(),
+                reason: row.reason.clone(),
+                candidate: if row.candidate == "no legible" {
+                    "no legible".to_owned()
+                } else {
+                    row.candidate.chars().take(8).collect()
+                },
+                files: row.files,
+                bytes: row.bytes,
+                panels: row.paneles,
+                verdict: row.verdict.clone(),
+                worktree: (row.worktree != "sin ruta").then(|| PathBuf::from(&row.worktree)),
+            })
+            .collect(),
+        delegaciones: inventory.delegaciones,
+        abiertas: inventory.activas,
+        ausentes: inventory.ausentes,
+        sin_ruta: inventory.sin_ruta,
+        ocultas: inventory.ocultas,
+        warnings: inventory.warnings.clone(),
+    }
+}
+
+/// Short summary that fits the modal. If `delegaciones` makes it overflow,
+/// `deleg` keeps every count visible; `sin ruta` only appears when non-zero.
+fn inventory_summary(view: &InventoryView, width: usize) -> String {
+    let sin_ruta = if view.sin_ruta > 0 {
+        format!(" · {} sin ruta", view.sin_ruta)
+    } else {
+        String::new()
+    };
+    let long = format!(
+        "{} delegaciones · {} abiertas · {} ausentes · {} ocultas{}",
+        view.delegaciones, view.abiertas, view.ausentes, view.ocultas, sin_ruta
+    );
+    if long.chars().count() <= width {
+        return long;
+    }
+    format!(
+        "{} deleg · {} abiertas · {} ausentes · {} ocultas{}",
+        view.delegaciones, view.abiertas, view.ausentes, view.ocultas, sin_ruta
+    )
+}
+
+/// Summary line, one line per delegation and the report warnings. The route is
+/// never drawn: only the worktree basename, right after the state so it
+/// survives a narrow line.
+fn inventory_lines(view: &InventoryView, width: usize) -> Vec<String> {
+    let mut lines = vec![flat_bounded(&inventory_summary(view, width), width)];
+    if view.rows.is_empty() {
+        lines.push("Sin delegaciones".to_owned());
+    }
+    for row in &view.rows {
+        let verdict = row.verdict.as_deref().unwrap_or("sin veredicto");
+        let name = row
+            .worktree
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("sin ruta");
+        lines.push(flat_bounded(
+            &format!(
+                "{} · {} · {} · {} · {}/{} B · {} paneles · {}",
+                row.estado,
+                name,
+                row.reason,
+                row.candidate,
+                row.files,
+                row.bytes,
+                row.panels,
+                verdict
+            ),
+            width,
+        ));
+    }
+    for warning in &view.warnings {
+        lines.push(flat_bounded(&format!("aviso: {warning}"), width));
+    }
+    lines
+}
+
 /// Params for `session.close`. A delegated panel carries its one-shot token and
 /// the explicit approval; a human panel carries neither value.
 fn close_params(id: &str, tokens: &Tokens) -> Value {
@@ -1436,7 +1526,14 @@ pub async fn run_mux(
                                 let bytes = text.len();
                                 match copy::write_clipboard(&text).await {
                                     Ok(()) => {
-                                        set_notice(&mut notice, format!("copiado · {bytes} bytes"))
+                                        let message = format!("copiado: {bytes} bytes");
+                                        match picker
+                                            .as_mut()
+                                            .filter(|active| active.inventory.is_some())
+                                        {
+                                            Some(active) => active.set_inventory_notice(message),
+                                            None => set_notice(&mut notice, message),
+                                        }
                                     }
                                     Err(error) => {
                                         let reason: String = error
@@ -1445,7 +1542,14 @@ pub async fn run_mux(
                                             .chars()
                                             .take(80)
                                             .collect();
-                                        set_notice(&mut notice, format!("portapapeles: {reason}"));
+                                        let message = format!("portapapeles: {reason}");
+                                        match picker
+                                            .as_mut()
+                                            .filter(|active| active.inventory.is_some())
+                                        {
+                                            Some(active) => active.set_inventory_notice(message),
+                                            None => set_notice(&mut notice, message),
+                                        }
                                     }
                                 }
                             }
@@ -1758,6 +1862,23 @@ pub async fn run_mux(
                                                 .set_outcome_error(error.root_cause().to_string());
                                         }
                                     }
+                                }
+                            }
+                            PickerInput::Inventory => {
+                                let Some(repo) = mux_cwd.clone() else {
+                                    set_notice(&mut notice, "delegaciones: cwd desconocido");
+                                    continue;
+                                };
+                                match delegation_list(&repo.join(".harpe")) {
+                                    Ok(inventory) => {
+                                        if let Some(active) = picker.as_mut() {
+                                            active.show_inventory(inventory_view(&inventory));
+                                        }
+                                    }
+                                    Err(error) => set_notice(
+                                        &mut notice,
+                                        format!("delegaciones: {}", error.root_cause()),
+                                    ),
                                 }
                             }
                             PickerInput::BeginDelegate(command) => {
@@ -3340,6 +3461,36 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
+                    } else if let Some(view) = &active.inventory {
+                        let inner_width = rect.width.saturating_sub(2);
+                        let lines = inventory_lines(view, usize::from(inner_width));
+                        let content_rows = usize::from(rect.height.saturating_sub(2));
+                        let cursor_line = 1 + active.inventory_cursor;
+                        let start = cursor_line.saturating_sub(content_rows.saturating_sub(1));
+                        for (offset, line) in
+                            lines.iter().skip(start).take(content_rows).enumerate()
+                        {
+                            let index = start + offset;
+                            let style = if index == cursor_line {
+                                Style::default()
+                                    .fg(Color::Yellow)
+                                    .add_modifier(Modifier::REVERSED)
+                            } else {
+                                Style::default()
+                            };
+                            frame.render_widget(
+                                Paragraph::new(line.clone()).style(style),
+                                Rect::new(rect.x + 1, rect.y + 1 + offset as u16, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new(active.inventory_footer())
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
                     } else {
                         let start = active.window_start(rows);
                         for (offset, index) in active
@@ -4378,5 +4529,113 @@ mod tests {
         info.worktree = None;
         let infos = HashMap::from([("panel".to_owned(), info)]);
         assert!(outcome_target("panel", &infos).is_none());
+    }
+
+    #[test]
+    fn inventory_lines_keep_the_summary_the_row_and_the_copyable_route() {
+        let inventory = harpe_delegate::Inventory {
+            schema: "harpe-delegate-list/v1".to_owned(),
+            delegaciones: 2,
+            activas: 1,
+            ausentes: 1,
+            sin_ruta: 1,
+            con_resultado: 1,
+            sin_resultado: 1,
+            paneles: 1,
+            archivos: 3,
+            bytes: 40,
+            ocultas: 0,
+            ilegibles: 0,
+            warnings: vec!["1 aviso".to_owned()],
+            rows: vec![
+                harpe_delegate::ListRow {
+                    worktree: "C:/repos/harpe/repo-harpe-tarea".to_owned(),
+                    candidate: "ab".repeat(32),
+                    reason: "explorar".to_owned(),
+                    date: "2026-12-01".to_owned(),
+                    estado: "con resultado",
+                    paneles: 1,
+                    files: 2,
+                    bytes: 40,
+                    verdict: Some("valió".to_owned()),
+                    existe: Some(true),
+                },
+                harpe_delegate::ListRow {
+                    worktree: "sin ruta".to_owned(),
+                    candidate: "no legible".to_owned(),
+                    reason: "sin motivo".to_owned(),
+                    date: "no legible".to_owned(),
+                    estado: "sin ruta",
+                    paneles: 0,
+                    files: 0,
+                    bytes: 0,
+                    verdict: None,
+                    existe: None,
+                },
+            ],
+            text: String::new(),
+        };
+        let view = inventory_view(&inventory);
+        assert_eq!(
+            view.rows[0].worktree.as_deref(),
+            Some(Path::new("C:/repos/harpe/repo-harpe-tarea"))
+        );
+        assert_eq!(view.rows[1].worktree, None);
+        assert_eq!(view.rows[0].candidate, "abababab");
+
+        let lines = inventory_lines(&view, 120);
+        assert!(lines[0].contains("2 delegaciones"), "{lines:?}");
+        assert!(lines[0].contains("1 sin ruta"), "{lines:?}");
+        let row = &lines[1];
+        for needle in [
+            "con resultado",
+            "repo-harpe-tarea",
+            "explorar",
+            "abababab",
+            "2/40 B",
+            "1 paneles",
+            "valió",
+        ] {
+            assert!(row.contains(needle), "missing {needle}: {row}");
+        }
+        assert!(!row.contains("C:/repos"), "{row}");
+        assert!(
+            lines.iter().any(|line| line.starts_with("aviso:")),
+            "{lines:?}"
+        );
+
+        // The name comes early: a 70-column line cuts the tail, not the name.
+        let modal = inventory_lines(&view, 70);
+        assert!(modal[1].contains("repo-harpe-tarea"), "{:?}", modal[1]);
+        assert!(modal[1].ends_with('…'), "{:?}", modal[1]);
+        let narrow = inventory_lines(&view, 24);
+        assert!(narrow[1].ends_with('…'), "{:?}", narrow[1]);
+
+        // Two-digit counts fit in 68 columns: the long word yields to `deleg`.
+        let wide = InventoryView {
+            delegaciones: 99,
+            abiertas: 99,
+            ausentes: 99,
+            sin_ruta: 99,
+            ocultas: 99,
+            ..view.clone()
+        };
+        let summary = &inventory_lines(&wide, 68)[0];
+        assert!(summary.chars().count() <= 68, "{summary}");
+        assert!(summary.contains("99 deleg"), "{summary}");
+        assert!(summary.contains("99 ocultas"), "{summary}");
+        assert!(summary.contains("99 sin ruta"), "{summary}");
+
+        // An empty inventory says so instead of only showing zeros.
+        let empty = InventoryView {
+            rows: Vec::new(),
+            ..view
+        };
+        assert!(
+            inventory_lines(&empty, 68)
+                .iter()
+                .any(|line| line == "Sin delegaciones"),
+            "missing empty text"
+        );
     }
 }

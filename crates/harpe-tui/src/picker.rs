@@ -120,6 +120,9 @@ pub enum PickerInput {
     /// The operator asked to value the focused delegated panel. The mux
     /// checks the worktree and repo before opening the two-step modal.
     Outcome(String),
+    /// The operator asked for the delegation inventory. The mux reads
+    /// `delegate list` and hands the picker a compact view.
+    Inventory,
     /// The operator finished the verdict modal with a bounded note.
     RecordOutcome {
         id: String,
@@ -677,6 +680,34 @@ impl PendingOutcome {
     }
 }
 
+/// One row of the delegation inventory. The full worktree is kept only so `y`
+/// can copy the same route `list` shows; it is never drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InventoryRow {
+    pub estado: String,
+    pub reason: String,
+    /// Eight hex characters, or `no legible`.
+    pub candidate: String,
+    pub files: u64,
+    pub bytes: u64,
+    pub panels: usize,
+    pub verdict: Option<String>,
+    /// Full worktree for `y`, or `None` when the row has `sin ruta`.
+    pub worktree: Option<PathBuf>,
+}
+
+/// Compact, read-only snapshot of `harpe delegate list` for the picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InventoryView {
+    pub rows: Vec<InventoryRow>,
+    pub delegaciones: usize,
+    pub abiertas: usize,
+    pub ausentes: usize,
+    pub sin_ruta: usize,
+    pub ocultas: usize,
+    pub warnings: Vec<String>,
+}
+
 /// Longest working directory accepted by the form.
 pub const MAX_CWD_CHARS: usize = 260;
 
@@ -847,6 +878,11 @@ pub struct Picker {
     pub pending_retire: Option<PendingRetire>,
     /// Two-step verdict modal for one delegated panel.
     pub pending_outcome: Option<PendingOutcome>,
+    /// Delegation inventory overlay. While present, `j/k` move, `r` reloads,
+    /// `y` copies the focused route and `L`/Esc return to the session list.
+    pub inventory: Option<InventoryView>,
+    pub inventory_cursor: usize,
+    pub inventory_notice: Option<String>,
     dismissed: bool,
 }
 
@@ -868,6 +904,9 @@ impl Picker {
             pending_close: None,
             pending_retire: None,
             pending_outcome: None,
+            inventory: None,
+            inventory_cursor: 0,
+            inventory_notice: None,
             dismissed: false,
         }
     }
@@ -917,6 +956,45 @@ impl Picker {
         if let Some(pending) = self.pending_outcome.as_mut() {
             pending.error = Some(flat_bounded(&message.into(), 160));
         }
+    }
+
+    /// Show a fresh inventory snapshot and reset the cursor.
+    pub fn show_inventory(&mut self, view: InventoryView) {
+        self.inventory = Some(view);
+        self.inventory_cursor = 0;
+        self.inventory_notice = None;
+    }
+
+    pub fn set_inventory_notice(&mut self, text: impl Into<String>) {
+        self.inventory_notice = Some(flat_bounded(&text.into(), 160));
+    }
+
+    /// Footer of the inventory: the last copy result, or the key hint.
+    pub fn inventory_footer(&self) -> String {
+        self.inventory_notice
+            .clone()
+            .unwrap_or_else(|| "j/k mover · y copia ruta · r recarga · L/Esc vuelve".to_owned())
+    }
+
+    pub fn move_inventory(&mut self, delta: isize) {
+        let Some(view) = &self.inventory else {
+            return;
+        };
+        if view.rows.is_empty() {
+            self.inventory_cursor = 0;
+            return;
+        }
+        let last = view.rows.len() - 1;
+        self.inventory_cursor =
+            (self.inventory_cursor as isize + delta).clamp(0, last as isize) as usize;
+    }
+
+    /// Full worktree of the focused inventory row, the same string `list` uses.
+    pub fn focused_inventory_route(&self) -> Option<String> {
+        let row = self.inventory.as_ref()?.rows.get(self.inventory_cursor)?;
+        row.worktree
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
     }
 
     /// Swap the rows after a refresh, keeping the filter query and the focused
@@ -1089,6 +1167,9 @@ impl Picker {
     /// Block title. The list adds its scroll range only when the rows do not
     /// fit; the new-session form keeps its own title.
     pub fn title(&self, rows: usize) -> String {
+        if self.inventory.is_some() {
+            return " Delegaciones ".to_owned();
+        }
         if let Some(pending) = &self.pending_outcome {
             return format!(" Resultado · {} ", pending.id);
         }
@@ -1165,6 +1246,9 @@ impl Picker {
         self.pending_close = None;
         self.pending_retire = None;
         self.pending_outcome = None;
+        self.inventory = None;
+        self.inventory_cursor = 0;
+        self.inventory_notice = None;
         self.dismissed = true;
         self.selected.clear();
     }
@@ -1336,6 +1420,32 @@ impl Picker {
                         }
                     }
                     return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
+        }
+        if self.inventory.is_some() {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('L') => {
+                    self.inventory = None;
+                    self.inventory_cursor = 0;
+                    self.inventory_notice = None;
+                    return PickerInput::None;
+                }
+                KeyCode::Char('j') | KeyCode::Down => {
+                    self.move_inventory(1);
+                    return PickerInput::None;
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    self.move_inventory(-1);
+                    return PickerInput::None;
+                }
+                KeyCode::Char('r') => return PickerInput::Inventory,
+                KeyCode::Char('y') => {
+                    return match self.focused_inventory_route() {
+                        Some(route) => PickerInput::Copy(route),
+                        None => PickerInput::None,
+                    };
                 }
                 _ => return PickerInput::None,
             }
@@ -1612,6 +1722,7 @@ impl Picker {
                 Some(entry) if entry.delegated => PickerInput::Outcome(entry.id.clone()),
                 _ => PickerInput::None,
             },
+            KeyCode::Char('L') => PickerInput::Inventory,
             KeyCode::Enter => PickerInput::Confirm(self.ids()),
             KeyCode::Esc => {
                 self.dismiss();
