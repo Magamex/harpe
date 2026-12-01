@@ -1103,5 +1103,23 @@ muestra el aviso sin worktree; watcher forzando el fallo del rollback con el
 mensaje exacto; destino existente intacto; verificado y commiteado en
 `f8c962a`.
 
-Siguiente paso: definir la siguiente pieza (candidato: prueba de resistencia del
-flujo completo); Fase 0 queda cerrada en lo verificable.
+Octogésimo segundo slice del flujo propio implementado: soak del flujo de
+delegación (`docs/decisions/0101`). Nuevo `scripts/delegation-soak.ps1` (no es
+un target y no corre en CI): daemon, pipe y repo privados bajo `target/`, 20
+minutos, 4 agentes reales (`opencode`, `claude`, `codex`) y 3 ciclos que aplican
+un worktree, lanzan un panel delegado, lo retiran y registran veredicto
+(`apply`/`server delegate`/`server retire`/`outcome`), con muestreo cada 15 s de
+memoria y CPU, y comprobación de `session.list`, `session.stats`,
+`delegate list`, `value` y `git worktree list`. Criterios: cero sesiones
+muertas, bytes monótonos, cero worktrees sobrantes, coherencia
+list/value/audit/FS, ≤ 128 MB, log limpio, UI ≤ 2 s y `verify-all` 109 antes y
+después; el mínimo honesto es 4 base más 2 delegadas, 15 min y 3 ciclos, y por
+debajo el script sale con 2. La
+corrida real dio `OK` y exit 0: memoria 12 → 13,4 MB, 4 sesiones sin muertes,
+delegaciones/medidas/pending 3/3/0 (`ratio 1.0`), 1 worktree final, log sin
+panic y tabla UI con `V`/`L`/`y`/`b`; el ciclo manual de UI se hizo en un
+daemon/pipe aislados. El guion no agranda la suite (109 targets) y no se
+commitean artefactos; guion commiteado en `d877747`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.
