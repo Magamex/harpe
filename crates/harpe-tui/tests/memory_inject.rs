@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpe_memory::{AddRequest, MemoryStore};
-use harpe_tui::memory::with_memory;
+use harpe_tui::memory::{preview, with_memory, MemoryPreview};
 
 fn temp_memory() -> PathBuf {
     let nanos = SystemTime::now()
@@ -101,5 +101,51 @@ fn a_zero_budget_or_limit_disables_injection() {
         with_memory(command.clone(), Some(&dir), 10, 0).unwrap(),
         command
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn preview_summarizes_without_leaking_content_or_paths() {
+    assert_eq!(preview(None, 10, 2000), MemoryPreview::Disabled);
+
+    let dir = temp_memory();
+    assert_eq!(preview(Some(&dir), 10, 2000), MemoryPreview::Empty);
+
+    add_entry(&MemoryStore::new(&dir));
+    match preview(Some(&dir), 10, 2000) {
+        MemoryPreview::Ready {
+            entries,
+            chars,
+            max_chars,
+        } => {
+            assert_eq!(entries, 1);
+            assert!(chars > 0);
+            assert!(chars <= max_chars);
+            assert_eq!(max_chars, 2000);
+        }
+        other => panic!("expected a ready preview, got {other:?}"),
+    }
+
+    let text = preview(Some(&dir), 10, 2000).label();
+    assert!(text.contains("1 entrada"), "{text}");
+    assert!(text.contains("se inyectará"), "{text}");
+    assert!(!text.contains("Motor"), "{text}");
+    assert!(!text.contains("alacritty"), "{text}");
+    assert!(!text.contains(&dir.display().to_string()), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn preview_reports_disabled_budget_and_unreadable_store() {
+    let dir = temp_memory();
+    add_entry(&MemoryStore::new(&dir));
+    assert_eq!(preview(Some(&dir), 0, 2000), MemoryPreview::Disabled);
+    assert_eq!(preview(Some(&dir), 10, 0), MemoryPreview::Disabled);
+
+    let file = dir.join("no-es-directorio");
+    std::fs::write(&file, "x").unwrap();
+    assert_eq!(preview(Some(&file), 10, 2000), MemoryPreview::Error);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -46,7 +46,7 @@ use crate::input::{
 };
 use crate::layout::LayoutMode;
 use crate::layout_store::{self, FILE_NAME};
-use crate::memory::with_memory;
+use crate::memory::{preview as memory_preview, with_memory};
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
 use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
@@ -1216,7 +1216,20 @@ pub async fn run_mux(
                     if picker.is_some() && !is_detach_chord(key) {
                         let (handled, mode) = {
                             let active = picker.as_mut().expect("picker checked above");
-                            (active.handle_key(key), active.mode)
+                            let handled = active.handle_key(key);
+                            // Fill the form's read-only memory summary once, on
+                            // the same keystroke that opens it. Later keys edit
+                            // fields and never re-read the store.
+                            if let Some(form) = active.new_session.as_mut() {
+                                if form.memory.is_none() {
+                                    form.memory = Some(memory_preview(
+                                        memory_dir.as_deref(),
+                                        memory_limit,
+                                        memory_max_chars,
+                                    ));
+                                }
+                            }
+                            (handled, active.mode)
                         };
                         match handled {
                             PickerInput::None => {}
@@ -2359,11 +2372,22 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
                             );
                         }
-                        if rect.height >= 5 {
+                        let memory_line = form.memory.as_ref().map(|preview| preview.label());
+                        if let Some(line) = &memory_line {
+                            if rect.height >= 5 {
+                                frame.render_widget(
+                                    Paragraph::new(line.as_str())
+                                        .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, rect.y + 3, inner_width, 1),
+                                );
+                            }
+                        }
+                        let hint_line = if memory_line.is_some() { 4 } else { 3 };
+                        if rect.height >= hint_line + 2 {
                             frame.render_widget(
                                 Paragraph::new("Tab campo · cwd vacío = cwd de este mux")
                                     .style(Style::default().fg(Color::Gray)),
-                                Rect::new(rect.x + 1, rect.y + 3, inner_width, 1),
+                                Rect::new(rect.x + 1, rect.y + hint_line, inner_width, 1),
                             );
                         }
                         if rect.height >= 3 {

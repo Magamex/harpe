@@ -12,6 +12,7 @@ use ratatui::layout::Rect;
 use crate::agents::{filter_indices, format_resources, normalized_cpu, state_icon, AgentRow};
 use crate::annotations::{marker_with as annotation_marker, AnnotationSeverity};
 use crate::command::MAX_COMMAND_CHARS;
+use crate::memory::MemoryPreview;
 use crate::review::marker as review_marker;
 use crate::trace::marker as trace_marker;
 
@@ -230,6 +231,9 @@ pub struct NewSessionForm {
     pub command: String,
     pub cwd: String,
     pub field: NewSessionField,
+    /// Read-only memory digest summary. The mux fills it when the form opens;
+    /// `None` means it has not been computed yet.
+    pub memory: Option<MemoryPreview>,
 }
 
 impl Default for NewSessionForm {
@@ -238,6 +242,7 @@ impl Default for NewSessionForm {
             command: String::new(),
             cwd: String::new(),
             field: NewSessionField::Command,
+            memory: None,
         }
     }
 }
