@@ -67,7 +67,9 @@ Cada título de panel incluye su panel de recursos compacto: memoria del child y
 sus descendientes, CPU sumada (puede superar 100% en multicore) y cantidad de
 hijos, p. ej. `90.0 MiB · 12% · 3p`. El daemon toma una muestra por segundo; el
 mismo dato aparece en el detalle de `harpe agents` y en `harpe server stats`.
-No se lee texto de prompts ni se envía información fuera de la máquina.
+El segmento se colorea por umbral: amarillo desde 512 MiB o 50% de CPU, rojo
+desde 1 GiB o 90%; los hijos no cambian la banda. No se lee texto de prompts ni
+se envía información fuera de la máquina. Ver `docs/decisions/0083`.
 
 Para usarlo como terminal pura, sin estados de agente:
 
@@ -109,7 +111,7 @@ delante de un prefijo excluye (`-rev:off`), mientras un prefijo desconocido con
 guion sigue siendo literal; `Esc`
 cierra la barra y restaura todas las filas. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
-memoria/CPU/hijos antes del comando; las filas
+memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
 delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
 el marcador de delegación; `--severity high` reduce `a:` a alto+medio. Las filas con decisión o
 bloqueo aparecen primero y el resto conserva el orden del daemon; `--plain` no
