@@ -143,7 +143,9 @@ Desde el inventario, `b` retira una fila SIN panel vivo tras `y/N` con el mismo
 motor de `delegate remove`; con panel vivo (o varias sesiones sobre la ruta)
 avisa y no toca nada, y `sin ruta` no se retira; el pie indica `b retira`.
 Valorar sigue siendo `V` en la lista de sesiones. Ver `docs/decisions/0098` y
-`docs/decisions/0102`.
+`docs/decisions/0102`. El pie acorta los avisos largos y muestra `i detalle`;
+`i` abre `Aviso · detalle` con el texto completo y `y` lo copia. Con el detalle
+abierto sólo `y`/`i`/`Esc` actúan. Ver `docs/decisions/0104`.
 Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
