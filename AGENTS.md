@@ -912,6 +912,25 @@ by_reason: [explorar] · files: 1 · bytes: 28 · ratio: null`; tras
 posterior con `valio` → `measured: 1 · pending: 0 · ratio: 1.0`; `.harpe`
 idéntico antes y después de cada `value`; verificado y commiteado en `22f367e`.
 
+Septuagésimo primer slice del flujo propio implementado: candidato real también
+en la CLI (`docs/decisions/0090`). El filtro del candidato se muda al motor:
+`harpe-delegate` expone `candidate_paths` e `is_candidate_path` (diff contra
+`HEAD` más no rastreados, sin `.harpe/` ni `.harpe-delegation.md`), y
+`harpe-tui::delegation` reexporta en vez de duplicar. Sin `--path`, `plan`,
+`prompt`, `check` y `apply` congelan ese candidato real; con `--path` manda la
+lista del operador y no se amplía; `--no-candidate` pide el vacío explícito
+(`HEAD` limpio) y choca con `--path`. Un repo limpio da `files: 0` sin error y
+el modal no cambia: sin teclas, selección manual, daemon, protocolo ni
+dependencias. Tests primero (`delegate.rs` de 17 a 18 con
+`the_candidate_comes_from_the_real_working_tree`, `delegate_defaults.rs` nuevo
+con 2; `delegation_handoff` en 4, `list` 5/5 y `value` 7/7 sin regresión),
+verificación automática en verde (`OK targets: 109`, `Failed targets: 0`) y
+comprobación real con repo aislado: `plan` → `2 archivos`, `41 B`, hash
+`d0ccf104…`; `--path README.md` → `1`, `28 B`; `--no-candidate` → `0`, `0 B`;
+`apply` copia README y `src/nuevo.txt` y su `.harpe-delegation.md` es el
+handoff; PTY real con el mismo `d0ccf104 · 2 archivos · 41 B` y `v` en
+`1/17`; verificado y commiteado en `f083520`.
+
 Siguiente paso: definir la siguiente pieza (candidato: retirar un worktree
 delegado desde el mux, con decisión propia); Fase 0 queda cerrada en lo
 verificable.
