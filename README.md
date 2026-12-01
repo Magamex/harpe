@@ -607,6 +607,26 @@ harpe delegate trace --text                       # bloque listo para pegar
 Es de sólo lectura: no escribe, no crea paneles y no llama a un modelo. Ver
 `docs/decisions/0036`.
 
+### Inventario de delegaciones
+
+`list` responde qué delegaciones siguen abiertas y devuelve la ruta completa que
+vuelven a pedir `outcome` y `remove`. Una fila por par `(worktree, candidato)`
+con worktree, candidato corto, motivo, fecha, archivos y bytes, paneles y estado:
+`en curso`, `aplicada`, `con resultado`, `ausente` o `sin ruta`. Combina el audit
+de las últimas 200 líneas con el disco (`is_dir()` y `.git`): un worktree
+borrado a mano se ve `ausente`, sin interpretar `remove` como cierre. Ordena por
+prioridad de estado, muestra hasta 40 filas y cuenta las `ocultas`. La ruta sólo
+cruza si alguna línea `apply`/`launch` la aprobó y parece absoluta y sin
+secretos; notas, tokens y tareas nunca aparecen.
+
+```powershell
+harpe delegate list                               # JSON harpe-delegate-list/v1
+harpe delegate list --text                        # bloque listo para pegar
+```
+
+Es de sólo lectura: no crea worktrees, no lanza paneles y no escribe. Ver
+`docs/decisions/0088`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
