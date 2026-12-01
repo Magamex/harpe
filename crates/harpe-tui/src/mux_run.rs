@@ -56,8 +56,9 @@ use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix}
 use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{
-    notice_first, picker_rect, picker_row_at, DelegateField, DelegateFormRequest, NewSessionField,
-    PendingDelegate, PendingRetire, Picker, PickerEntry, PickerInput, PickerMode,
+    flat_bounded, notice_first, picker_rect, picker_row_at, wrap_route, DelegateField,
+    DelegateFormRequest, NewSessionField, PendingDelegate, PendingRetire, Picker, PickerEntry,
+    PickerInput, PickerMode,
 };
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
@@ -147,6 +148,32 @@ async fn fetch_sessions(client: &mut Client) -> Result<Vec<SessionInfo>> {
 
 fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
     *notice = Some((text.into(), Instant::now()));
+}
+
+/// One-line text for the right side of the top bar. Control characters are
+/// flattened. A normal notice that does not fit keeps its beginning and ends
+/// in `…`; a notice carrying a route keeps its tail and prepends `…`, because
+/// the end of a route is what identifies it.
+fn clip_tail(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let flat: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let count = flat.chars().count();
+    if count <= width {
+        return flat;
+    }
+    if !flat.contains('\\') && !flat.contains('/') {
+        let mut head: String = flat.chars().take(width.saturating_sub(1)).collect();
+        head.push('…');
+        return head;
+    }
+    let keep = width.saturating_sub(1);
+    let tail: String = flat.chars().skip(count.saturating_sub(keep)).collect();
+    format!("…{tail}")
 }
 
 /// Session ids owning a panel in any workspace or tab. A blocked session
@@ -2566,6 +2593,9 @@ pub async fn run_mux(
                 .filter(|(_, when)| when.elapsed() < Duration::from_secs(4))
                 .map(|(text, _)| text.clone())
                 .unwrap_or_else(|| tree.workspace_label());
+            // The top bar is one line: keep the tail of a long notice so the
+            // beginning is never silently eaten.
+            let right_label = clip_tail(&right_label, usize::from(ws.width));
             terminal.draw(|frame| {
                 let blank = " ".repeat(usize::from(area.width));
                 frame.render_widget(
@@ -2975,12 +3005,11 @@ pub async fn run_mux(
                             .unwrap_or_else(|| {
                                 "worktree desconocido; usa harpe delegate list".to_owned()
                             });
-                        let lines = [
-                            format!("¿retirar {short}? y/N"),
-                            pending.command.clone(),
-                            route,
-                            "cierra el panel y borra el worktree".to_owned(),
-                        ];
+                        let inner = usize::from(inner_width).max(1);
+                        let mut lines = vec![format!("¿retirar {short}? y/N")];
+                        lines.push(flat_bounded(&pending.command, inner));
+                        lines.extend(wrap_route(&route, inner, 4));
+                        lines.push("cierra el panel y borra el worktree".to_owned());
                         for (index, line) in lines.iter().enumerate() {
                             let y = rect.y.saturating_add(1).saturating_add(index as u16);
                             if y < rect.y.saturating_add(rect.height).saturating_sub(1) {
@@ -3936,5 +3965,32 @@ mod tests {
             &worktrees,
         );
         assert!(unknown.is_none());
+    }
+
+    #[test]
+    fn clip_tail_keeps_the_head_of_text_and_the_tail_of_a_route() {
+        // Short text is untouched and controls are flattened.
+        assert_eq!(clip_tail("sesión cerrada", 20), "sesión cerrada");
+        assert_eq!(clip_tail("a\nb", 10), "a b");
+        assert_eq!(clip_tail("recortado", 0), "");
+
+        // A normal notice keeps its beginning and marks the cut with `…`.
+        let notice = "sesión cerrada tras retirar el panel delegado";
+        let clipped = clip_tail(notice, 10);
+        assert_eq!(clipped.chars().count(), 10);
+        assert!(clipped.starts_with("sesión"), "{clipped}");
+        assert!(clipped.ends_with('…'), "{clipped}");
+
+        // A notice carrying a route keeps its tail: that is what identifies it.
+        let route = "delegación retirada: C:/repos/harpe/repo-harpe-dd9b80db";
+        let clipped = clip_tail(route, 20);
+        assert_eq!(clipped.chars().count(), 20);
+        assert!(clipped.starts_with('…'));
+        assert!(clipped.ends_with("repo-harpe-dd9b80db"), "{clipped}");
+        assert!(route.ends_with(clipped.trim_start_matches('…')));
+
+        // A backslash route is treated the same way.
+        let route = "layout guardado en C:\\repos\\harpe\\repo-harpe-dd9b80db";
+        assert!(clip_tail(route, 20).ends_with("repo-harpe-dd9b80db"));
     }
 }

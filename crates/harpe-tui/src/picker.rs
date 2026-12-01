@@ -342,7 +342,7 @@ pub struct PendingDelegate {
     pub prompt: String,
 }
 
-fn flat_bounded(text: &str, max: usize) -> String {
+pub(crate) fn flat_bounded(text: &str, max: usize) -> String {
     let mut out: String = text
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -352,6 +352,52 @@ fn flat_bounded(text: &str, max: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// Wrap a route into at most `max_lines` lines of `width` characters. Control
+/// characters are flattened and a break prefers the last `\` or `/` before the
+/// limit, so a component is not split when it can be avoided. A component
+/// longer than the width is split by character. When the text does not fit,
+/// the last line ends with `…`; the marker is never duplicated.
+pub fn wrap_route(route: &str, width: usize, max_lines: usize) -> Vec<String> {
+    if width == 0 || max_lines == 0 {
+        return Vec::new();
+    }
+    let flat: Vec<char> = route
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let mut lines: Vec<String> = Vec::new();
+    let mut start = 0;
+    while start < flat.len() && lines.len() < max_lines {
+        if flat.len() - start <= width {
+            lines.push(flat[start..].iter().collect());
+            start = flat.len();
+            break;
+        }
+        let limit = start + width;
+        let mut cut = None;
+        let mut index = limit;
+        while index > start {
+            index -= 1;
+            if matches!(flat[index], '\\' | '/') {
+                cut = Some(index + 1);
+                break;
+            }
+        }
+        let end = cut.unwrap_or(limit);
+        lines.push(flat[start..end].iter().collect());
+        start = end;
+    }
+    if start < flat.len() {
+        if let Some(last) = lines.last_mut() {
+            if last.chars().count() >= width {
+                *last = last.chars().take(width.saturating_sub(1)).collect();
+            }
+            last.push('…');
+        }
+    }
+    lines
 }
 
 impl PendingDelegate {

@@ -10,7 +10,7 @@ use harpe_server::resources::ResourceUsage;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
 use harpe_tui::command::MAX_COMMAND_CHARS;
 use harpe_tui::picker::{
-    notice_first, DelegateField, NewSessionField, NewSessionForm, NewSessionRequest,
+    notice_first, wrap_route, DelegateField, NewSessionField, NewSessionForm, NewSessionRequest,
     PendingDelegate, Picker, PickerEntry, PickerInput, PickerMode, MAX_CWD_CHARS,
     MAX_DELEGATE_REASON_CHARS, MAX_DELEGATE_TASK_CHARS,
 };
@@ -961,4 +961,35 @@ fn b_retires_only_a_delegated_row_after_y() {
         PickerInput::RetireConfirmed("panel-1".to_owned())
     );
     assert!(picker.pending_retire.is_none());
+}
+
+#[test]
+fn wrap_route_keeps_routes_readable_and_never_loses_text() {
+    // A short route is untouched.
+    assert_eq!(wrap_route("C:/repo/panel", 68, 4), vec!["C:/repo/panel"]);
+
+    // A long route splits without losing a character and keeps its tail.
+    let route = format!("C:/{}", ["componente"; 14].join("/"));
+    assert!(route.chars().count() >= 150);
+    let lines = wrap_route(&route, 68, 4);
+    assert!(lines.len() <= 4);
+    assert_eq!(lines.concat(), route);
+    assert!(route.ends_with(lines.last().unwrap().as_str()));
+
+    // A break prefers the last separator, so a component is not split.
+    let lines = wrap_route("C:/repos/harpe-uno/src", 12, 4);
+    assert_eq!(lines[0], "C:/repos/");
+
+    // Both separators are accepted and controls are flattened.
+    assert_eq!(
+        wrap_route("C:\\repo\\panel\nx", 68, 4),
+        vec!["C:\\repo\\panel x"]
+    );
+
+    // Over the budget: the last line is marked with the single ellipsis.
+    let long = "x".repeat(40);
+    let lines = wrap_route(&long, 10, 2);
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().all(|line| line.chars().count() <= 10));
+    assert!(lines.last().unwrap().ends_with('…'));
 }
