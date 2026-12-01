@@ -113,7 +113,11 @@ cierra la barra y restaura todas las filas. `memoria:` (o `mem:`) y `cpu:`
 filtran por banda (`alta`, `media`, `baja`) y `consumo:` combina ambas con la
 peor; la negación permite pedir "al menos media". Con la barra cerrada, `o`
 recorre el orden `daemon → memoria → cpu` (descendente) y el pie muestra
-`orden: memoria` o `orden: cpu`. Cada fila muestra id corto, estado,
+`orden: memoria` o `orden: cpu`. `D` sobre la fila enfocada abre el formulario
+de delegación: comando, motivo (`explorar`/`paralelo`/`verificar`) y tarea
+opcional; `Enter` muestra el plan y `y/N` crea un worktree aislado y un panel
+con token en memoria. Para un CLI que no sea OpenCode, escribe el handoff con
+`@harpe-delegation@`. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
 delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
