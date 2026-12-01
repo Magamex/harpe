@@ -877,7 +877,7 @@ fn delegate_request(repo: &Path, form: &DelegateFormRequest) -> DelegateRequest 
         allow_inside: false,
         depth: 0,
         panels: 0,
-        paths: project_paths(repo),
+        paths: form.paths.clone(),
     }
 }
 
@@ -1620,6 +1620,16 @@ pub async fn run_mux(
                                             "panel cerrado; worktree queda en {label}: {reason}"
                                         ),
                                     ),
+                                }
+                            }
+                            PickerInput::BeginDelegate(command) => {
+                                let Some(repo) = mux_cwd.clone() else {
+                                    set_notice(&mut notice, "delegar: cwd desconocido");
+                                    continue;
+                                };
+                                let paths = project_paths(&repo);
+                                if let Some(active) = picker.as_mut() {
+                                    active.begin_delegate_form(command, paths);
                                 }
                             }
                             PickerInput::PlanDelegate(form) => {
@@ -2881,14 +2891,50 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + line, inner_width, 1),
                             );
                         }
+                        let paths_focused = form.field == DelegateField::Paths;
+                        let selected = form.selected_paths();
+                        let total = form.paths.len();
                         if rect.height >= 7 {
-                            frame.render_widget(
-                                Paragraph::new(
-                                    "Tab campo · Enter planifica · Esc vuelve · tarea opcional",
-                                )
-                                .style(Style::default().fg(Color::Gray)),
-                                Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
-                            );
+                            if paths_focused {
+                                frame.render_widget(
+                                    Paragraph::new(format!(
+                                        "rutas: {selected}/{total} · espacio marca · a todas · \
+                                         Enter planifica"
+                                    ))
+                                    .style(Style::default().fg(Color::Yellow)),
+                                    Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
+                                );
+                                // The modal does not grow: the window uses the
+                                // rows between the header and the footer.
+                                let available = usize::from(rect.height.saturating_sub(6));
+                                let start = form.path_window(available);
+                                for (offset, index) in (start..total).take(available).enumerate() {
+                                    let y = rect.y.saturating_add(5).saturating_add(offset as u16);
+                                    if y >= rect.y.saturating_add(rect.height).saturating_sub(1) {
+                                        break;
+                                    }
+                                    let style = if index == form.path_cursor {
+                                        Style::default().fg(Color::Yellow)
+                                    } else {
+                                        Style::default()
+                                    };
+                                    frame.render_widget(
+                                        Paragraph::new(
+                                            form.path_row(index, usize::from(inner_width)),
+                                        )
+                                        .style(style),
+                                        Rect::new(rect.x + 1, y, inner_width, 1),
+                                    );
+                                }
+                            } else {
+                                frame.render_widget(
+                                    Paragraph::new(format!(
+                                        "rutas: {selected}/{total} · Tab para elegir"
+                                    ))
+                                    .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
+                                );
+                            }
                         }
                         if rect.height >= 3 {
                             frame.render_widget(
@@ -2900,23 +2946,30 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
-                        let (prompt, preview, line) = match form.field {
-                            DelegateField::Command => (command_prompt, command_preview.as_str(), 1),
-                            DelegateField::Reason => (reason_prompt, reason_preview.as_str(), 2),
-                            DelegateField::Task => (task_prompt, task_preview.as_str(), 3),
-                        };
-                        let cursor_x = rect
-                            .x
-                            .saturating_add(1)
-                            .saturating_add(prompt.chars().count() as u16)
-                            .saturating_add(preview.chars().count() as u16)
-                            .min(rect.right().saturating_sub(1));
-                        let cursor_y = rect.y.saturating_add(line);
-                        if cursor_y < rect.y.saturating_add(rect.height).saturating_sub(1) {
-                            frame.set_cursor_position(Position {
-                                x: cursor_x,
-                                y: cursor_y,
-                            });
+                        if !paths_focused {
+                            let (prompt, preview, line) = match form.field {
+                                DelegateField::Command => {
+                                    (command_prompt, command_preview.as_str(), 1)
+                                }
+                                DelegateField::Reason => {
+                                    (reason_prompt, reason_preview.as_str(), 2)
+                                }
+                                DelegateField::Task => (task_prompt, task_preview.as_str(), 3),
+                                DelegateField::Paths => ("", "", 0),
+                            };
+                            let cursor_x = rect
+                                .x
+                                .saturating_add(1)
+                                .saturating_add(prompt.chars().count() as u16)
+                                .saturating_add(preview.chars().count() as u16)
+                                .min(rect.right().saturating_sub(1));
+                            let cursor_y = rect.y.saturating_add(line);
+                            if cursor_y < rect.y.saturating_add(rect.height).saturating_sub(1) {
+                                frame.set_cursor_position(Position {
+                                    x: cursor_x,
+                                    y: cursor_y,
+                                });
+                            }
                         }
                     } else if let Some(form) = &active.new_session {
                         let inner_width = rect.width.saturating_sub(2);
@@ -3883,6 +3936,7 @@ mod tests {
             command: "opencode".to_owned(),
             reason: "  Verificar ".to_owned(),
             task: "   ".to_owned(),
+            paths: vec!["src/lib.rs".to_owned()],
         };
         let request = delegate_request(repo, &form);
         assert_eq!(request.repo, repo);
@@ -3891,13 +3945,18 @@ mod tests {
         assert_eq!(request.task, None);
         assert!(request.worktree.is_none());
         assert!(!request.allow_inside);
+        // The form's selection is what travels, not `project_paths(repo)`.
+        assert_eq!(request.paths, ["src/lib.rs"]);
 
         let form = DelegateFormRequest {
             command: "opencode".to_owned(),
             reason: "explorar".to_owned(),
             task: " t1 ".to_owned(),
+            paths: Vec::new(),
         };
-        assert_eq!(delegate_request(repo, &form).task.as_deref(), Some("t1"));
+        let request = delegate_request(repo, &form);
+        assert_eq!(request.task.as_deref(), Some("t1"));
+        assert!(request.paths.is_empty());
     }
 
     #[test]

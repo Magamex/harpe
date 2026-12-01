@@ -778,26 +778,32 @@ fn pending_delegate() -> PendingDelegate {
 }
 
 #[test]
-fn d_opens_the_delegate_form_with_the_focused_command() {
+fn d_emits_begin_delegate_with_the_focused_command() {
     let mut picker = Picker::new(
         PickerMode::NewTab,
         vec![entry("id", "opencode --model x", "Done")],
     );
-    assert_eq!(
-        picker.handle_key(key(KeyCode::Char('D'))),
-        PickerInput::None
-    );
+    match picker.handle_key(key(KeyCode::Char('D'))) {
+        PickerInput::BeginDelegate(command) => {
+            assert_eq!(command, "opencode --model x");
+            // The mux freezes the paths and opens the form.
+            picker.begin_delegate_form(command, vec!["src/a.rs".to_owned()]);
+        }
+        other => panic!("expected BeginDelegate, got {other:?}"),
+    }
     let form = picker.delegate_form.as_ref().expect("form");
     assert_eq!(form.command, "opencode --model x");
     assert_eq!(form.reason, "explorar");
     assert_eq!(form.field, DelegateField::Command);
+    assert_eq!(form.paths.len(), 1);
+    assert!(form.paths[0].selected);
     assert!(picker.title(10).contains("Delegar"));
 }
 
 #[test]
 fn delegate_form_tabs_and_enter_returns_the_bounded_request() {
     let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
-    picker.handle_key(key(KeyCode::Char('D')));
+    picker.begin_delegate_form("opencode".to_owned(), Vec::new());
     picker.handle_key(key(KeyCode::Tab));
     assert_eq!(
         picker.delegate_form.as_ref().map(|form| form.field),
@@ -823,12 +829,13 @@ fn delegate_form_tabs_and_enter_returns_the_bounded_request() {
             assert_eq!(request.command, "opencode");
             assert_eq!(request.reason, "verificar");
             assert_eq!(request.task, "t1");
+            assert!(request.paths.is_empty());
         }
         other => panic!("expected a plan request, got {other:?}"),
     }
 
     // Bounds are per field, not per form.
-    let mut form = harpe_tui::picker::DelegateForm::new("x");
+    let mut form = harpe_tui::picker::DelegateForm::new("x", Vec::new());
     form.field = DelegateField::Reason;
     for _ in 0..MAX_DELEGATE_REASON_CHARS + 5 {
         form.push('r');
@@ -845,7 +852,7 @@ fn delegate_form_tabs_and_enter_returns_the_bounded_request() {
 fn delegate_confirmation_requires_y_and_n_returns_to_the_form() {
     let pending = pending_delegate();
     let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
-    picker.begin_delegate_form("opencode".to_owned());
+    picker.begin_delegate_form("opencode".to_owned(), Vec::new());
     picker.begin_delegate_confirm(pending.clone());
     assert!(picker.title(10).contains("confirmar"));
 
@@ -896,7 +903,7 @@ fn handoff_is_shown_on_demand_and_scrolls() {
     assert!(lines.iter().any(|line| line == "uno"), "{lines:?}");
 
     let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
-    picker.begin_delegate_form("opencode".to_owned());
+    picker.begin_delegate_form("opencode".to_owned(), Vec::new());
     picker.begin_delegate_confirm(pending);
     assert!(picker.title(10).contains("confirmar"));
     picker.handle_key(key(KeyCode::Char('v')));
@@ -992,4 +999,104 @@ fn wrap_route_keeps_routes_readable_and_never_loses_text() {
     assert_eq!(lines.len(), 2);
     assert!(lines.iter().all(|line| line.chars().count() <= 10));
     assert!(lines.last().unwrap().ends_with('…'));
+}
+
+#[test]
+fn the_path_field_starts_with_every_candidate_and_only_selected_paths_plan() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.begin_delegate_form(
+        "opencode".to_owned(),
+        vec![
+            "src/a.rs".to_owned(),
+            "src/b.rs".to_owned(),
+            "tests/c.rs".to_owned(),
+        ],
+    );
+    let form = picker.delegate_form.as_ref().unwrap();
+    assert_eq!(form.paths.len(), 3);
+    assert!(form.paths.iter().all(|choice| choice.selected));
+
+    // Command -> Reason -> Task -> Paths.
+    for _ in 0..3 {
+        picker.handle_key(key(KeyCode::Tab));
+    }
+    assert_eq!(
+        picker.delegate_form.as_ref().map(|form| form.field),
+        Some(DelegateField::Paths)
+    );
+
+    // `j` moves and Space deselects the focused path.
+    picker.handle_key(key(KeyCode::Char('j')));
+    assert_eq!(picker.delegate_form.as_ref().unwrap().path_cursor, 1);
+    picker.handle_key(key(KeyCode::Char(' ')));
+    let form = picker.delegate_form.as_ref().unwrap();
+    assert_eq!(form.selected_paths(), 2);
+    assert!(!form.paths[1].selected);
+
+    // `a` selects all when some are off, and clears when all are on.
+    picker.handle_key(key(KeyCode::Char('a')));
+    assert_eq!(picker.delegate_form.as_ref().unwrap().selected_paths(), 3);
+    picker.handle_key(key(KeyCode::Char('a')));
+    assert_eq!(picker.delegate_form.as_ref().unwrap().selected_paths(), 0);
+    picker.handle_key(key(KeyCode::Char('a')));
+    assert_eq!(picker.delegate_form.as_ref().unwrap().selected_paths(), 3);
+
+    // BackTab returns to the previous field.
+    picker.handle_key(key(KeyCode::BackTab));
+    assert_eq!(
+        picker.delegate_form.as_ref().map(|form| form.field),
+        Some(DelegateField::Task)
+    );
+    picker.handle_key(key(KeyCode::Tab));
+
+    // Deselect b again and plan: exactly a and c, in the original order.
+    picker.handle_key(key(KeyCode::Char(' ')));
+    match picker.handle_key(key(KeyCode::Enter)) {
+        PickerInput::PlanDelegate(request) => {
+            assert_eq!(
+                request.paths,
+                vec!["src/a.rs".to_owned(), "tests/c.rs".to_owned()]
+            );
+        }
+        other => panic!("expected a plan request, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_path_window_follows_the_cursor_and_the_title_names_it() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    let paths: Vec<String> = (0..12)
+        .map(|index| format!("src/modulo-{index:02}.rs"))
+        .collect();
+    picker.begin_delegate_form("opencode".to_owned(), paths);
+    for _ in 0..3 {
+        picker.handle_key(key(KeyCode::Tab));
+    }
+    assert_eq!(
+        picker.delegate_form.as_ref().map(|form| form.field),
+        Some(DelegateField::Paths)
+    );
+    assert!(picker.title(10).contains("Delegar · rutas"));
+
+    let form = picker.delegate_form.as_ref().unwrap();
+    assert_eq!(form.selected_paths(), 12);
+    assert_eq!(form.paths.len(), 12);
+    assert_eq!(form.path_window(5), 0);
+
+    for _ in 0..11 {
+        picker.handle_key(key(KeyCode::Char('j')));
+    }
+    let form = picker.delegate_form.as_ref().unwrap();
+    assert_eq!(form.path_cursor, 11);
+    let start = form.path_window(5);
+    assert!(start <= 11 && 11 < start + 5);
+
+    // A long route is bounded with the single ellipsis.
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    let long = format!("src/{}", "x".repeat(80));
+    picker.begin_delegate_form("opencode".to_owned(), vec![long]);
+    let form = picker.delegate_form.as_ref().unwrap();
+    let row = form.path_row(0, 20);
+    assert!(row.chars().count() <= 20);
+    assert!(row.ends_with('…'));
 }

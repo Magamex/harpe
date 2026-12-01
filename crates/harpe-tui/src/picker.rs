@@ -119,6 +119,9 @@ pub enum PickerInput {
     /// Reload `session.list` and rebuild rows, preserving the query and the
     /// selected id. The mux owns the request and the evidence rebuild.
     Refresh,
+    /// The operator asked for the delegate form. The mux freezes the project
+    /// paths and calls `begin_delegate_form`; the picker never touches git.
+    BeginDelegate(String),
     /// The operator finished the delegate form. The mux builds a read-only
     /// plan and asks for `y/N`; nothing has been written yet.
     PlanDelegate(DelegateFormRequest),
@@ -243,6 +246,15 @@ pub enum DelegateField {
     Command,
     Reason,
     Task,
+    Paths,
+}
+
+/// One candidate path in the delegate form. Selected by default; the operator
+/// can deselect it before planning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathChoice {
+    pub path: String,
+    pub selected: bool,
 }
 
 /// Bounded inputs for a delegation. The mux turns this into a plan; the form
@@ -252,29 +264,43 @@ pub struct DelegateForm {
     pub command: String,
     pub reason: String,
     pub task: String,
+    /// Snapshot of the project paths, in `project_paths` order.
+    pub paths: Vec<PathChoice>,
+    pub path_cursor: usize,
     pub field: DelegateField,
 }
 
 impl DelegateForm {
-    pub fn new(command: impl Into<String>) -> Self {
+    pub fn new(command: impl Into<String>, paths: Vec<String>) -> Self {
         Self {
             command: command.into(),
             reason: "explorar".to_owned(),
             task: String::new(),
+            paths: paths
+                .into_iter()
+                .map(|path| PathChoice {
+                    path,
+                    selected: true,
+                })
+                .collect(),
+            path_cursor: 0,
             field: DelegateField::Command,
         }
     }
 
-    fn active_mut(&mut self) -> (&mut String, usize) {
+    fn active_mut(&mut self) -> Option<(&mut String, usize)> {
         match self.field {
-            DelegateField::Command => (&mut self.command, MAX_COMMAND_CHARS),
-            DelegateField::Reason => (&mut self.reason, MAX_DELEGATE_REASON_CHARS),
-            DelegateField::Task => (&mut self.task, MAX_DELEGATE_TASK_CHARS),
+            DelegateField::Command => Some((&mut self.command, MAX_COMMAND_CHARS)),
+            DelegateField::Reason => Some((&mut self.reason, MAX_DELEGATE_REASON_CHARS)),
+            DelegateField::Task => Some((&mut self.task, MAX_DELEGATE_TASK_CHARS)),
+            DelegateField::Paths => None,
         }
     }
 
     pub fn push(&mut self, ch: char) -> bool {
-        let (target, limit) = self.active_mut();
+        let Some((target, limit)) = self.active_mut() else {
+            return false;
+        };
         if target.chars().count() >= limit || ch.is_control() {
             return false;
         }
@@ -283,15 +309,27 @@ impl DelegateForm {
     }
 
     pub fn pop(&mut self) -> bool {
-        let (target, _) = self.active_mut();
+        let Some((target, _)) = self.active_mut() else {
+            return false;
+        };
         target.pop().is_some()
     }
 
-    pub fn toggle_field(&mut self) {
+    pub fn next_field(&mut self) {
         self.field = match self.field {
             DelegateField::Command => DelegateField::Reason,
             DelegateField::Reason => DelegateField::Task,
-            DelegateField::Task => DelegateField::Command,
+            DelegateField::Task => DelegateField::Paths,
+            DelegateField::Paths => DelegateField::Command,
+        };
+    }
+
+    pub fn previous_field(&mut self) {
+        self.field = match self.field {
+            DelegateField::Command => DelegateField::Paths,
+            DelegateField::Reason => DelegateField::Command,
+            DelegateField::Task => DelegateField::Reason,
+            DelegateField::Paths => DelegateField::Task,
         };
     }
 
@@ -300,8 +338,60 @@ impl DelegateForm {
             DelegateField::Command => &self.command,
             DelegateField::Reason => &self.reason,
             DelegateField::Task => &self.task,
+            DelegateField::Paths => return String::new(),
         };
         tail_preview(text, width)
+    }
+
+    pub fn selected_paths(&self) -> usize {
+        self.paths.iter().filter(|choice| choice.selected).count()
+    }
+
+    /// Move the path cursor without leaving the list.
+    pub fn move_path(&mut self, delta: isize) {
+        if self.paths.is_empty() {
+            return;
+        }
+        let last = self.paths.len() - 1;
+        self.path_cursor = (self.path_cursor as isize + delta).clamp(0, last as isize) as usize;
+    }
+
+    pub fn toggle_path(&mut self) {
+        if let Some(choice) = self.paths.get_mut(self.path_cursor) {
+            choice.selected = !choice.selected;
+        }
+    }
+
+    /// `a`: select every path, or clear the selection when all are already on.
+    pub fn toggle_all_paths(&mut self) {
+        let all = !self.paths.is_empty() && self.paths.iter().all(|choice| choice.selected);
+        for choice in &mut self.paths {
+            choice.selected = !all;
+        }
+    }
+
+    /// First visible path row for a window of `rows`, keeping the cursor in.
+    pub fn path_window(&self, rows: usize) -> usize {
+        if rows == 0 || self.paths.is_empty() {
+            return 0;
+        }
+        let rows = rows.min(self.paths.len());
+        let cursor = self.path_cursor.min(self.paths.len() - 1);
+        if cursor < rows {
+            0
+        } else {
+            cursor + 1 - rows
+        }
+    }
+
+    /// One path row: `[x]`/`[ ]` plus the bounded relative route.
+    pub fn path_row(&self, index: usize, width: usize) -> String {
+        let Some(choice) = self.paths.get(index) else {
+            return String::new();
+        };
+        let marker = if choice.selected { "x" } else { " " };
+        let available = width.saturating_sub(4).max(1);
+        format!("[{marker}] {}", flat_bounded(&choice.path, available))
     }
 
     pub fn request(&self) -> DelegateFormRequest {
@@ -309,15 +399,22 @@ impl DelegateForm {
             command: self.command.clone(),
             reason: self.reason.clone(),
             task: self.task.clone(),
+            paths: self
+                .paths
+                .iter()
+                .filter(|choice| choice.selected)
+                .map(|choice| choice.path.clone())
+                .collect(),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DelegateFormRequest {
     pub command: String,
     pub reason: String,
     pub task: String,
+    pub paths: Vec<String>,
 }
 
 /// A completed, read-only plan waiting for `y/N`. It carries the already
@@ -674,8 +771,8 @@ impl Picker {
 
     /// Open the delegate form on the focused row's command. It only collects
     /// text; no plan is computed and nothing is written.
-    pub fn begin_delegate_form(&mut self, command: String) {
-        self.delegate_form = Some(DelegateForm::new(command));
+    pub fn begin_delegate_form(&mut self, command: String, paths: Vec<String>) {
+        self.delegate_form = Some(DelegateForm::new(command, paths));
         self.handoff_view = false;
         self.handoff_scroll = 0;
     }
@@ -881,8 +978,12 @@ impl Picker {
             }
         } else if self.new_session.is_some() {
             self.mode.new_session_title()
-        } else if self.delegate_form.is_some() {
-            " Delegar sesión "
+        } else if let Some(form) = &self.delegate_form {
+            if form.field == DelegateField::Paths {
+                " Delegar · rutas "
+            } else {
+                " Delegar sesión "
+            }
         } else {
             self.mode.title()
         };
@@ -1047,6 +1148,65 @@ impl Picker {
             }
         }
         if self.delegate_form.is_some() {
+            let on_paths = self
+                .delegate_form
+                .as_ref()
+                .is_some_and(|form| form.field == DelegateField::Paths);
+            if on_paths {
+                match key.code {
+                    KeyCode::Esc => {
+                        self.delegate_form = None;
+                        return PickerInput::None;
+                    }
+                    KeyCode::Enter => {
+                        let request = self
+                            .delegate_form
+                            .as_ref()
+                            .map(DelegateForm::request)
+                            .unwrap_or_default();
+                        return PickerInput::PlanDelegate(request);
+                    }
+                    KeyCode::Tab => {
+                        if let Some(form) = self.delegate_form.as_mut() {
+                            form.next_field();
+                        }
+                        return PickerInput::None;
+                    }
+                    KeyCode::BackTab => {
+                        if let Some(form) = self.delegate_form.as_mut() {
+                            form.previous_field();
+                        }
+                        return PickerInput::None;
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        if let Some(form) = self.delegate_form.as_mut() {
+                            form.move_path(-1);
+                        }
+                        return PickerInput::None;
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        if let Some(form) = self.delegate_form.as_mut() {
+                            form.move_path(1);
+                        }
+                        return PickerInput::None;
+                    }
+                    KeyCode::Char(' ') => {
+                        if let Some(form) = self.delegate_form.as_mut() {
+                            form.toggle_path();
+                        }
+                        return PickerInput::None;
+                    }
+                    KeyCode::Char('a') => {
+                        if let Some(form) = self.delegate_form.as_mut() {
+                            form.toggle_all_paths();
+                        }
+                        return PickerInput::None;
+                    }
+                    // No character reaches the text fields while the path list
+                    // is focused.
+                    _ => return PickerInput::None,
+                }
+            }
             match key.code {
                 KeyCode::Esc => {
                     self.delegate_form = None;
@@ -1057,16 +1217,18 @@ impl Picker {
                         .delegate_form
                         .as_ref()
                         .map(DelegateForm::request)
-                        .unwrap_or(DelegateFormRequest {
-                            command: String::new(),
-                            reason: String::new(),
-                            task: String::new(),
-                        });
+                        .unwrap_or_default();
                     return PickerInput::PlanDelegate(request);
                 }
-                KeyCode::Tab | KeyCode::BackTab => {
+                KeyCode::Tab => {
                     if let Some(form) = self.delegate_form.as_mut() {
-                        form.toggle_field();
+                        form.next_field();
+                    }
+                    return PickerInput::None;
+                }
+                KeyCode::BackTab => {
+                    if let Some(form) = self.delegate_form.as_mut() {
+                        form.previous_field();
                     }
                     return PickerInput::None;
                 }
@@ -1240,13 +1402,10 @@ impl Picker {
                 self.new_session = Some(NewSessionForm::default());
                 PickerInput::None
             }
-            KeyCode::Char('D') => {
-                if let Some(entry) = self.focused_entry() {
-                    let command = entry.label.clone();
-                    self.begin_delegate_form(command);
-                }
-                PickerInput::None
-            }
+            KeyCode::Char('D') => match self.focused_entry() {
+                Some(entry) => PickerInput::BeginDelegate(entry.label.clone()),
+                None => PickerInput::None,
+            },
             KeyCode::Enter => PickerInput::Confirm(self.ids()),
             KeyCode::Esc => {
                 self.dismiss();
