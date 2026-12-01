@@ -1357,7 +1357,7 @@ fn y_copies_the_full_route_from_the_inventory() {
 
     // The mux reports the clipboard result in the footer.
     picker.set_inventory_notice("copiado: 42 bytes");
-    assert!(picker.inventory_footer().contains("copiado: 42 bytes"));
+    assert!(picker.inventory_footer(68).contains("copiado: 42 bytes"));
 
     // A `sin ruta` row copies nothing.
     picker.handle_key(key(KeyCode::Char('j')));
@@ -1426,14 +1426,84 @@ fn the_inventory_b_confirms_a_row_without_a_panel() {
         PickerInput::None
     );
     assert!(picker.pending_inventory_retire.is_none());
-    assert!(picker.inventory_footer().contains("sin ruta; no se retira"));
+    assert!(picker
+        .inventory_footer(68)
+        .contains("sin ruta; no se retira"));
 }
 
 #[test]
 fn the_inventory_footer_names_b_and_keeps_the_copy_hint() {
     let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
     picker.show_inventory(inventory_view());
-    let footer = picker.inventory_footer();
+    let footer = picker.inventory_footer(68);
     assert!(footer.contains("b retira"), "{footer}");
     assert!(footer.contains("y copia ruta"), "{footer}");
+}
+
+#[test]
+fn a_long_inventory_notice_is_short_and_i_opens_the_full_detail() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(inventory_view());
+    let notice = "panel vivo 12345678; usa harpe server retire abcdefgh-1111-2222-3333-444455556666 --token <token>";
+    picker.set_inventory_notice(notice);
+
+    let footer = picker.inventory_footer(60);
+    assert!(footer.chars().count() <= 60, "{footer}");
+    assert!(footer.contains("i detalle"), "{footer}");
+    assert!(footer.starts_with("panel vivo"), "{footer}");
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('i'))),
+        PickerInput::None
+    );
+    assert!(picker.inventory_detail.is_some());
+    assert!(picker.title(10).contains("Aviso · detalle"));
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.inventory_detail.is_none());
+    assert!(picker.inventory.is_some());
+
+    // A short notice is shown exactly, with no suffix.
+    picker.set_inventory_notice("copiado: 42 bytes");
+    assert_eq!(picker.inventory_footer(60), "copiado: 42 bytes");
+}
+
+#[test]
+fn the_detail_copies_the_full_notice_and_leaves_the_row_window() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(inventory_view());
+    assert_eq!(picker.inventory_cursor, 0);
+    let notice = "no se retiró: el directorio sigue en uso por otro proceso";
+    picker.set_inventory_notice(notice);
+    picker.handle_key(key(KeyCode::Char('i')));
+    assert!(picker.inventory_detail.is_some());
+
+    // While the detail is open, only y/i/Esc act.
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('b'))),
+        PickerInput::None
+    );
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('r'))),
+        PickerInput::None
+    );
+    assert!(picker.inventory_detail.is_some());
+
+    match picker.handle_key(key(KeyCode::Char('y'))) {
+        PickerInput::Copy(text) => assert_eq!(text, notice),
+        other => panic!("expected Copy, got {other:?}"),
+    }
+    assert!(picker.inventory_detail.is_none());
+    assert_eq!(picker.inventory_cursor, 0);
+
+    // Back in the list, `b` emits the row again and the cursor did not move.
+    match picker.handle_key(key(KeyCode::Char('b'))) {
+        PickerInput::InventoryRetire(row) => {
+            assert_eq!(
+                row.worktree.as_deref(),
+                Some(Path::new("C:/repos/harpe/repo-harpe-tarea"))
+            );
+        }
+        other => panic!("expected InventoryRetire, got {other:?}"),
+    }
+    assert_eq!(picker.inventory_cursor, 0);
 }

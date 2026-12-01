@@ -896,6 +896,8 @@ pub struct Picker {
     pub inventory: Option<InventoryView>,
     pub inventory_cursor: usize,
     pub inventory_notice: Option<String>,
+    /// Full notice while the `i` detail view is open.
+    pub inventory_detail: Option<String>,
     /// Inventory row waiting for the `y/N` retire confirmation.
     pub pending_inventory_retire: Option<PendingInventoryRetire>,
     dismissed: bool,
@@ -922,6 +924,7 @@ impl Picker {
             inventory: None,
             inventory_cursor: 0,
             inventory_notice: None,
+            inventory_detail: None,
             pending_inventory_retire: None,
             dismissed: false,
         }
@@ -986,10 +989,34 @@ impl Picker {
     }
 
     /// Footer of the inventory: the last copy/retire result, or the key hint.
-    pub fn inventory_footer(&self) -> String {
-        self.inventory_notice
-            .clone()
-            .unwrap_or_else(|| "b retira · y copia ruta · r recarga · L/Esc vuelve".to_owned())
+    /// A notice that does not fit is bounded to leave room for ` · i detalle`.
+    pub fn inventory_footer(&self, width: usize) -> String {
+        let width = width.max(1);
+        let Some(notice) = &self.inventory_notice else {
+            return "b retira · y copia ruta · r recarga · L/Esc vuelve".to_owned();
+        };
+        if notice.chars().count() <= width {
+            return notice.clone();
+        }
+        let suffix = " · i detalle";
+        let available = width.saturating_sub(suffix.chars().count()).max(1);
+        format!("{}{suffix}", flat_bounded(notice, available))
+    }
+
+    /// The full notice wrapped by characters to the interior width.
+    pub fn detail_lines(&self, width: usize) -> Vec<String> {
+        let Some(text) = &self.inventory_detail else {
+            return Vec::new();
+        };
+        let width = width.max(1);
+        let chars: Vec<char> = text.chars().collect();
+        if chars.is_empty() {
+            return vec![String::new()];
+        }
+        chars
+            .chunks(width)
+            .map(|chunk| chunk.iter().collect())
+            .collect()
     }
 
     pub fn move_inventory(&mut self, delta: isize) {
@@ -1212,6 +1239,9 @@ impl Picker {
         if self.pending_inventory_retire.is_some() {
             return " Retirar del inventario ".to_owned();
         }
+        if self.inventory_detail.is_some() {
+            return " Aviso · detalle ".to_owned();
+        }
         if self.inventory.is_some() {
             return " Delegaciones ".to_owned();
         }
@@ -1294,6 +1324,7 @@ impl Picker {
         self.inventory = None;
         self.inventory_cursor = 0;
         self.inventory_notice = None;
+        self.inventory_detail = None;
         self.pending_inventory_retire = None;
         self.dismissed = true;
         self.selected.clear();
@@ -1483,12 +1514,26 @@ impl Picker {
                 _ => return PickerInput::None,
             }
         }
+        if self.inventory_detail.is_some() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => {
+                    let text = self.inventory_detail.take().unwrap_or_default();
+                    return PickerInput::Copy(text);
+                }
+                KeyCode::Char('i') | KeyCode::Esc => {
+                    self.inventory_detail = None;
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
+        }
         if self.inventory.is_some() {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('L') => {
                     self.inventory = None;
                     self.inventory_cursor = 0;
                     self.inventory_notice = None;
+                    self.inventory_detail = None;
                     self.pending_inventory_retire = None;
                     return PickerInput::None;
                 }
@@ -1501,6 +1546,12 @@ impl Picker {
                     return PickerInput::None;
                 }
                 KeyCode::Char('r') => return PickerInput::Inventory,
+                KeyCode::Char('i') => {
+                    if let Some(notice) = self.inventory_notice.clone() {
+                        self.inventory_detail = Some(notice);
+                    }
+                    return PickerInput::None;
+                }
                 KeyCode::Char('b') => {
                     return match self.focused_inventory_row().cloned() {
                         Some(row) if row.worktree.is_some() => PickerInput::InventoryRetire(row),

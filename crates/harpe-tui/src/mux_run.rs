@@ -3649,6 +3649,25 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
+                    } else if active.inventory_detail.is_some() {
+                        let inner_width = rect.width.saturating_sub(2);
+                        let lines = active.detail_lines(usize::from(inner_width));
+                        let content_rows = usize::from(rect.height.saturating_sub(2));
+                        for (offset, line) in lines.iter().take(content_rows).enumerate() {
+                            frame.render_widget(
+                                Paragraph::new(line.clone())
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + 1 + offset as u16, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new("y copia · i/Esc vuelve")
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
                     } else if let Some(view) = &active.inventory {
                         let inner_width = rect.width.saturating_sub(2);
                         let lines = inventory_lines(view, usize::from(inner_width));
@@ -3673,7 +3692,7 @@ pub async fn run_mux(
                         }
                         if rect.height >= 3 {
                             frame.render_widget(
-                                Paragraph::new(active.inventory_footer())
+                                Paragraph::new(active.inventory_footer(usize::from(inner_width)))
                                     .alignment(Alignment::Center)
                                     .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
