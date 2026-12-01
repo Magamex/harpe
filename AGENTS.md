@@ -1002,5 +1002,20 @@ modelo, hooks ni configuración global. Tests primero (`delegate` de 18 a 19,
 vacío y corrupto, y 10 tareas con ventana de 9 filas y pie intacto a 80
 columnas; verificado y commiteado en `4d11866`.
 
-Siguiente paso: dar al aviso del mux una superficie legible (hoy queda en ~10
-columnas con varios tabs); Fase 0 queda cerrada en lo verificable.
+Septuagésimo sexto slice del flujo propio implementado: el aviso del mux tiene
+su propia línea (`docs/decisions/0095`). El toast se superpone en la fila
+siguiente a la barra (`toast_rect`, ancho completo) y se pinta después de los
+paneles y antes de picker, ayuda y modales, con fondo amarillo y margen; no
+reserva fila ni redimensiona PTY. La barra vuelve a mostrar siempre tabs,
+botones y workspace (`right_label` estable), el texto se acota con `clip_tail`
+y `toast_line` ocupa exactamente el ancho para no dejar ver glifos, el clic
+primario lo descarta sin reenviarlo al panel, `--plain` lo conserva y no hay
+historial ni acumulación. Los avisos con ruta pasan a `retirada: <nombre>` y
+`layout guardado` sin ruta (`ctrl-b s` para guardar); el detalle sigue en
+`delegate list` y `trace`. Tests primero (lib de `harpe-tui` de 34 a 36, `tabs`
+8, `tab_management` 14), `OK targets: 109` y PTY real: 80 columnas con 4 paneles
+muestra ` sesión cerrada` limpio, a 60 columnas recorta con `…`, PTY 40x37 sin
+cambios y el picker no queda tapado; verificado y commiteado en `d75dc67`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.
