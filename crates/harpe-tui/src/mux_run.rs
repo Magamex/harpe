@@ -1286,71 +1286,113 @@ pub async fn run_mux(
                                     set_notice(&mut notice, "picker actualizado");
                                 }
                             }
-                            PickerInput::Close(id) => {
-                                if tokens.contains_key(&id)
-                                    || infos.get(&id).is_some_and(|info| info.delegated)
-                                {
-                                    set_notice(
-                                        &mut notice,
-                                        "panel delegado: usa harpe server close",
-                                    );
-                                    continue;
+                            PickerInput::Close(ids) => {
+                                let mut wanted: Vec<String> = Vec::new();
+                                for id in ids {
+                                    if infos.contains_key(&id) && !wanted.contains(&id) {
+                                        wanted.push(id);
+                                    }
                                 }
-                                if !infos.contains_key(&id) {
+                                if wanted.is_empty() {
                                     set_notice(&mut notice, "la sesión ya no está");
                                     continue;
                                 }
-                                if tree.locate_session(&id).is_some() && tree.pane_count() <= 1 {
+                                if wanted.iter().any(|id| {
+                                    tokens.contains_key(id)
+                                        || infos.get(id).is_some_and(|info| info.delegated)
+                                }) {
+                                    set_notice(
+                                        &mut notice,
+                                        "paneles delegados: usa harpe server close",
+                                    );
+                                    continue;
+                                }
+                                let in_tree = wanted
+                                    .iter()
+                                    .filter(|id| tree.locate_session(id).is_some())
+                                    .count();
+                                if tree.pane_count() > 0 && in_tree == tree.pane_count() {
                                     set_notice(
                                         &mut notice,
                                         "no se puede cerrar el último panel del mux",
                                     );
                                     continue;
                                 }
-                                match control
-                                    .request(request("session.close", json!({ "id": &id })))
-                                    .await
-                                {
-                                    Ok(response)
-                                        if response.get("ok").and_then(Value::as_bool)
-                                            == Some(true) =>
+                                let mut closed = 0;
+                                let mut failures: Vec<String> = Vec::new();
+                                for id in &wanted {
+                                    match control
+                                        .request(request("session.close", json!({ "id": id })))
+                                        .await
                                     {
-                                        infos.remove(&id);
-                                        states.remove(&id);
-                                        steps.remove(&id);
-                                        pane_annotations.remove(&id);
-                                        pane_trace.remove(&id);
-                                        let removed = tree.remove_session(&id);
-                                        let pruned = tree.prune_empty();
-                                        picker = None;
-                                        if removed > 0 || pruned > 0 {
-                                            reattach_active(
-                                                &mut panes,
-                                                &mut tree,
-                                                pipe,
-                                                &infos,
-                                                tokens,
-                                                (cols, rows),
-                                                terminal_focused,
-                                            )
-                                            .await?;
+                                        Ok(response)
+                                            if response.get("ok").and_then(Value::as_bool)
+                                                == Some(true) =>
+                                        {
+                                            infos.remove(id);
+                                            states.remove(id);
+                                            steps.remove(id);
+                                            pane_annotations.remove(id);
+                                            pane_trace.remove(id);
+                                            tree.remove_session(id);
+                                            closed += 1;
                                         }
-                                        set_notice(&mut notice, "sesión cerrada");
+                                        Ok(response) => {
+                                            let reason = response
+                                                .get("error")
+                                                .and_then(Value::as_str)
+                                                .unwrap_or("sin confirmación");
+                                            failures.push(reason.chars().take(80).collect());
+                                        }
+                                        Err(error) => failures.push(
+                                            error
+                                                .root_cause()
+                                                .to_string()
+                                                .chars()
+                                                .take(80)
+                                                .collect(),
+                                        ),
                                     }
-                                    Ok(response) => {
-                                        let reason = response
-                                            .get("error")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("sin confirmación");
-                                        set_notice(
-                                            &mut notice,
-                                            format!("no se pudo cerrar: {reason}"),
-                                        );
+                                }
+                                let pruned = tree.prune_empty();
+                                if closed > 0 {
+                                    picker = None;
+                                    if in_tree > 0 || pruned > 0 {
+                                        reattach_active(
+                                            &mut panes,
+                                            &mut tree,
+                                            pipe,
+                                            &infos,
+                                            tokens,
+                                            (cols, rows),
+                                            terminal_focused,
+                                        )
+                                        .await?;
                                     }
-                                    Err(error) => set_notice(
+                                }
+                                if failures.is_empty() {
+                                    set_notice(
                                         &mut notice,
-                                        format!("no se pudo cerrar: {}", error.root_cause()),
-                                    ),
+                                        if closed == 1 {
+                                            "sesión cerrada".to_owned()
+                                        } else {
+                                            format!("{closed} sesiones cerradas")
+                                        },
+                                    );
+                                } else if closed == 0 {
+                                    set_notice(
+                                        &mut notice,
+                                        format!("no se pudo cerrar: {}", failures[0]),
+                                    );
+                                } else {
+                                    set_notice(
+                                        &mut notice,
+                                        format!(
+                                            "cerradas {closed} · {} falló: {}",
+                                            failures.len(),
+                                            failures[0]
+                                        ),
+                                    );
                                 }
                             }
                             PickerInput::Create(new_session) => {
@@ -2308,15 +2350,19 @@ pub async fn run_mux(
                         }
                     } else if let Some(pending) = &active.pending_close {
                         let inner_width = rect.width.saturating_sub(2);
-                        let short: String = pending.id.chars().take(8).collect();
+                        let question = if pending.ids.len() == 1 {
+                            let short: String = pending.ids[0].chars().take(8).collect();
+                            format!("¿cerrar {short}? y/N")
+                        } else {
+                            format!("¿cerrar {} sesiones? y/N", pending.ids.len())
+                        };
                         frame.render_widget(
-                            Paragraph::new(format!("¿cerrar {short}? y/N"))
-                                .style(Style::default().fg(Color::Yellow)),
+                            Paragraph::new(question).style(Style::default().fg(Color::Yellow)),
                             Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
                         );
                         if rect.height >= 4 {
                             frame.render_widget(
-                                Paragraph::new(pending.label.clone())
+                                Paragraph::new(pending.detail.clone())
                                     .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
                             );

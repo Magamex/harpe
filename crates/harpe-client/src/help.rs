@@ -157,7 +157,7 @@ pub fn mux_help_lines(prefix: &str) -> Vec<String> {
         " t · T         tab siguiente / anterior".to_owned(),
         " w · W         workspace siguiente / anterior".to_owned(),
         " c · a · x     crear · agregar · cerrar tab".to_owned(),
-        " en picker     / filtra (Y) · - excluye · n · x cierra · y/c".to_owned(),
+        " en picker     / filtra (Y) · - excluye · n · x/X cierran · y/c".to_owned(),
         "Vista".to_owned(),
         " /             buscar en scrollback".to_owned(),
         " ] · [         coincidencia siguiente / anterior".to_owned(),

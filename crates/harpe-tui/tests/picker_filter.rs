@@ -501,19 +501,42 @@ fn x_asks_before_closing_and_y_confirms() {
         picker.handle_key(key(KeyCode::Char('x'))),
         PickerInput::None
     );
-    assert_eq!(
-        picker
-            .pending_close
-            .as_ref()
-            .map(|pending| pending.id.as_str()),
-        Some("aaa")
-    );
+    assert_eq!(picker.pending_close.as_ref().unwrap().ids, vec!["aaa"]);
     assert!(picker.title(12).contains("Cerrar sesión"));
 
     assert_eq!(
         picker.handle_key(key(KeyCode::Char('y'))),
-        PickerInput::Close("aaa".to_owned())
+        PickerInput::Close(vec!["aaa".to_owned()])
     );
+    assert!(picker.pending_close.is_none());
+}
+
+#[test]
+fn capital_x_closes_the_visible_selection() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    picker.toggle();
+    picker.move_cursor(1);
+    picker.toggle();
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('X'))),
+        PickerInput::None
+    );
+    let pending = picker.pending_close.as_ref().unwrap();
+    assert_eq!(pending.ids, vec!["aaa", "bbb"]);
+    assert!(picker.title(12).contains("Cerrar sesiones"));
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::Close(vec!["aaa".to_owned(), "bbb".to_owned()])
+    );
+}
+
+#[test]
+fn capital_x_is_filter_text_while_the_bar_is_open() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    type_query(&mut picker, "X");
+
+    assert_eq!(picker.filter.query, "X");
     assert!(picker.pending_close.is_none());
 }
 

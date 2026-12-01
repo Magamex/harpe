@@ -51,9 +51,10 @@ pub enum PickerInput {
     /// Already-bounded text for the system clipboard (id or command). The
     /// picker keeps the clipboard handoff in the caller, like the sidebar.
     Copy(String),
-    /// The operator confirmed closing this session. The mux checks delegation,
-    /// the last pane and the daemon; the picker never closes anything itself.
-    Close(String),
+    /// The operator confirmed closing these sessions. The mux checks
+    /// delegation, the last pane and the daemon; the picker never closes
+    /// anything itself.
+    Close(Vec<String>),
     /// Reload `session.list` and rebuild rows, preserving the query and the
     /// selected id. The mux owns the request and the evidence rebuild.
     Refresh,
@@ -126,8 +127,9 @@ impl PickerEntry {
 /// the label only for the prompt; nothing is closed until `y`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingClose {
-    pub id: String,
-    pub label: String,
+    pub ids: Vec<String>,
+    /// Command for one session, short-id summary for a selection.
+    pub detail: String,
 }
 
 /// Longest working directory accepted by the form.
@@ -479,8 +481,12 @@ impl Picker {
     /// Block title. The list adds its scroll range only when the rows do not
     /// fit; the new-session form keeps its own title.
     pub fn title(&self, rows: usize) -> String {
-        let base = if self.pending_close.is_some() {
-            " Cerrar sesión "
+        let base = if let Some(pending) = &self.pending_close {
+            if pending.ids.len() > 1 {
+                " Cerrar sesiones "
+            } else {
+                " Cerrar sesión "
+            }
         } else if self.new_session.is_some() {
             self.mode.new_session_title()
         } else {
@@ -536,6 +542,49 @@ impl Picker {
             .and_then(|index| self.entries.get(index))
     }
 
+    fn selected_visible(&self) -> Vec<&PickerEntry> {
+        self.filter
+            .visible()
+            .iter()
+            .filter_map(|index| self.entries.get(*index))
+            .filter(|entry| self.selected.contains(&entry.id))
+            .collect()
+    }
+
+    fn begin_close(&mut self, many: bool) {
+        let mut chosen: Vec<(String, String)> = if many {
+            self.selected_visible()
+                .into_iter()
+                .map(|entry| (entry.id.clone(), entry.label.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if chosen.is_empty() {
+            if let Some(entry) = self.focused_entry() {
+                chosen.push((entry.id.clone(), entry.label.clone()));
+            }
+        }
+        if chosen.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = chosen.iter().map(|(id, _)| id.clone()).collect();
+        let detail = if chosen.len() == 1 {
+            chosen[0].1.clone()
+        } else {
+            let mut text = ids
+                .iter()
+                .map(|id| id.chars().take(8).collect::<String>())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if text.chars().count() > 160 {
+                text = text.chars().take(159).collect::<String>() + "…";
+            }
+            text
+        };
+        self.pending_close = Some(PendingClose { ids, detail });
+    }
+
     fn copy_focused(&self, id: bool) -> PickerInput {
         match self.focused_entry() {
             Some(entry) => {
@@ -566,7 +615,7 @@ impl Picker {
             match key.code {
                 KeyCode::Char('y' | 'Y') => {
                     self.pending_close = None;
-                    return PickerInput::Close(pending.id);
+                    return PickerInput::Close(pending.ids);
                 }
                 KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                     self.pending_close = None;
@@ -662,14 +711,12 @@ impl Picker {
             KeyCode::Char('y' | 'Y') => self.copy_focused(true),
             KeyCode::Char('c' | 'C') => self.copy_focused(false),
             KeyCode::Char('r' | 'R') => PickerInput::Refresh,
-            KeyCode::Char('x' | 'X') => {
-                let pending = self.focused_entry().map(|entry| PendingClose {
-                    id: entry.id.clone(),
-                    label: entry.label.clone(),
-                });
-                if pending.is_some() {
-                    self.pending_close = pending;
-                }
+            KeyCode::Char('x') => {
+                self.begin_close(false);
+                PickerInput::None
+            }
+            KeyCode::Char('X') => {
+                self.begin_close(true);
                 PickerInput::None
             }
             KeyCode::Char(' ') => {
