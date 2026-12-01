@@ -151,6 +151,46 @@ fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
     *notice = Some((text.into(), Instant::now()));
 }
 
+/// One full-width row under the top bar for the ephemeral notice.
+fn toast_rect(area: Rect) -> Option<Rect> {
+    (area.height > 1).then(|| Rect::new(area.x, area.y.saturating_add(1), area.width, 1))
+}
+
+/// Toast text inside the one-column margins. Short text is untouched; long
+/// text keeps its head (or its tail when it carries a route), like 0092.
+fn toast_label(text: &str, width: u16) -> String {
+    clip_tail(text, usize::from(width).saturating_sub(2))
+}
+
+/// Full toast row: one space, the bounded label and padding spaces, so every
+/// cell of the yellow row is written and no glyph from the panel shows through.
+fn toast_line(text: &str, width: u16) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if width == 1 {
+        return " ".to_owned();
+    }
+    let inner = usize::from(width.saturating_sub(2));
+    let label = toast_label(text, width);
+    let padding = inner.saturating_sub(label.chars().count());
+    format!(" {label}{} ", " ".repeat(padding))
+}
+
+/// The worktree name for a notice; the full route stays in `list` and `trace`.
+fn worktree_name(worktree: &Path) -> String {
+    worktree
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| "worktree".to_owned())
+}
+
+fn retire_notice(worktree: &Path) -> String {
+    format!("retirada: {}", clip_tail(&worktree_name(worktree), 80))
+}
+
 /// One-line text for the right side of the top bar. Control characters are
 /// flattened. A normal notice that does not fit keeps its beginning and ends
 /// in `…`; a notice carrying a route keeps its tail and prepends `…`, because
@@ -1294,11 +1334,8 @@ pub async fn run_mux(
                         pending_save = false;
                         if confirm_answer(key) == ConfirmAnswer::Yes {
                             match save_layout(&profile_dir, &tree) {
-                                Ok(target) => {
-                                    set_notice(
-                                        &mut notice,
-                                        format!("layout guardado en {}", target.display()),
-                                    );
+                                Ok(_) => {
+                                    set_notice(&mut notice, "layout guardado");
                                 }
                                 Err(error) => set_notice(
                                     &mut notice,
@@ -1609,7 +1646,6 @@ pub async fn run_mux(
                                 delegated_worktrees.remove(&id);
                                 tree.remove_session(&id);
                                 tree.prune_empty();
-                                let label = worktree.display().to_string();
                                 // Same motor as the CLI: guards, `git worktree
                                 // remove --force` and the audit line. The panel
                                 // is already closed; a failure leaves the
@@ -1636,14 +1672,12 @@ pub async fn run_mux(
                                 .await?;
                                 picker = None;
                                 match removed {
-                                    Ok(_) => set_notice(
-                                        &mut notice,
-                                        format!("delegación retirada: {label}"),
-                                    ),
+                                    Ok(_) => set_notice(&mut notice, retire_notice(&worktree)),
                                     Err(reason) => set_notice(
                                         &mut notice,
                                         format!(
-                                            "panel cerrado; worktree queda en {label}: {reason}"
+                                            "panel cerrado; {} queda en disco: {reason}",
+                                            worktree_name(&worktree)
                                         ),
                                     ),
                                 }
@@ -2364,6 +2398,20 @@ pub async fn run_mux(
                     let click = is_primary_click(mouse.kind);
                     let body = body_area(area);
 
+                    // A primary click on the toast row hides it and is never
+                    // forwarded to a panel.
+                    if click {
+                        if let Some(rect) = toast_rect(area) {
+                            let visible = notice
+                                .as_ref()
+                                .is_some_and(|(_, when)| when.elapsed() < Duration::from_secs(4));
+                            if visible && rect.contains(Position::new(mouse.column, mouse.row)) {
+                                notice = None;
+                                continue;
+                            }
+                        }
+                    }
+
                     if let Some(active) = picker.as_mut() {
                         if click && active.new_session.is_none() {
                             let rect = picker_rect(area);
@@ -2625,14 +2673,9 @@ pub async fn run_mux(
         if last_frame.elapsed() >= frame_interval {
             let tab_ranges = tab_ranges(&labels, tab_bar_width(area));
             let (plus, close, ws) = topbar_controls(area);
-            let right_label = notice
-                .as_ref()
-                .filter(|(_, when)| when.elapsed() < Duration::from_secs(4))
-                .map(|(text, _)| text.clone())
-                .unwrap_or_else(|| tree.workspace_label());
-            // The top bar is one line: keep the tail of a long notice so the
-            // beginning is never silently eaten.
-            let right_label = clip_tail(&right_label, usize::from(ws.width));
+            // The top bar only carries the workspace label; the ephemeral
+            // notice has its own row below it.
+            let right_label = tree.workspace_label();
             terminal.draw(|frame| {
                 let blank = " ".repeat(usize::from(area.width));
                 frame.render_widget(
@@ -2799,6 +2842,21 @@ pub async fn run_mux(
                                 });
                             }
                         }
+                    }
+                }
+
+                // The toast paints over the panels and under every overlay.
+                if let Some(rect) = toast_rect(area) {
+                    if let Some((text, _)) = notice
+                        .as_ref()
+                        .filter(|(_, when)| when.elapsed() < Duration::from_secs(4))
+                    {
+                        let line = toast_line(text, rect.width);
+                        frame.render_widget(
+                            Paragraph::new(line)
+                                .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
+                            rect,
+                        );
                     }
                 }
 
@@ -4150,5 +4208,46 @@ mod tests {
         assert!(text.starts_with("tareas: "), "{text}");
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn toast_rect_and_label_keep_the_notice_readable() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(toast_rect(area), Some(Rect::new(0, 1, 80, 1)));
+        assert_eq!(toast_rect(Rect::new(0, 0, 80, 1)), None);
+
+        assert_eq!(toast_label("sesión cerrada", 40), "sesión cerrada");
+        let long = "x".repeat(80);
+        let label = toast_label(&long, 20);
+        assert_eq!(label.chars().count(), 18);
+        assert!(label.ends_with('…'));
+
+        // A notice with a route keeps its tail, like 0092.
+        let route = "retirada: C:/repos/harpe/repo-harpe-dd9b80db";
+        let label = toast_label(route, 20);
+        assert!(label.starts_with('…'), "{label}");
+        assert!(label.ends_with("dd9b80db"), "{label}");
+
+        // The toast row is full width: every cell overwrites the panel glyph.
+        let line = toast_line("sesión cerrada", 20);
+        assert_eq!(line.chars().count(), 20);
+        assert!(line.starts_with(' '), "{line}");
+        assert!(line.ends_with(' '), "{line}");
+        let line = toast_line(&"x".repeat(80), 20);
+        assert_eq!(line.chars().count(), 20);
+        assert!(line.ends_with(' '), "{line}");
+        assert_eq!(toast_line("x", 1), " ");
+    }
+
+    #[test]
+    fn retire_notice_uses_the_worktree_name() {
+        let notice = retire_notice(Path::new("C:/repos/harpe/repo-harpe-dd9b80db"));
+        assert_eq!(notice, "retirada: repo-harpe-dd9b80db");
+        assert!(!notice.contains("C:/repos"));
+
+        // A path without a name falls back to bounded text, without panic.
+        let nameless = retire_notice(Path::new(""));
+        assert_eq!(nameless, "retirada: worktree");
+        assert!(nameless.chars().count() <= 80);
     }
 }
