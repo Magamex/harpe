@@ -1121,5 +1121,23 @@ panic y tabla UI con `V`/`L`/`y`/`b`; el ciclo manual de UI se hizo en un
 daemon/pipe aislados. El guion no agranda la suite (109 targets) y no se
 commitean artefactos; guion commiteado en `d877747`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Octogésimo tercer slice del flujo propio implementado: inventario accionable
+(`docs/decisions/0102`). En el inventario, `b` retira una fila sin panel vivo
+tras `y/N` (`InventoryRetire`/`InventoryRetireConfirmed`, modal
+`Retirar del inventario` con estado y ruta envuelta) usando el mismo
+`harpe_delegate::remove` de la CLI. Antes de abrir y antes de borrar se compara
+el worktree con
+`session.list` por `path_key` (`live_worktree`): con panel vivo, varias sesiones
+sobre la ruta o fila `sin ruta` avisa y no toca nada, y las filas vivas siguen
+retirándose con `b` en la lista de sesiones. El resultado se ve en el mismo
+inventario (`retirada: <nombre>` o `no se retiró: <motivo>`) y el pie pasa a
+`b retira · y copia ruta · r recarga · L/Esc vuelve`. Sin tokens, daemon,
+protocolo ni `prune` nuevos; el motor audita `remove` y limpia el residuo vacío
+de `0099`. Tests primero (`picker_filter` de 54 a 56, lib de `harpe-tui` de 38 a
+39, `delegate` 22, `delegated_panel` 5), `OK targets: 109` y verificación real
+con 7 filas: A retirada, B avisada y retirada por su sesión, C avisada con id,
+ausente vacío limpiado, ausente sin directorio rechazado y ambigua rechazada;
+verificado y commiteado en `f2c6361`.
+
+Siguiente paso: definir la siguiente pieza (candidato: `git worktree prune`
+guiado para worktrees ausentes); Fase 0 queda cerrada en lo verificable.
