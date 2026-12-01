@@ -132,7 +132,11 @@ sin commit. `v` dentro de
 la confirmación muestra el handoff completo y `j`/`k` lo desplazan. Para un CLI
 que no sea OpenCode, escribe el handoff con `@harpe-delegation@`. `b` retira la
 delegación enfocada tras `y/N`, y `x`/`X` pueden cerrar paneles delegados cuando
-el mux conserva su token. Cada fila muestra id corto, estado,
+el mux conserva su token. `V` sobre una fila delegada abre un modal de dos pasos
+(1 valió / 2 no valió / 3 incierto y una nota de hasta 200 caracteres) y
+registra el veredicto en `<repo>/.harpe`, que se refleja en `value` y `list`; sin
+nota no registra y un error deja corregir en el modal. Ver
+`docs/decisions/0097`. Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
 delegadas llevan `[delegado]`. `--plain` oculta estado y evidencia pero conserva
@@ -615,9 +619,9 @@ ID=TOKEN` y pide confirmación antes de teclear en un panel ajeno; ver
 
 `harpe server retire` cierra el panel y borra su worktree con el mismo motor que
 `delegate remove`; el id es posicional, como en `server close`, y exige token y
-`--approve`. `session.list` expone `worktree` sólo para los paneles delegados
-(los humanos lo dan como `null`), sin token ni handoff. Ver
-`docs/decisions/0096`.
+`--approve`. `session.list` expone `repo` y `worktree` sólo para los paneles
+delegados (los humanos los dan como `null`), sin token ni handoff. Ver
+`docs/decisions/0096` y `docs/decisions/0097`.
 
 ### Valor de la delegación
 
