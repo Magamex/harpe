@@ -585,6 +585,11 @@ de parafrasearlo, marca el contenido del repo como dato y está cortado en 4000
 caracteres. No se crea ningún panel ni se llama a un modelo: `apply` imprime el
 siguiente comando para que una persona decida; ver `docs/decisions/0027`.
 
+Si `apply` falla después de crear el worktree (copiar, prompt o audit), lo
+deshace y devuelve el error original, sin dejar una delegación a medias en el
+audit; si el propio rollback falla, el error nombra la ruta y hay que borrarla a
+mano. Ver `docs/decisions/0100`.
+
 `delegate remove --approve` también limpia un residuo **vacío** sin `.git` si el
 audit registra esa ruta (retiro a medias), sin borrado recursivo; un residuo con
 contenido o sin audit se rechaza. Si el proceso que retenía el directorio acaba
