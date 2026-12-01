@@ -449,6 +449,35 @@ fn the_candidate_comes_from_the_real_working_tree() {
 }
 
 #[test]
+fn a_task_that_does_not_exist_is_refused() {
+    let root = TempDir::new("tarea-falsa");
+    init_repo(&root.join("repo"));
+    let mut input = request(&root);
+    input.reason = Some("explorar".to_owned());
+    input.task = Some("no-existe".to_owned());
+
+    let error = plan(&input).unwrap_err().to_string();
+    assert!(error.contains("no-existe"), "{error}");
+    assert!(error.contains("tasks"), "{error}");
+    assert!(!root.join("harpe").exists());
+
+    let id = create_unclear_task(&root);
+    input.task = Some(id.clone());
+    let outcome = plan(&input).unwrap();
+    let file = outcome.task_file.clone().expect("task file");
+    assert_eq!(outcome.task.as_deref(), Some(id.as_str()));
+    assert!(file.is_absolute());
+    assert!(
+        outcome
+            .prompt
+            .contains(&format!("Documento de la tarea: {}", file.display())),
+        "{}",
+        outcome.prompt
+    );
+    assert!(!outcome.prompt.contains("Nadie sabe cómo funciona"));
+}
+
+#[test]
 fn a_plan_serializes_with_a_stable_schema() {
     let root = TempDir::new("json");
     let id = create_unclear_task(&root);

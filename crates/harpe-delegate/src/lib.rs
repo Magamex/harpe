@@ -551,6 +551,16 @@ pub fn plan(input: &Request) -> Result<Plan> {
     }
 
     let (reason, task, task_file) = select_reason(input)?;
+    // An explicit task id must point at a real document: a handoff without
+    // its document would travel silently and the agent would never read it.
+    if let Some(id) = &task {
+        if task_file.is_none() {
+            bail!(
+                "la tarea {id} no existe en {}",
+                input.dir.join("tasks").display()
+            );
+        }
+    }
     let (candidate, files, bytes) = freeze(&input.repo, &input.paths)?;
     let chosen = target(input, &candidate, task.as_deref())?;
     let inside = contained(&absolute(&input.repo, Path::new(".")), &chosen);

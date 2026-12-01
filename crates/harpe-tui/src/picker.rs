@@ -257,13 +257,24 @@ pub struct PathChoice {
     pub selected: bool,
 }
 
+/// One task option in the delegate form. Row 0 of the list is always the
+/// synthetic `sin tarea`; real choices come from the mux's `TaskStore`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskChoice {
+    pub id: String,
+    pub title: String,
+}
+
 /// Bounded inputs for a delegation. The mux turns this into a plan; the form
 /// itself never touches the filesystem, git or the daemon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DelegateForm {
     pub command: String,
     pub reason: String,
-    pub task: String,
+    /// Snapshot of the task documents, in `TaskStore::list` order. The cursor
+    /// starts at 0, which means `sin tarea`.
+    pub tasks: Vec<TaskChoice>,
+    pub task_cursor: usize,
     /// Snapshot of the project paths, in `project_paths` order.
     pub paths: Vec<PathChoice>,
     pub path_cursor: usize,
@@ -271,11 +282,12 @@ pub struct DelegateForm {
 }
 
 impl DelegateForm {
-    pub fn new(command: impl Into<String>, paths: Vec<String>) -> Self {
+    pub fn new(command: impl Into<String>, paths: Vec<String>, tasks: Vec<TaskChoice>) -> Self {
         Self {
             command: command.into(),
             reason: "explorar".to_owned(),
-            task: String::new(),
+            tasks,
+            task_cursor: 0,
             paths: paths
                 .into_iter()
                 .map(|path| PathChoice {
@@ -292,8 +304,7 @@ impl DelegateForm {
         match self.field {
             DelegateField::Command => Some((&mut self.command, MAX_COMMAND_CHARS)),
             DelegateField::Reason => Some((&mut self.reason, MAX_DELEGATE_REASON_CHARS)),
-            DelegateField::Task => Some((&mut self.task, MAX_DELEGATE_TASK_CHARS)),
-            DelegateField::Paths => None,
+            DelegateField::Task | DelegateField::Paths => None,
         }
     }
 
@@ -337,10 +348,69 @@ impl DelegateForm {
         let text = match field {
             DelegateField::Command => &self.command,
             DelegateField::Reason => &self.reason,
-            DelegateField::Task => &self.task,
-            DelegateField::Paths => return String::new(),
+            DelegateField::Task | DelegateField::Paths => return String::new(),
         };
         tail_preview(text, width)
+    }
+
+    /// `sin tarea` plus every task document.
+    pub fn task_count(&self) -> usize {
+        self.tasks.len().saturating_add(1)
+    }
+
+    /// The id that travels with the request; empty means `sin tarea`.
+    pub fn selected_task_id(&self) -> &str {
+        if self.task_cursor == 0 {
+            ""
+        } else {
+            self.tasks
+                .get(self.task_cursor - 1)
+                .map(|task| task.id.as_str())
+                .unwrap_or("")
+        }
+    }
+
+    /// One-line task summary for the form when the list is not focused.
+    pub fn task_summary(&self, width: usize) -> String {
+        if self.task_cursor == 0 {
+            return "tarea: sin tarea".to_owned();
+        }
+        let Some(task) = self.tasks.get(self.task_cursor - 1) else {
+            return "tarea: sin tarea".to_owned();
+        };
+        flat_bounded(&format!("tarea: {} · {}", task.id, task.title), width)
+    }
+
+    pub fn move_task(&mut self, delta: isize) {
+        let last = self.task_count().saturating_sub(1);
+        self.task_cursor = (self.task_cursor as isize + delta).clamp(0, last as isize) as usize;
+    }
+
+    /// First visible task row for a window of `rows`, keeping the cursor in.
+    pub fn task_window(&self, rows: usize) -> usize {
+        if rows == 0 || self.tasks.is_empty() {
+            return 0;
+        }
+        let rows = rows.min(self.task_count());
+        let cursor = self.task_cursor.min(self.task_count() - 1);
+        if cursor < rows {
+            0
+        } else {
+            cursor + 1 - rows
+        }
+    }
+
+    /// One task row: `> ` plus id and the bounded title. Row 0 is `sin tarea`.
+    pub fn task_row(&self, index: usize, width: usize) -> String {
+        if index == 0 {
+            return "> sin tarea".to_owned();
+        }
+        let Some(task) = self.tasks.get(index - 1) else {
+            return String::new();
+        };
+        let prefix = format!("> {} ", task.id);
+        let available = width.saturating_sub(prefix.chars().count()).max(1);
+        format!("{prefix}{}", flat_bounded(&task.title, available))
     }
 
     pub fn selected_paths(&self) -> usize {
@@ -398,7 +468,7 @@ impl DelegateForm {
         DelegateFormRequest {
             command: self.command.clone(),
             reason: self.reason.clone(),
-            task: self.task.clone(),
+            task: self.selected_task_id().to_owned(),
             paths: self
                 .paths
                 .iter()
@@ -771,8 +841,13 @@ impl Picker {
 
     /// Open the delegate form on the focused row's command. It only collects
     /// text; no plan is computed and nothing is written.
-    pub fn begin_delegate_form(&mut self, command: String, paths: Vec<String>) {
-        self.delegate_form = Some(DelegateForm::new(command, paths));
+    pub fn begin_delegate_form(
+        &mut self,
+        command: String,
+        paths: Vec<String>,
+        tasks: Vec<TaskChoice>,
+    ) {
+        self.delegate_form = Some(DelegateForm::new(command, paths, tasks));
         self.handoff_view = false;
         self.handoff_scroll = 0;
     }
@@ -1148,11 +1223,12 @@ impl Picker {
             }
         }
         if self.delegate_form.is_some() {
-            let on_paths = self
+            let list_field = self
                 .delegate_form
                 .as_ref()
-                .is_some_and(|form| form.field == DelegateField::Paths);
-            if on_paths {
+                .map(|form| form.field)
+                .filter(|field| matches!(field, DelegateField::Task | DelegateField::Paths));
+            if let Some(field) = list_field {
                 match key.code {
                     KeyCode::Esc => {
                         self.delegate_form = None;
@@ -1180,30 +1256,38 @@ impl Picker {
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
                         if let Some(form) = self.delegate_form.as_mut() {
-                            form.move_path(-1);
+                            if field == DelegateField::Task {
+                                form.move_task(-1);
+                            } else {
+                                form.move_path(-1);
+                            }
                         }
                         return PickerInput::None;
                     }
                     KeyCode::Down | KeyCode::Char('j') => {
                         if let Some(form) = self.delegate_form.as_mut() {
-                            form.move_path(1);
+                            if field == DelegateField::Task {
+                                form.move_task(1);
+                            } else {
+                                form.move_path(1);
+                            }
                         }
                         return PickerInput::None;
                     }
-                    KeyCode::Char(' ') => {
+                    KeyCode::Char(' ') if field == DelegateField::Paths => {
                         if let Some(form) = self.delegate_form.as_mut() {
                             form.toggle_path();
                         }
                         return PickerInput::None;
                     }
-                    KeyCode::Char('a') => {
+                    KeyCode::Char('a') if field == DelegateField::Paths => {
                         if let Some(form) = self.delegate_form.as_mut() {
                             form.toggle_all_paths();
                         }
                         return PickerInput::None;
                     }
-                    // No character reaches the text fields while the path list
-                    // is focused.
+                    // No character reaches the text fields while a list is
+                    // focused.
                     _ => return PickerInput::None,
                 }
             }

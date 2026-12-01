@@ -21,6 +21,7 @@ use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
 use harpe_pty::recording::{b64_decode, b64_encode};
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
+use harpe_tasks::TaskStore;
 use harpe_workflow::{
     derive as derive_workflow, next as next_workflow, DelegationSummary, NextKind, WorkflowState,
 };
@@ -58,7 +59,7 @@ use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{
     flat_bounded, notice_first, picker_rect, picker_row_at, wrap_route, DelegateField,
     DelegateFormRequest, NewSessionField, PendingDelegate, PendingRetire, Picker, PickerEntry,
-    PickerInput, PickerMode,
+    PickerInput, PickerMode, TaskChoice,
 };
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
@@ -866,6 +867,31 @@ fn close_params(id: &str, tokens: &Tokens) -> Value {
     })
 }
 
+/// Task options for the delegate form. The picker never reads files.
+fn task_choices(dir: &Path) -> Result<Vec<TaskChoice>> {
+    let docs = TaskStore::new(dir.join(".harpe/tasks")).list()?;
+    Ok(docs
+        .into_iter()
+        .map(|doc| TaskChoice {
+            id: doc.id,
+            title: doc.title,
+        })
+        .collect())
+}
+
+/// A store that cannot be read never blocks delegating: the form opens with
+/// `sin tarea` and a bounded notice explains why.
+fn tasks_or_notice(dir: &Path, notice: &mut Option<(String, Instant)>) -> Vec<TaskChoice> {
+    match task_choices(dir) {
+        Ok(tasks) => tasks,
+        Err(error) => {
+            let reason: String = error.root_cause().to_string().chars().take(80).collect();
+            set_notice(notice, format!("tareas: {reason}"));
+            Vec::new()
+        }
+    }
+}
+
 fn delegate_request(repo: &Path, form: &DelegateFormRequest) -> DelegateRequest {
     let task = form.task.trim();
     DelegateRequest {
@@ -1628,8 +1654,9 @@ pub async fn run_mux(
                                     continue;
                                 };
                                 let paths = project_paths(&repo);
+                                let tasks = tasks_or_notice(&repo, &mut notice);
                                 if let Some(active) = picker.as_mut() {
-                                    active.begin_delegate_form(command, paths);
+                                    active.begin_delegate_form(command, paths, tasks);
                                 }
                             }
                             PickerInput::PlanDelegate(form) => {
@@ -2850,17 +2877,13 @@ pub async fn run_mux(
                         let inner_width = rect.width.saturating_sub(2);
                         let command_prompt = "comando: ";
                         let reason_prompt = "motivo: ";
-                        let task_prompt = "tarea: ";
                         let command_available =
                             usize::from(inner_width).saturating_sub(command_prompt.chars().count());
                         let reason_available =
                             usize::from(inner_width).saturating_sub(reason_prompt.chars().count());
-                        let task_available =
-                            usize::from(inner_width).saturating_sub(task_prompt.chars().count());
                         let command_preview =
                             form.preview(DelegateField::Command, command_available);
                         let reason_preview = form.preview(DelegateField::Reason, reason_available);
-                        let task_preview = form.preview(DelegateField::Task, task_available);
                         for (field, prompt, preview, line) in [
                             (
                                 DelegateField::Command,
@@ -2874,12 +2897,6 @@ pub async fn run_mux(
                                 reason_preview.as_str(),
                                 2_u16,
                             ),
-                            (
-                                DelegateField::Task,
-                                task_prompt,
-                                task_preview.as_str(),
-                                3_u16,
-                            ),
                         ] {
                             let style = if field == form.field {
                                 Style::default().fg(Color::Yellow)
@@ -2891,15 +2908,57 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + line, inner_width, 1),
                             );
                         }
+
+                        let tasks_focused = form.field == DelegateField::Task;
                         let paths_focused = form.field == DelegateField::Paths;
-                        let selected = form.selected_paths();
-                        let total = form.paths.len();
+                        let selected_paths = form.selected_paths();
+                        let total_paths = form.paths.len();
                         if rect.height >= 7 {
+                            if tasks_focused {
+                                frame.render_widget(
+                                    Paragraph::new(format!(
+                                        "tareas: {} · j/k elige · Enter planifica",
+                                        form.task_count()
+                                    ))
+                                    .style(Style::default().fg(Color::Yellow)),
+                                    Rect::new(rect.x + 1, rect.y + 3, inner_width, 1),
+                                );
+                                let available = usize::from(rect.height.saturating_sub(5));
+                                let start = form.task_window(available);
+                                for (offset, index) in
+                                    (start..form.task_count()).take(available).enumerate()
+                                {
+                                    let y = rect.y.saturating_add(4).saturating_add(offset as u16);
+                                    if y >= rect.y.saturating_add(rect.height).saturating_sub(1) {
+                                        break;
+                                    }
+                                    let style = if index == form.task_cursor {
+                                        Style::default().fg(Color::Yellow)
+                                    } else {
+                                        Style::default()
+                                    };
+                                    frame.render_widget(
+                                        Paragraph::new(
+                                            form.task_row(index, usize::from(inner_width)),
+                                        )
+                                        .style(style),
+                                        Rect::new(rect.x + 1, y, inner_width, 1),
+                                    );
+                                }
+                            } else {
+                                frame.render_widget(
+                                    Paragraph::new(form.task_summary(usize::from(inner_width)))
+                                        .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, rect.y + 3, inner_width, 1),
+                                );
+                            }
+                        }
+                        if !tasks_focused && rect.height >= 7 {
                             if paths_focused {
                                 frame.render_widget(
                                     Paragraph::new(format!(
-                                        "rutas: {selected}/{total} · espacio marca · a todas · \
-                                         Enter planifica"
+                                        "rutas: {selected_paths}/{total_paths} · espacio marca · \
+                                         a todas · Enter planifica"
                                     ))
                                     .style(Style::default().fg(Color::Yellow)),
                                     Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
@@ -2908,7 +2967,9 @@ pub async fn run_mux(
                                 // rows between the header and the footer.
                                 let available = usize::from(rect.height.saturating_sub(6));
                                 let start = form.path_window(available);
-                                for (offset, index) in (start..total).take(available).enumerate() {
+                                for (offset, index) in
+                                    (start..total_paths).take(available).enumerate()
+                                {
                                     let y = rect.y.saturating_add(5).saturating_add(offset as u16);
                                     if y >= rect.y.saturating_add(rect.height).saturating_sub(1) {
                                         break;
@@ -2929,7 +2990,7 @@ pub async fn run_mux(
                             } else {
                                 frame.render_widget(
                                     Paragraph::new(format!(
-                                        "rutas: {selected}/{total} · Tab para elegir"
+                                        "rutas: {selected_paths}/{total_paths} · Tab para elegir"
                                     ))
                                     .style(Style::default().fg(Color::Gray)),
                                     Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
@@ -2946,7 +3007,7 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
-                        if !paths_focused {
+                        if !paths_focused && !tasks_focused {
                             let (prompt, preview, line) = match form.field {
                                 DelegateField::Command => {
                                     (command_prompt, command_preview.as_str(), 1)
@@ -2954,8 +3015,7 @@ pub async fn run_mux(
                                 DelegateField::Reason => {
                                     (reason_prompt, reason_preview.as_str(), 2)
                                 }
-                                DelegateField::Task => (task_prompt, task_preview.as_str(), 3),
-                                DelegateField::Paths => ("", "", 0),
+                                DelegateField::Task | DelegateField::Paths => ("", "", 0),
                             };
                             let cursor_x = rect
                                 .x
@@ -4051,5 +4111,44 @@ mod tests {
         // A backslash route is treated the same way.
         let route = "layout guardado en C:\\repos\\harpe\\repo-harpe-dd9b80db";
         assert!(clip_tail(route, 20).ends_with("repo-harpe-dd9b80db"));
+    }
+
+    #[test]
+    fn the_form_receives_the_task_store_and_a_bad_store_only_warns() {
+        use harpe_tasks::{Risk, TaskRequest, Understanding};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("harpe-mux-tasks-{}-{nanos}", std::process::id()));
+        let store = TaskStore::new(root.join(".harpe/tasks"));
+        let created = store
+            .create(&TaskRequest {
+                title: "Recorrer el parser".to_owned(),
+                understanding: Understanding::Unclear,
+                risk: Risk::Low,
+                spec: "No se entiende el flujo actual.".to_owned(),
+                resumable_from_diff: false,
+                now: SystemTime::now(),
+            })
+            .unwrap();
+        let tasks = task_choices(&root).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(Some(&tasks[0].id), created.id.as_ref());
+        assert_eq!(tasks[0].title, "Recorrer el parser");
+
+        // A store that cannot be read opens `sin tarea` and leaves a notice.
+        let bad = root.join("bad");
+        std::fs::create_dir_all(bad.join(".harpe")).unwrap();
+        std::fs::write(bad.join(".harpe/tasks"), "no es un directorio").unwrap();
+        let mut notice = None;
+        assert!(tasks_or_notice(&bad, &mut notice).is_empty());
+        let (text, _) = notice.expect("notice");
+        assert!(text.starts_with("tareas: "), "{text}");
+
+        std::fs::remove_dir_all(&root).ok();
     }
 }
