@@ -109,6 +109,13 @@ pub enum PickerInput {
     /// delegation, the last pane and the daemon; the picker never closes
     /// anything itself.
     Close(Vec<String>),
+    /// The operator asked to retire the focused delegated panel. The mux
+    /// checks that this mux launched its worktree and opens the `y/N` prompt;
+    /// the picker never removes anything itself.
+    Retire(PendingRetire),
+    /// The operator confirmed retiring this delegated panel. The mux closes
+    /// the session and then removes the worktree.
+    RetireConfirmed(String),
     /// Reload `session.list` and rebuild rows, preserving the query and the
     /// selected id. The mux owns the request and the evidence rebuild.
     Refresh,
@@ -319,7 +326,11 @@ pub struct DelegateFormRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingDelegate {
     pub parent: String,
+    /// Command with the handoff already injected; what the panel will run.
     pub command: Vec<String>,
+    /// The line the operator typed, before the handoff was injected. This is
+    /// the only command the retire confirmation may show.
+    pub original_command: String,
     pub reason: String,
     pub task: Option<String>,
     pub paths: Vec<String>,
@@ -411,6 +422,16 @@ pub struct PendingClose {
     pub ids: Vec<String>,
     /// Command for one session, short-id summary for a selection.
     pub detail: String,
+}
+
+/// One delegated panel waiting for the retire confirmation inside the picker.
+/// The worktree path is not stored here: only the mux knows which one it
+/// launched, and it never guesses a route from the audit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRetire {
+    pub id: String,
+    /// Command of the delegated panel, shown for recognition.
+    pub command: String,
 }
 
 /// Longest working directory accepted by the form.
@@ -578,6 +599,9 @@ pub struct Picker {
     pub handoff_scroll: usize,
     /// Close confirmation. While present, only y/n/Esc are meaningful.
     pub pending_close: Option<PendingClose>,
+    /// Retire confirmation for one delegated panel. While present, only
+    /// y/n/Esc are meaningful.
+    pub pending_retire: Option<PendingRetire>,
     dismissed: bool,
 }
 
@@ -597,6 +621,7 @@ impl Picker {
             handoff_view: false,
             handoff_scroll: 0,
             pending_close: None,
+            pending_retire: None,
             dismissed: false,
         }
     }
@@ -615,6 +640,13 @@ impl Picker {
         self.pending_delegate = Some(pending);
         self.handoff_view = false;
         self.handoff_scroll = 0;
+    }
+
+    /// Open the retire confirmation after the mux found the worktree it
+    /// launched for this session. Without a known worktree the mux warns and
+    /// never opens this prompt.
+    pub fn begin_retire_confirm(&mut self, pending: PendingRetire) {
+        self.pending_retire = Some(pending);
     }
 
     /// Swap the rows after a refresh, keeping the filter query and the focused
@@ -793,6 +825,8 @@ impl Picker {
             } else {
                 " Delegar · confirmar "
             }
+        } else if self.pending_retire.is_some() {
+            " Retirar delegación "
         } else if let Some(pending) = &self.pending_close {
             if pending.ids.len() > 1 {
                 " Cerrar sesiones "
@@ -808,6 +842,7 @@ impl Picker {
         };
         let label = if self.new_session.is_some()
             || self.pending_close.is_some()
+            || self.pending_retire.is_some()
             || self.delegate_form.is_some()
             || self.pending_delegate.is_some()
         {
@@ -850,6 +885,7 @@ impl Picker {
         self.handoff_view = false;
         self.handoff_scroll = 0;
         self.pending_close = None;
+        self.pending_retire = None;
         self.dismissed = true;
         self.selected.clear();
     }
@@ -1016,6 +1052,19 @@ impl Picker {
                 _ => return PickerInput::None,
             }
         }
+        if let Some(pending) = self.pending_retire.clone() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => {
+                    self.pending_retire = None;
+                    return PickerInput::RetireConfirmed(pending.id);
+                }
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                    self.pending_retire = None;
+                    return PickerInput::None;
+                }
+                _ => return PickerInput::None,
+            }
+        }
         if self.new_session.is_some() {
             match key.code {
                 KeyCode::Esc => {
@@ -1125,6 +1174,17 @@ impl Picker {
             KeyCode::Char('X') => {
                 self.begin_close(true);
                 PickerInput::None
+            }
+            KeyCode::Char('b') => {
+                // Only one delegated row at a time; `b` never joins the
+                // multi-selection and never touches a human panel.
+                match self.focused_entry() {
+                    Some(entry) if entry.delegated => PickerInput::Retire(PendingRetire {
+                        id: entry.id.clone(),
+                        command: entry.label.clone(),
+                    }),
+                    _ => PickerInput::None,
+                }
             }
             KeyCode::Char(' ') => {
                 self.toggle();

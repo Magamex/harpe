@@ -13,7 +13,8 @@ use crossterm::event::{
 };
 use harpe_client::pipe::{request, Client};
 use harpe_delegate::{
-    apply as apply_delegation, plan as plan_delegation, Request as DelegateRequest,
+    apply as apply_delegation, plan as plan_delegation, remove as remove_delegation,
+    Request as DelegateRequest,
 };
 use harpe_emulator::{Emulator, ScreenSnapshot, TextRange};
 use harpe_profile::{panel_path, CostReport, PanelMode, ProfileConfig};
@@ -56,7 +57,7 @@ use crate::notices::{notice_text, DecisionNotices};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{
     notice_first, picker_rect, picker_row_at, DelegateField, DelegateFormRequest, NewSessionField,
-    PendingDelegate, Picker, PickerEntry, PickerInput, PickerMode,
+    PendingDelegate, PendingRetire, Picker, PickerEntry, PickerInput, PickerMode,
 };
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
@@ -806,6 +807,38 @@ async fn close_tab(
     }
 }
 
+/// What this mux remembers about a delegated panel it launched. `command` is
+/// the operator's original line, never the injected handoff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Delegated {
+    worktree: PathBuf,
+    command: String,
+}
+
+/// Build the retire confirmation from the remembered delegation. The picker
+/// entry only carries the injected command, so the original one comes from the
+/// map; without a known worktree there is nothing to confirm.
+fn retire_pending(
+    pending: PendingRetire,
+    worktrees: &HashMap<String, Delegated>,
+) -> Option<PendingRetire> {
+    let delegated = worktrees.get(&pending.id)?;
+    Some(PendingRetire {
+        id: pending.id,
+        command: delegated.command.clone(),
+    })
+}
+
+/// Params for `session.close`. A delegated panel carries its one-shot token and
+/// the explicit approval; a human panel carries neither value.
+fn close_params(id: &str, tokens: &Tokens) -> Value {
+    json!({
+        "id": id,
+        "token": tokens.get(id),
+        "approve": tokens.contains_key(id),
+    })
+}
+
 fn delegate_request(repo: &Path, form: &DelegateFormRequest) -> DelegateRequest {
     let task = form.task.trim();
     DelegateRequest {
@@ -940,6 +973,9 @@ pub async fn run_mux(
     }
     let mut pending_confirm: Option<String> = None;
     let mut pending_prompt: Option<PendingPrompt> = None;
+    // Only this mux knows which worktrees it launched. The map lives in memory
+    // and never reaches the layout file; closing or retiring removes the entry.
+    let mut delegated_worktrees: HashMap<String, Delegated> = HashMap::new();
     let mut pending_save = false;
     let mut search = SearchState::default();
     let mut search_pane: Option<String> = None;
@@ -1374,12 +1410,13 @@ pub async fn run_mux(
                                     continue;
                                 }
                                 if wanted.iter().any(|id| {
-                                    tokens.contains_key(id)
-                                        || infos.get(id).is_some_and(|info| info.delegated)
+                                    infos.get(id).is_some_and(|info| {
+                                        info.delegated && !tokens.contains_key(id)
+                                    })
                                 }) {
                                     set_notice(
                                         &mut notice,
-                                        "paneles delegados: usa harpe server close",
+                                        "paneles delegados sin token: usa --token ID=TOKEN",
                                     );
                                     continue;
                                 }
@@ -1398,7 +1435,7 @@ pub async fn run_mux(
                                 let mut failures: Vec<String> = Vec::new();
                                 for id in &wanted {
                                     match control
-                                        .request(request("session.close", json!({ "id": id })))
+                                        .request(request("session.close", close_params(id, tokens)))
                                         .await
                                     {
                                         Ok(response)
@@ -1410,6 +1447,7 @@ pub async fn run_mux(
                                             steps.remove(id);
                                             pane_annotations.remove(id);
                                             pane_trace.remove(id);
+                                            delegated_worktrees.remove(id);
                                             tree.remove_session(id);
                                             closed += 1;
                                         }
@@ -1471,11 +1509,98 @@ pub async fn run_mux(
                                     );
                                 }
                             }
+                            PickerInput::Retire(pending) => {
+                                match retire_pending(pending, &delegated_worktrees) {
+                                    Some(pending) => {
+                                        if let Some(active) = picker.as_mut() {
+                                            active.begin_retire_confirm(pending);
+                                        }
+                                    }
+                                    None => set_notice(
+                                        &mut notice,
+                                        "worktree desconocido; usa harpe delegate list",
+                                    ),
+                                }
+                            }
+                            PickerInput::RetireConfirmed(id) => {
+                                let Some(delegated) = delegated_worktrees.get(&id).cloned() else {
+                                    set_notice(
+                                        &mut notice,
+                                        "worktree desconocido; usa harpe delegate list",
+                                    );
+                                    continue;
+                                };
+                                let worktree = delegated.worktree.clone();
+                                let closed = match control
+                                    .request(request("session.close", close_params(&id, tokens)))
+                                    .await
+                                {
+                                    Ok(response) => {
+                                        response.get("ok").and_then(Value::as_bool) == Some(true)
+                                    }
+                                    Err(_) => false,
+                                };
+                                if !closed {
+                                    set_notice(
+                                        &mut notice,
+                                        "retirar: el panel no se cerró; nada se borró",
+                                    );
+                                    continue;
+                                }
+                                infos.remove(&id);
+                                states.remove(&id);
+                                steps.remove(&id);
+                                pane_annotations.remove(&id);
+                                pane_trace.remove(&id);
+                                tokens.remove(&id);
+                                delegated_worktrees.remove(&id);
+                                tree.remove_session(&id);
+                                tree.prune_empty();
+                                let label = worktree.display().to_string();
+                                // Same motor as the CLI: guards, `git worktree
+                                // remove --force` and the audit line. The panel
+                                // is already closed; a failure leaves the
+                                // worktree on disk for `delegate list` to show.
+                                let removed = match mux_cwd.as_deref() {
+                                    Some(repo) => remove_delegation(
+                                        repo,
+                                        &repo.join(".harpe"),
+                                        &worktree,
+                                        true,
+                                    )
+                                    .map_err(|error| error.root_cause().to_string()),
+                                    None => Err("cwd desconocido".to_owned()),
+                                };
+                                reattach_active(
+                                    &mut panes,
+                                    &mut tree,
+                                    pipe,
+                                    &infos,
+                                    tokens,
+                                    (cols, rows),
+                                    terminal_focused,
+                                )
+                                .await?;
+                                picker = None;
+                                match removed {
+                                    Ok(_) => set_notice(
+                                        &mut notice,
+                                        format!("delegación retirada: {label}"),
+                                    ),
+                                    Err(reason) => set_notice(
+                                        &mut notice,
+                                        format!(
+                                            "panel cerrado; worktree queda en {label}: {reason}"
+                                        ),
+                                    ),
+                                }
+                            }
                             PickerInput::PlanDelegate(form) => {
                                 let Some(repo) = mux_cwd.clone() else {
                                     set_notice(&mut notice, "delegar: cwd desconocido");
                                     continue;
                                 };
+                                let original_command = form.command.clone();
                                 let command = match split_command_line(&form.command) {
                                     Ok(command)
                                         if command
@@ -1532,6 +1657,7 @@ pub async fn run_mux(
                                 let pending = PendingDelegate {
                                     parent,
                                     command,
+                                    original_command,
                                     reason: plan.reason.label().to_owned(),
                                     task: plan.task.clone(),
                                     paths: request.paths.clone(),
@@ -1576,7 +1702,7 @@ pub async fn run_mux(
                                 let params = json!({
                                     "id": pending.parent,
                                     "token": tokens.get(&pending.parent).cloned(),
-                                    "worktree": worktree,
+                                    "worktree": worktree.clone(),
                                     "repo": repo,
                                     "allow_inside": false,
                                     "command": pending.command.clone(),
@@ -1623,6 +1749,13 @@ pub async fn run_mux(
                                             continue;
                                         };
                                         tokens.insert(id.clone(), token.to_owned());
+                                        delegated_worktrees.insert(
+                                            id.clone(),
+                                            Delegated {
+                                                worktree: worktree.clone(),
+                                                command: pending.original_command.clone(),
+                                            },
+                                        );
                                         // Refresh the public view so attach and
                                         // rendering see the delegated flag. If the
                                         // refresh fails, a conservative synthetic
@@ -2833,6 +2966,42 @@ pub async fn run_mux(
                                 y: cursor_y,
                             });
                         }
+                    } else if let Some(pending) = &active.pending_retire {
+                        let inner_width = rect.width.saturating_sub(2);
+                        let short: String = pending.id.chars().take(8).collect();
+                        let route = delegated_worktrees
+                            .get(&pending.id)
+                            .map(|delegated| delegated.worktree.display().to_string())
+                            .unwrap_or_else(|| {
+                                "worktree desconocido; usa harpe delegate list".to_owned()
+                            });
+                        let lines = [
+                            format!("¿retirar {short}? y/N"),
+                            pending.command.clone(),
+                            route,
+                            "cierra el panel y borra el worktree".to_owned(),
+                        ];
+                        for (index, line) in lines.iter().enumerate() {
+                            let y = rect.y.saturating_add(1).saturating_add(index as u16);
+                            if y < rect.y.saturating_add(rect.height).saturating_sub(1) {
+                                frame.render_widget(
+                                    Paragraph::new(line.as_str()).style(if index == 0 {
+                                        Style::default().fg(Color::Yellow)
+                                    } else {
+                                        Style::default().fg(Color::Gray)
+                                    }),
+                                    Rect::new(rect.x + 1, y, inner_width, 1),
+                                );
+                            }
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new("y retira · n/Esc vuelve")
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
                     } else if let Some(pending) = &active.pending_close {
                         let inner_width = rect.width.saturating_sub(2);
                         let question = if pending.ids.len() == 1 {
@@ -3707,6 +3876,7 @@ mod tests {
         let pending = PendingDelegate {
             parent: "parent".to_owned(),
             command: vec!["opencode".to_owned()],
+            original_command: "opencode".to_owned(),
             reason: "explorar".to_owned(),
             task: Some("t1".to_owned()),
             paths: vec!["src/lib.rs".to_owned()],
@@ -3726,5 +3896,45 @@ mod tests {
         assert_eq!(request.task.as_deref(), Some("t1"));
         assert_eq!(request.paths, ["src/lib.rs"]);
         assert_eq!(request.dir, Path::new("C:/repo/.harpe"));
+    }
+
+    #[test]
+    fn close_params_only_approve_a_panel_with_a_token() {
+        let tokens = HashMap::from([("delegado".to_owned(), "t".to_owned())]);
+        let delegated = close_params("delegado", &tokens);
+        assert_eq!(delegated["token"], "t");
+        assert_eq!(delegated["approve"], true);
+
+        let human = close_params("humano", &tokens);
+        assert_eq!(human["token"], Value::Null);
+        assert_eq!(human["approve"], false);
+    }
+
+    #[test]
+    fn the_retire_confirmation_uses_the_original_command() {
+        let worktrees = HashMap::from([(
+            "panel-1".to_owned(),
+            Delegated {
+                worktree: PathBuf::from("C:/repo-harpe-t1"),
+                command: "opencode --model x".to_owned(),
+            },
+        )]);
+        let pending = PendingRetire {
+            id: "panel-1".to_owned(),
+            // What the picker entry carries: the already injected command.
+            command: "opencode --model x --prompt Delegación con motivo: explorar".to_owned(),
+        };
+        let confirmed = retire_pending(pending, &worktrees).unwrap();
+        assert_eq!(confirmed.id, "panel-1");
+        assert_eq!(confirmed.command, "opencode --model x");
+
+        let unknown = retire_pending(
+            PendingRetire {
+                id: "ajeno".to_owned(),
+                command: "x".to_owned(),
+            },
+            &worktrees,
+        );
+        assert!(unknown.is_none());
     }
 }

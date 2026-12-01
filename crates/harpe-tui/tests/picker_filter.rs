@@ -764,6 +764,7 @@ fn pending_delegate() -> PendingDelegate {
     PendingDelegate {
         parent: "parent".to_owned(),
         command: vec!["opencode".to_owned(), "HANDOFF".to_owned()],
+        original_command: "opencode".to_owned(),
         reason: "explorar".to_owned(),
         task: Some("t1".to_owned()),
         paths: vec!["src/lib.rs".to_owned()],
@@ -910,4 +911,54 @@ fn handoff_is_shown_on_demand_and_scrolls() {
     picker.handle_key(key(KeyCode::Char('n')));
     assert!(picker.pending_delegate.is_none());
     assert!(picker.delegate_form.is_some());
+}
+
+#[test]
+fn b_retires_only_a_delegated_row_after_y() {
+    let mut delegated = entry("panel-1", "opencode", "Done");
+    delegated.delegated = true;
+    let human = entry("humano-1", "bash", "Running");
+    let mut picker = Picker::new(PickerMode::NewTab, vec![delegated, human]);
+
+    // A human row ignores `b` and never joins a selection.
+    picker.move_cursor(1);
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('b'))),
+        PickerInput::None
+    );
+    assert!(picker.pending_retire.is_none());
+
+    // A delegated row emits the intent; the mux opens the confirmation.
+    picker.move_cursor(-1);
+    match picker.handle_key(key(KeyCode::Char('b'))) {
+        PickerInput::Retire(pending) => {
+            assert_eq!(pending.id, "panel-1");
+            assert_eq!(pending.command, "opencode");
+            picker.begin_retire_confirm(pending);
+        }
+        other => panic!("expected Retire, got {other:?}"),
+    }
+    assert!(picker.title(10).contains("Retirar delegación"));
+
+    // n and Esc cancel without emitting.
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('n'))),
+        PickerInput::None
+    );
+    assert!(picker.pending_retire.is_none());
+    if let PickerInput::Retire(pending) = picker.handle_key(key(KeyCode::Char('b'))) {
+        picker.begin_retire_confirm(pending);
+    }
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.pending_retire.is_none());
+
+    // y confirms that exact id and clears the prompt.
+    if let PickerInput::Retire(pending) = picker.handle_key(key(KeyCode::Char('b'))) {
+        picker.begin_retire_confirm(pending);
+    }
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('y'))),
+        PickerInput::RetireConfirmed("panel-1".to_owned())
+    );
+    assert!(picker.pending_retire.is_none());
 }
