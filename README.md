@@ -739,9 +739,14 @@ binario; `-Rebuild` fuerza la compilación):
 .\scripts\delegated-panel-check.ps1         # panel delegado con token, de extremo a extremo
 .\scripts\delegation-value-check.ps1        # veredicto y valor, de extremo a extremo
 .\scripts\delegate-trace-check.ps1          # traza acotada del audit, sin escribir
+.\scripts\delegation-soak.ps1               # soak corto del flujo de delegación
 .\scripts\stop.ps1                          # shutdown graceful
 .\scripts\soak.ps1 -Minutes 60              # prueba de resistencia (pipe privado)
 ```
+
+`delegation-soak.ps1` recorre apply, panel, retiro y veredicto durante 3 ciclos
+(15–20 min) y deja sus artefactos en `target/delegation-soak-<sufijo>`; no corre
+en CI. Ver `docs/decisions/0101`.
 
 `new.ps1` acepta `-Command` (por defecto `cmd.exe /c opencode`) como tokens
 separados o como una sola cadena entre comillas; `attach.ps1` acepta `-Id`, y
