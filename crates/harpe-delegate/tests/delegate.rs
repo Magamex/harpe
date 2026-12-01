@@ -399,6 +399,35 @@ fn apply_refuses_an_existing_destination_without_touching_it() {
 }
 
 #[test]
+fn apply_rolls_back_when_the_audit_cannot_be_written() {
+    let root = TempDir::new("rollback-audit");
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let mut input = request(&root);
+    input.reason = Some("explorar".to_owned());
+    // `dir` is a file: `audit` cannot create it, after the copy and the prompt
+    // already ran inside the fresh worktree.
+    fs::write(&input.dir, "no es un directorio").unwrap();
+    let planned = plan(&input).unwrap();
+    assert!(planned.safe);
+
+    apply(&input, true).unwrap_err();
+
+    assert!(!planned.worktree.exists(), "the rollback left the worktree");
+    let listed = git(&repo, &["worktree", "list", "--porcelain"]);
+    let listed = listed.replace('\\', "/").to_ascii_lowercase();
+    let expected = planned
+        .worktree
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    assert!(!listed.contains(&expected), "listed: {listed}");
+    assert!(repo.join("README.md").exists());
+    assert!(git(&repo, &["status", "--porcelain"]).is_empty());
+    assert!(!input.dir.is_dir());
+}
+
+#[test]
 fn remove_cleans_an_audited_empty_residue() {
     let root = TempDir::new("residuo-vacio");
     init_repo(&root.join("repo"));

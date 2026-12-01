@@ -722,42 +722,69 @@ pub fn apply(input: &Request, approved: bool) -> Result<Applied> {
     // A worktree starts at HEAD, but a frozen candidate can include uncommitted
     // or untracked files. Copy those exact paths so the delegated panel sees
     // the same working tree that was hashed, without creating a commit.
-    copy_candidate(&input.repo, &outcome.worktree, &input.paths)
-        .context("copiar el candidato al worktree")?;
+    //
+    // Everything after `git worktree add` runs as one block: if copying, the
+    // prompt or the audit fails, the fresh worktree is undone and the original
+    // error is returned. The rollback never writes an audit line.
+    let created = outcome.worktree.clone();
+    let result = (|| -> Result<Applied> {
+        copy_candidate(&input.repo, &outcome.worktree, &input.paths)
+            .context("copiar el candidato al worktree")?;
 
-    let prompt_path = outcome.worktree.join(PROMPT_FILE);
-    fs::write(&prompt_path, &outcome.prompt)
-        .with_context(|| format!("write {}", prompt_path.display()))?;
-    let audit_path = audit(
-        &input.dir,
-        json!({
-            "schema": SCHEMA,
-            "action": "apply",
-            "date": date(),
-            "task": outcome.task,
-            "reason": outcome.reason.label(),
-            "candidate": outcome.candidate,
-            "worktree": outcome.worktree,
-            "approved": true,
-            "depth": outcome.next_depth,
-            "panels": outcome.next_panels,
-            "files": outcome.files,
-            "bytes": outcome.bytes,
-        }),
-    )?;
-    let next = format!(
-        "revisa {} y decide si lanzas un panel: harpe server new -- opencode",
-        prompt_path.display()
-    );
-    Ok(Applied {
-        schema: SCHEMA.to_owned(),
-        reason: outcome.reason,
-        candidate: outcome.candidate,
-        worktree: outcome.worktree,
-        prompt_path,
-        audit_path,
-        next,
-    })
+        let prompt_path = outcome.worktree.join(PROMPT_FILE);
+        fs::write(&prompt_path, &outcome.prompt)
+            .with_context(|| format!("write {}", prompt_path.display()))?;
+        let audit_path = audit(
+            &input.dir,
+            json!({
+                "schema": SCHEMA,
+                "action": "apply",
+                "date": date(),
+                "task": outcome.task,
+                "reason": outcome.reason.label(),
+                "candidate": outcome.candidate,
+                "worktree": outcome.worktree,
+                "approved": true,
+                "depth": outcome.next_depth,
+                "panels": outcome.next_panels,
+                "files": outcome.files,
+                "bytes": outcome.bytes,
+            }),
+        )?;
+        let next = format!(
+            "revisa {} y decide si lanzas un panel: harpe server new -- opencode",
+            prompt_path.display()
+        );
+        Ok(Applied {
+            schema: SCHEMA.to_owned(),
+            reason: outcome.reason,
+            candidate: outcome.candidate.clone(),
+            worktree: outcome.worktree.clone(),
+            prompt_path,
+            audit_path,
+            next,
+        })
+    })();
+
+    match result {
+        Ok(applied) => Ok(applied),
+        Err(error) => {
+            let rollback = Command::new("git")
+                .arg("-C")
+                .arg(&input.repo)
+                .args(["worktree", "remove", "--force"])
+                .arg(&created)
+                .output();
+            if matches!(&rollback, Ok(output) if output.status.success()) {
+                return Err(error);
+            }
+            Err(anyhow::anyhow!(
+                "{error}; no se pudo deshacer el worktree {}; bórralo a mano cuando \
+                 ningún proceso lo esté usando",
+                created.display()
+            ))
+        }
+    }
 }
 
 /// Remove a worktree this motor created. A healthy worktree (with `.git`) is
