@@ -4,6 +4,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_review::Level;
+use harpe_server::resources::ResourceUsage;
 use harpe_tui::annotations::{AnnotationSeverity, AnnotationStatus, AnnotationView};
 use harpe_tui::command::MAX_COMMAND_CHARS;
 use harpe_tui::picker::{
@@ -418,6 +419,23 @@ fn the_title_and_footer_show_scroll_position_when_rows_do_not_fit() {
 
     picker.new_session = Some(NewSessionForm::default());
     assert!(!picker.title(2).contains("2-3/3"));
+}
+
+#[test]
+fn picker_rows_show_process_resources_before_the_command() {
+    let mut entry = PickerEntry::new("res", "cmd.exe /c ping", "Done");
+    entry.row.usage = ResourceUsage {
+        memory_bytes: 12 * 1024 * 1024,
+        cpu_percent: 3.5,
+        children: 2,
+    };
+
+    let line = entry.body_line(false, AnnotationSeverity::All);
+    assert!(line.contains("12.0 MiB"), "{line}");
+    assert!(line.contains("3.5%"), "{line}");
+    assert!(line.contains("2p"), "{line}");
+    let plain = entry.body_line(true, AnnotationSeverity::All);
+    assert!(plain.contains("12.0 MiB"), "{plain}");
 }
 
 #[test]

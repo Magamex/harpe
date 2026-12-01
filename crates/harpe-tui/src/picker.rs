@@ -9,7 +9,7 @@ use harpe_client::help::agents_row_clipboard;
 use harpe_client::search::MAX_QUERY_CHARS;
 use ratatui::layout::Rect;
 
-use crate::agents::{filter_indices, state_icon, AgentRow};
+use crate::agents::{filter_indices, format_resources, state_icon, AgentRow};
 use crate::annotations::{marker_with as annotation_marker, AnnotationSeverity};
 use crate::command::MAX_COMMAND_CHARS;
 use crate::review::marker as review_marker;
@@ -116,6 +116,13 @@ impl PickerEntry {
         } else {
             format!("{short} {}", parts.join(" "))
         };
+        if self.row.usage.memory_bytes > 0
+            || self.row.usage.children > 0
+            || self.row.usage.cpu_percent > 0.0
+        {
+            head.push_str(" · ");
+            head.push_str(&format_resources(&self.row.usage));
+        }
         if self.delegated {
             head.push_str(" [delegado]");
         }

@@ -628,6 +628,7 @@ fn picker_entries(
             // note, path, token or hash is ever copied into a row.
             entry.row.state = info.state.clone();
             entry.row.needs_decision = info.needs_decision;
+            entry.row.usage = info.usage;
             entry.delegated = info.delegated;
             entry.row.delegated = info.delegated;
             entry.row.workflow = evidence
