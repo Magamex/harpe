@@ -456,6 +456,23 @@ fn select_reason(input: &Request) -> Result<(Reason, Option<String>, Option<Path
     )
 }
 
+/// Project files never belong to the frozen candidate: the delegation audit
+/// and its own prompt are operational data, not code under review.
+pub fn is_candidate_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    !normalized.starts_with(".harpe/") && normalized != ".harpe-delegation.md"
+}
+
+/// Paths from the working-tree diff plus untracked files, screened so the
+/// candidate never includes Harpe's own delegation state. A clean repo, or a
+/// directory that is not a git repository, yields an empty list and the plan
+/// stays exploratory instead of failing.
+pub fn candidate_paths(repo: &Path) -> Vec<String> {
+    let mut paths = harpe_receipts::candidate_paths(repo, &[]).unwrap_or_default();
+    paths.retain(|path| is_candidate_path(path));
+    paths
+}
+
 fn freeze(repo: &Path, paths: &[String]) -> Result<(String, usize, u64)> {
     let mut sorted = paths.to_vec();
     sorted.sort();

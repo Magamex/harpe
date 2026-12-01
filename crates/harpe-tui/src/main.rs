@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use harpe_delegate::{
-    apply as apply_delegation, list as delegation_list, plan as plan_delegation,
-    reasons as delegation_reasons, record as record_delegation, remove as remove_delegation,
-    trace as delegation_trace, value as delegation_value, Request as DelegateRequest,
-    Verdict as DelegationVerdict,
+    apply as apply_delegation, candidate_paths as delegation_candidate_paths,
+    list as delegation_list, plan as plan_delegation, reasons as delegation_reasons,
+    record as record_delegation, remove as remove_delegation, trace as delegation_trace,
+    value as delegation_value, Request as DelegateRequest, Verdict as DelegationVerdict,
 };
 use harpe_instructions::{
     apply_block, digest, render_block, resolve_target, AddRequest as InstructionRequest,
@@ -418,6 +418,10 @@ struct DelegateOptions {
     /// Extra candidate files, relative to `--repo`.
     #[arg(long = "path")]
     paths: Vec<String>,
+    /// Keep the old empty candidate (clean HEAD) instead of the real diff;
+    /// cannot be combined with `--path`.
+    #[arg(long, conflicts_with = "paths")]
+    no_candidate: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1115,16 +1119,28 @@ async fn main() -> Result<()> {
             }
         },
         Command::Delegate { repo, dir, command } => {
-            let request_for = |options: &DelegateOptions| DelegateRequest {
-                repo: repo.clone(),
-                dir: dir.clone(),
-                task: options.task.clone(),
-                reason: options.reason.clone(),
-                worktree: options.worktree.clone(),
-                allow_inside: options.allow_inside,
-                depth: options.depth,
-                panels: options.panels,
-                paths: options.paths.clone(),
+            let request_for = |options: &DelegateOptions| {
+                // An explicit `--path` list is the operator's and is never
+                // widened; otherwise the real working tree is frozen, and only
+                // `--no-candidate` keeps the old empty candidate.
+                let paths = if !options.paths.is_empty() {
+                    options.paths.clone()
+                } else if options.no_candidate {
+                    Vec::new()
+                } else {
+                    delegation_candidate_paths(&repo)
+                };
+                DelegateRequest {
+                    repo: repo.clone(),
+                    dir: dir.clone(),
+                    task: options.task.clone(),
+                    reason: options.reason.clone(),
+                    worktree: options.worktree.clone(),
+                    allow_inside: options.allow_inside,
+                    depth: options.depth,
+                    panels: options.panels,
+                    paths,
+                }
             };
             match command {
                 DelegateCommand::Reasons => {

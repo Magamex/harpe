@@ -420,6 +420,35 @@ fn remove_needs_approval_and_leaves_the_repo_alone() {
 }
 
 #[test]
+fn the_candidate_comes_from_the_real_working_tree() {
+    let root = TempDir::new("candidato-real");
+    let repo = root.join("repo");
+    init_repo(&repo);
+    fs::write(repo.join("README.md"), "cambio sin commit\n").unwrap();
+    write(&repo, "src/nuevo.txt", "nuevo\n");
+    write(&repo, ".harpe/delegations.jsonl", "{\"schema\":\"x\"}\n");
+    write(&repo, ".harpe-delegation.md", "prompt\n");
+
+    let found = harpe_delegate::candidate_paths(&repo);
+    assert_eq!(found, paths(&["README.md", "src/nuevo.txt"]));
+
+    let mut input = request(&root);
+    input.reason = Some("explorar".to_owned());
+    input.paths = found;
+    let from_motor = plan(&input).unwrap();
+    assert_eq!(from_motor.files, 2);
+    assert!(from_motor.bytes > 0);
+
+    input.paths = paths(&["src/nuevo.txt", "README.md"]);
+    let manual = plan(&input).unwrap();
+    assert_eq!(from_motor.candidate, manual.candidate);
+
+    let clean = TempDir::new("candidato-limpio");
+    init_repo(&clean.join("repo"));
+    assert!(harpe_delegate::candidate_paths(&clean.join("repo")).is_empty());
+}
+
+#[test]
 fn a_plan_serializes_with_a_stable_schema() {
     let root = TempDir::new("json");
     let id = create_unclear_task(&root);
