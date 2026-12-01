@@ -834,5 +834,17 @@ hooks, configuración global, escritura ni muestreo nuevo. Tests primero
 `orden: memoria`/`orden: cpu`, `memoria:media`, `cpu:alta` y `-consumo:bajo`
 devolvieron las filas esperadas; verificado y commiteado en `aada442`.
 
+Sexagésimo sexto slice del flujo propio implementado: resumen de memoria en el
+formulario de sesión nueva (`docs/decisions/0085`). `MemoryPreview` muestra si
+habrá inyección, cuántas entradas y cuántos caracteres del presupuesto, sin
+títulos, cuerpos, rutas ni detalle de error; `memory_prompt` es la lectura
+compartida por la inyección real y el resumen. El mux lo calcula una sola vez al
+abrir el formulario y la pista de `Tab` baja una fila. Sin editar memoria, tecla
+nueva, daemon, protocolo, hooks, configuración global ni escritura. Tests
+primero (`memory_inject` de 4 a 6), verificación automática en verde
+(`OK targets: 105`) y comprobación en PTY real:
+`memoria: 1 entrada · 119/1200 caracteres · se inyectará`; verificado y
+commiteado en `b599012`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
