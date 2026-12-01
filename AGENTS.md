@@ -786,5 +786,15 @@ en verde (`OK targets: 103`) y comprobación en PTY real: una sesión cerrada po
 CLI desapareció del tab tras `r` y quedó la otra; verificado y commiteado en
 `3c006a7`.
 
+Sexagésimo segundo slice del flujo propio implementado: recursos en el picker
+(`docs/decisions/0081`). La fila copia `SessionInfo.usage` y muestra
+`memoria · CPU% · Np` antes del comando con `format_resources`, también en
+`--plain`; el uso cero no añade nada. Sin muestreo nuevo, daemon, protocolo,
+hooks, configuración global, teclas ni escritura. Tests primero
+(`picker_filter` de 33 a 34), verificación automática en verde
+(`OK targets: 103`) y comprobación en PTY real: la fila mostró
+`12.9 MiB · 0.0% · 1p`, igual que el título del panel; verificado y commiteado
+en `a2529ae`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
