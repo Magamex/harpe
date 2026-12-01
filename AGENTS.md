@@ -1052,5 +1052,24 @@ caracteres, `help_overlay` 6), `OK targets: 109` y verificación real: `value` d
 errores sin eco, reinicio con `--token`, un panel de otro repo escribiendo en su
 `.harpe` y `b` conservando el resultado; verificado y commiteado en `0d794ec`.
 
-Siguiente paso: definir la siguiente pieza (candidato: inventario de
-`delegate list` en el picker); Fase 0 queda cerrada en lo verificable.
+Septuagésimo noveno slice del flujo propio implementado: inventario de
+delegaciones en el picker (`docs/decisions/0098`). `L` con el filtro cerrado
+emite `Inventory` y el mux pasa una foto de `harpe_delegate::list(repo/.harpe)`;
+título `Delegaciones`, resumen
+`N delegaciones · A abiertas · U ausentes · O ocultas` (con `deleg` si no
+cabe) y una fila
+`estado · nombre · motivo · hash corto · archivos/bytes · paneles · veredicto`
+con `flat_bounded`. `j`/`k` mueve con ventana, `y` copia la ruta completa de la
+fila (no se dibuja; sirve para `delegate remove`/`outcome`), `r` recarga y
+`L`/`Esc` vuelven; es de sólo lectura, con `b` y `V` sobre filas vivas, hereda
+orden/tope de `list`, el modal mide 14 y sin audit muestra `Sin delegaciones`.
+La ayuda pasa a `V · L` (58 caracteres); el picker no lee archivos y con el
+filtro abierto `L` es texto. Sin daemon ni protocolo. Tests primero
+(`picker_filter` de 52 a 54, lib de `harpe-tui` de 37 a 38, `keys_cli` 3,
+`help_overlay` 6, `delegated_panel` 5), `OK targets: 109` y PTY real: 2
+delegaciones, `y` copia 59 bytes idénticos a `list`, `r` actualiza, filtro
+abierto escribe `L`, 46 filas con `6 ocultas` y vacío `Sin delegaciones`;
+verificado y commiteado en `d5905ce`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.
