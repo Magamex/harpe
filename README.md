@@ -40,7 +40,9 @@ Muestra estado detectado, si necesita decisión, el scrollback usado/límite y u
 resumen de recursos del árbol de procesos (memoria, CPU sumada e hijos) por
 agente. `↑/↓` o `j/k` seleccionan, clic en la lista selecciona, `Enter` adjunta
 a la sesión elegida y `q` sale. La notificación aparece cuando un agente pasa a
-esperar una decisión; avisar de nuevo requiere una nueva transición.
+esperar una decisión; avisar de nuevo requiere una nueva transición. Las
+sesiones delegadas se marcan `[delegado]` en la fila y el detalle añade
+`delegado: sí`.
 
 Para ver agentes en paneles simultáneos:
 
