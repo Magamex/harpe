@@ -193,7 +193,10 @@ harpe mux --memory-dir .harpe/memory
 La última forma aplica el mismo resumen a las sesiones creadas con `n` desde el
 picker del mux; los límites salen del perfil efectivo (`profile.json`) o de los
 valores por defecto. `harpe server new` y el picker comparten la inyección:
-OpenCode recibe `--prompt` y cualquier otro comando usa el placeholder.
+OpenCode recibe `--prompt` y cualquier otro comando usa el placeholder. El
+formulario muestra un resumen de sólo lectura, por ejemplo
+`memoria: 1 entrada · 119/1200 caracteres · se inyectará`, sin títulos, cuerpos
+ni rutas. Ver `docs/decisions/0085`.
 
 Con OpenCode se añade `--prompt`; si ya habías puesto `--prompt`, el resumen se
 antepone sin borrar tu texto. Con cualquier otro comando, coloca
