@@ -1017,5 +1017,25 @@ historial ni acumulación. Los avisos con ruta pasan a `retirada: <nombre>` y
 muestra ` sesión cerrada` limpio, a 60 columnas recorta con `…`, PTY 40x37 sin
 cambios y el picker no queda tapado; verificado y commiteado en `d75dc67`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Septuagésimo séptimo slice del flujo propio implementado: el retiro lo hace el
+daemon (`docs/decisions/0096`). `session.list` expone `worktree` sólo para
+delegados (aditivo, con `#[serde(default)]`), `Delegation` guarda `repo`, y
+`session.retire {id, token, approve}` cierra la sesión y borra el worktree con
+`harpe_delegate::remove`, en ese orden; devuelve worktree y `audit_path` y, si
+el borrado falla, responde `closed:true` con el error. Un humano, un id
+desconocido o un segundo retiro no se tocan (`closed:false`). La CLI gana
+`harpe server retire <id> --token <token> --approve` con id posicional, y el mux
+pierde el mapa `Delegated`: `b` pide el retiro al daemon y la confirmación
+muestra el programa y la ruta de `infos[id].worktree`, así que funciona tras
+reiniciar si se adjuntó con `--token`. El protocolo es aditivo; `x` sigue
+cerrando sin borrar y el worktree no aparece en sidebar, picker ni agentes.
+Tests primero (`delegated_panel` de 4 a 5, lib de `harpe-server` de 10 a 11,
+`picker_filter` 50, `keys_cli` 3, `tabs` 8, `tab_management` 14),
+`OK targets: 109` y verificación real: reinicio del mux con `--token`, JSON de
+`session.list` con `worktree` y `null`, `server retire` con y sin
+token/approve, humano e id desconocido con `closed:false` y fallo de borrado con
+`closed:true`; verificado y commiteado en `79b8c48`.
+
+Siguiente paso: definir la siguiente pieza (candidato: registrar el veredicto
+desde el mux, ahora que `session.list` expone el worktree); Fase 0 queda cerrada
+en lo verificable.
