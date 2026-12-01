@@ -846,5 +846,20 @@ primero (`memory_inject` de 4 a 6), verificación automática en verde
 `memoria: 1 entrada · 119/1200 caracteres · se inyectará`; verificado y
 commiteado en `b599012`.
 
+Sexagésimo séptimo slice del flujo propio implementado: delegar desde el picker
+(`docs/decisions/0086`). `D` sobre la fila enfocada abre un formulario con
+comando, motivo y tarea opcional; `Enter` planifica sin escribir y el modal
+`y/N` muestra worktree, candidato, archivos, bytes y avisos, nunca el handoff ni
+el token. `y` aplica el worktree, audita, llama a `session.delegate`, guarda el
+token sólo en memoria y abre el panel aislado como tab o junto al activo. El
+handoff usa `--prompt` en OpenCode y `@harpe-delegation@` en el resto;
+`inject_prompt_with` permite el placeholder propio. El daemon sigue validando
+límites y guardarraíles. Sin modelo, hooks ni configuración global. Tests
+primero (`picker_filter` de 38 a 43, `delegation_handoff` con 3 contratos, 2 en
+`mux_run` y 1 en `harpe-memory`), verificación automática en verde
+(`OK targets: 106`) y comprobación en PTY real con repo git aislado: plan,
+confirmación, `tab2` con `[ajeno]`, token en memoria y gate `y/N`; verificado y
+commiteado en `e6ef0e1`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
