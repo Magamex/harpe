@@ -796,5 +796,17 @@ hooks, configuración global, teclas ni escritura. Tests primero
 `12.9 MiB · 0.0% · 1p`, igual que el título del panel; verificado y commiteado
 en `a2529ae`.
 
+Sexagésimo tercer slice del flujo propio implementado: memoria del proyecto en
+sesiones del mux (`docs/decisions/0082`). `harpe mux --memory-dir` aplica el
+mismo digest que `server new` a las sesiones creadas desde el picker; los
+límites salen del perfil efectivo o de los defaults, OpenCode recibe `--prompt`
+y los demás comandos usan `@harpe-memory@`. La función compartida
+`with_memory` reemplaza la copia de la CLI. Sin daemon nuevo, protocolo, hooks,
+configuración global ni escritura de instrucciones. Tests primero
+(`memory_inject` con 4 contratos), verificación automática en verde
+(`OK targets: 104`) y comprobación en PTY real: el `session.list` de una sesión
+creada con `n` y `opencode` llevó `--prompt` con `Usar sysinfo`; verificado y
+commiteado en `f5bacd8`.
+
 Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
