@@ -115,9 +115,11 @@ bloqueo aparecen primero y el resto conserva el orden del daemon; `--plain` no
 reordena. Cuando hay más filas que alto tiene el overlay, el título muestra el
 rango visible (`1-12/14`) y el pie la posición enfocada (`?13/14`). Con la barra
 de filtro cerrada, `n` abre un formulario para lanzar una
-sesión nueva: escribe el comando, Enter lo crea y Esc vuelve. Las comillas
+sesión nueva: escribe el comando, Enter lo crea y Esc vuelve. `Tab` cambia al
+campo `cwd`: vacío usa el cwd del mux, y una ruta relativa se resuelve contra
+él. Las comillas
 dobles agrupan espacios, las barras invertidas se conservan, no hay shell ni
-expansión, y el comando corre en el cwd del mux (`server new --cwd <ruta>`
+expansión (`server new --cwd <ruta>`
 permite elegirlo desde la CLI). `y` copia el id de la fila enfocada y `c` su
 comando al portapapeles del sistema, con el mismo recorte de 512 caracteres y
 sin controles que la barra lateral. `x` pide `y/N` y cierra esa sesión si es
