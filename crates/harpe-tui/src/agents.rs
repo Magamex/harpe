@@ -799,6 +799,67 @@ pub fn state_icon(state: &str) -> &'static str {
     }
 }
 
+/// View band for a resource sample. It only affects colour: the text keeps the
+/// same units and labels in every band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ResourceLevel {
+    Normal,
+    Warn,
+    High,
+}
+
+/// Memory at or above this point turns the resource segment yellow.
+pub const MEMORY_WARN_BYTES: u64 = 512 * 1024 * 1024;
+/// Memory at or above this point turns the resource segment red.
+pub const MEMORY_HIGH_BYTES: u64 = 1024 * 1024 * 1024;
+/// Summed CPU at or above this percentage turns the resource segment yellow.
+pub const CPU_WARN_PERCENT: f32 = 50.0;
+/// Summed CPU at or above this percentage turns the resource segment red.
+pub const CPU_HIGH_PERCENT: f32 = 90.0;
+
+/// Worst band across memory and summed CPU. Descendant count is context, not a
+/// consumption signal, so it never raises the level. A non-finite CPU sample is
+/// read as zero, like the formatter does.
+pub fn resource_level(usage: &ResourceUsage) -> ResourceLevel {
+    let memory = if usage.memory_bytes >= MEMORY_HIGH_BYTES {
+        ResourceLevel::High
+    } else if usage.memory_bytes >= MEMORY_WARN_BYTES {
+        ResourceLevel::Warn
+    } else {
+        ResourceLevel::Normal
+    };
+    let cpu_value = if usage.cpu_percent.is_finite() {
+        usage.cpu_percent.max(0.0)
+    } else {
+        0.0
+    };
+    let cpu = if cpu_value >= CPU_HIGH_PERCENT {
+        ResourceLevel::High
+    } else if cpu_value >= CPU_WARN_PERCENT {
+        ResourceLevel::Warn
+    } else {
+        ResourceLevel::Normal
+    };
+    memory.max(cpu)
+}
+
+/// `None` keeps the terminal's default foreground for normal samples.
+pub fn resource_color(level: ResourceLevel) -> Option<Color> {
+    match level {
+        ResourceLevel::Normal => None,
+        ResourceLevel::Warn => Some(Color::Yellow),
+        ResourceLevel::High => Some(Color::Red),
+    }
+}
+
+/// Style for the resource segment itself; the rest of the line is untouched.
+pub fn resource_style(level: ResourceLevel) -> Style {
+    match resource_color(level) {
+        Some(color) => Style::default().fg(color),
+        None => Style::default(),
+    }
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const KIB: f64 = 1024.0;
     let value = bytes as f64;
@@ -967,7 +1028,13 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
                 "delegación: {}",
                 bound_detail(&format_trace(&row.trace), MAX_TRACE_DETAIL_CHARS)
             )),
-            Line::from(format!("resources: {}", format_resources(&row.usage))),
+            Line::from(vec![
+                Span::raw("resources: "),
+                Span::styled(
+                    format_resources(&row.usage),
+                    resource_style(resource_level(&row.usage)),
+                ),
+            ]),
             Line::from(format!(
                 "pid: {}",
                 row.pid.map_or("?".to_owned(), |pid| pid.to_string())

@@ -439,6 +439,33 @@ fn picker_rows_show_process_resources_before_the_command() {
 }
 
 #[test]
+fn picker_resources_are_a_separate_segment_for_colouring() {
+    let mut entry = PickerEntry::new("res", "cmd.exe /c ping", "Done");
+    entry.row.usage = ResourceUsage {
+        memory_bytes: 900 * 1024 * 1024,
+        cpu_percent: 65.0,
+        children: 2,
+    };
+
+    let (head, resources, tail) = entry.body_parts(false, AnnotationSeverity::All);
+    assert!(!head.contains("MiB"), "{head}");
+    assert_eq!(resources.as_deref(), Some("900.0 MiB · 65.0% · 2p"));
+    assert!(tail.ends_with("cmd.exe /c ping"), "{tail}");
+    assert_eq!(
+        format!("{head} · {}{tail}", resources.unwrap()),
+        entry.body_line(false, AnnotationSeverity::All)
+    );
+
+    let empty = PickerEntry::new("zero", "cmd.exe", "Done");
+    let (head, resources, tail) = empty.body_parts(false, AnnotationSeverity::All);
+    assert!(resources.is_none());
+    assert_eq!(
+        format!("{head}{tail}"),
+        empty.body_line(false, AnnotationSeverity::All)
+    );
+}
+
+#[test]
 fn delegated_rows_keep_the_marker_in_normal_and_plain_modes() {
     let mut entry = PickerEntry::new("id", "cmd.exe /c opencode", "Done");
     entry.delegated = true;

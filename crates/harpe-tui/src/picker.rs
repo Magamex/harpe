@@ -93,6 +93,21 @@ impl PickerEntry {
     /// statuses simply contribute no marker. Notes, paths, tokens and hashes
     /// are never part of this line.
     pub fn body_line(&self, plain: bool, severity: AnnotationSeverity) -> String {
+        let (head, resources, tail) = self.body_parts(plain, severity);
+        match resources {
+            Some(resources) => format!("{head} · {resources}{tail}"),
+            None => format!("{head}{tail}"),
+        }
+    }
+
+    /// Same row split into the part before the resource sample, the sample
+    /// itself and the tail. The renderer colours only the sample; the plain
+    /// line keeps the exact same characters.
+    pub fn body_parts(
+        &self,
+        plain: bool,
+        severity: AnnotationSeverity,
+    ) -> (String, Option<String>, String) {
         let short: String = self.id.chars().take(8).collect();
         let mut parts = Vec::new();
         if !plain {
@@ -111,22 +126,26 @@ impl PickerEntry {
             }
             parts.push(format!("p:{}", self.row.step.label()));
         }
-        let mut head = if parts.is_empty() {
+        let head = if parts.is_empty() {
             short
         } else {
             format!("{short} {}", parts.join(" "))
         };
-        if self.row.usage.memory_bytes > 0
+        let resources = if self.row.usage.memory_bytes > 0
             || self.row.usage.children > 0
             || self.row.usage.cpu_percent > 0.0
         {
-            head.push_str(" · ");
-            head.push_str(&format_resources(&self.row.usage));
-        }
+            Some(format_resources(&self.row.usage))
+        } else {
+            None
+        };
+        let mut tail = String::new();
         if self.delegated {
-            head.push_str(" [delegado]");
+            tail.push_str(" [delegado]");
         }
-        format!("{head} · {}", self.label)
+        tail.push_str(" · ");
+        tail.push_str(&self.label);
+        (head, resources, tail)
     }
 }
 

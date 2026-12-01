@@ -22,12 +22,13 @@ use harpe_workflow::{
 };
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Terminal;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
-use crate::agents::{format_bytes, state_icon};
+use crate::agents::{format_bytes, resource_level, resource_style, state_icon};
 use crate::annotations::{
     marker_with as annotation_marker_for, observe as observe_annotations, AnnotationSeverity,
     AnnotationStatus, AnnotationWatcher,
@@ -2242,21 +2243,20 @@ pub async fn run_mux(
                         .map(|info| info.usage)
                         .unwrap_or_default();
                     let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
-                    let title = format!(
-                        "{}{} f:{}{}{}{}{}{} ",
-                        pane_title(
-                            &label,
-                            index,
-                            focused,
-                            states.get(&meta.id).map(String::as_str),
-                            layout.as_str(),
-                            pane.cols,
-                            pane.rows,
-                            pane.scroll_x,
-                            pane.snapshot.scrollback.display_offset,
-                            plain,
-                        ),
-                        resource_summary(&usage),
+                    let prefix = pane_title(
+                        &label,
+                        index,
+                        focused,
+                        states.get(&meta.id).map(String::as_str),
+                        layout.as_str(),
+                        pane.cols,
+                        pane.rows,
+                        pane.scroll_x,
+                        pane.snapshot.scrollback.display_offset,
+                        plain,
+                    );
+                    let suffix = format!(
+                        " f:{}{}{}{}{}{} ",
                         flow_label(profile_config.as_ref(), &cost, &meta.id),
                         annotation_marker_severity(
                             plain,
@@ -2268,6 +2268,7 @@ pub async fn run_mux(
                         search_marker(&meta.id, search_pane.as_deref(), &search),
                         copy_marker_for(&meta.id, copy_pane.as_deref(), &copy),
                     );
+                    let title = pane_title_line(prefix, &usage, suffix);
                     let border = if index == focused {
                         Style::default().fg(Color::Cyan)
                     } else {
@@ -2445,8 +2446,7 @@ pub async fn run_mux(
                             } else {
                                 Style::default()
                             };
-                            let line =
-                                format!("{marker} {}", entry.body_line(plain, annotation_severity));
+                            let line = picker_row_line(entry, plain, annotation_severity, marker);
                             frame.render_widget(
                                 Paragraph::new(line).style(style),
                                 Rect::new(rect.x + 1, y, rect.width.saturating_sub(2), 1),
@@ -2753,6 +2753,41 @@ pub fn resource_summary(usage: &ResourceUsage) -> String {
         format_bytes(usage.memory_bytes),
         usage.children
     )
+}
+
+/// Pane title with the resource sample as its own span, so only that segment
+/// carries the threshold colour. The text is identical to concatenating the
+/// three strings.
+pub fn pane_title_line(prefix: String, usage: &ResourceUsage, suffix: String) -> Line<'static> {
+    Line::from(vec![
+        Span::raw(prefix),
+        Span::styled(
+            resource_summary(usage),
+            resource_style(resource_level(usage)),
+        ),
+        Span::raw(suffix),
+    ])
+}
+
+/// One picker row with the resource sample isolated in its own coloured span.
+/// The plain concatenation is exactly `PickerEntry::body_line`.
+pub fn picker_row_line(
+    entry: &PickerEntry,
+    plain: bool,
+    severity: AnnotationSeverity,
+    marker: &str,
+) -> Line<'static> {
+    let (head, resources, tail) = entry.body_parts(plain, severity);
+    let mut spans = vec![Span::raw(format!("{marker} {head}"))];
+    if let Some(resources) = resources {
+        spans.push(Span::raw(" · "));
+        spans.push(Span::styled(
+            resources,
+            resource_style(resource_level(&entry.row.usage)),
+        ));
+    }
+    spans.push(Span::raw(tail));
+    Line::from(spans)
 }
 
 /// Drawable area of a bordered pane.
@@ -3171,5 +3206,35 @@ mod tests {
             &mut notice
         ));
         assert!(pending.is_none());
+    }
+
+    #[test]
+    fn pane_title_colours_only_the_resource_sample() {
+        let usage = ResourceUsage {
+            memory_bytes: 512 * 1024 * 1024,
+            cpu_percent: 0.0,
+            children: 1,
+        };
+        let line = pane_title_line("pre ".to_owned(), &usage, " post".to_owned());
+        assert_eq!(line.spans.len(), 3);
+        assert_eq!(line.spans[0].content.as_ref(), "pre ");
+        assert_eq!(line.spans[1].content.as_ref(), "512.0 MiB · 0% · 1p");
+        assert_eq!(line.spans[1].style.fg, Some(Color::Yellow));
+        assert_eq!(line.spans[2].content.as_ref(), " post");
+    }
+
+    #[test]
+    fn picker_row_colours_only_the_resource_sample() {
+        let mut entry = PickerEntry::new("id", "cmd.exe", "Done");
+        entry.row.usage = ResourceUsage {
+            memory_bytes: 0,
+            cpu_percent: 95.0,
+            children: 2,
+        };
+        let line = picker_row_line(&entry, true, AnnotationSeverity::All, ">");
+        assert_eq!(line.spans[0].content.as_ref(), "> id");
+        assert_eq!(line.spans[2].content.as_ref(), "0 B · 95.0% · 2p");
+        assert_eq!(line.spans[2].style.fg, Some(Color::Red));
+        assert_eq!(line.spans[3].content.as_ref(), " · cmd.exe");
     }
 }
