@@ -402,6 +402,48 @@ fn delegated_rows_keep_the_marker_in_normal_and_plain_modes() {
 }
 
 #[test]
+fn r_requests_a_refresh_only_when_the_bar_is_closed() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('r'))),
+        PickerInput::Refresh
+    );
+
+    type_query(&mut picker, "r");
+    assert_eq!(picker.filter.query, "r");
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('r'))),
+        PickerInput::None
+    );
+}
+
+#[test]
+fn refresh_keeps_the_query_selection_and_focus_by_id() {
+    let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
+    picker.handle_key(key(KeyCode::Char('/')));
+    for ch in "codex".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    picker.handle_key(key(KeyCode::Esc));
+    picker.move_cursor(1);
+    picker.toggle();
+
+    let replacement = vec![
+        PickerEntry::new("new", "cmd.exe /c new", "Working"),
+        PickerEntry::new("bbb", "cmd.exe /c codex", "Done"),
+        PickerEntry::new("aaa", "cmd.exe /c foo:codex", "Done"),
+    ];
+    picker.replace_entries(replacement);
+    assert_eq!(picker.cursor, 1);
+    assert_eq!(picker.selected, vec!["bbb"]);
+    assert_eq!(picker.visible_ids(), vec!["new", "bbb", "aaa"]);
+
+    picker.replace_entries(vec![PickerEntry::new("new", "cmd.exe /c new", "Working")]);
+    assert_eq!(picker.cursor, 0);
+    assert!(picker.selected.is_empty());
+}
+
+#[test]
 fn x_asks_before_closing_and_y_confirms() {
     let mut picker = Picker::new(PickerMode::NewTab, evidence_entries());
     assert_eq!(

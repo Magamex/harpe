@@ -54,6 +54,9 @@ pub enum PickerInput {
     /// The operator confirmed closing this session. The mux checks delegation,
     /// the last pane and the daemon; the picker never closes anything itself.
     Close(String),
+    /// Reload `session.list` and rebuild rows, preserving the query and the
+    /// selected id. The mux owns the request and the evidence rebuild.
+    Refresh,
     Cancel,
 }
 
@@ -252,6 +255,28 @@ impl Picker {
         }
     }
 
+    /// Swap the rows after a refresh, keeping the filter query and the focused
+    /// id when they still exist. Missing selections are dropped; the cursor
+    /// always lands on a visible row.
+    pub fn replace_entries(&mut self, entries: Vec<PickerEntry>) {
+        let focused = self.focused_entry().map(|entry| entry.id.clone());
+        self.entries = entries;
+        self.selected
+            .retain(|id| self.entries.iter().any(|entry| &entry.id == id));
+        self.filter.recompute(&self.entries);
+        self.cursor = focused
+            .as_deref()
+            .and_then(|id| {
+                self.filter
+                    .visible()
+                    .iter()
+                    .copied()
+                    .find(|index| self.entries.get(*index).is_some_and(|entry| entry.id == id))
+            })
+            .or_else(|| self.filter.visible().first().copied())
+            .unwrap_or(0);
+    }
+
     /// Navigation walks the visible rows; `cursor` stays an index into all
     /// entries so the renderer and hit-testing keep their usual meaning.
     pub fn move_cursor(&mut self, delta: isize) {
@@ -426,7 +451,7 @@ impl Picker {
             return self.filter_footer(width);
         }
         let marker = self.filter_marker();
-        let hint = "↑↓ mover · espacio · Enter · Esc";
+        let hint = "r actualiza · ↑↓ · espacio · Enter · Esc";
         if marker.chars().count() + hint.chars().count() + 3 <= width {
             format!("{marker} · {hint}")
         } else {
@@ -576,6 +601,7 @@ impl Picker {
             }
             KeyCode::Char('y' | 'Y') => self.copy_focused(true),
             KeyCode::Char('c' | 'C') => self.copy_focused(false),
+            KeyCode::Char('r' | 'R') => PickerInput::Refresh,
             KeyCode::Char('x' | 'X') => {
                 let pending = self.focused_entry().map(|entry| PendingClose {
                     id: entry.id.clone(),

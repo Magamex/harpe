@@ -663,9 +663,8 @@ fn picker_entries(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn open_picker(
+async fn load_picker_entries(
     control: &mut Client,
-    mode: PickerMode,
     infos: &mut HashMap<String, SessionInfo>,
     states: &mut HashMap<String, String>,
     profile_dir: &Path,
@@ -675,7 +674,7 @@ async fn open_picker(
     steps: &HashMap<String, NextKind>,
     annotations: &HashMap<String, AnnotationStatus>,
     trace: &HashMap<String, TraceStatus>,
-) -> Result<Option<Picker>> {
+) -> Result<Vec<PickerEntry>> {
     let sessions = fetch_sessions(control).await?;
     *infos = sessions
         .iter()
@@ -694,7 +693,36 @@ async fn open_picker(
         annotations,
         trace,
     );
-    let entries = picker_entries(&sessions, plain, tokens, &evidence);
+    Ok(picker_entries(&sessions, plain, tokens, &evidence))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn open_picker(
+    control: &mut Client,
+    mode: PickerMode,
+    infos: &mut HashMap<String, SessionInfo>,
+    states: &mut HashMap<String, String>,
+    profile_dir: &Path,
+    profile_config: Option<&ProfileConfig>,
+    plain: bool,
+    tokens: &Tokens,
+    steps: &HashMap<String, NextKind>,
+    annotations: &HashMap<String, AnnotationStatus>,
+    trace: &HashMap<String, TraceStatus>,
+) -> Result<Option<Picker>> {
+    let entries = load_picker_entries(
+        control,
+        infos,
+        states,
+        profile_dir,
+        profile_config,
+        plain,
+        tokens,
+        steps,
+        annotations,
+        trace,
+    )
+    .await?;
     if entries.is_empty() {
         return Ok(None);
     }
@@ -1232,6 +1260,28 @@ pub async fn run_mux(
                                             .collect();
                                         set_notice(&mut notice, format!("portapapeles: {reason}"));
                                     }
+                                }
+                            }
+                            PickerInput::Refresh => {
+                                let entries = load_picker_entries(
+                                    &mut control,
+                                    &mut infos,
+                                    &mut states,
+                                    &profile_dir,
+                                    profile_config.as_ref(),
+                                    plain,
+                                    tokens,
+                                    &steps,
+                                    &pane_annotations,
+                                    &pane_trace,
+                                )
+                                .await?;
+                                if entries.is_empty() {
+                                    picker = None;
+                                    set_notice(&mut notice, "sin sesiones");
+                                } else if let Some(active) = picker.as_mut() {
+                                    active.replace_entries(entries);
+                                    set_notice(&mut notice, "picker actualizado");
                                 }
                             }
                             PickerInput::Close(id) => {
