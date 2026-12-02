@@ -65,8 +65,10 @@ redimensionan; solo un proceso muerto conserva su último frame.
 
 `Prefijo + h` abre `Avisos · N` con los últimos 20 avisos del mux (tiempo
 relativo, `j`/`k`, `Enter`/`i` para el detalle, `y` para copiar y `Esc`/`h` para
-volver). El toast sigue igual y el historial vive en memoria: no se guarda en
-disco. Ver `docs/decisions/0108`.
+volver). También entran los avisos del pie del picker (retiro, copia, errores),
+marcados `picker ·` en la lista y con `origen:` en el detalle; el toast sigue
+igual y el historial vive en memoria: no se guarda en disco. Ver
+`docs/decisions/0108` y `docs/decisions/0109`.
 
 Cada título de panel incluye su panel de recursos compacto: memoria del child y
 sus descendientes, CPU sumada (puede superar 100% en multicore) y cantidad de
