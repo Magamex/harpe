@@ -462,6 +462,31 @@ impl Workspaces {
         }
     }
 
+    /// Adds sessions as a named tab and selects it. The name must be free in
+    /// the active workspace; fan-out uses `fan-<hash8>`.
+    pub fn add_named_tab(
+        &mut self,
+        name: String,
+        ids: Vec<String>,
+        layout: LayoutMode,
+    ) -> Result<()> {
+        if ids.is_empty() {
+            bail!("a tab needs at least one session id");
+        }
+        if name.chars().count() > 24 {
+            bail!("tab name too long");
+        }
+        let workspace = &mut self.workspaces[self.active];
+        if workspace.tabs.iter().any(|tab| tab.name == name) {
+            bail!("ya hay un tab con ese nombre");
+        }
+        let mut state = MuxState::new(pane_metas(&ids));
+        state.layout = layout;
+        workspace.tabs.push(Tab { name, state });
+        workspace.active = workspace.tabs.len() - 1;
+        Ok(())
+    }
+
     /// Adds sessions to the active tab, ignoring ids it already owns.
     pub fn add_ids_to_active_tab(&mut self, ids: Vec<String>) -> usize {
         let tab = self.tab_mut();

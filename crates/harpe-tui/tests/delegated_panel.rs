@@ -497,11 +497,21 @@ async fn depth_and_panel_limits_are_enforced_by_the_daemon() -> Result<()> {
         .unwrap_or("")
         .contains("profundidad"));
 
-    let too_many = delegate(&mut client, params).await?;
-    assert_eq!(too_many["ok"], false);
-    assert!(too_many["error"].as_str().unwrap_or("").contains("paneles"));
+    let third = delegate(&mut client, params.clone()).await?;
+    assert_eq!(third["ok"], true, "{third}");
+    assert_eq!(third["panels"], 3);
+
+    let fourth = delegate(&mut client, params).await?;
+    assert_eq!(fourth["ok"], false);
+    assert!(fourth["error"].as_str().unwrap_or("").contains("paneles"));
 
     let mut control = Client::open_retry(&daemon.pipe, 60).await?;
+    let third_id = third["id"].as_str().context("no third id")?.to_owned();
+    let third_token = third["token"]
+        .as_str()
+        .context("no third token")?
+        .to_owned();
+    close_delegated(&mut control, &third_id, &third_token).await?;
     close_delegated(&mut control, &grand_id, &grand_token).await?;
     close_delegated(&mut control, &child_id, &child_token).await?;
     assert_eq!(

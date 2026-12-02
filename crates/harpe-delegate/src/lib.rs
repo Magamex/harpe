@@ -25,7 +25,9 @@ use serde_json::json;
 pub const SCHEMA: &str = "harpe-delegate/v1";
 /// Hard limits from section 12.2 of the base document.
 pub const MAX_DEPTH: usize = 2;
-pub const MAX_PANELS: usize = 2;
+pub const MAX_PANELS: usize = 3;
+/// Maximum number of sibling worktrees in one fan-out.
+pub const FAN_MAX: usize = 3;
 /// A handoff must stay readable in a narrow panel.
 pub const MAX_PROMPT_CHARS: usize = 4_000;
 /// Only the first files are described in a prompt; all of them are hashed.
@@ -475,6 +477,12 @@ pub fn candidate_paths(repo: &Path) -> Vec<String> {
     paths
 }
 
+/// Freeze the same paths the plan would hash. The fan-out uses this once so
+/// every sibling receives the same candidate even before planning.
+pub fn candidate(repo: &Path, paths: &[String]) -> Result<(String, usize, u64)> {
+    freeze(repo, paths)
+}
+
 fn freeze(repo: &Path, paths: &[String]) -> Result<(String, usize, u64)> {
     let mut sorted = paths.to_vec();
     sorted.sort();
@@ -487,6 +495,32 @@ fn freeze(repo: &Path, paths: &[String]) -> Result<(String, usize, u64)> {
         }
     }
     Ok((candidate, sorted.len(), bytes))
+}
+
+/// Worktrees for one fan-out: `<repo>-harpe-<task|hash8>-fan1..N`, all
+/// siblings of the plain target. The caller plans every one before applying.
+pub fn fan_targets(
+    repo: &Path,
+    task: Option<&str>,
+    hash: &str,
+    count: usize,
+) -> Result<Vec<PathBuf>> {
+    ensure!(
+        (1..=FAN_MAX).contains(&count),
+        "fan-out fuera de rango: {count} (máximo {FAN_MAX})"
+    );
+    let repo = absolute(repo, Path::new("."));
+    let name = repo
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("repo");
+    let short = task
+        .map(slug)
+        .unwrap_or_else(|| hash.chars().take(8).collect());
+    let parent = repo.parent().unwrap_or_else(|| Path::new("."));
+    Ok((1..=count)
+        .map(|index| parent.join(format!("{name}-harpe-{short}-fan{index}")))
+        .collect())
 }
 
 fn target(input: &Request, candidate: &str, task: Option<&str>) -> Result<PathBuf> {

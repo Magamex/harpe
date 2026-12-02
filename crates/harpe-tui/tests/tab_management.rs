@@ -36,6 +36,38 @@ fn add_tab_creates_a_named_tab_and_selects_it() -> Result<()> {
 }
 
 #[test]
+fn add_named_tab_rejects_duplicates_long_names_and_empty_groups() -> Result<()> {
+    let mut tree = tree()?;
+    tree.add_named_tab(
+        "fan-abcdef01".into(),
+        vec!["eee".into(), "fff".into()],
+        LayoutMode::Tiled,
+    )?;
+    assert_eq!(tree.tab().name, "fan-abcdef01");
+    assert_eq!(tree.tab().state.layout, LayoutMode::Tiled);
+    assert_eq!(tree.active_ids(), vec!["eee", "fff"]);
+    assert_eq!(tree.workspaces[0].active, 2);
+
+    let duplicate = tree
+        .add_named_tab("fan-abcdef01".into(), vec!["ggg".into()], LayoutMode::Tiled)
+        .unwrap_err();
+    assert!(
+        duplicate.to_string().contains("ya hay un tab"),
+        "{duplicate}"
+    );
+    assert!(tree
+        .add_named_tab("f".repeat(25), vec!["ggg".into()], LayoutMode::Tiled)
+        .is_err());
+    assert!(tree
+        .add_named_tab("fan-vacio".into(), Vec::new(), LayoutMode::Tiled)
+        .is_err());
+    // A refused name never mutates the tree.
+    assert_eq!(tree.tab().name, "fan-abcdef01");
+    assert_eq!(tree.active_ids(), vec!["eee", "fff"]);
+    Ok(())
+}
+
+#[test]
 fn add_ids_to_active_tab_skips_duplicates() -> Result<()> {
     let mut tree = tree()?;
     assert_eq!(

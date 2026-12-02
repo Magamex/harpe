@@ -292,6 +292,9 @@ pub struct TaskChoice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DelegateForm {
     pub command: String,
+    pub command2: String,
+    pub command3: String,
+    pub command_slot: usize,
     pub reason: String,
     /// Snapshot of the task documents, in `TaskStore::list` order. The cursor
     /// starts at 0, which means `sin tarea`.
@@ -307,6 +310,9 @@ impl DelegateForm {
     pub fn new(command: impl Into<String>, paths: Vec<String>, tasks: Vec<TaskChoice>) -> Self {
         Self {
             command: command.into(),
+            command2: String::new(),
+            command3: String::new(),
+            command_slot: 0,
             reason: "explorar".to_owned(),
             tasks,
             task_cursor: 0,
@@ -324,7 +330,11 @@ impl DelegateForm {
 
     fn active_mut(&mut self) -> Option<(&mut String, usize)> {
         match self.field {
-            DelegateField::Command => Some((&mut self.command, MAX_COMMAND_CHARS)),
+            DelegateField::Command => match self.command_slot {
+                0 => Some((&mut self.command, MAX_COMMAND_CHARS)),
+                1 => Some((&mut self.command2, MAX_COMMAND_CHARS)),
+                _ => Some((&mut self.command3, MAX_COMMAND_CHARS)),
+            },
             DelegateField::Reason => Some((&mut self.reason, MAX_DELEGATE_REASON_CHARS)),
             DelegateField::Task | DelegateField::Paths => None,
         }
@@ -349,26 +359,61 @@ impl DelegateForm {
     }
 
     pub fn next_field(&mut self) {
-        self.field = match self.field {
-            DelegateField::Command => DelegateField::Reason,
-            DelegateField::Reason => DelegateField::Task,
-            DelegateField::Task => DelegateField::Paths,
-            DelegateField::Paths => DelegateField::Command,
-        };
+        match self.field {
+            DelegateField::Command if self.command_slot < 2 => {
+                self.command_slot += 1;
+            }
+            DelegateField::Command => {
+                self.command_slot = 0;
+                self.field = DelegateField::Reason;
+            }
+            DelegateField::Reason => self.field = DelegateField::Task,
+            DelegateField::Task => self.field = DelegateField::Paths,
+            DelegateField::Paths => self.field = DelegateField::Command,
+        }
     }
 
     pub fn previous_field(&mut self) {
-        self.field = match self.field {
-            DelegateField::Command => DelegateField::Paths,
-            DelegateField::Reason => DelegateField::Command,
-            DelegateField::Task => DelegateField::Reason,
-            DelegateField::Paths => DelegateField::Task,
-        };
+        match self.field {
+            DelegateField::Command if self.command_slot > 0 => {
+                self.command_slot -= 1;
+            }
+            DelegateField::Command => self.field = DelegateField::Paths,
+            DelegateField::Reason => {
+                self.field = DelegateField::Command;
+                self.command_slot = 2;
+            }
+            DelegateField::Task => self.field = DelegateField::Reason,
+            DelegateField::Paths => self.field = DelegateField::Task,
+        }
+    }
+
+    /// The command shown on slot `index` (0-based).
+    pub fn command_at(&self, index: usize) -> &str {
+        match index {
+            0 => &self.command,
+            1 => &self.command2,
+            _ => &self.command3,
+        }
+    }
+
+    /// Preview for one command slot, with the same tail clipping as typing.
+    pub fn command_preview(&self, slot: usize, width: usize) -> String {
+        tail_preview(self.command_at(slot), width)
+    }
+
+    /// Non-empty commands, trimmed and in slot order.
+    pub fn commands(&self) -> Vec<String> {
+        [&self.command, &self.command2, &self.command3]
+            .into_iter()
+            .map(|slot| slot.trim().to_owned())
+            .filter(|slot| !slot.is_empty())
+            .collect()
     }
 
     pub fn preview(&self, field: DelegateField, width: usize) -> String {
         let text = match field {
-            DelegateField::Command => &self.command,
+            DelegateField::Command => self.command_at(self.command_slot),
             DelegateField::Reason => &self.reason,
             DelegateField::Task | DelegateField::Paths => return String::new(),
         };
@@ -489,6 +534,7 @@ impl DelegateForm {
     pub fn request(&self) -> DelegateFormRequest {
         DelegateFormRequest {
             command: self.command.clone(),
+            commands: self.commands(),
             reason: self.reason.clone(),
             task: self.selected_task_id().to_owned(),
             paths: self
@@ -503,7 +549,10 @@ impl DelegateForm {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DelegateFormRequest {
+    /// Slot 1, kept for callers that only read the first command.
     pub command: String,
+    /// Every non-empty slot, in order (1 to 3 commands).
+    pub commands: Vec<String>,
     pub reason: String,
     pub task: String,
     pub paths: Vec<String>,
@@ -529,6 +578,18 @@ pub struct PendingDelegate {
     pub bytes: u64,
     pub warnings: Vec<String>,
     pub prompt: String,
+    /// Present when this is a fan-out: the shared totals and every command.
+    pub fan: Option<FanInfo>,
+}
+
+/// Shared data for the fan confirmation; each sibling keeps its own worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FanInfo {
+    pub total: usize,
+    pub hash: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub commands: Vec<String>,
 }
 
 pub(crate) fn flat_bounded(text: &str, max: usize) -> String {
@@ -615,7 +676,24 @@ impl PendingDelegate {
             .first()
             .map(|program| flat_bounded(program, 48))
             .unwrap_or_default();
-        lines.push(format!("comando: {program} · handoff oculto"));
+        if let Some(fan) = &self.fan {
+            lines.push(format!(
+                "fan: {} worktrees · hash {} · {} archivos · {}",
+                fan.total,
+                fan.hash.chars().take(8).collect::<String>(),
+                fan.files,
+                format_bytes(fan.bytes)
+            ));
+            for (index, command) in fan.commands.iter().take(3).enumerate() {
+                lines.push(format!(
+                    "comando {}: {} · handoff oculto",
+                    index + 1,
+                    flat_bounded(command, 36)
+                ));
+            }
+        } else {
+            lines.push(format!("comando: {program} · handoff oculto"));
+        }
         if let Some(warning) = self.warnings.first() {
             lines.push(format!("aviso: {}", flat_bounded(warning, 56)));
         }

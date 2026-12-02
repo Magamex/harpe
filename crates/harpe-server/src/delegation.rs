@@ -14,7 +14,9 @@ use harpe_guard::check_target;
 use serde_json::{json, Value};
 
 pub const MAX_DEPTH: usize = 2;
-pub const MAX_PANELS: usize = 2;
+/// One source of truth with the delegation motor: a fan-out of 3 must pass
+/// both the read-only planner and the daemon.
+pub use harpe_delegate::MAX_PANELS;
 pub const MAX_PROMPT_CHARS: usize = 4_000;
 pub const MAX_AUDIT_LINES: usize = 200;
 

@@ -775,6 +775,7 @@ fn pending_delegate() -> PendingDelegate {
         bytes: 2048,
         warnings: vec!["worktree fuera del repo".to_owned()],
         prompt: "HANDOFF SECRETO".to_owned(),
+        fan: None,
     }
 }
 
@@ -812,7 +813,9 @@ fn delegate_form_tabs_and_enter_returns_the_bounded_request() {
             title: "Primera".to_owned(),
         }],
     );
-    picker.handle_key(key(KeyCode::Tab));
+    for _ in 0..3 {
+        picker.handle_key(key(KeyCode::Tab));
+    }
     assert_eq!(
         picker.delegate_form.as_ref().map(|form| form.field),
         Some(DelegateField::Reason)
@@ -1024,8 +1027,8 @@ fn the_path_field_starts_with_every_candidate_and_only_selected_paths_plan() {
     assert_eq!(form.paths.len(), 3);
     assert!(form.paths.iter().all(|choice| choice.selected));
 
-    // Command -> Reason -> Task -> Paths.
-    for _ in 0..3 {
+    // Command 1 -> Command 2 -> Command 3 -> Reason -> Task -> Paths.
+    for _ in 0..5 {
         picker.handle_key(key(KeyCode::Tab));
     }
     assert_eq!(
@@ -1077,7 +1080,7 @@ fn the_path_window_follows_the_cursor_and_the_title_names_it() {
         .map(|index| format!("src/modulo-{index:02}.rs"))
         .collect();
     picker.begin_delegate_form("opencode".to_owned(), paths, Vec::new());
-    for _ in 0..3 {
+    for _ in 0..5 {
         picker.handle_key(key(KeyCode::Tab));
     }
     assert_eq!(
@@ -1129,9 +1132,10 @@ fn the_task_field_starts_at_none_and_plans_the_selected_id() {
     assert_eq!(form.task_summary(40), "tarea: sin tarea");
     assert_eq!(form.task_row(0, 40), "> sin tarea");
 
-    // Command -> Reason -> Task.
-    picker.handle_key(key(KeyCode::Tab));
-    picker.handle_key(key(KeyCode::Tab));
+    // Command 1/2/3 -> Reason -> Task.
+    for _ in 0..4 {
+        picker.handle_key(key(KeyCode::Tab));
+    }
     assert_eq!(
         picker.delegate_form.as_ref().map(|form| form.field),
         Some(DelegateField::Task)
@@ -1150,8 +1154,9 @@ fn the_task_field_starts_at_none_and_plans_the_selected_id() {
     // Reopening and returning to row 0 plans without a task id.
     let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
     picker.begin_delegate_form("opencode".to_owned(), Vec::new(), tasks);
-    picker.handle_key(key(KeyCode::Tab));
-    picker.handle_key(key(KeyCode::Tab));
+    for _ in 0..4 {
+        picker.handle_key(key(KeyCode::Tab));
+    }
     picker.handle_key(key(KeyCode::Char('j')));
     picker.handle_key(key(KeyCode::Char('k')));
     match picker.handle_key(key(KeyCode::Enter)) {
@@ -1170,8 +1175,9 @@ fn the_task_window_follows_the_cursor_and_bounds_titles() {
         .collect();
     let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
     picker.begin_delegate_form("opencode".to_owned(), Vec::new(), tasks);
-    picker.handle_key(key(KeyCode::Tab));
-    picker.handle_key(key(KeyCode::Tab));
+    for _ in 0..4 {
+        picker.handle_key(key(KeyCode::Tab));
+    }
     let form = picker.delegate_form.as_ref().unwrap();
     assert_eq!(form.task_count(), 13);
     assert_eq!(form.task_window(5), 0);

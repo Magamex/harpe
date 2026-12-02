@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use harpe_delegate::{apply, plan, prune, reasons, remove, Reason, Request, PRUNE_SCHEMA, SCHEMA};
+use harpe_delegate::{
+    apply, fan_targets, plan, prune, reasons, remove, Reason, Request, FAN_MAX, MAX_PANELS,
+    PRUNE_SCHEMA, SCHEMA,
+};
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
 
 struct TempDir {
@@ -259,13 +262,46 @@ fn depth_and_panel_limits_are_declared_and_enforced() {
     assert_eq!(outcome.next_depth, 1);
     assert_eq!(outcome.next_panels, 1);
     assert_eq!(outcome.max_depth, 2);
-    assert_eq!(outcome.max_panels, 2);
+    assert_eq!(outcome.max_panels, MAX_PANELS);
+    assert_eq!(MAX_PANELS, 3);
 
     input.depth = 2;
     assert!(plan(&input).is_err());
     input.depth = 0;
     input.panels = 2;
+    assert!(plan(&input).is_ok(), "the third panel is allowed");
+    input.panels = 3;
     assert!(plan(&input).unwrap_err().to_string().contains("paneles"));
+}
+
+#[test]
+fn fan_targets_are_distinct_siblings_named_by_task_or_hash() {
+    let root = TempDir::new("fan");
+    let repo = root.path.join("repo");
+    let hash = "abcdef0123456789";
+    let by_task = fan_targets(&repo, Some("t1"), hash, 3).unwrap();
+    assert_eq!(by_task.len(), FAN_MAX);
+    let plain = root.path.join("repo-harpe-t1");
+    assert!(by_task.iter().all(|path| path != &plain));
+    for (index, path) in by_task.iter().enumerate() {
+        assert!(path
+            .to_string_lossy()
+            .ends_with(&format!("repo-harpe-t1-fan{}", index + 1)));
+    }
+    let mut unique = by_task.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 3);
+
+    let by_hash = fan_targets(&repo, None, hash, 2).unwrap();
+    assert_eq!(by_hash.len(), 2);
+    assert!(by_hash[0]
+        .to_string_lossy()
+        .ends_with("repo-harpe-abcdef01-fan1"));
+    assert!(by_hash[1]
+        .to_string_lossy()
+        .ends_with("repo-harpe-abcdef01-fan2"));
+    assert!(fan_targets(&repo, Some("t1"), hash, 4).is_err());
 }
 
 #[test]

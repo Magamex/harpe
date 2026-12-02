@@ -13,7 +13,8 @@ use crossterm::event::{
 };
 use harpe_client::pipe::{request, Client};
 use harpe_delegate::{
-    apply as apply_delegation, list as delegation_list, plan as plan_delegation,
+    apply as apply_delegation, candidate as delegate_candidate,
+    fan_targets as delegate_fan_targets, list as delegation_list, plan as plan_delegation,
     record as record_delegation, remove as remove_delegation, Request as DelegateRequest,
 };
 use harpe_emulator::{Emulator, ScreenSnapshot, TextRange};
@@ -45,6 +46,7 @@ use crate::copy::{
     CopyAction, CopyState,
 };
 use crate::delegation::{project_paths, with_handoff};
+use crate::fanout::{self, FAN_MAX};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
 use crate::history::{
     age_label, detail_lines as history_lines, visible as history_visible, NoticeEntry, NoticeLog,
@@ -62,7 +64,7 @@ use crate::notify::{Mode as NotifyMode, Notifier};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{
     flat_bounded, notice_first, picker_rect, picker_row_at, wrap_route, DelegateField,
-    DelegateFormRequest, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
+    DelegateFormRequest, FanInfo, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
     PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
 use crate::rename::{RenameForm, RenameTarget};
@@ -1310,6 +1312,82 @@ fn delegate_apply_request(repo: &Path, pending: &PendingDelegate) -> DelegateReq
     }
 }
 
+/// Plan every sibling before any apply. The first plan's candidate is frozen
+/// for the group; `fan_targets` names the worktrees and the prompts stay equal
+/// except for the `Worktree aislado:` line.
+fn plan_fan_batch(
+    repo: &Path,
+    form: &DelegateFormRequest,
+    parent: &str,
+) -> Result<Vec<PendingDelegate>> {
+    let commands = form.commands.clone();
+    if commands.is_empty() {
+        bail!("comando vacío");
+    }
+    if commands.len() > FAN_MAX {
+        bail!("fan-out: máximo {FAN_MAX} comandos");
+    }
+    let (hash, _, _) = delegate_candidate(repo, &form.paths)?;
+    let task = form.task.trim();
+    let task_opt = (!task.is_empty()).then(|| task.to_owned());
+    let targets = delegate_fan_targets(repo, task_opt.as_deref(), &hash, commands.len())?;
+    let reason = form.reason.trim().to_ascii_lowercase();
+    let mut parsed_commands = Vec::with_capacity(commands.len());
+    let mut plans = Vec::with_capacity(commands.len());
+    for (index, text) in commands.iter().enumerate() {
+        let command = match split_command_line(text) {
+            Ok(command) if command.first().is_some_and(|program| !program.is_empty()) => command,
+            Ok(_) => bail!("comando vacío"),
+            Err(message) => bail!("{message}"),
+        };
+        let request = DelegateRequest {
+            repo: repo.to_path_buf(),
+            dir: repo.join(".harpe"),
+            task: task_opt.clone(),
+            reason: Some(reason.clone()),
+            worktree: Some(targets[index].clone()),
+            allow_inside: false,
+            depth: 0,
+            panels: index,
+            paths: form.paths.clone(),
+        };
+        let plan = plan_delegation(&request)?;
+        parsed_commands.push(command);
+        plans.push(plan);
+    }
+    let frozen = fanout::fan_preflight(&plans)?;
+    let total = plans.len();
+    let files: usize = plans.iter().map(|plan| plan.files).sum();
+    let bytes: u64 = plans.iter().map(|plan| plan.bytes).sum();
+    let fan = FanInfo {
+        total,
+        hash: frozen,
+        files,
+        bytes,
+        commands: commands.clone(),
+    };
+    let mut pending = Vec::with_capacity(total);
+    for (index, plan) in plans.into_iter().enumerate() {
+        let command = with_handoff(parsed_commands[index].clone(), &plan.prompt)?;
+        pending.push(PendingDelegate {
+            parent: parent.to_owned(),
+            command,
+            original_command: commands[index].clone(),
+            reason: plan.reason.label().to_owned(),
+            task: plan.task.clone(),
+            paths: form.paths.clone(),
+            worktree: plan.worktree.clone(),
+            candidate: plan.candidate.clone(),
+            files: plan.files,
+            bytes: plan.bytes,
+            warnings: plan.warnings.clone(),
+            prompt: plan.prompt.clone(),
+            fan: Some(fan.clone()),
+        });
+    }
+    Ok(pending)
+}
+
 /// Runs a full-screen multiplexor until the prefix quit/detach action.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_mux(
@@ -1451,6 +1529,9 @@ pub async fn run_mux(
     // terminal is focused again, so re-announce it before forwarding keys.
     let mut terminal_focused = true;
     let mut picker: Option<Picker> = None;
+    // The sibling plans of an approved fan-out; boxed to keep the mux future
+    // stack-neutral. Cleared on cancel, a new form or a completed delegate.
+    let mut fan_pending: Option<Box<Vec<PendingDelegate>>> = None;
     let mut notice = NoticeLog::default();
     let mut last_picker_notice: Option<String> = None;
     // Boxed so the very large mux future does not grow its stack frame.
@@ -1500,6 +1581,12 @@ pub async fn run_mux(
         // A picker footer notice belongs to the same history as the toast,
         // even though it is not a toast itself.
         mirror_picker_notice(&picker, &mut notice, &mut last_picker_notice);
+        // A fan is only armed while its form or confirmation is on screen.
+        if picker.as_ref().is_some_and(|active| {
+            active.delegate_form.is_none() && active.pending_delegate.is_none()
+        }) {
+            fan_pending = None;
+        }
         // Every pane gets its own slice of the budget. With a single shared
         // deadline an idle first pane consumed all 8 ms and later panes were
         // never polled; their output only appeared after the first pane had
@@ -1994,7 +2081,10 @@ pub async fn run_mux(
                         };
                         match handled {
                             PickerInput::None => {}
-                            PickerInput::Cancel => picker = None,
+                            PickerInput::Cancel => {
+                                fan_pending = None;
+                                picker = None;
+                            }
                             PickerInput::Confirm(ids) => {
                                 picker = None;
                                 let ids: Vec<String> = ids
@@ -2655,6 +2745,7 @@ pub async fn run_mux(
                                 }
                             }
                             PickerInput::BeginDelegate(command) => {
+                                fan_pending = None;
                                 let Some(repo) = mux_cwd.clone() else {
                                     set_notice(&mut notice, "delegar: cwd desconocido");
                                     continue;
@@ -2666,10 +2757,68 @@ pub async fn run_mux(
                                 }
                             }
                             PickerInput::PlanDelegate(form) => {
+                                fan_pending = None;
                                 let Some(repo) = mux_cwd.clone() else {
                                     set_notice(&mut notice, "delegar: cwd desconocido");
                                     continue;
                                 };
+                                if form.commands.is_empty() {
+                                    set_notice(&mut notice, "comando vacío");
+                                    continue;
+                                }
+                                let focused = tree.tab().state.focused;
+                                let Some(parent) = tree
+                                    .tab()
+                                    .state
+                                    .panes
+                                    .get(focused)
+                                    .map(|pane| pane.id.clone())
+                                else {
+                                    set_notice(&mut notice, "delegar: sin panel padre");
+                                    continue;
+                                };
+                                if form.commands.len() > 1 {
+                                    if form.command.trim().is_empty() {
+                                        set_notice(
+                                            &mut notice,
+                                            "fan-out: el comando 1 no puede estar vacío",
+                                        );
+                                        continue;
+                                    }
+                                    if let Err(error) = fanout::fan_allowed(
+                                        infos.get(&parent).is_some_and(|info| info.delegated),
+                                    ) {
+                                        set_notice(&mut notice, error.to_string());
+                                        continue;
+                                    }
+                                    let batch = match plan_fan_batch(&repo, &form, &parent) {
+                                        Ok(batch) => batch,
+                                        Err(error) => {
+                                            set_notice(
+                                                &mut notice,
+                                                format!("fan: {}", error.root_cause()),
+                                            );
+                                            continue;
+                                        }
+                                    };
+                                    let base = fanout::fan_tab_name(&batch[0].candidate, &[]);
+                                    let taken = tree.workspaces.iter().flat_map(|workspace| {
+                                        workspace.tabs.iter().map(|tab| tab.name.clone())
+                                    });
+                                    if taken.into_iter().any(|name| name == base) {
+                                        set_notice(
+                                            &mut notice,
+                                            format!("fan: ya hay un tab {base}"),
+                                        );
+                                        continue;
+                                    }
+                                    let first = batch[0].clone();
+                                    fan_pending = Some(Box::new(batch));
+                                    if let Some(active) = picker.as_mut() {
+                                        active.begin_delegate_confirm(first);
+                                    }
+                                    continue;
+                                }
                                 let original_command = form.command.clone();
                                 let command = match split_command_line(&form.command) {
                                     Ok(command)
@@ -2713,17 +2862,6 @@ pub async fn run_mux(
                                         continue;
                                     }
                                 };
-                                let focused = tree.tab().state.focused;
-                                let Some(parent) = tree
-                                    .tab()
-                                    .state
-                                    .panes
-                                    .get(focused)
-                                    .map(|pane| pane.id.clone())
-                                else {
-                                    set_notice(&mut notice, "delegar: sin panel padre");
-                                    continue;
-                                };
                                 let pending = PendingDelegate {
                                     parent,
                                     command,
@@ -2737,177 +2875,272 @@ pub async fn run_mux(
                                     bytes: plan.bytes,
                                     warnings: plan.warnings,
                                     prompt: plan.prompt,
+                                    fan: None,
                                 };
                                 if let Some(active) = picker.as_mut() {
                                     active.begin_delegate_confirm(pending);
                                 }
                             }
                             PickerInput::Delegate(pending) => {
+                                let batch = fan_pending
+                                    .take()
+                                    .map(|batch| *batch)
+                                    .unwrap_or_else(|| vec![pending.clone()]);
+                                let multi = batch.len() > 1;
+                                let total = batch.len();
+                                let frozen = batch[0].candidate.clone();
                                 let Some(repo) = mux_cwd.clone() else {
                                     set_notice(&mut notice, "delegar: cwd desconocido");
                                     continue;
                                 };
-                                let apply_request = delegate_apply_request(&repo, &pending);
-                                let applied = match apply_delegation(&apply_request, true) {
-                                    Ok(applied) => applied,
-                                    Err(error) => {
-                                        set_notice(
-                                            &mut notice,
-                                            format!("delegar: {}", error.root_cause()),
-                                        );
-                                        continue;
-                                    }
-                                };
-                                let worktree = applied.worktree.clone();
-                                let worktree_label = worktree.display().to_string();
-                                if applied.candidate != pending.candidate {
-                                    set_notice(
-                                        &mut notice,
-                                        format!(
-                                            "delegar: el candidato cambió; worktree en {worktree_label}"
-                                        ),
-                                    );
-                                    continue;
-                                }
-                                let params = json!({
-                                    "id": pending.parent,
-                                    "token": tokens.get(&pending.parent).cloned(),
-                                    "worktree": worktree.clone(),
-                                    "repo": repo,
-                                    "allow_inside": false,
-                                    "command": pending.command.clone(),
-                                    "prompt": pending.prompt,
-                                    "reason": pending.reason,
-                                    "task": pending.task,
-                                    "candidate": pending.candidate,
-                                    "approve": true,
-                                    "cols": cols,
-                                    "rows": rows,
-                                });
-                                match control.request(request("session.delegate", params)).await {
-                                    Ok(response) => {
-                                        if let Some(error) = response.get("error") {
-                                            let reason = error
-                                                .as_str()
-                                                .map_or_else(|| error.to_string(), str::to_owned);
+
+                                // Apply every sibling before launching any panel:
+                                // a later failure leaves worktrees, never orphan
+                                // panels from a half-applied group.
+                                let mut applied_group = Vec::with_capacity(total);
+                                let mut aborted = false;
+                                for (index, sibling) in batch.iter().enumerate() {
+                                    let apply_request = delegate_apply_request(&repo, sibling);
+                                    let applied = match apply_delegation(&apply_request, true) {
+                                        Ok(applied) => applied,
+                                        Err(error) => {
                                             set_notice(
                                                 &mut notice,
-                                                format!(
-                                                    "worktree {worktree_label}; panel no lanzado: {reason}"
-                                                ),
-                                            );
-                                            continue;
-                                        }
-                                        let Some(id) = response
-                                            .get("id")
-                                            .and_then(Value::as_str)
-                                            .map(str::to_owned)
-                                        else {
-                                            set_notice(
-                                                &mut notice,
-                                                "delegar: respuesta sin id de panel",
-                                            );
-                                            continue;
-                                        };
-                                        let Some(token) =
-                                            response.get("token").and_then(Value::as_str)
-                                        else {
-                                            set_notice(
-                                                &mut notice,
-                                                "delegar: respuesta sin token de panel",
-                                            );
-                                            continue;
-                                        };
-                                        tokens.insert(id.clone(), token.to_owned());
-                                        // Refresh the public view so attach and
-                                        // rendering see the delegated flag. If the
-                                        // refresh fails, a conservative synthetic
-                                        // entry keeps the panel reachable.
-                                        let mut refreshed = false;
-                                        if let Ok(response) = control
-                                            .request(request("session.list", json!({})))
-                                            .await
-                                        {
-                                            if let Ok(list) =
-                                                serde_json::from_value::<Vec<SessionInfo>>(response)
-                                            {
-                                                infos = list
-                                                    .into_iter()
-                                                    .map(|info| (info.id.clone(), info))
-                                                    .collect();
-                                                states = infos
-                                                    .iter()
-                                                    .map(|(id, info)| {
-                                                        (id.clone(), info.state.clone())
-                                                    })
-                                                    .collect();
-                                                trust = PanelTrust::new(&infos);
-                                                refreshed = true;
-                                            }
-                                        }
-                                        if !refreshed {
-                                            infos.insert(
-                                                id.clone(),
-                                                SessionInfo {
-                                                    id: id.clone(),
-                                                    command: pending.command.clone(),
-                                                    alive: true,
-                                                    cols,
-                                                    rows,
-                                                    state: "Unknown".to_owned(),
-                                                    needs_decision: false,
-                                                    lines: 0,
-                                                    bytes: 0,
-                                                    limit_lines: 0,
-                                                    pid: None,
-                                                    usage: ResourceUsage::default(),
-                                                    delegated: true,
-                                                    worktree: Some(worktree.clone()),
-                                                    repo: Some(repo.clone()),
+                                                if multi {
+                                                    fanout::fan_partial(
+                                                        index,
+                                                        total,
+                                                        &error.root_cause().to_string(),
+                                                    )
+                                                } else {
+                                                    format!("delegar: {}", error.root_cause())
                                                 },
                                             );
-                                            states.insert(id.clone(), "Unknown".to_owned());
-                                            trust = PanelTrust::new(&infos);
+                                            aborted = true;
+                                            break;
                                         }
-                                        picker = None;
-                                        let layout = tree.tab().state.layout;
-                                        match mode {
-                                            PickerMode::NewTab => {
-                                                if let Err(error) =
-                                                    tree.add_tab(vec![id.clone()], layout)
-                                                {
-                                                    set_notice(
-                                                        &mut notice,
-                                                        format!(
-                                                            "delegado fuera de tab: {}",
-                                                            error.root_cause()
-                                                        ),
-                                                    );
-                                                }
-                                            }
-                                            PickerMode::AddToTab => {
-                                                tree.add_ids_to_active_tab(vec![id.clone()]);
-                                            }
-                                        }
-                                        reattach_active(
-                                            &mut panes,
-                                            &mut tree,
-                                            pipe,
-                                            &infos,
-                                            tokens,
-                                            (cols, rows),
-                                            terminal_focused,
-                                        )
-                                        .await?;
-                                        set_notice(&mut notice, "delegado creado · panel aislado");
+                                    };
+                                    if applied.candidate != frozen {
+                                        set_notice(
+                                            &mut notice,
+                                            if multi {
+                                                fanout::fan_partial(
+                                                    index,
+                                                    total,
+                                                    "el candidato cambió",
+                                                )
+                                            } else {
+                                                format!(
+                                                    "delegar: el candidato cambió; worktree en {}",
+                                                    applied.worktree.display()
+                                                )
+                                            },
+                                        );
+                                        aborted = true;
+                                        break;
                                     }
-                                    Err(error) => set_notice(
-                                        &mut notice,
-                                        format!(
-                                            "worktree {worktree_label}; panel no lanzado: {}",
-                                            error.root_cause()
+                                    applied_group.push((sibling.clone(), applied));
+                                }
+                                if aborted {
+                                    continue;
+                                }
+
+                                let mut launched: Vec<(String, usize)> = Vec::new();
+                                for (index, (sibling, applied)) in applied_group.iter().enumerate()
+                                {
+                                    let worktree = applied.worktree.clone();
+                                    let worktree_label = worktree.display().to_string();
+                                    let params = json!({
+                                        "id": sibling.parent,
+                                        "token": tokens.get(&sibling.parent).cloned(),
+                                        "worktree": worktree.clone(),
+                                        "repo": repo,
+                                        "allow_inside": false,
+                                        "command": sibling.command.clone(),
+                                        "prompt": sibling.prompt,
+                                        "reason": sibling.reason,
+                                        "task": sibling.task,
+                                        "candidate": sibling.candidate,
+                                        "approve": true,
+                                        "panels": index + 1,
+                                        "cols": cols,
+                                        "rows": rows,
+                                    });
+                                    match control.request(request("session.delegate", params)).await
+                                    {
+                                        Ok(response) => {
+                                            if let Some(error) = response.get("error") {
+                                                let reason = error.as_str().map_or_else(
+                                                    || error.to_string(),
+                                                    str::to_owned,
+                                                );
+                                                set_notice(
+                                                    &mut notice,
+                                                    format!(
+                                                        "worktree {worktree_label}; panel no lanzado: {reason}"
+                                                    ),
+                                                );
+                                                continue;
+                                            }
+                                            let Some(id) = response
+                                                .get("id")
+                                                .and_then(Value::as_str)
+                                                .map(str::to_owned)
+                                            else {
+                                                set_notice(
+                                                    &mut notice,
+                                                    "delegar: respuesta sin id de panel",
+                                                );
+                                                continue;
+                                            };
+                                            let Some(token) =
+                                                response.get("token").and_then(Value::as_str)
+                                            else {
+                                                set_notice(
+                                                    &mut notice,
+                                                    "delegar: respuesta sin token de panel",
+                                                );
+                                                continue;
+                                            };
+                                            tokens.insert(id.clone(), token.to_owned());
+                                            launched.push((id, index));
+                                        }
+                                        Err(error) => set_notice(
+                                            &mut notice,
+                                            format!(
+                                                "worktree {worktree_label}; panel no lanzado: {}",
+                                                error.root_cause()
+                                            ),
                                         ),
-                                    ),
+                                    }
+                                }
+                                if launched.is_empty() {
+                                    set_notice(&mut notice, "delegar: sin paneles nuevos");
+                                    continue;
+                                }
+
+                                // Refresh once so attach and rendering see the
+                                // delegated flag; fall back to synthetic entries.
+                                let mut refreshed = false;
+                                if let Ok(response) =
+                                    control.request(request("session.list", json!({}))).await
+                                {
+                                    if let Ok(list) =
+                                        serde_json::from_value::<Vec<SessionInfo>>(response)
+                                    {
+                                        infos = list
+                                            .into_iter()
+                                            .map(|info| (info.id.clone(), info))
+                                            .collect();
+                                        states = infos
+                                            .iter()
+                                            .map(|(id, info)| (id.clone(), info.state.clone()))
+                                            .collect();
+                                        trust = PanelTrust::new(&infos);
+                                        refreshed = true;
+                                    }
+                                }
+                                if !refreshed {
+                                    for (id, index) in &launched {
+                                        let sibling = &applied_group[*index].0;
+                                        infos.insert(
+                                            id.clone(),
+                                            SessionInfo {
+                                                id: id.clone(),
+                                                command: sibling.command.clone(),
+                                                alive: true,
+                                                cols,
+                                                rows,
+                                                state: "Unknown".to_owned(),
+                                                needs_decision: false,
+                                                lines: 0,
+                                                bytes: 0,
+                                                limit_lines: 0,
+                                                pid: None,
+                                                usage: ResourceUsage::default(),
+                                                delegated: true,
+                                                worktree: Some(sibling.worktree.clone()),
+                                                repo: Some(repo.clone()),
+                                            },
+                                        );
+                                        states.insert(id.clone(), "Unknown".to_owned());
+                                    }
+                                    trust = PanelTrust::new(&infos);
+                                }
+
+                                picker = None;
+                                let layout = tree.tab().state.layout;
+                                if multi {
+                                    let names: Vec<String> = tree
+                                        .workspaces
+                                        .iter()
+                                        .flat_map(|workspace| {
+                                            workspace.tabs.iter().map(|tab| tab.name.clone())
+                                        })
+                                        .collect();
+                                    let tab_name = fanout::fan_tab_name(&frozen, &names);
+                                    let ids: Vec<String> =
+                                        launched.iter().map(|(id, _)| id.clone()).collect();
+                                    match tree.add_named_tab(tab_name.clone(), ids, layout) {
+                                        Ok(()) => {
+                                            reattach_active(
+                                                &mut panes,
+                                                &mut tree,
+                                                pipe,
+                                                &infos,
+                                                tokens,
+                                                (cols, rows),
+                                                terminal_focused,
+                                            )
+                                            .await?;
+                                            set_notice(
+                                                &mut notice,
+                                                if launched.len() == total {
+                                                    format!("fan: {total} paneles en {tab_name}")
+                                                } else {
+                                                    format!(
+                                                        "fan: {} de {total} paneles en {tab_name}",
+                                                        launched.len()
+                                                    )
+                                                },
+                                            );
+                                        }
+                                        Err(error) => set_notice(
+                                            &mut notice,
+                                            format!("fan: {}", error.root_cause()),
+                                        ),
+                                    }
+                                } else {
+                                    let id = launched[0].0.clone();
+                                    match mode {
+                                        PickerMode::NewTab => {
+                                            if let Err(error) =
+                                                tree.add_tab(vec![id.clone()], layout)
+                                            {
+                                                set_notice(
+                                                    &mut notice,
+                                                    format!(
+                                                        "delegado fuera de tab: {}",
+                                                        error.root_cause()
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                        PickerMode::AddToTab => {
+                                            tree.add_ids_to_active_tab(vec![id.clone()]);
+                                        }
+                                    }
+                                    reattach_active(
+                                        &mut panes,
+                                        &mut tree,
+                                        pipe,
+                                        &infos,
+                                        tokens,
+                                        (cols, rows),
+                                        terminal_focused,
+                                    )
+                                    .await?;
+                                    set_notice(&mut notice, "delegado creado · panel aislado");
                                 }
                             }
                             PickerInput::Create(new_session) => {
@@ -4058,45 +4291,43 @@ pub async fn run_mux(
                         }
                     } else if let Some(form) = &active.delegate_form {
                         let inner_width = rect.width.saturating_sub(2);
-                        let command_prompt = "comando: ";
                         let reason_prompt = "motivo: ";
-                        let command_available =
-                            usize::from(inner_width).saturating_sub(command_prompt.chars().count());
                         let reason_available =
                             usize::from(inner_width).saturating_sub(reason_prompt.chars().count());
-                        let command_preview =
-                            form.preview(DelegateField::Command, command_available);
-                        let reason_preview = form.preview(DelegateField::Reason, reason_available);
-                        for (field, prompt, preview, line) in [
-                            (
-                                DelegateField::Command,
-                                command_prompt,
-                                command_preview.as_str(),
-                                1_u16,
-                            ),
-                            (
-                                DelegateField::Reason,
-                                reason_prompt,
-                                reason_preview.as_str(),
-                                2_u16,
-                            ),
-                        ] {
-                            let style = if field == form.field {
+                        for slot in 0..3 {
+                            let prompt = format!("comando {}: ", slot + 1);
+                            let available =
+                                usize::from(inner_width).saturating_sub(prompt.chars().count());
+                            let preview = form.command_preview(slot, available);
+                            let style = if form.field == DelegateField::Command
+                                && form.command_slot == slot
+                            {
                                 Style::default().fg(Color::Yellow)
                             } else {
                                 Style::default()
                             };
                             frame.render_widget(
                                 Paragraph::new(format!("{prompt}{preview}")).style(style),
-                                Rect::new(rect.x + 1, rect.y + line, inner_width, 1),
+                                Rect::new(rect.x + 1, rect.y + 1 + slot as u16, inner_width, 1),
                             );
                         }
+                        let reason_preview = form.preview(DelegateField::Reason, reason_available);
+                        let reason_style = if form.field == DelegateField::Reason {
+                            Style::default().fg(Color::Yellow)
+                        } else {
+                            Style::default()
+                        };
+                        frame.render_widget(
+                            Paragraph::new(format!("{reason_prompt}{reason_preview}"))
+                                .style(reason_style),
+                            Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
+                        );
 
                         let tasks_focused = form.field == DelegateField::Task;
                         let paths_focused = form.field == DelegateField::Paths;
                         let selected_paths = form.selected_paths();
                         let total_paths = form.paths.len();
-                        if rect.height >= 7 {
+                        if rect.height >= 9 {
                             if tasks_focused {
                                 frame.render_widget(
                                     Paragraph::new(format!(
@@ -4104,14 +4335,14 @@ pub async fn run_mux(
                                         form.task_count()
                                     ))
                                     .style(Style::default().fg(Color::Yellow)),
-                                    Rect::new(rect.x + 1, rect.y + 3, inner_width, 1),
+                                    Rect::new(rect.x + 1, rect.y + 5, inner_width, 1),
                                 );
-                                let available = usize::from(rect.height.saturating_sub(5));
+                                let available = usize::from(rect.height.saturating_sub(7));
                                 let start = form.task_window(available);
                                 for (offset, index) in
                                     (start..form.task_count()).take(available).enumerate()
                                 {
-                                    let y = rect.y.saturating_add(4).saturating_add(offset as u16);
+                                    let y = rect.y.saturating_add(6).saturating_add(offset as u16);
                                     if y >= rect.y.saturating_add(rect.height).saturating_sub(1) {
                                         break;
                                     }
@@ -4132,11 +4363,11 @@ pub async fn run_mux(
                                 frame.render_widget(
                                     Paragraph::new(form.task_summary(usize::from(inner_width)))
                                         .style(Style::default().fg(Color::Gray)),
-                                    Rect::new(rect.x + 1, rect.y + 3, inner_width, 1),
+                                    Rect::new(rect.x + 1, rect.y + 5, inner_width, 1),
                                 );
                             }
                         }
-                        if !tasks_focused && rect.height >= 7 {
+                        if !tasks_focused && rect.height >= 9 {
                             if paths_focused {
                                 frame.render_widget(
                                     Paragraph::new(format!(
@@ -4144,16 +4375,14 @@ pub async fn run_mux(
                                          a todas · Enter planifica"
                                     ))
                                     .style(Style::default().fg(Color::Yellow)),
-                                    Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
+                                    Rect::new(rect.x + 1, rect.y + 6, inner_width, 1),
                                 );
-                                // The modal does not grow: the window uses the
-                                // rows between the header and the footer.
-                                let available = usize::from(rect.height.saturating_sub(6));
+                                let available = usize::from(rect.height.saturating_sub(8));
                                 let start = form.path_window(available);
                                 for (offset, index) in
                                     (start..total_paths).take(available).enumerate()
                                 {
-                                    let y = rect.y.saturating_add(5).saturating_add(offset as u16);
+                                    let y = rect.y.saturating_add(7).saturating_add(offset as u16);
                                     if y >= rect.y.saturating_add(rect.height).saturating_sub(1) {
                                         break;
                                     }
@@ -4176,7 +4405,7 @@ pub async fn run_mux(
                                         "rutas: {selected_paths}/{total_paths} · Tab para elegir"
                                     ))
                                     .style(Style::default().fg(Color::Gray)),
-                                    Rect::new(rect.x + 1, rect.y + 4, inner_width, 1),
+                                    Rect::new(rect.x + 1, rect.y + 6, inner_width, 1),
                                 );
                             }
                         }
@@ -4193,12 +4422,21 @@ pub async fn run_mux(
                         if !paths_focused && !tasks_focused {
                             let (prompt, preview, line) = match form.field {
                                 DelegateField::Command => {
-                                    (command_prompt, command_preview.as_str(), 1)
+                                    let prompt = format!("comando {}: ", form.command_slot + 1);
+                                    let available = usize::from(inner_width)
+                                        .saturating_sub(prompt.chars().count());
+                                    (
+                                        prompt,
+                                        form.command_preview(form.command_slot, available),
+                                        1 + form.command_slot as u16,
+                                    )
                                 }
                                 DelegateField::Reason => {
-                                    (reason_prompt, reason_preview.as_str(), 2)
+                                    (reason_prompt.to_owned(), reason_preview, 4)
                                 }
-                                DelegateField::Task | DelegateField::Paths => ("", "", 0),
+                                DelegateField::Task | DelegateField::Paths => {
+                                    (String::new(), String::new(), 0)
+                                }
                             };
                             let cursor_x = rect
                                 .x
@@ -5538,6 +5776,7 @@ mod tests {
         let repo = Path::new("C:/repo");
         let form = DelegateFormRequest {
             command: "opencode".to_owned(),
+            commands: vec!["opencode".to_owned()],
             reason: "  Verificar ".to_owned(),
             task: "   ".to_owned(),
             paths: vec!["src/lib.rs".to_owned()],
@@ -5554,6 +5793,7 @@ mod tests {
 
         let form = DelegateFormRequest {
             command: "opencode".to_owned(),
+            commands: vec!["opencode".to_owned()],
             reason: "explorar".to_owned(),
             task: " t1 ".to_owned(),
             paths: Vec::new(),
@@ -5578,6 +5818,7 @@ mod tests {
             bytes: 10,
             warnings: Vec::new(),
             prompt: "HANDOFF".to_owned(),
+            fan: None,
         };
         let request = delegate_apply_request(Path::new("C:/repo"), &pending);
         assert_eq!(
