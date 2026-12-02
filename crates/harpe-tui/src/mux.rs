@@ -45,6 +45,10 @@ pub enum MuxAction {
     AddToTab,
     /// Prefix + x: close the active tab without killing its sessions.
     CloseTab,
+    /// Prefix + m: move the focused panel to the next tab.
+    MoveToNextTab,
+    /// Prefix + M: move the focused panel to the previous tab.
+    MoveToPrevTab,
     /// Prefix + f: bypass or restore the flow for the focused panel.
     ToggleFlow,
     /// Prefix + P: compose the bounded prompt and paste it without Enter.
@@ -156,6 +160,8 @@ impl Prefix {
                 KeyCode::Char('s' | 'S') => MuxAction::SaveLayout,
                 KeyCode::Char('a') => MuxAction::AddToTab,
                 KeyCode::Char('x') => MuxAction::CloseTab,
+                KeyCode::Char('m') => MuxAction::MoveToNextTab,
+                KeyCode::Char('M') => MuxAction::MoveToPrevTab,
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
                 KeyCode::Char('g') => MuxAction::FocusNotice,
                 KeyCode::Char('h') => MuxAction::History,

@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use harpe_tui::layout::LayoutMode;
 use harpe_tui::mux::{MuxAction, Prefix};
 use harpe_tui::mux_run::resolve_tabs;
 use harpe_tui::workspaces::{parse_tab_spec, tab_at, tab_ranges, Workspaces};
@@ -140,4 +141,58 @@ fn prefix_switches_tabs_and_workspaces() {
         prefix.handle(key(KeyCode::Char('W'), KeyModifiers::SHIFT)),
         MuxAction::PrevWorkspace
     );
+}
+
+#[test]
+fn moving_the_focused_panel_keeps_the_target_layout_and_focus() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("aaa,bbb", 1)?,
+        parse_tab_spec("ccc", 2)?,
+    ])?;
+    tree.select_tab(1);
+    tree.tab_mut().state.layout = LayoutMode::EvenVertical;
+    tree.select_tab(0);
+    tree.tab_mut().state.focused = 0;
+
+    let moved = tree.move_focused_to_tab(1)?;
+    assert_eq!(moved.name, "tab2");
+    assert!(!moved.source_removed);
+
+    assert_eq!(tree.tab().name, "tab1");
+    assert_eq!(tree.active_ids(), vec!["bbb"]);
+    tree.select_tab(1);
+    assert_eq!(tree.active_ids(), vec!["ccc", "aaa"]);
+    assert_eq!(tree.tab().state.layout, LayoutMode::EvenVertical);
+    assert_eq!(
+        tree.tab().state.focused,
+        0,
+        "the moved pane does not steal focus"
+    );
+    assert_eq!(tree.locate_session("aaa"), Some((0, 1, 1)));
+    Ok(())
+}
+
+#[test]
+fn moving_the_only_panel_removes_the_source_tab_and_refuses_bad_targets() -> Result<()> {
+    let mut tree =
+        Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?, parse_tab_spec("ccc", 2)?])?;
+    tree.select_tab(0);
+
+    let moved = tree.move_focused_to_tab(1)?;
+    assert!(moved.source_removed);
+    assert_eq!(tree.tab().name, "tab2");
+    assert_eq!(tree.active_ids(), vec!["ccc", "aaa"]);
+
+    let mut single = Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?])?;
+    assert!(single.move_focused_to_tab(1).is_err());
+    assert!(single.move_focused_to_tab(-1).is_err());
+    assert_eq!(single.active_ids(), vec!["aaa"]);
+
+    let mut dup =
+        Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?, parse_tab_spec("aaa", 2)?])?;
+    dup.select_tab(0);
+    assert!(dup.move_focused_to_tab(1).is_err());
+    assert_eq!(dup.workspaces[0].tabs.len(), 2);
+    assert_eq!(dup.locate_session("aaa"), Some((0, 0, 0)));
+    Ok(())
 }

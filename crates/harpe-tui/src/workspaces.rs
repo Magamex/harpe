@@ -76,6 +76,15 @@ pub struct Workspaces {
     pub active: usize,
 }
 
+/// Result of moving the focused panel to another tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedPanel {
+    /// Name of the destination tab.
+    pub name: String,
+    /// The source tab was left empty and was removed.
+    pub source_removed: bool,
+}
+
 impl Workspaces {
     pub fn from_specs(specs: Vec<TabSpec>) -> Result<Self> {
         if specs.is_empty() {
@@ -169,6 +178,66 @@ impl Workspaces {
             }
             number += 1;
         }
+    }
+
+    /// Move the focused pane of the active tab to the next (`delta = 1`) or
+    /// previous (`delta = -1`) tab of the same workspace. No wrap: the edge is
+    /// an error. The destination keeps its layout and focus.
+    pub fn move_focused_to_tab(&mut self, delta: isize) -> Result<MovedPanel> {
+        let workspace = &mut self.workspaces[self.active];
+        let from = workspace.active;
+        let to = from as isize + delta;
+        if to < 0 {
+            bail!("no hay tab anterior");
+        }
+        let to = to as usize;
+        if to >= workspace.tabs.len() {
+            bail!("no hay tab siguiente");
+        }
+        if workspace.tabs.len() == 1 {
+            bail!("no hay otro tab");
+        }
+        let id = {
+            let tab = &workspace.tabs[from];
+            let Some(pane) = tab.state.panes.get(tab.state.focused) else {
+                bail!("sin panel enfocado");
+            };
+            pane.id.clone()
+        };
+        if workspace.tabs[to]
+            .state
+            .panes
+            .iter()
+            .any(|pane| pane.id == id)
+        {
+            bail!("la sesión ya está en ese tab");
+        }
+        let meta = {
+            let tab = &mut workspace.tabs[from];
+            let meta = tab.state.panes.remove(tab.state.focused);
+            // The source focus falls to the neighbour, as when closing a pane.
+            tab.state.focused = tab
+                .state
+                .focused
+                .min(tab.state.panes.len().saturating_sub(1));
+            meta
+        };
+        workspace.tabs[to].state.panes.push(meta);
+        let name = workspace.tabs[to].name.clone();
+        if workspace.tabs[from].state.panes.is_empty() {
+            workspace.tabs.remove(from);
+            // Removing a tab before the destination shifts it left.
+            let destination = if to > from { to - 1 } else { to };
+            workspace.active = destination;
+            return Ok(MovedPanel {
+                name,
+                source_removed: true,
+            });
+        }
+        Ok(MovedPanel {
+            name,
+            source_removed: false,
+        })
     }
 
     /// Adds sessions to the active tab, ignoring ids it already owns.

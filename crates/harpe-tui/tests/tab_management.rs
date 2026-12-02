@@ -244,3 +244,34 @@ fn prefix_opens_new_add_and_close_tab_actions() {
         MuxAction::CloseTab
     );
 }
+
+#[test]
+fn prefix_moves_the_focused_panel_to_next_and_previous_tab() {
+    let mut prefix = Prefix::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    let prefix_key = key(KeyCode::Char('b'), KeyModifiers::CONTROL);
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('m'), KeyModifiers::NONE)),
+        MuxAction::MoveToNextTab
+    );
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('M'), KeyModifiers::SHIFT)),
+        MuxAction::MoveToPrevTab
+    );
+
+    // Tab, workspace and tab actions keep their keys.
+    for (ch, modifiers, expected) in [
+        ('t', KeyModifiers::NONE, MuxAction::NextTab),
+        ('T', KeyModifiers::SHIFT, MuxAction::PrevTab),
+        ('w', KeyModifiers::NONE, MuxAction::NextWorkspace),
+        ('W', KeyModifiers::SHIFT, MuxAction::PrevWorkspace),
+        ('c', KeyModifiers::NONE, MuxAction::NewTab),
+        ('a', KeyModifiers::NONE, MuxAction::AddToTab),
+        ('x', KeyModifiers::NONE, MuxAction::CloseTab),
+    ] {
+        assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+        assert_eq!(prefix.handle(key(KeyCode::Char(ch), modifiers)), expected);
+    }
+}
