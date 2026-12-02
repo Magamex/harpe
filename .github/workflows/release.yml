@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Check version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            ./scripts/package.ps1 -CheckOnly -Version $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            ./scripts/package.ps1 -CheckOnly
+          }
+      - name: Package
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            ./scripts/package.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            ./scripts/package.ps1
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: harpe-${{ matrix.os }}
+          path: target/package/*
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: harpe-*
+          merge-multiple: true
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: dist/*
