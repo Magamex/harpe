@@ -67,8 +67,11 @@ redimensionan; solo un proceso muerto conserva su último frame.
 relativo, `j`/`k`, `Enter`/`i` para el detalle, `y` para copiar y `Esc`/`h` para
 volver). También entran los avisos del pie del picker (retiro, copia, errores),
 marcados `picker ·` en la lista y con `origen:` en el detalle; el toast sigue
-igual y el historial vive en memoria: no se guarda en disco. Ver
-`docs/decisions/0108` y `docs/decisions/0109`.
+igual y el historial vive en memoria: no se guarda en disco. `/` filtra el
+historial por texto u origen (`mux`/`picker`); `Enter` aplica, `Esc` limpia, el
+título pasa a `Avisos · V/T` y las acciones operan sobre lo visible; al cerrar se
+descarta. Ver `docs/decisions/0108`, `docs/decisions/0109` y
+`docs/decisions/0111`.
 
 Cada título de panel incluye su panel de recursos compacto: memoria del child y
 sus descendientes, CPU sumada (puede superar 100% en multicore) y cantidad de
