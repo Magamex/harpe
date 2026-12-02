@@ -1,7 +1,7 @@
 # 0123 — Fan-out a varios agentes en un tab
 
 Fecha: 2026-12-02
-Estado: implementado; verificado y commiteado en `e0a8340`
+Estado: implementado; verificado y commiteado en `512e77b`
 
 ## Contexto
 
@@ -41,13 +41,13 @@ hermano. El límite `MAX_PANELS` era 2, insuficiente para un fan de tres.
    caracteres, y que haya al menos un id.
 8. **Sólo un panel humano abre un fan.** `fan_allowed(delegated)` rechaza que un
    panel ya delegado inicie un fan-out encadenado.
-9. **Ayudantes puros en `harpe-tui/src/fanout.rs`.** `slots`, `fan_tab_name`,
-   `fan_summary`, `fan_allowed`, `fan_partial` y `fan_preflight` no tocan git,
-   PTY ni daemon. El resumen de confirmación muestra worktrees, hash corto,
-   archivos y bytes totales y un renglón por comando; nunca rutas, prompts ni
-   tokens.
+9. **Ayudantes puros en `harpe-tui/src/fanout.rs`.** `slots` (usado por
+   `DelegateForm::commands`), `fan_tab_name`, `fan_allowed`, `fan_partial` y
+   `fan_preflight` no tocan git, PTY ni daemon. El modal de confirmación compone
+   sus líneas con `FanInfo`: worktrees, hash corto, archivos y bytes totales y
+   un renglón por comando con `handoff oculto`; nunca rutas, prompts ni tokens.
 10. **Se reutiliza el protocolo.** Cada hermano viaja por `session.delegate` con
-    `panels: index + 1`; no hay RPC nuevo ni cambio de esquema.
+    `panels` igual a su índice 0-based; no hay RPC nuevo ni cambio de esquema.
 
 ## Alcance explícito
 
@@ -64,10 +64,10 @@ hermano. El límite `MAX_PANELS` era 2, insuficiente para un fan de tres.
 
 ## Tests
 
-- `crates/harpe-tui/tests/fanout.rs` NUEVO, 6 contratos: ranuras con huecos y
-  primera obligatoria; nombre de tab único y acotado; resumen con hash, totales
-  y comandos; padre humano; fallo parcial nombra al hermano; preflight rechaza
-  planes inseguros o candidatos mezclados antes de escribir.
+- `crates/harpe-tui/tests/fanout.rs` NUEVO, 5 contratos: ranuras con huecos y
+  primera obligatoria; nombre de tab único y acotado; padre humano; fallo
+  parcial nombra al hermano; preflight rechaza planes inseguros o candidatos
+  mezclados antes de escribir.
 - `crates/harpe-delegate/tests/delegate.rs`: nuevo
   `fan_targets_are_distinct_siblings_named_by_task_or_hash`; el límite de
   paneles acepta el tercero y rechaza el cuarto; total 25.
@@ -84,16 +84,27 @@ hermano. El límite `MAX_PANELS` era 2, insuficiente para un fan de tres.
 ## Verificación (Windows, 2026-12-02)
 
 - `cargo test -p harpe-delegate --test delegate` → 25/25.
-- `cargo test -p harpe-tui --test fanout` → 6/6.
+- `cargo test -p harpe-tui --test fanout` → 5/5.
 - `cargo test -p harpe-tui --test delegated_panel` → 5/5, incluido el tercer
   panel aceptado y el cuarto rechazado por el daemon.
 - `cargo test -p harpe-tui --test tab_management --test tabs --test
   picker_filter` → 20/20, 20/20 y 61/61.
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D
-  warnings` y `cargo build --release` en verde.
-- La verificación visual interactiva con tres agentes reales queda pendiente;
-  los contratos puros y la integración del daemon cubren planificación, límites,
-  nombres y preflight.
+  warnings` y `cargo build --release` en verde; `verify-all` 114/114.
+- PTY real con `opencode.cmd`: fan de 2 → tab `fan-dd9b80db` con 2 paneles,
+  worktrees hermanos; `b` desde el inventario retiró sólo `-fan2` y `fan1` quedó.
+- Fan de 3: confirmación `fan: 3 worktrees · hash dd9b80db · 3 archivos · 84 B`;
+  el audit tiene 3 `apply` y 3 `launch` con `panels` 1, 2, 3 (`depth` 1, que es
+  `next_depth`); `delegate value` cuenta 3 paneles.
+- Destino ocupado: con `-fan2` creado a mano, el fan falla antes de crear nada con
+  `fan: el worktree … ya existe; no se creó ninguno` y `-fan1` no existe.
+- `D` desde un panel delegado: no abre el formulario; avisa
+  `el fan-out sale de un panel humano` y deja el picker como estaba.
+- N=1: confirmación clásica (sin línea `fan:`), worktree sin `-fanN` y panel en un
+  tab normal; regresión intacta.
+- El rechazo por “ya hay un tab `fan-<hash8>`” está cubierto por el helper, pero
+  no se ejercitó en PTY: con los worktrees ya creados el preflight corta antes.
+  Queda como límite de la verificación manual, no como comportamiento afirmado.
 
 ## Consecuencias
 
@@ -104,5 +115,6 @@ hermano. El límite `MAX_PANELS` era 2, insuficiente para un fan de tres.
 - `MAX_PANELS = 3` también permite una cadena de delegación de tres paneles.
 - El tab del fan es estable por hash de candidato y el operador lo compara como
   cualquier otro tab: foco, layout y cierre no cambian.
-- Repetir el mismo fan con el mismo candidato se rechaza con
-  `fan: ya hay un tab fan-<hash8>` en vez de duplicar el tab en silencio.
+- Repetir el mismo fan con el mismo candidato se rechaza antes de duplicar: por el
+  tab `fan-<hash8>` abierto o por el preflight de los worktrees existentes, según
+  cuál llegue primero; nunca crea un segundo tab en silencio.

@@ -637,12 +637,8 @@ CLI (`0090`) no cambia. Ver `docs/decisions/0093`.
 `la tarea <id> no existe en <dir>/tasks`, en vez de mandar un handoff sin
 documento. Ver `docs/decisions/0094`.
 
-El formulario del mux acepta hasta tres comandos: `Tab` recorre comando 1 → 2 →
-3 → motivo → tarea → rutas. Con uno solo delega como siempre; con dos o tres
-crea un worktree y un panel por comando alrededor del mismo candidato congelado
-y los junta en un tab `fan-<hash8>` para compararlos. Los worktrees se crean
-antes de lanzar ningún panel: si uno falla, el aviso dice cuántos quedaron y no
-hay paneles huérfanos. Sólo un panel humano puede abrir un fan. Ver
+El formulario del picker también puede lanzar el mismo candidato a dos o tres
+agentes en worktrees hermanos; el detalle está en la sección del picker y en
 `docs/decisions/0123`.
 
 El worktree se crea como hermano del repo, nunca dentro salvo `--allow-inside`

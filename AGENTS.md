@@ -1432,11 +1432,15 @@ ningún panel, avisa `fan: <hechos> de <total> worktrees; fan<n> falló: <motivo
 si uno falla y abre el tab `fan-<hash8>` con los paneles en el layout del padre;
 sólo un panel humano inicia un fan y la comparación es visual, sin diff ni merge.
 Sin daemon ni protocolo más allá de `MAX_PANELS`, sin modelo ni configuración
-global. Tests primero (`fanout` nuevo con 6, `delegate` +1, `tab_management` +1,
+global. Tests primero (`fanout` nuevo con 5, `delegate` +1, `tab_management` +1,
 `picker_filter` y `delegated_panel` ajustados), targets de 113 a 114 y
-`verify-all` 114/114; `clippy -D warnings` y build release en verde. La
-comprobación en PTY real del formulario y del tab queda pendiente. Verificado y
-commiteado en `e0a8340`.
+`verify-all` 114/114; `clippy -D warnings` y build release en verde. PTY real con
+`opencode.cmd`: fan de 2 y de 3 con el mismo hash, tab `fan-<hash8>`, `b` retira
+sólo un hermano, destino ocupado falla antes de crear nada, `D` desde un panel
+delegado no abre el formulario y N=1 sigue el flujo clásico; el audit de `apply`
+y `launch` lleva `panels` 1, 2, 3. El rechazo por tab `fan-` duplicado queda
+cubierto por el helper pero no se ejercitó en PTY (el preflight de worktrees
+corta antes). Verificado y commiteado en `512e77b`.
 
-Siguiente paso: verificar el fan-out en PTY real y, si el uso lo pide, evaluar la
+Siguiente paso: la skill de Harpe para agentes (0124) y, si el uso lo pide, la
 comparación automática de resultados entre worktrees.
