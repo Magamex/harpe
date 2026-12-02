@@ -1299,5 +1299,21 @@ Tests primero (`tabs` de 12 a 14, `tab_management` de 16 a 17, `keys_cli` 3,
 `*1 tab2…`, bordes, vecindad nueva en `t/T`/`m/M`/`</>`, 118x24 sin resize y
 guardar/restaurar; verificado y commiteado en `df56773`.
 
-Siguiente paso: renombrar tab o workspace (0114); Fase 0 queda cerrada en lo
-verificable.
+Nonagésimo quinto slice del flujo propio implementado: renombrar tab y workspace
+(`docs/decisions/0114`). `Prefijo + r` y `R` emiten `MuxAction::RenameTab` y
+`RenameWorkspace` (sólo sin picker, ayuda, copia, historial ni detalle) y abren
+un overlay con el nombre actual precargado; los imprimibles llegan a 24,
+`Backspace` borra, `Enter` guarda y `Esc` vuelve. `rename_active_tab` y
+`rename_active_workspace` reemplazan `Tab.name`/`Workspace.name` sin bandera de
+automático; `rename.rs` aporta `RenameForm`/`validate`, que rechaza vacío,
+duplicado en el mismo workspace o entre workspaces, y nombres que parezcan
+secretos. El nombre es etiqueta de cliente (no viaja al daemon), el topbar, los
+toasts y el historial lo usan, `workspace_label` muestra el nombre propio y `s`
+persiste nombres con el esquema de `0048` intacto. Tests primero (`tabs` de 14 a
+16, `tab_management` de 17 a 18, lib de `harpe-tui` de 45 a 47, `keys_cli` 3,
+`help_overlay` 6), `OK targets: 110` y verificación real: `api`, `backend`, el
+hueco `ws backend`, errores, capas, `s`/restore y 80/118 columnas; verificado y
+commiteado en `bd93407`.
+
+Siguiente paso: estabilizar el test de render de harpe-client con timing frágil;
+Fase 0 queda cerrada en lo verificable.
