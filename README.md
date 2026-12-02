@@ -68,6 +68,10 @@ se repite para enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el ta
 paneles angostos. `Done` significa "idle esperando input": esas sesiones sí se
 redimensionan; solo un proceso muerto conserva su último frame.
 
+Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
+sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
+`r` lo refresca. Ver `docs/decisions/0122`.
+
 `Prefijo + h` abre `Avisos · N` con los últimos 20 avisos del mux (tiempo
 relativo, `j`/`k`, `Enter`/`i` para el detalle, `y` para copiar y `Esc`/`h` para
 volver). También entran los avisos del pie del picker (retiro, copia, errores),
