@@ -197,6 +197,9 @@ harpe instructions init
 harpe skills init
 ```
 
+Si trabajás con un agente dentro de Harpe, `harpe skills builtin --apply` y
+`harpe skills install --apply` le dejan la skill de Harpe.
+
 Workflow derivado de archivos, de sólo lectura:
 
 ```powershell

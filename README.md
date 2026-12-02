@@ -470,6 +470,8 @@ harpe skills add --title 'Revision: diff' --description 'Reviews a frozen change
     --why 'Sobrevive entre sesiones' --context rust --body 'Lee el diff completo.'
 harpe skills list
 harpe skills show <id>
+harpe skills builtin                      # plan JSON de la skill de Harpe
+harpe skills builtin --apply              # escribe .harpe/skills/harpe.md
 harpe skills render <id>                  # SKILL.md exacto, sin escribir
 harpe skills registry --context rust      # índice breve, sin cuerpos
 harpe skills install --context rust       # plan JSON, sin escribir
@@ -479,6 +481,12 @@ harpe skills install --context rust --apply
 Sólo OpenCode tiene raíz por defecto; otros agentes requieren `--dir`. La
 instalación pasa por los guardarraíles y deja un `.harpe-backup` antes de
 sobrescribir un `SKILL.md`. Ver `docs/decisions/0022`.
+
+`harpe skills builtin [--apply]` publica una skill `harpe` de id fijo que enseña
+a otro agente a listar sesiones, crear y cerrar, delegar con motivo y token,
+consultar `workflow` y `tasks` y respetar los límites 3/3/2; `install --apply` la
+deja en `.opencode/skills/harpe/SKILL.md` con sello y backup. Ver
+`docs/decisions/0124`.
 
 ### Evidencia local
 
