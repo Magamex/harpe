@@ -1331,5 +1331,20 @@ el test de overlay exige stale 1 y el paquete pasa 56/56 y 8 corridas seguidas),
 el mux con dos paneles intacto al abrir y cerrar overlays; verificado y
 commiteado en `30a4767`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Nonagésimo séptimo slice del flujo propio implementado: workspace nuevo con el
+panel enfocado (`docs/decisions/0116`). `Prefijo + N` emite
+`MuxAction::NewWorkspaceWithPanel` (sin picker, ayuda, copia, historial, detalle
+ni renombrado) y `new_workspace_with_focused` saca el `PaneMeta` enfocado del tab
+activo del origen y lo pone en un `tab1` nuevo del workspace nuevo, que hereda el
+layout del origen, recibe el foco y pasa a activo; el nombre se genera como
+`workspaceN` (único) y el toast dice `workspace nuevo: <nombre>`. Si el tab origen
+queda con paneles sigue; si queda vacío se poda y, si el workspace queda sin tabs,
+`prune_empty`. No hay workspace vacío ni duplicados, `N` no choca con `n` y `s`
+sigue siendo la única escritura con el esquema de `0048` intacto. El daemon no
+cambia; el resize es el de `reattach_active`/`attach_tab`. Tests primero (`tabs`
+de 16 a 18, `tab_management` de 18 a 19, `keys_cli` 3, `help_overlay` 6,
+`OK targets: 110`) y verificación real: AAA/BBB, `ws 2/2`, `%H97%` → `persist`,
+poda del origen, renombrado, capas, 80/118 columnas y `--plain`; verificado y
+commiteado en `e6380b4`.
+
+Siguiente paso: guía de inicio (0117); Fase 0 queda cerrada en lo verificable.
