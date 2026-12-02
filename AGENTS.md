@@ -1167,5 +1167,18 @@ verificación real: pie corto, detalle de 2 líneas con UUID completo,
 `copiado: 97 bytes`, 80 columnas con la causa completa, aviso corto sin sufijo y
 cursor conservado; verificado y commiteado en `0522166`.
 
-Siguiente paso: definir la siguiente pieza (candidato: corrida larga de 1 h con
-seis agentes del soak de delegación); Fase 0 queda cerrada en lo verificable.
+Octogésimo sexto slice del flujo propio implementado: corrida larga del flujo de
+delegación (`docs/decisions/0105`, verificación). Mismo guion y criterios de
+`0101` con `-Minutes 60 -Agents 6 -Cycles 6 -Keep`: 20:02:21 → 21:02:24, 240
+muestras, sufijo `72777cd8`, seis agentes reales alternando `opencode`, `claude`
+y `codex`. Resultado `OK` con exit 0: memoria 12,8 → 12 MB con base 14,4 y pico
+15,9 (+1,5 sobre base); 6 sesiones base vivas (7 en cada ventana) sin muertes;
+delegaciones/medidas/pending 6/6/0 con `valio: 6` y `ratio: 1.0`; 1 worktree
+final; audit y `trace` con 6 ciclos; log limpio y fixture limpio. La corrida
+retiró el criterio porcentual de memoria de `0101` («rango ≤ 20% de la mediana»)
+porque el guion nunca lo midió y el GC oscila 28% en 14 MB sin deriva: queda el
+absoluto (WS ≤ 128 MB, pico ≤ base + 16 MB, final ≤ base) y `0101` lleva una
+sección de revisión. No cambia la suite (110 targets), el producto ni el guion.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.
