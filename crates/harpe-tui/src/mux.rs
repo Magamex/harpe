@@ -61,6 +61,8 @@ pub enum MuxAction {
     RenameTab,
     /// Prefix + R: rename the active workspace.
     RenameWorkspace,
+    /// Prefix + N: create a new workspace with the focused panel.
+    NewWorkspaceWithPanel,
     /// Prefix + f: bypass or restore the flow for the focused panel.
     ToggleFlow,
     /// Prefix + P: compose the bounded prompt and paste it without Enter.
@@ -180,6 +182,7 @@ impl Prefix {
                 KeyCode::Char('.') => MuxAction::MoveTabRight,
                 KeyCode::Char('r') => MuxAction::RenameTab,
                 KeyCode::Char('R') => MuxAction::RenameWorkspace,
+                KeyCode::Char('N') => MuxAction::NewWorkspaceWithPanel,
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
                 KeyCode::Char('g') => MuxAction::FocusNotice,
                 KeyCode::Char('h') => MuxAction::History,

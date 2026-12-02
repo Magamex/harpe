@@ -380,6 +380,75 @@ impl Workspaces {
         Ok(())
     }
 
+    /// Create a new workspace with the focused pane of the active tab and make
+    /// it active. The pane leaves its tab (and the tab/workspace is pruned when
+    /// empty), so no id can be duplicated. The new tab keeps the source layout
+    /// and focuses the moved pane.
+    pub fn new_workspace_with_focused(&mut self) -> Result<String> {
+        let from_workspace = self.active;
+        let from_tab = self.workspaces[from_workspace].active;
+        let (meta, layout) = {
+            let tab = &mut self.workspaces[from_workspace].tabs[from_tab];
+            let Some(pane) = tab.state.panes.get(tab.state.focused) else {
+                bail!("sin panel enfocado");
+            };
+            let layout = tab.state.layout;
+            let meta = pane.clone();
+            tab.state.panes.remove(tab.state.focused);
+            // The source focus falls to the neighbour, as when closing a pane.
+            tab.state.focused = tab
+                .state
+                .focused
+                .min(tab.state.panes.len().saturating_sub(1));
+            (meta, layout)
+        };
+        let name = self.next_workspace_name();
+
+        // Prune the empty source before appending, so the new workspace index
+        // is simply the end of the vector.
+        if self.workspaces[from_workspace].tabs[from_tab]
+            .state
+            .panes
+            .is_empty()
+        {
+            self.workspaces[from_workspace].tabs.remove(from_tab);
+        }
+        if self.workspaces[from_workspace].tabs.is_empty() {
+            self.workspaces.remove(from_workspace);
+        } else {
+            let workspace = &mut self.workspaces[from_workspace];
+            workspace.active = workspace.active.min(workspace.tabs.len() - 1);
+        }
+
+        let mut state = MuxState::new(vec![meta]);
+        state.layout = layout;
+        self.workspaces.push(Workspace {
+            name: name.clone(),
+            tabs: vec![Tab {
+                name: "tab1".to_owned(),
+                state,
+            }],
+            active: 0,
+        });
+        self.active = self.workspaces.len() - 1;
+        Ok(name)
+    }
+
+    fn next_workspace_name(&self) -> String {
+        let mut number = self.workspaces.len() + 1;
+        loop {
+            let name = format!("workspace{number}");
+            if !self
+                .workspaces
+                .iter()
+                .any(|workspace| workspace.name == name)
+            {
+                return name;
+            }
+            number += 1;
+        }
+    }
+
     /// Adds sessions to the active tab, ignoring ids it already owns.
     pub fn add_ids_to_active_tab(&mut self, ids: Vec<String>) -> usize {
         let tab = self.tab_mut();

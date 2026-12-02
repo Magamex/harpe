@@ -391,3 +391,55 @@ fn renaming_rejects_empty_duplicates_and_keeps_the_old_name() -> Result<()> {
     assert_eq!(tree.workspace_label().chars().count(), 10);
     Ok(())
 }
+
+#[test]
+fn a_new_workspace_takes_the_focused_panel_and_keeps_the_source() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("workspace1/tab1:aaa,bbb", 1)?,
+        parse_tab_spec("workspace2/tab2:ccc", 2)?,
+    ])?;
+    tree.tab_mut().state.layout = LayoutMode::EvenVertical;
+    tree.tab_mut().state.focused = 1;
+
+    let name = tree.new_workspace_with_focused()?;
+    assert_eq!(name, "workspace3", "the generated name is unique");
+    assert_eq!(tree.workspaces.len(), 3);
+    assert_eq!(tree.active, 2, "the new workspace is active");
+    assert_eq!(tree.tab().name, "tab1");
+    assert_eq!(tree.active_ids(), vec!["bbb"]);
+    assert_eq!(tree.tab().state.layout, LayoutMode::EvenVertical);
+    assert_eq!(tree.tab().state.focused, 0, "focus is the moved pane");
+
+    // The source keeps its other panel and its workspace, now inactive.
+    assert_eq!(tree.locate_session("aaa"), Some((0, 0, 0)));
+    assert_eq!(tree.workspaces[0].tabs[0].state.focused, 0);
+    assert_eq!(tree.workspaces[1].name, "workspace2");
+    assert_eq!(tree.locate_session("bbb"), Some((2, 0, 0)));
+    Ok(())
+}
+
+#[test]
+fn a_new_workspace_from_the_only_panel_prunes_the_source() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?])?;
+    let layout = tree.tab().state.layout;
+
+    let name = tree.new_workspace_with_focused()?;
+    assert_eq!(name, "workspace2");
+    assert_eq!(
+        tree.workspaces.len(),
+        1,
+        "no empty source workspace is left"
+    );
+    assert_eq!(tree.active, 0);
+    assert_eq!(tree.workspaces[0].name, "workspace2");
+    assert_eq!(tree.tab().name, "tab1");
+    assert_eq!(tree.active_ids(), vec!["aaa"]);
+    assert_eq!(tree.tab().state.layout, layout);
+
+    let saved = layout_store::capture(&tree);
+    assert_eq!(saved.workspaces.len(), 1);
+    assert_eq!(saved.workspaces[0].name, "workspace2");
+    assert_eq!(saved.workspaces[0].tabs[0].ids, vec!["aaa"]);
+    assert_eq!(saved.workspaces[0].tabs[0].layout, layout);
+    Ok(())
+}

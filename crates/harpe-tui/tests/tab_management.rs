@@ -381,3 +381,36 @@ fn prefix_opens_rename_for_tab_and_workspace() {
         assert_eq!(prefix.handle(key(KeyCode::Char(ch), modifiers)), expected);
     }
 }
+
+#[test]
+fn prefix_creates_a_workspace_with_the_focused_panel() {
+    let mut prefix = Prefix::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    let prefix_key = key(KeyCode::Char('b'), KeyModifiers::CONTROL);
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('N'), KeyModifiers::SHIFT)),
+        MuxAction::NewWorkspaceWithPanel
+    );
+
+    for (ch, modifiers, expected) in [
+        ('n', KeyModifiers::NONE, MuxAction::FocusNext),
+        ('p', KeyModifiers::NONE, MuxAction::FocusPrev),
+        ('w', KeyModifiers::NONE, MuxAction::NextWorkspace),
+        ('W', KeyModifiers::SHIFT, MuxAction::PrevWorkspace),
+        ('m', KeyModifiers::NONE, MuxAction::MoveToNextTab),
+        ('M', KeyModifiers::SHIFT, MuxAction::MoveToPrevTab),
+        ('>', KeyModifiers::SHIFT, MuxAction::MoveToNextWorkspace),
+        ('<', KeyModifiers::SHIFT, MuxAction::MoveToPrevWorkspace),
+        (',', KeyModifiers::NONE, MuxAction::MoveTabLeft),
+        ('.', KeyModifiers::NONE, MuxAction::MoveTabRight),
+        ('r', KeyModifiers::NONE, MuxAction::RenameTab),
+        ('R', KeyModifiers::SHIFT, MuxAction::RenameWorkspace),
+        ('c', KeyModifiers::NONE, MuxAction::NewTab),
+        ('a', KeyModifiers::NONE, MuxAction::AddToTab),
+        ('x', KeyModifiers::NONE, MuxAction::CloseTab),
+    ] {
+        assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+        assert_eq!(prefix.handle(key(KeyCode::Char(ch), modifiers)), expected);
+    }
+}

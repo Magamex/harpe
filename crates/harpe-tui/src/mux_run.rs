@@ -3223,6 +3223,35 @@ pub async fn run_mux(
                             rename = Some(RenameForm::new(target, &current));
                             continue;
                         }
+                        MuxAction::NewWorkspaceWithPanel => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || rename.is_some()
+                            {
+                                continue;
+                            }
+                            match tree.new_workspace_with_focused() {
+                                Ok(name) => {
+                                    reattach_active(
+                                        &mut panes,
+                                        &mut tree,
+                                        pipe,
+                                        &infos,
+                                        tokens,
+                                        (cols, rows),
+                                        terminal_focused,
+                                    )
+                                    .await?;
+                                    set_notice(&mut notice, format!("workspace nuevo: {name}"));
+                                }
+                                Err(error) => {
+                                    set_notice(&mut notice, error.to_string());
+                                }
+                            }
+                            continue;
+                        }
                         MuxAction::ToggleFlow => {
                             let id = tree
                                 .tab()
