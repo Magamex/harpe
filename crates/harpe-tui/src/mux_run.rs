@@ -46,7 +46,9 @@ use crate::copy::{
 };
 use crate::delegation::{project_paths, with_handoff};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
-use crate::history::{age_label, detail_lines as history_lines, NoticeEntry, NoticeLog};
+use crate::history::{
+    age_label, detail_lines as history_lines, visible as history_visible, NoticeEntry, NoticeLog,
+};
 use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
@@ -167,6 +169,33 @@ fn mirror_picker_notice(picker: &Option<Picker>, log: &mut NoticeLog, last: &mut
         }
         None => *last = None,
     }
+}
+
+/// Re-pin the history cursor to the entry it was on, not to its position: a
+/// new notice at the top (or a filter change) must not change the selection.
+/// If the entry is gone, the cursor falls to the nearest visible one.
+fn sync_history_cursor(
+    log: &NoticeLog,
+    query: &str,
+    cursor: &mut usize,
+    focus: &mut Option<NoticeEntry>,
+) {
+    let visible = history_visible(log.entries(), query);
+    if visible.is_empty() {
+        *cursor = 0;
+        return;
+    }
+    if let Some(entry) = focus.as_ref() {
+        if let Some(position) = visible
+            .iter()
+            .position(|&index| &log.entries()[index] == entry)
+        {
+            *cursor = position;
+            return;
+        }
+    }
+    *cursor = (*cursor).min(visible.len() - 1);
+    *focus = Some(log.entries()[visible[*cursor]].clone());
 }
 
 /// One full-width row under the top bar for the ephemeral notice.
@@ -1277,6 +1306,9 @@ pub async fn run_mux(
     let mut help = HelpState::default();
     let mut history_open = false;
     let mut history_cursor = 0_usize;
+    let mut history_focus: Option<NoticeEntry> = None;
+    let mut history_filter = String::new();
+    let mut history_editing = false;
     let mut history_detail: Option<NoticeEntry> = None;
     let mut history_scroll = 0_usize;
     let mut history_notice: Option<String> = None;
@@ -1393,6 +1425,12 @@ pub async fn run_mux(
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
                     if history_open && !is_detach_chord(key) {
+                        sync_history_cursor(
+                            &notice,
+                            &history_filter,
+                            &mut history_cursor,
+                            &mut history_focus,
+                        );
                         if let Some(detail) = history_detail.clone() {
                             match key.code {
                                 KeyCode::Char('y' | 'Y') => {
@@ -1423,6 +1461,9 @@ pub async fn run_mux(
                                     history_open = false;
                                     history_detail = None;
                                     history_notice = None;
+                                    history_filter.clear();
+                                    history_editing = false;
+                                    history_focus = None;
                                 }
                                 KeyCode::Char('j') | KeyCode::Down => {
                                     history_scroll = history_scroll.saturating_add(1);
@@ -1434,30 +1475,97 @@ pub async fn run_mux(
                             }
                             continue;
                         }
-                        let count = notice.len();
+                        if history_editing {
+                            match key.code {
+                                KeyCode::Enter => {
+                                    history_editing = false;
+                                    history_notice = None;
+                                }
+                                KeyCode::Esc => {
+                                    history_filter.clear();
+                                    history_editing = false;
+                                    history_notice = None;
+                                }
+                                KeyCode::Backspace => {
+                                    history_filter.pop();
+                                }
+                                KeyCode::Char(ch)
+                                    if !key
+                                        .modifiers
+                                        .contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                                        && history_filter.chars().count() < 40 =>
+                                {
+                                    history_filter.push(ch);
+                                }
+                                KeyCode::Down => {
+                                    let visible =
+                                        history_visible(notice.entries(), &history_filter);
+                                    if !visible.is_empty() {
+                                        history_cursor =
+                                            (history_cursor + 1).min(visible.len() - 1);
+                                        history_focus =
+                                            Some(notice.entries()[visible[history_cursor]].clone());
+                                    }
+                                }
+                                KeyCode::Up => {
+                                    let visible =
+                                        history_visible(notice.entries(), &history_filter);
+                                    history_cursor = history_cursor.saturating_sub(1);
+                                    history_focus = visible
+                                        .get(history_cursor)
+                                        .map(|&index| notice.entries()[index].clone());
+                                }
+                                _ => {}
+                            }
+                            sync_history_cursor(
+                                &notice,
+                                &history_filter,
+                                &mut history_cursor,
+                                &mut history_focus,
+                            );
+                            continue;
+                        }
+                        let visible = history_visible(notice.entries(), &history_filter);
+                        let count = visible.len();
                         match key.code {
                             KeyCode::Esc | KeyCode::Char('h') => {
                                 history_open = false;
+                                history_notice = None;
+                                history_filter.clear();
+                                history_editing = false;
+                                history_focus = None;
+                            }
+                            KeyCode::Char('/') => {
+                                history_editing = true;
                                 history_notice = None;
                             }
                             KeyCode::Char('j') | KeyCode::Down => {
                                 if count > 0 {
                                     history_cursor = (history_cursor + 1).min(count - 1);
+                                    history_focus =
+                                        Some(notice.entries()[visible[history_cursor]].clone());
                                 }
                             }
                             KeyCode::Char('k') | KeyCode::Up => {
                                 history_cursor = history_cursor.saturating_sub(1);
+                                history_focus = visible
+                                    .get(history_cursor)
+                                    .map(|&index| notice.entries()[index].clone());
                             }
                             KeyCode::Enter | KeyCode::Char('i') => {
-                                if let Some(entry) = notice.entries().get(history_cursor) {
+                                if let Some(entry) = visible
+                                    .get(history_cursor)
+                                    .map(|&index| &notice.entries()[index])
+                                {
                                     history_detail = Some(entry.clone());
                                     history_scroll = 0;
                                     history_notice = None;
                                 }
                             }
                             KeyCode::Char('y') => {
-                                if let Some(text) =
-                                    notice.entries().get(history_cursor).map(|e| e.text.clone())
+                                if let Some(text) = visible
+                                    .get(history_cursor)
+                                    .map(|&index| notice.entries()[index].text.clone())
                                 {
                                     let bytes = text.len();
                                     match copy::write_clipboard(&text).await {
@@ -2825,6 +2933,9 @@ pub async fn run_mux(
                             search_pane = None;
                             history_open = true;
                             history_cursor = 0;
+                            history_focus = notice.entries().front().cloned();
+                            history_filter.clear();
+                            history_editing = false;
                             history_detail = None;
                             history_scroll = 0;
                             history_notice = None;
@@ -4216,7 +4327,14 @@ pub async fn run_mux(
                 }
 
                 if history_open {
+                    sync_history_cursor(
+                        &notice,
+                        &history_filter,
+                        &mut history_cursor,
+                        &mut history_focus,
+                    );
                     let entries = notice.entries();
+                    let visible = history_visible(entries, &history_filter);
                     let rect = help_rect(area, 14);
                     frame.render_widget(Clear, rect);
                     let inner_width = rect.width.saturating_sub(2);
@@ -4256,17 +4374,33 @@ pub async fn run_mux(
                             );
                         }
                     } else {
-                        let page = usize::from(rect.height.saturating_sub(2));
+                        let page = usize::from(rect.height.saturating_sub(2)).max(1);
                         let start = history_cursor.saturating_sub(page.saturating_sub(1));
+                        let title = if history_filter.is_empty() {
+                            format!(" Avisos · {} ", entries.len())
+                        } else {
+                            format!(" Avisos · {}/{} ", visible.len(), entries.len())
+                        };
                         frame.render_widget(
                             Block::default()
                                 .borders(Borders::ALL)
                                 .border_style(Style::default().fg(Color::Cyan))
-                                .title(format!(" Avisos · {} ", entries.len())),
+                                .title(title),
                             rect,
                         );
-                        for (offset, entry) in entries.iter().skip(start).take(page).enumerate() {
-                            let index = start + offset;
+                        if visible.is_empty() && !history_filter.is_empty() {
+                            frame.render_widget(
+                                Paragraph::new("Sin coincidencias")
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                            );
+                        }
+                        for (offset, &entry_index) in
+                            visible.iter().skip(start).take(page).enumerate()
+                        {
+                            let position = start + offset;
+                            let entry = &entries[entry_index];
                             let age = age_label(entry.at.elapsed());
                             let prefix = if entry.origin == "picker" {
                                 "picker · "
@@ -4276,7 +4410,7 @@ pub async fn run_mux(
                             let available = usize::from(inner_width)
                                 .saturating_sub(age.chars().count() + 3 + prefix.chars().count());
                             let text = clip_tail(&entry.text, available);
-                            let style = if index == history_cursor {
+                            let style = if position == history_cursor {
                                 Style::default().fg(Color::Yellow)
                             } else {
                                 Style::default()
@@ -4287,13 +4421,25 @@ pub async fn run_mux(
                             );
                         }
                         if rect.height >= 3 {
-                            frame.render_widget(
-                                Paragraph::new(history_notice.clone().unwrap_or_else(|| {
+                            let footer = if history_editing {
+                                format!("/{} · Enter aplica · Esc limpia", history_filter)
+                            } else if !history_filter.is_empty() {
+                                match history_notice.clone() {
+                                    Some(message) => {
+                                        format!("filtro: {} · {message}", history_filter)
+                                    }
+                                    None => format!("filtro: {}", history_filter),
+                                }
+                            } else {
+                                history_notice.clone().unwrap_or_else(|| {
                                     "j/k mover · Enter/i detalle · y copia · Esc/h vuelve"
                                         .to_owned()
-                                }))
-                                .alignment(Alignment::Center)
-                                .style(Style::default().fg(Color::Gray)),
+                                })
+                            };
+                            frame.render_widget(
+                                Paragraph::new(footer)
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }

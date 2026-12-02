@@ -75,6 +75,26 @@ impl NoticeLog {
     }
 }
 
+/// Literal, case-insensitive filter over the notice text and its origin. An
+/// empty query does not filter; the age is not part of the searchable text.
+pub fn matches(entry: &NoticeEntry, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let query = query.to_lowercase();
+    entry.text.to_lowercase().contains(&query) || entry.origin.to_lowercase().contains(&query)
+}
+
+/// Indices of the entries matching `query`, in history order (newest first).
+pub fn visible(entries: &VecDeque<NoticeEntry>, query: &str) -> Vec<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| matches(entry, query))
+        .map(|(index, _)| index)
+        .collect()
+}
+
 /// Short relative age for the history list.
 pub fn age_label(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
@@ -138,6 +158,32 @@ mod tests {
         assert!(lines.iter().all(|line| line.chars().count() <= 17));
         assert_eq!(lines.concat(), text);
         assert!(lines.len() > 1);
+    }
+
+    #[test]
+    fn the_history_filter_matches_text_and_origin_but_not_the_age() {
+        let mut log = NoticeLog::default();
+        log.push_from("picker", "no se retiró: en uso");
+        log.push("layout guardado");
+        log.push("error del daemon");
+        let entries = log.entries();
+
+        // Text words match without case, and so do the origins.
+        assert!(matches(&entries[0], "daemon"));
+        assert!(matches(&entries[0], "MUX"));
+        assert!(matches(&entries[1], "GUARDADO"));
+        assert!(matches(&entries[2], "PICKER"));
+        assert!(matches(&entries[2], "Retiró"));
+        // An empty query does not filter.
+        assert!(matches(&entries[0], ""));
+
+        // The age is rendered by the list, not stored in the entry.
+        assert!(!matches(&entries[0], "hace 3 s"));
+
+        assert_eq!(visible(entries, "mux"), vec![0, 1]);
+        assert_eq!(visible(entries, "picker"), vec![2]);
+        assert_eq!(visible(entries, ""), vec![0, 1, 2]);
+        assert!(visible(entries, "hace 3 s").is_empty());
     }
 
     #[test]
