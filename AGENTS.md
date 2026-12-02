@@ -1315,5 +1315,21 @@ persiste nombres con el esquema de `0048` intacto. Tests primero (`tabs` de 14 a
 hueco `ws backend`, errores, capas, `s`/restore y 80/118 columnas; verificado y
 commiteado en `bd93407`.
 
-Siguiente paso: estabilizar el test de render de harpe-client con timing frágil;
-Fase 0 queda cerrada en lo verificable.
+Nonagésimo sexto slice del flujo propio implementado: no repintar instantáneas
+viejas (`docs/decisions/0115`). `draw_inner` gana un guard monótono antes de la
+igualdad: si `snapshot.version < last_version`, incrementa
+`frames_skipped_stale` y devuelve `false` sin tocar `last_version`,
+`last_overlay` ni `last_draw`; el chequeo de igualdad queda después y conserva
+`frames_skipped_unchanged`. El guard gana a los overlays (ayuda, barra, búsqueda
+y copia con versión vieja se frenan) y `draw_now` lo respeta aunque ignore el
+tope de FPS. `RenderStats` gana `frames_skipped_stale` aditivo; sólo cuenta
+retrocesos, no exige versiones consecutivas, y no cambia `ScreenSnapshot`, la
+emulación ni el daemon. Tests primero (`harpe-client` lib de 24 a 26 con
+`older_snapshots_are_never_repainted` y `draw_now_respects_the_same_monotonic_cache`;
+el test de overlay exige stale 1 y el paquete pasa 56/56 y 8 corridas seguidas),
+`OK targets: 110` y verificación real: `--stats` con `frames_skipped_stale: 0` y
+el mux con dos paneles intacto al abrir y cerrar overlays; verificado y
+commiteado en `30a4767`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.
