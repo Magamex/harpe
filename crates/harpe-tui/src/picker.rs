@@ -126,8 +126,12 @@ pub enum PickerInput {
     /// A row of the inventory without a live panel asked to be retired. The
     /// mux checks again that no session uses its worktree.
     InventoryRetire(InventoryRow),
-    /// The operator confirmed retiring that inventory row.
-    InventoryRetireConfirmed(PathBuf),
+    /// The operator confirmed retiring that inventory row. `session` is the
+    /// live delegated panel to close first, or `None` for a panel-less row.
+    InventoryRetireConfirmed {
+        worktree: PathBuf,
+        session: Option<String>,
+    },
     /// The operator finished the verdict modal with a bounded note.
     RecordOutcome {
         id: String,
@@ -719,6 +723,24 @@ pub struct PendingInventoryRetire {
     pub worktree: PathBuf,
     pub name: String,
     pub estado: String,
+    /// Live delegated session to close first, if one is on this worktree.
+    pub session: Option<String>,
+}
+
+impl PendingInventoryRetire {
+    /// First line of the confirmation: names the panel when it exists.
+    pub fn question(&self) -> String {
+        match &self.session {
+            Some(id) => {
+                let short: String = id.chars().take(8).collect();
+                format!(
+                    "¿retirar {}? · cierra el panel {short} y borra el worktree",
+                    self.name
+                )
+            }
+            None => format!("¿retirar {}? · no tiene panel", self.name),
+        }
+    }
 }
 
 /// A short literal query; the inventory has no grammar.
@@ -1154,8 +1176,9 @@ impl Picker {
             .cloned()
     }
 
-    /// Open the `y/N` modal for one audited inventory row.
-    pub fn begin_inventory_retire(&mut self, row: InventoryRow) {
+    /// Open the `y/N` modal for one inventory row. `session` is the live
+    /// delegated panel (if any) the mux resolved for its worktree.
+    pub fn begin_inventory_retire(&mut self, row: InventoryRow, session: Option<String>) {
         let Some(worktree) = row.worktree else {
             return;
         };
@@ -1169,6 +1192,7 @@ impl Picker {
             worktree,
             name,
             estado: row.estado,
+            session,
         });
     }
 
@@ -1624,7 +1648,10 @@ impl Picker {
             match key.code {
                 KeyCode::Char('y' | 'Y') => {
                     self.pending_inventory_retire = None;
-                    return PickerInput::InventoryRetireConfirmed(pending.worktree);
+                    return PickerInput::InventoryRetireConfirmed {
+                        worktree: pending.worktree,
+                        session: pending.session,
+                    };
                 }
                 KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                     self.pending_inventory_retire = None;

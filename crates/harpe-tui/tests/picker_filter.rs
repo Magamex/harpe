@@ -1388,14 +1388,15 @@ fn the_inventory_b_confirms_a_row_without_a_panel() {
                 row.worktree.as_deref(),
                 Some(Path::new("C:/repos/harpe/repo-harpe-tarea"))
             );
-            picker.begin_inventory_retire(row);
+            picker.begin_inventory_retire(row, None);
         }
         other => panic!("expected InventoryRetire, got {other:?}"),
     }
     assert!(picker.title(10).contains("Retirar del inventario"));
     match picker.handle_key(key(KeyCode::Char('y'))) {
-        PickerInput::InventoryRetireConfirmed(path) => {
-            assert_eq!(path, PathBuf::from("C:/repos/harpe/repo-harpe-tarea"));
+        PickerInput::InventoryRetireConfirmed { worktree, session } => {
+            assert_eq!(worktree, PathBuf::from("C:/repos/harpe/repo-harpe-tarea"));
+            assert!(session.is_none());
         }
         other => panic!("expected InventoryRetireConfirmed, got {other:?}"),
     }
@@ -1403,7 +1404,7 @@ fn the_inventory_b_confirms_a_row_without_a_panel() {
 
     picker.show_inventory(inventory_view());
     if let PickerInput::InventoryRetire(row) = picker.handle_key(key(KeyCode::Char('b'))) {
-        picker.begin_inventory_retire(row);
+        picker.begin_inventory_retire(row, None);
     }
     assert_eq!(
         picker.handle_key(key(KeyCode::Char('n'))),
@@ -1413,7 +1414,7 @@ fn the_inventory_b_confirms_a_row_without_a_panel() {
 
     picker.show_inventory(inventory_view());
     if let PickerInput::InventoryRetire(row) = picker.handle_key(key(KeyCode::Char('b'))) {
-        picker.begin_inventory_retire(row);
+        picker.begin_inventory_retire(row, None);
     }
     assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
     assert!(picker.pending_inventory_retire.is_none());
@@ -1683,4 +1684,55 @@ fn the_filtered_inventory_keeps_b_and_y_on_the_visible_row_and_r_keeps_the_query
     }
     assert_eq!(picker.inventory_query, "byr");
     assert_eq!(picker.inventory_visible_rows().len(), 0);
+}
+
+#[test]
+fn the_live_inventory_confirmation_names_the_panel_and_confirms_with_its_session() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(inventory_view());
+    match picker.handle_key(key(KeyCode::Char('b'))) {
+        PickerInput::InventoryRetire(row) => {
+            picker.begin_inventory_retire(row, Some("panel-1".to_owned()));
+        }
+        other => panic!("expected InventoryRetire, got {other:?}"),
+    }
+    let pending = picker.pending_inventory_retire.as_ref().expect("modal");
+    assert_eq!(pending.session.as_deref(), Some("panel-1"));
+    assert!(pending.question().contains("cierra el panel panel-1"));
+    assert!(picker.title(10).contains("Retirar del inventario"));
+
+    match picker.handle_key(key(KeyCode::Char('y'))) {
+        PickerInput::InventoryRetireConfirmed { worktree, session } => {
+            assert_eq!(worktree, PathBuf::from("C:/repos/harpe/repo-harpe-tarea"));
+            assert_eq!(session.as_deref(), Some("panel-1"));
+        }
+        other => panic!("expected InventoryRetireConfirmed, got {other:?}"),
+    }
+    assert!(picker.pending_inventory_retire.is_none());
+
+    picker.show_inventory(inventory_view());
+    if let PickerInput::InventoryRetire(row) = picker.handle_key(key(KeyCode::Char('b'))) {
+        picker.begin_inventory_retire(row, Some("panel-1".to_owned()));
+    }
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('n'))),
+        PickerInput::None
+    );
+    assert!(picker.pending_inventory_retire.is_none());
+
+    picker.show_inventory(inventory_view());
+    if let PickerInput::InventoryRetire(row) = picker.handle_key(key(KeyCode::Char('b'))) {
+        picker.begin_inventory_retire(row, Some("panel-1".to_owned()));
+    }
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.pending_inventory_retire.is_none());
+
+    // Without a session the modal says `no tiene panel` and keeps None.
+    picker.show_inventory(inventory_view());
+    if let PickerInput::InventoryRetire(row) = picker.handle_key(key(KeyCode::Char('b'))) {
+        picker.begin_inventory_retire(row, None);
+    }
+    let pending = picker.pending_inventory_retire.as_ref().expect("modal");
+    assert!(pending.session.is_none());
+    assert!(pending.question().contains("no tiene panel"));
 }

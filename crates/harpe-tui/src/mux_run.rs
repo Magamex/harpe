@@ -923,6 +923,42 @@ fn live_delegations<'a>(
     found
 }
 
+/// How an inventory row's worktree relates to the live delegated panels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InventoryRetirePlan {
+    SinPanel,
+    Vivo { id: String, token: String },
+    SinToken { id: String },
+    Ambiguo,
+}
+
+/// Resolve one inventory worktree against `session.list`. A human session or
+/// one without `worktree` never counts.
+fn inventario_retire_plan(
+    worktree: &Path,
+    infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
+) -> InventoryRetirePlan {
+    let live = live_delegations(worktree, infos);
+    match live.len() {
+        0 => InventoryRetirePlan::SinPanel,
+        1 => {
+            let info = live[0];
+            match tokens.get(&info.id) {
+                Some(token) => InventoryRetirePlan::Vivo {
+                    id: info.id.clone(),
+                    token: token.clone(),
+                },
+                None => InventoryRetirePlan::SinToken {
+                    id: info.id.clone(),
+                },
+            }
+        }
+        _ => InventoryRetirePlan::Ambiguo,
+    }
+}
+
+#[cfg(test)]
 fn live_worktree<'a>(
     worktree: &Path,
     infos: &'a HashMap<String, SessionInfo>,
@@ -1939,29 +1975,38 @@ pub async fn run_mux(
                                     }
                                     continue;
                                 };
-                                let live = live_delegations(&worktree, &infos);
-                                if live.len() > 1 {
-                                    if let Some(active) = picker.as_mut() {
-                                        active.set_inventory_notice(
-                                            "varias sesiones vivas sobre esa ruta; no se retira",
-                                        );
+                                match inventario_retire_plan(&worktree, &infos, tokens) {
+                                    InventoryRetirePlan::SinPanel => {
+                                        if let Some(active) = picker.as_mut() {
+                                            active.begin_inventory_retire(row, None);
+                                        }
                                     }
-                                    continue;
-                                }
-                                if let Some(info) = live_worktree(&worktree, &infos) {
-                                    let message = live_panel_notice(info, tokens);
-                                    if let Some(active) = picker.as_mut() {
-                                        active.set_inventory_notice(message);
+                                    InventoryRetirePlan::Vivo { id, .. } => {
+                                        if let Some(active) = picker.as_mut() {
+                                            active.begin_inventory_retire(row, Some(id));
+                                        }
                                     }
-                                    continue;
-                                }
-                                if let Some(active) = picker.as_mut() {
-                                    active.begin_inventory_retire(row);
+                                    InventoryRetirePlan::SinToken { id } => {
+                                        let short: String = id.chars().take(8).collect();
+                                        if let Some(active) = picker.as_mut() {
+                                            active.set_inventory_notice(format!(
+                                                "panel vivo {short}; usa harpe server retire \
+                                                 {id} --token <token>"
+                                            ));
+                                        }
+                                    }
+                                    InventoryRetirePlan::Ambiguo => {
+                                        if let Some(active) = picker.as_mut() {
+                                            active.set_inventory_notice(
+                                                "varias sesiones vivas sobre esa ruta; no se retira",
+                                            );
+                                        }
+                                    }
                                 }
                             }
-                            PickerInput::InventoryRetireConfirmed(worktree) => {
+                            PickerInput::InventoryRetireConfirmed { worktree, session } => {
                                 // Repeat the check against a fresh session.list
-                                // right before the local motor runs.
+                                // right before closing or removing anything.
                                 let fresh = control
                                     .request(request("session.list", json!({})))
                                     .await
@@ -1992,26 +2037,23 @@ pub async fn run_mux(
                                     }
                                     continue;
                                 }
-                                if let Some(info) = live_worktree(&worktree, &fresh) {
-                                    let message = live_panel_notice(info, tokens);
-                                    if let Some(active) = picker.as_mut() {
-                                        active.cancel_inventory_retire();
-                                        active.set_inventory_notice(message);
-                                    }
-                                    continue;
-                                }
                                 let Some(repo) = mux_cwd.clone() else {
                                     set_notice(&mut notice, "delegaciones: cwd desconocido");
                                     continue;
                                 };
-                                match remove_delegation(
-                                    &repo,
-                                    &repo.join(".harpe"),
-                                    &worktree,
-                                    true,
-                                ) {
-                                    Ok(_) => {
-                                        let message = retire_notice(&worktree);
+
+                                if let Some(focused) = &session {
+                                    // A different live panel is not ours to close.
+                                    if live.iter().any(|info| info.id != *focused) {
+                                        if let Some(active) = picker.as_mut() {
+                                            active.cancel_inventory_retire();
+                                            active.set_inventory_notice(
+                                                "varias sesiones vivas sobre esa ruta; no se retira",
+                                            );
+                                        }
+                                        continue;
+                                    }
+                                    if live.is_empty() {
                                         if let Some(active) = picker.as_mut() {
                                             active.cancel_inventory_retire();
                                             match delegation_list(&repo.join(".harpe")) {
@@ -2022,16 +2064,160 @@ pub async fn run_mux(
                                                     error.root_cause()
                                                 )),
                                             }
-                                            active.set_inventory_notice(message);
+                                            active.set_inventory_notice(
+                                                "la sesión ya no está; inventario recargado",
+                                            );
                                         }
+                                        continue;
                                     }
-                                    Err(error) => {
+                                    let Some(token) = tokens.get(focused).cloned() else {
+                                        let short: String = focused.chars().take(8).collect();
+                                        if let Some(active) = picker.as_mut() {
+                                            active.cancel_inventory_retire();
+                                            active.set_inventory_notice(format!(
+                                                "panel vivo {short}; usa harpe server retire \
+                                                 {focused} --token <token>"
+                                            ));
+                                        }
+                                        continue;
+                                    };
+                                    let response = match control
+                                        .request(request(
+                                            "session.retire",
+                                            json!({
+                                                "id": focused,
+                                                "token": token,
+                                                "approve": true,
+                                            }),
+                                        ))
+                                        .await
+                                    {
+                                        Ok(response) => response,
+                                        Err(error) => {
+                                            if let Some(active) = picker.as_mut() {
+                                                active.cancel_inventory_retire();
+                                                active.set_inventory_notice(format!(
+                                                    "no se retiró: {}",
+                                                    error.root_cause()
+                                                ));
+                                            }
+                                            continue;
+                                        }
+                                    };
+                                    let ok =
+                                        response.get("ok").and_then(Value::as_bool) == Some(true);
+                                    let closed = response.get("closed").and_then(Value::as_bool)
+                                        == Some(true);
+                                    if !ok && !closed {
+                                        let reason = response
+                                            .get("error")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("sin confirmación");
                                         if let Some(active) = picker.as_mut() {
                                             active.cancel_inventory_retire();
                                             active.set_inventory_notice(format!(
                                                 "no se retiró: {}",
-                                                error.root_cause()
+                                                reason.chars().take(80).collect::<String>()
                                             ));
+                                        }
+                                        continue;
+                                    }
+                                    let worktree = response
+                                        .get("worktree")
+                                        .and_then(Value::as_str)
+                                        .map(PathBuf::from)
+                                        .unwrap_or(worktree);
+                                    infos.remove(focused);
+                                    states.remove(focused);
+                                    steps.remove(focused);
+                                    pane_annotations.remove(focused);
+                                    pane_trace.remove(focused);
+                                    tokens.remove(focused);
+                                    tree.remove_session(focused);
+                                    tree.prune_empty();
+                                    reattach_active(
+                                        &mut panes,
+                                        &mut tree,
+                                        pipe,
+                                        &infos,
+                                        tokens,
+                                        (cols, rows),
+                                        terminal_focused,
+                                    )
+                                    .await?;
+                                    let message = if ok {
+                                        retire_notice(&worktree)
+                                    } else {
+                                        let reason = response
+                                            .get("error")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("sin confirmación");
+                                        format!(
+                                            "panel cerrado; {} queda en disco: {}",
+                                            worktree_name(&worktree),
+                                            reason.chars().take(80).collect::<String>()
+                                        )
+                                    };
+                                    if let Some(active) = picker.as_mut() {
+                                        active.cancel_inventory_retire();
+                                        match delegation_list(&repo.join(".harpe")) {
+                                            Ok(inventory) => {
+                                                active.show_inventory(inventory_view(&inventory))
+                                            }
+                                            Err(error) => active.set_inventory_notice(format!(
+                                                "delegaciones: {}",
+                                                error.root_cause()
+                                            )),
+                                        }
+                                        active.set_inventory_notice(message);
+                                    }
+                                } else {
+                                    // No panel when the modal opened; one may
+                                    // have appeared since.
+                                    if !live.is_empty() {
+                                        let message = if live.len() > 1 {
+                                            "varias sesiones vivas sobre esa ruta; no se retira"
+                                                .to_owned()
+                                        } else {
+                                            live_panel_notice(live[0], tokens)
+                                        };
+                                        if let Some(active) = picker.as_mut() {
+                                            active.cancel_inventory_retire();
+                                            active.set_inventory_notice(message);
+                                        }
+                                        continue;
+                                    }
+                                    match remove_delegation(
+                                        &repo,
+                                        &repo.join(".harpe"),
+                                        &worktree,
+                                        true,
+                                    ) {
+                                        Ok(_) => {
+                                            let message = retire_notice(&worktree);
+                                            if let Some(active) = picker.as_mut() {
+                                                active.cancel_inventory_retire();
+                                                match delegation_list(&repo.join(".harpe")) {
+                                                    Ok(inventory) => active
+                                                        .show_inventory(inventory_view(&inventory)),
+                                                    Err(error) => {
+                                                        active.set_inventory_notice(format!(
+                                                            "delegaciones: {}",
+                                                            error.root_cause()
+                                                        ))
+                                                    }
+                                                }
+                                                active.set_inventory_notice(message);
+                                            }
+                                        }
+                                        Err(error) => {
+                                            if let Some(active) = picker.as_mut() {
+                                                active.cancel_inventory_retire();
+                                                active.set_inventory_notice(format!(
+                                                    "no se retiró: {}",
+                                                    error.root_cause()
+                                                ));
+                                            }
                                         }
                                     }
                                 }
@@ -3620,10 +3806,7 @@ pub async fn run_mux(
                         let inner_width = rect.width.saturating_sub(2);
                         let inner = usize::from(inner_width).max(1);
                         let mut lines = vec![
-                            flat_bounded(
-                                &format!("¿retirar {}? · no tiene panel", pending.name),
-                                inner,
-                            ),
+                            flat_bounded(&pending.question(), inner),
                             flat_bounded(&format!("estado: {}", pending.estado), inner),
                         ];
                         lines.extend(wrap_route(
@@ -3647,9 +3830,13 @@ pub async fn run_mux(
                         }
                         if rect.height >= 3 {
                             frame.render_widget(
-                                Paragraph::new("y borra el worktree · n/Esc vuelve")
-                                    .alignment(Alignment::Center)
-                                    .style(Style::default().fg(Color::Gray)),
+                                Paragraph::new(if pending.session.is_some() {
+                                    "y retira · n/Esc vuelve"
+                                } else {
+                                    "y borra el worktree · n/Esc vuelve"
+                                })
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
@@ -4892,5 +5079,49 @@ mod tests {
         dead.alive = false;
         let infos = HashMap::from([("panel-2".to_owned(), dead)]);
         assert!(live_worktree(Path::new("C:/repo-harpe-t1"), &infos).is_none());
+    }
+
+    #[test]
+    fn inventario_retire_plan_distinguishes_live_panels_and_ambiguity() {
+        let path = Path::new("C:/repo-harpe-t1");
+        let human = HashMap::from([("humano".to_owned(), session_info("humano", false))]);
+        let no_tokens: Tokens = HashMap::new();
+        assert_eq!(
+            inventario_retire_plan(path, &human, &no_tokens),
+            InventoryRetirePlan::SinPanel
+        );
+
+        let with_token: Tokens = HashMap::from([("panel-1".to_owned(), "t".to_owned())]);
+        let infos = HashMap::from([("panel-1".to_owned(), session_info("panel-1", true))]);
+        assert_eq!(
+            inventario_retire_plan(path, &infos, &with_token),
+            InventoryRetirePlan::Vivo {
+                id: "panel-1".to_owned(),
+                token: "t".to_owned()
+            }
+        );
+        assert_eq!(
+            inventario_retire_plan(path, &infos, &no_tokens),
+            InventoryRetirePlan::SinToken {
+                id: "panel-1".to_owned()
+            }
+        );
+
+        let two = HashMap::from([
+            ("panel-1".to_owned(), session_info("panel-1", true)),
+            ("panel-2".to_owned(), session_info("panel-2", true)),
+        ]);
+        assert_eq!(
+            inventario_retire_plan(path, &two, &with_token),
+            InventoryRetirePlan::Ambiguo
+        );
+
+        let mut no_worktree = session_info("panel-3", true);
+        no_worktree.worktree = None;
+        let infos = HashMap::from([("panel-3".to_owned(), no_worktree)]);
+        assert_eq!(
+            inventario_retire_plan(path, &infos, &with_token),
+            InventoryRetirePlan::SinPanel
+        );
     }
 }
