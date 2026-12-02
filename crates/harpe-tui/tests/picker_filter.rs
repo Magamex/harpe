@@ -773,6 +773,7 @@ fn pending_delegate() -> PendingDelegate {
         candidate: "0123456789abcdef".to_owned(),
         files: 3,
         bytes: 2048,
+        panel_index: 0,
         warnings: vec!["worktree fuera del repo".to_owned()],
         prompt: "HANDOFF SECRETO".to_owned(),
         fan: None,
@@ -786,7 +787,8 @@ fn d_emits_begin_delegate_with_the_focused_command() {
         vec![entry("id", "opencode --model x", "Done")],
     );
     match picker.handle_key(key(KeyCode::Char('D'))) {
-        PickerInput::BeginDelegate(command) => {
+        PickerInput::BeginDelegate { id, command } => {
+            assert_eq!(id, "id");
             assert_eq!(command, "opencode --model x");
             // The mux freezes the paths and opens the form.
             picker.begin_delegate_form(command, vec!["src/a.rs".to_owned()], Vec::new());

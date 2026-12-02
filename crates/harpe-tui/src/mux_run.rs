@@ -1307,7 +1307,7 @@ fn delegate_apply_request(repo: &Path, pending: &PendingDelegate) -> DelegateReq
         worktree: Some(pending.worktree.clone()),
         allow_inside: false,
         depth: 0,
-        panels: 0,
+        panels: pending.panel_index,
         paths: pending.paths.clone(),
     }
 }
@@ -1380,6 +1380,7 @@ fn plan_fan_batch(
             candidate: plan.candidate.clone(),
             files: plan.files,
             bytes: plan.bytes,
+            panel_index: index,
             warnings: plan.warnings.clone(),
             prompt: plan.prompt.clone(),
             fan: Some(fan.clone()),
@@ -2744,8 +2745,16 @@ pub async fn run_mux(
                                     }
                                 }
                             }
-                            PickerInput::BeginDelegate(command) => {
+                            PickerInput::BeginDelegate { id, command } => {
                                 fan_pending = None;
+                                if infos.get(&id).is_some_and(|info| info.delegated)
+                                    || tokens.contains_key(&id)
+                                {
+                                    if let Err(error) = fanout::fan_allowed(true) {
+                                        set_notice(&mut notice, error.to_string());
+                                    }
+                                    continue;
+                                }
                                 let Some(repo) = mux_cwd.clone() else {
                                     set_notice(&mut notice, "delegar: cwd desconocido");
                                     continue;
@@ -2873,6 +2882,7 @@ pub async fn run_mux(
                                     candidate: plan.candidate,
                                     files: plan.files,
                                     bytes: plan.bytes,
+                                    panel_index: 0,
                                     warnings: plan.warnings,
                                     prompt: plan.prompt,
                                     fan: None,
@@ -5816,11 +5826,13 @@ mod tests {
             candidate: "a".repeat(64),
             files: 1,
             bytes: 10,
+            panel_index: 1,
             warnings: Vec::new(),
             prompt: "HANDOFF".to_owned(),
             fan: None,
         };
         let request = delegate_apply_request(Path::new("C:/repo"), &pending);
+        assert_eq!(request.panels, 1);
         assert_eq!(
             request.worktree.as_deref(),
             Some(Path::new("C:/repo-harpe-t1"))

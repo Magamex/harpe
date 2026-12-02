@@ -73,17 +73,17 @@ pub fn fan_partial(done: usize, total: usize, reason: &str) -> String {
 /// Returns the candidate so the caller can compare each `Applied`.
 pub fn fan_preflight(plans: &[Plan]) -> Result<String> {
     let Some(first) = plans.first() else {
-        bail!("fan: no hay worktrees que crear");
+        bail!("no hay worktrees que crear");
     };
     for plan in plans {
         if !plan.safe {
             bail!(
-                "fan: el worktree {} ya existe; no se creó ninguno",
+                "el worktree {} ya existe; no se creó ninguno",
                 plan.worktree.display()
             );
         }
         if plan.candidate != first.candidate {
-            bail!("fan: el candidato cambió entre worktrees; no se creó ninguno");
+            bail!("el candidato cambió entre worktrees; no se creó ninguno");
         }
     }
     Ok(first.candidate.clone())

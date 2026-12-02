@@ -143,7 +143,11 @@ pub enum PickerInput {
     Refresh,
     /// The operator asked for the delegate form. The mux freezes the project
     /// paths and calls `begin_delegate_form`; the picker never touches git.
-    BeginDelegate(String),
+    /// The id lets the mux reject a delegated parent before opening the form.
+    BeginDelegate {
+        id: String,
+        command: String,
+    },
     /// The operator finished the delegate form. The mux builds a read-only
     /// plan and asks for `y/N`; nothing has been written yet.
     PlanDelegate(DelegateFormRequest),
@@ -574,6 +578,8 @@ pub struct PendingDelegate {
     pub candidate: String,
     pub files: usize,
     pub bytes: u64,
+    /// Sibling index in the plan (0-based); the apply audits `next_panels`.
+    pub panel_index: usize,
     pub warnings: Vec<String>,
     pub prompt: String,
     /// Present when this is a fan-out: the shared totals and every command.
@@ -2097,7 +2103,10 @@ impl Picker {
                 PickerInput::None
             }
             KeyCode::Char('D') => match self.focused_entry() {
-                Some(entry) => PickerInput::BeginDelegate(entry.label.clone()),
+                Some(entry) => PickerInput::BeginDelegate {
+                    id: entry.id.clone(),
+                    command: entry.label.clone(),
+                },
                 None => PickerInput::None,
             },
             KeyCode::Char('V') => match self.focused_entry() {
