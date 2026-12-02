@@ -1193,5 +1193,20 @@ daemon, y el tope de 40 con `ocultas` sigue igual. Tests primero
 `2/7`, búsquedas por nombre/motivo/hash, `0/7`, detalle con prioridad, 80 y 118
 columnas, y `r` conservando foco y ruta; verificado y commiteado en `33d73f7`.
 
-Siguiente paso: retirar las filas vivas desde el inventario (0107); Fase 0 queda
-cerrada en lo verificable.
+Octogésimo octavo slice del flujo propio implementado: retirar filas vivas desde
+el inventario (`docs/decisions/0107`). `b` resuelve la fila contra `session.list`
+por `path_key` y el plan distingue `SinPanel`, `Vivo{id, token}`, `SinToken{id}`
+y `Ambiguo`. Con panel y token, el mismo modal indica
+`cierra el panel <id8> y borra el worktree` y `y` relee `session.list`, cancela si
+hay otra sesión sobre la ruta o si la enfocada desapareció, y llama a
+`session.retire {id, token, approve: true}`; con `Ok` o `closed:true` limpia
+sesión, token, traza y mapa, recarga y avisa `retirada: <nombre>`. Sin token no
+hay modal, sólo el comando exacto de `harpe server retire`; `sin ruta` y la
+ambigüedad no se retiran, y el daemon no cambia. Tests primero (`picker_filter`
+de 60 a 61, lib de `harpe-tui` de 39 a 40), `OK targets: 110` y verificación
+real: p1 retirada, p2 sin token avisada, p3+p4 ambigua, carrera cancelada y
+`closed:true` que deja el worktree (retirado después por el flujo de `0102`);
+verificado y commiteado en `6bf22f3`.
+
+Siguiente paso: historial de avisos del mux (0108); Fase 0 queda cerrada en lo
+verificable.
