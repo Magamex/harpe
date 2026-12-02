@@ -1442,5 +1442,24 @@ y `launch` lleva `panels` 1, 2, 3. El rechazo por tab `fan-` duplicado queda
 cubierto por el helper pero no se ejercitó en PTY (el preflight de worktrees
 corta antes). Verificado y commiteado en `512e77b`.
 
-Siguiente paso: la skill de Harpe para agentes (0124) y, si el uso lo pide, la
-comparación automática de resultados entre worktrees.
+Centésimo quinto slice del flujo propio implementado: skill de Harpe para agentes
+(`docs/decisions/0124`). Nuevo `harpe skills builtin [--apply] [--force]` con
+fuente versionada en el binario (`harpe_skills::builtin_*`, id fijo `harpe`):
+dry-run JSON con `body_chars: 1363`, `--apply` escribe
+`.harpe/skills/harpe.md` con la fecha del día, la segunda corrida dice
+`sin cambios`, una edición a mano exige `--force` y deja
+`harpe.md.harpe-backup` (el backup no rota). El cuerpo tiene 1648 caracteres de
+fuente/1363 de cuerpo, seis bloques y 13 comandos, con `MAX_PANELS=3`,
+`FAN_MAX=3` y `MAX_DEPTH=2` interpolados desde `harpe_delegate`.
+`skills install --apply` publica `.opencode/skills/harpe/SKILL.md` con
+frontmatter y sello; `render harpe` coincide byte a byte y
+`registry --context general` la lista con 1363. No toca `AGENTS.md`, sin
+`--json` nuevo y un solo comando nuevo. Tests:
+`harpe-skills` 4/4, `skill_harpe` nuevo 5/5, targets de 114 a 115 y
+`verify-all` 115/115. Humo real con OpenCode (`opencode-go/deepseek-v4.1-flash`
+por la política de privacidad del modelo por defecto): leyó la skill, corrió
+`server list` y devolvió sesiones y límites 3/3/2. Verificado y commiteado en
+`e5fb6d2`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
+verificable.
