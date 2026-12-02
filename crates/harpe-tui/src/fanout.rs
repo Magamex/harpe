@@ -1,15 +1,13 @@
 //! Pure helpers for a fan-out: the same candidate sent to 2 or 3 agents.
 //!
 //! Planning, applying and the daemon stay in the mux and `harpe-delegate`;
-//! this module only bounds the form slots, names the sibling tab, summarizes
-//! the confirmation, verifies every plan before any write and formats the
-//! partial-failure message.
+//! this module only bounds the form slots, names the sibling tab, verifies
+//! every plan before any write and formats the partial-failure message.
 
 use anyhow::{bail, ensure, Result};
 
 use harpe_delegate::Plan;
 
-use crate::agents::format_bytes;
 use crate::notify::clean;
 
 /// Maximum commands accepted by one fan-out.
@@ -49,31 +47,6 @@ pub fn fan_tab_name(hash: &str, existing: &[String]) -> String {
         }
     }
     unreachable!("an unbounded suffix always finds a free name")
-}
-
-/// Confirmation summary: fan size, frozen hash, totals and one line per
-/// command. Paths, prompts and tokens never appear here.
-pub fn fan_summary(plans: &[Plan], commands: &[String]) -> String {
-    let Some(first) = plans.first() else {
-        return "fan: sin worktrees".to_owned();
-    };
-    let files: usize = plans.iter().map(|plan| plan.files).sum();
-    let bytes: u64 = plans.iter().map(|plan| plan.bytes).sum();
-    let mut text = format!(
-        "fan: {} worktrees · {} · {} archivos · {}\n",
-        plans.len(),
-        first.candidate.chars().take(8).collect::<String>(),
-        files,
-        format_bytes(bytes)
-    );
-    for (index, command) in commands.iter().enumerate() {
-        text.push_str(&format!(
-            "comando {}: {}\n",
-            index + 1,
-            bound(&clean(command), 24)
-        ));
-    }
-    bound(text.trim_end(), MAX_SUMMARY_CHARS)
 }
 
 /// Only a human panel may start a fan-out.

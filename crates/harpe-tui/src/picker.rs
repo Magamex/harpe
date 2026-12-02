@@ -402,13 +402,11 @@ impl DelegateForm {
         tail_preview(self.command_at(slot), width)
     }
 
-    /// Non-empty commands, trimmed and in slot order.
+    /// Non-empty commands, trimmed and in slot order. `slots` rejects an
+    /// empty first slot; the mux already reports that case with its own text,
+    /// so here it only means there is nothing to fan out.
     pub fn commands(&self) -> Vec<String> {
-        [&self.command, &self.command2, &self.command3]
-            .into_iter()
-            .map(|slot| slot.trim().to_owned())
-            .filter(|slot| !slot.is_empty())
-            .collect()
+        crate::fanout::slots(&[&self.command, &self.command2, &self.command3]).unwrap_or_default()
     }
 
     pub fn preview(&self, field: DelegateField, width: usize) -> String {

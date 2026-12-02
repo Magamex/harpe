@@ -1,11 +1,11 @@
-//! Contracts for the pure fan-out helpers: slots, tab name, summary,
-//! human-parent gate, partial failure and preflight. No daemon or git here.
+//! Contracts for the pure fan-out helpers: slots, tab name, human-parent
+//! gate, partial failure and preflight. No daemon or git here.
 
 use std::path::PathBuf;
 
 use harpe_delegate::{Plan, Reason};
 use harpe_tui::fanout::{
-    fan_allowed, fan_partial, fan_preflight, fan_summary, fan_tab_name, slots, MAX_TAB_CHARS,
+    fan_allowed, fan_partial, fan_preflight, fan_tab_name, slots, MAX_TAB_CHARS,
 };
 
 fn plan(candidate: &str, safe: bool) -> Plan {
@@ -59,20 +59,6 @@ fn fan_tab_names_are_unique_and_bounded() {
     let next = fan_tab_name("abcdef0123456789", &taken);
     assert_eq!(next, "fan-abcdef01-3");
     assert!(next.chars().count() <= MAX_TAB_CHARS);
-}
-
-#[test]
-fn the_summary_shows_size_hash_totals_and_each_command() {
-    let plans = [plan(&"a".repeat(64), true), plan(&"a".repeat(64), true)];
-    let text = fan_summary(&plans, &["opencode".to_owned(), "claude".to_owned()]);
-    assert!(text.contains("2 worktrees"), "{text}");
-    assert!(text.contains("aaaaaaaa"), "{text}");
-    assert!(text.contains("4 archivos"), "{text}");
-    assert!(text.contains("200"), "{text}");
-    assert!(text.contains("comando 1: opencode"), "{text}");
-    assert!(text.contains("comando 2: claude"), "{text}");
-    assert!(!text.contains("C:/"), "{text}");
-    assert!(text.chars().count() <= 160, "{text}");
 }
 
 #[test]
