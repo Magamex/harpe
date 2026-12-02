@@ -46,7 +46,7 @@ use crate::copy::{
 };
 use crate::delegation::{project_paths, with_handoff};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
-use crate::history::{age_label, detail_lines as history_lines, NoticeLog};
+use crate::history::{age_label, detail_lines as history_lines, NoticeEntry, NoticeLog};
 use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
@@ -150,6 +150,23 @@ async fn fetch_sessions(client: &mut Client) -> Result<Vec<SessionInfo>> {
 
 fn set_notice(notice: &mut NoticeLog, text: impl Into<String>) {
     notice.push(text);
+}
+
+/// Mirror the picker's inventory footer into the notice history. Only changes
+/// are appended; closing the picker clears the remembered text.
+fn mirror_picker_notice(picker: &Option<Picker>, log: &mut NoticeLog, last: &mut Option<String>) {
+    let current = picker
+        .as_ref()
+        .and_then(|active| active.inventory_notice.clone());
+    match current {
+        Some(text) => {
+            if last.as_deref() != Some(text.as_str()) {
+                log.push_from("picker", &text);
+            }
+            *last = Some(text);
+        }
+        None => *last = None,
+    }
 }
 
 /// One full-width row under the top bar for the ephemeral notice.
@@ -1260,7 +1277,7 @@ pub async fn run_mux(
     let mut help = HelpState::default();
     let mut history_open = false;
     let mut history_cursor = 0_usize;
-    let mut history_detail: Option<String> = None;
+    let mut history_detail: Option<NoticeEntry> = None;
     let mut history_scroll = 0_usize;
     let mut history_notice: Option<String> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -1269,6 +1286,7 @@ pub async fn run_mux(
     let mut terminal_focused = true;
     let mut picker: Option<Picker> = None;
     let mut notice = NoticeLog::default();
+    let mut last_picker_notice: Option<String> = None;
     if let Some(error) = profile_error.take() {
         set_notice(&mut notice, error);
     }
@@ -1304,6 +1322,9 @@ pub async fn run_mux(
     let mut last_frame = Instant::now();
 
     loop {
+        // A picker footer notice belongs to the same history as the toast,
+        // even though it is not a toast itself.
+        mirror_picker_notice(&picker, &mut notice, &mut last_picker_notice);
         // Every pane gets its own slice of the budget. With a single shared
         // deadline an idle first pane consumed all 8 ms and later panes were
         // never polled; their output only appeared after the first pane had
@@ -1375,8 +1396,8 @@ pub async fn run_mux(
                         if let Some(detail) = history_detail.clone() {
                             match key.code {
                                 KeyCode::Char('y' | 'Y') => {
-                                    let bytes = detail.len();
-                                    match copy::write_clipboard(&detail).await {
+                                    let bytes = detail.text.len();
+                                    match copy::write_clipboard(&detail.text).await {
                                         Ok(()) => {
                                             history_notice =
                                                 Some(format!("copiado: {bytes} bytes"));
@@ -1429,7 +1450,7 @@ pub async fn run_mux(
                             }
                             KeyCode::Enter | KeyCode::Char('i') => {
                                 if let Some(entry) = notice.entries().get(history_cursor) {
-                                    history_detail = Some(entry.text.clone());
+                                    history_detail = Some(entry.clone());
                                     history_scroll = 0;
                                     history_notice = None;
                                 }
@@ -4171,8 +4192,8 @@ pub async fn run_mux(
                     frame.render_widget(Clear, rect);
                     let inner_width = rect.width.saturating_sub(2);
                     if let Some(detail) = &history_detail {
-                        let wrapped = history_lines(detail, usize::from(inner_width));
-                        let page = usize::from(rect.height.saturating_sub(2));
+                        let wrapped = history_lines(&detail.text, usize::from(inner_width));
+                        let page = usize::from(rect.height.saturating_sub(3)).max(1);
                         let start = history_scroll.min(wrapped.len().saturating_sub(1));
                         frame.render_widget(
                             Block::default()
@@ -4181,11 +4202,16 @@ pub async fn run_mux(
                                 .title(" Aviso · detalle "),
                             rect,
                         );
+                        frame.render_widget(
+                            Paragraph::new(format!("origen: {}", detail.origin))
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                        );
                         for (index, line) in wrapped.iter().skip(start).take(page).enumerate() {
                             frame.render_widget(
                                 Paragraph::new(line.clone())
                                     .style(Style::default().fg(Color::Gray)),
-                                Rect::new(rect.x + 1, rect.y + 1 + index as u16, inner_width, 1),
+                                Rect::new(rect.x + 1, rect.y + 2 + index as u16, inner_width, 1),
                             );
                         }
                         if rect.height >= 3 {
@@ -4213,8 +4239,13 @@ pub async fn run_mux(
                         for (offset, entry) in entries.iter().skip(start).take(page).enumerate() {
                             let index = start + offset;
                             let age = age_label(entry.at.elapsed());
-                            let available =
-                                usize::from(inner_width).saturating_sub(age.chars().count() + 3);
+                            let prefix = if entry.origin == "picker" {
+                                "picker · "
+                            } else {
+                                ""
+                            };
+                            let available = usize::from(inner_width)
+                                .saturating_sub(age.chars().count() + 3 + prefix.chars().count());
                             let text = clip_tail(&entry.text, available);
                             let style = if index == history_cursor {
                                 Style::default().fg(Color::Yellow)
@@ -4222,7 +4253,7 @@ pub async fn run_mux(
                                 Style::default()
                             };
                             frame.render_widget(
-                                Paragraph::new(format!("{age} · {text}")).style(style),
+                                Paragraph::new(format!("{age} · {prefix}{text}")).style(style),
                                 Rect::new(rect.x + 1, rect.y + 1 + offset as u16, inner_width, 1),
                             );
                         }
@@ -5316,5 +5347,41 @@ mod tests {
             inventario_retire_plan(path, &infos, &with_token),
             InventoryRetirePlan::SinPanel
         );
+    }
+
+    #[test]
+    fn mirror_picker_notice_pushes_changes_without_replacing_the_toast() {
+        let mut log = NoticeLog::default();
+        log.push("copiado del mux");
+        let mut last = None;
+        let mut picker = Some(Picker::new(PickerMode::NewTab, Vec::new()));
+
+        mirror_picker_notice(&picker, &mut log, &mut last);
+        assert_eq!(log.len(), 1);
+
+        picker
+            .as_mut()
+            .unwrap()
+            .set_inventory_notice("no se retiró: en uso");
+        mirror_picker_notice(&picker, &mut log, &mut last);
+        let newest = log.entries().front().unwrap();
+        assert_eq!(newest.origin, "picker");
+        assert_eq!(newest.text, "no se retiró: en uso");
+        assert_eq!(log.current.as_ref().unwrap().text, "copiado del mux");
+
+        let len = log.len();
+        mirror_picker_notice(&picker, &mut log, &mut last);
+        assert_eq!(log.len(), len, "an unchanged footer is not repeated");
+
+        picker
+            .as_mut()
+            .unwrap()
+            .set_inventory_notice("retirada: uno");
+        mirror_picker_notice(&picker, &mut log, &mut last);
+        assert_eq!(log.len(), len + 1);
+
+        mirror_picker_notice(&None, &mut log, &mut last);
+        assert!(last.is_none());
+        assert_eq!(log.len(), len + 1);
     }
 }

@@ -18,6 +18,8 @@ pub const MAX_NOTICE_CHARS: usize = 512;
 pub struct NoticeEntry {
     pub text: String,
     pub at: Instant,
+    /// `mux` for a toast notice, `picker` for an inventory footer mirrored in.
+    pub origin: String,
 }
 
 /// The current notice (for the toast) plus the recent history, newest first.
@@ -33,9 +35,25 @@ impl NoticeLog {
         let entry = NoticeEntry {
             text: flat_bounded(&text.into(), MAX_NOTICE_CHARS),
             at: Instant::now(),
+            origin: "mux".to_owned(),
         };
         self.current = Some(entry.clone());
         self.entries.push_front(entry);
+        self.entries.truncate(MAX_HISTORY);
+    }
+
+    /// Add a notice to the history only: it never becomes the toast and it is
+    /// skipped when the newest entry already has the same text.
+    pub fn push_from(&mut self, origin: &str, text: impl Into<String>) {
+        let text = flat_bounded(&text.into(), MAX_NOTICE_CHARS);
+        if self.entries.front().is_some_and(|entry| entry.text == text) {
+            return;
+        }
+        self.entries.push_front(NoticeEntry {
+            text,
+            at: Instant::now(),
+            origin: origin.to_owned(),
+        });
         self.entries.truncate(MAX_HISTORY);
     }
 
@@ -120,5 +138,29 @@ mod tests {
         assert!(lines.iter().all(|line| line.chars().count() <= 17));
         assert_eq!(lines.concat(), text);
         assert!(lines.len() > 1);
+    }
+
+    #[test]
+    fn push_from_keeps_the_origin_and_does_not_replace_the_toast() {
+        let mut log = NoticeLog::default();
+        log.push("copiado");
+        assert_eq!(log.current.as_ref().unwrap().text, "copiado");
+        assert_eq!(log.entries().front().unwrap().origin, "mux");
+
+        log.push_from("picker", "no se retiró: en uso");
+        let newest = log.entries().front().unwrap();
+        assert_eq!(newest.origin, "picker");
+        assert_eq!(newest.text, "no se retiró: en uso");
+        // The toast keeps the mux notice.
+        assert_eq!(log.current.as_ref().unwrap().text, "copiado");
+
+        let before = log.len();
+        log.push_from("picker", "no se retiró: en uso");
+        assert_eq!(log.len(), before, "the same text is not duplicated");
+
+        for index in 0..25 {
+            log.push_from("picker", format!("picker {index}"));
+        }
+        assert_eq!(log.len(), MAX_HISTORY);
     }
 }
