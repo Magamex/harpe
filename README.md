@@ -145,7 +145,10 @@ avisa y no toca nada, y `sin ruta` no se retira; el pie indica `b retira`.
 Valorar sigue siendo `V` en la lista de sesiones. Ver `docs/decisions/0098` y
 `docs/decisions/0102`. El pie acorta los avisos largos y muestra `i detalle`;
 `i` abre `Aviso · detalle` con el texto completo y `y` lo copia. Con el detalle
-abierto sólo `y`/`i`/`Esc` actúan. Ver `docs/decisions/0104`.
+abierto sólo `y`/`i`/`Esc` actúan. Ver `docs/decisions/0104`. `/` filtra en vivo
+por estado, motivo, nombre o hash; `Enter` aplica, `Esc` limpia, `r` conserva el
+filtro y el foco, y `b`/`y` operan sobre lo visible; sin coincidencias muestra
+`Sin coincidencias`. Ver `docs/decisions/0106`.
 Cada fila muestra id corto, estado,
 `rev:<nivel>`, `a:<n>`, `d:<n>`, `p:<paso>` y el resumen de
 memoria/CPU/hijos antes del comando, coloreado por umbral (amarillo/rojo); las filas
