@@ -835,6 +835,12 @@ daemon esté vivo; si no, piden ejecutar `start.ps1` primero.
 La CI ejecuta formato, clippy, tests y build de release en Windows, macOS y
 Linux (`.github/workflows/ci.yml`).
 
+El workflow `Release` (`.github/workflows/release.yml`) empaqueta en un tag
+`v*` para Windows, macOS y Linux y deja un release en borrador; una corrida
+manual sólo produce artifacts. El paquete de Windows se puede armar local con
+`scripts/package.ps1`. Queda inerte hasta que haya remote y se publique. Ver
+`docs/decisions/0120`.
+
 Para ver el detalle de decisiones de arquitectura, ver `docs/decisions/`.
 
 ## Licencia
