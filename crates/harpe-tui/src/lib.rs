@@ -18,6 +18,7 @@ pub mod mux_run;
 pub mod notices;
 pub mod panel_trust;
 pub mod picker;
+pub mod rename;
 pub mod render;
 pub mod review;
 pub mod run;

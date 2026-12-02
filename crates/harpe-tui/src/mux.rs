@@ -57,6 +57,10 @@ pub enum MuxAction {
     MoveTabLeft,
     /// Prefix + .: move the active tab one position to the right.
     MoveTabRight,
+    /// Prefix + r: rename the active tab.
+    RenameTab,
+    /// Prefix + R: rename the active workspace.
+    RenameWorkspace,
     /// Prefix + f: bypass or restore the flow for the focused panel.
     ToggleFlow,
     /// Prefix + P: compose the bounded prompt and paste it without Enter.
@@ -174,6 +178,8 @@ impl Prefix {
                 KeyCode::Char('<') => MuxAction::MoveToPrevWorkspace,
                 KeyCode::Char(',') => MuxAction::MoveTabLeft,
                 KeyCode::Char('.') => MuxAction::MoveTabRight,
+                KeyCode::Char('r') => MuxAction::RenameTab,
+                KeyCode::Char('R') => MuxAction::RenameWorkspace,
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
                 KeyCode::Char('g') => MuxAction::FocusNotice,
                 KeyCode::Char('h') => MuxAction::History,

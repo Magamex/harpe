@@ -18,6 +18,8 @@ const DEFAULT_WORKSPACE: &str = "workspace1";
 /// workspace indicator. Labels are 11 and 12 cells, plus a small gap.
 const TOPBAR_RIGHT_WIDTH: u16 = 34;
 const BUTTON_WIDTH: u16 = 12;
+/// The workspace label sits between the two buttons; it never grows the bar.
+const WORKSPACE_SLOT_WIDTH: u16 = TOPBAR_RIGHT_WIDTH - BUTTON_WIDTH * 2;
 pub const NEW_TAB_LABEL: &str = " [+] nuevo ";
 pub const CLOSE_TAB_LABEL: &str = " [x] cerrar ";
 
@@ -344,6 +346,40 @@ impl Workspaces {
         Ok(workspace.tabs[to].name.clone())
     }
 
+    /// Rename the active tab. The name is trimmed and validated; a duplicate
+    /// in another tab of the same workspace is rejected. Only the name changes.
+    pub fn rename_active_tab(&mut self, name: &str) -> Result<()> {
+        let name = crate::rename::validate(name)?;
+        let workspace = &mut self.workspaces[self.active];
+        let active = workspace.active;
+        if workspace
+            .tabs
+            .iter()
+            .enumerate()
+            .any(|(index, tab)| index != active && tab.name == name)
+        {
+            bail!("ya hay un tab con ese nombre");
+        }
+        workspace.tabs[active].name = name;
+        Ok(())
+    }
+
+    /// Rename the active workspace. A duplicate in another workspace is
+    /// rejected; tabs, focus and layout are untouched.
+    pub fn rename_active_workspace(&mut self, name: &str) -> Result<()> {
+        let name = crate::rename::validate(name)?;
+        if self
+            .workspaces
+            .iter()
+            .enumerate()
+            .any(|(index, workspace)| index != self.active && workspace.name == name)
+        {
+            bail!("ya hay un workspace con ese nombre");
+        }
+        self.workspaces[self.active].name = name;
+        Ok(())
+    }
+
     /// Adds sessions to the active tab, ignoring ids it already owns.
     pub fn add_ids_to_active_tab(&mut self, ids: Vec<String>) -> usize {
         let tab = self.tab_mut();
@@ -497,9 +533,38 @@ impl Workspaces {
             .collect()
     }
 
+    /// The top-bar workspace indicator: `ws i/n` for an automatic name, or the
+    /// renamed workspace clipped into the same fixed slot.
     pub fn workspace_label(&self) -> String {
-        format!(" ws {}/{} ", self.active + 1, self.workspaces.len())
+        let workspace = &self.workspaces[self.active];
+        if is_automatic_workspace_name(&workspace.name) {
+            return format!(" ws {}/{} ", self.active + 1, self.workspaces.len());
+        }
+        fit_workspace_label(
+            &format!("ws {}", workspace.name),
+            usize::from(WORKSPACE_SLOT_WIDTH),
+        )
     }
+}
+
+/// Names created by default (`workspace1`, `workspace2`, ...) keep the compact
+/// index label; anything the operator chose shows its name instead.
+fn is_automatic_workspace_name(name: &str) -> bool {
+    name.strip_prefix("workspace")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+/// Clip a label to the fixed slot, ending in `…` when it does not fit. It
+/// always keeps at least `ws` plus one character, so `[+] nuevo`/`[x] cerrar`
+/// never move.
+fn fit_workspace_label(label: &str, width: usize) -> String {
+    if label.chars().count() <= width {
+        return label.to_owned();
+    }
+    let keep = width.saturating_sub(1).max(2);
+    let mut clipped: String = label.chars().take(keep).collect();
+    clipped.push('…');
+    clipped
 }
 
 fn pane_metas(ids: &[String]) -> Vec<PaneMeta> {

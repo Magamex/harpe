@@ -3,8 +3,10 @@
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use harpe_tui::layout::LayoutMode;
+use harpe_tui::layout_store;
 use harpe_tui::mux::{MuxAction, Prefix};
 use harpe_tui::mux_run::resolve_tabs;
+use harpe_tui::rename::{RenameForm, RenameTarget};
 use harpe_tui::workspaces::{parse_tab_spec, tab_at, tab_ranges, Workspaces};
 use ratatui::layout::Rect;
 
@@ -320,5 +322,72 @@ fn reorder_refuses_the_edges_and_a_single_tab() -> Result<()> {
     assert!(single.move_active_tab(1).is_err());
     assert_eq!(single.workspaces[0].active, 0);
     assert_eq!(single.active_ids(), vec!["aaa"]);
+    Ok(())
+}
+
+#[test]
+fn renaming_the_active_tab_changes_its_label_and_keeps_state() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("aaa,bbb", 1)?,
+        parse_tab_spec("ccc", 2)?,
+    ])?;
+    tree.tab_mut().state.layout = LayoutMode::MainHorizontal;
+    tree.tab_mut().state.focused = 1;
+
+    tree.rename_active_tab("api")?;
+    assert_eq!(tree.tab().name, "api");
+    assert_eq!(tree.tab().state.layout, LayoutMode::MainHorizontal);
+    assert_eq!(tree.tab().state.focused, 1);
+    assert_eq!(tree.active_ids(), vec!["aaa", "bbb"]);
+
+    tree.select_tab(1);
+    assert_eq!(tree.tab().name, "tab2", "the other tab is untouched");
+    tree.select_tab(0);
+
+    // Capturing the layout sees the new name; nothing is written until `s`.
+    let saved = layout_store::capture(&tree);
+    assert_eq!(saved.workspaces[0].tabs[0].name, "api");
+    assert_eq!(saved.workspaces[0].tabs[1].name, "tab2");
+    Ok(())
+}
+
+#[test]
+fn renaming_rejects_empty_duplicates_and_keeps_the_old_name() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("tab1:aaa", 1)?,
+        parse_tab_spec("otro:bbb", 2)?,
+        parse_tab_spec("workspace2/tab3:ccc", 3)?,
+    ])?;
+    let before = tree.tab().name.clone();
+    assert_eq!(tree.workspace_label(), " ws 1/2 ", "automatic name");
+
+    assert!(tree.rename_active_tab("").is_err());
+    assert!(tree.rename_active_tab("   ").is_err());
+    assert!(
+        tree.rename_active_tab("otro").is_err(),
+        "duplicate in another tab of the same workspace"
+    );
+    assert!(tree.rename_active_tab("API_KEY=abc123").is_err());
+    assert_eq!(tree.tab().name, before, "the old name is kept");
+
+    // Controls never leave the form.
+    let mut form = RenameForm::new(RenameTarget::Tab, &before);
+    assert!(!form.push('\t'));
+    assert_eq!(form.text(), before);
+
+    assert!(
+        tree.rename_active_workspace("workspace2").is_err(),
+        "duplicate workspace"
+    );
+    assert_eq!(tree.workspaces[tree.active].name, "workspace1");
+    tree.rename_active_workspace("backend")?;
+    assert_eq!(tree.workspaces[tree.active].name, "backend");
+    assert_eq!(tree.workspace_label(), "ws backend");
+    assert_eq!(tree.workspaces[1].name, "workspace2");
+
+    // A longer name is clipped inside the fixed 10-cell slot, with `…`.
+    tree.rename_active_workspace("un-nombre-largo")?;
+    assert_eq!(tree.workspace_label(), "ws un-nom…");
+    assert_eq!(tree.workspace_label().chars().count(), 10);
     Ok(())
 }

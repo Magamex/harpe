@@ -64,6 +64,7 @@ use crate::picker::{
     DelegateFormRequest, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
     PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
+use crate::rename::{RenameForm, RenameTarget};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
@@ -1312,6 +1313,7 @@ pub async fn run_mux(
     let mut history_detail: Option<NoticeEntry> = None;
     let mut history_scroll = 0_usize;
     let mut history_notice: Option<String> = None;
+    let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
@@ -1587,6 +1589,53 @@ pub async fn run_mux(
                                 }
                             }
                             _ => {}
+                        }
+                        continue;
+                    }
+                    if rename.is_some() && !is_detach_chord(key) {
+                        let mut form = rename.take().expect("checked");
+                        match key.code {
+                            KeyCode::Enter => {
+                                let outcome =
+                                    crate::rename::validate(form.text()).and_then(|name| {
+                                        match form.target {
+                                            RenameTarget::Tab => tree.rename_active_tab(&name),
+                                            RenameTarget::Workspace => {
+                                                tree.rename_active_workspace(&name)
+                                            }
+                                        }
+                                        .map(|()| name)
+                                    });
+                                match outcome {
+                                    Ok(name) => {
+                                        set_notice(
+                                            &mut notice,
+                                            format!("{} renombrado a {name}", form.target.label()),
+                                        );
+                                    }
+                                    Err(error) => {
+                                        form.error = Some(error.to_string());
+                                        rename = Some(form);
+                                    }
+                                }
+                            }
+                            KeyCode::Esc => {}
+                            KeyCode::Backspace => {
+                                form.backspace();
+                                form.error = None;
+                                rename = Some(form);
+                            }
+                            KeyCode::Char(ch)
+                                if !key
+                                    .modifiers
+                                    .contains(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                            {
+                                if form.push(ch) {
+                                    form.error = None;
+                                }
+                                rename = Some(form);
+                            }
+                            _ => rename = Some(form),
                         }
                         continue;
                     }
@@ -3156,6 +3205,24 @@ pub async fn run_mux(
                             }
                             continue;
                         }
+                        MuxAction::RenameTab | MuxAction::RenameWorkspace => {
+                            if picker.is_some() || help.open || copy.active || history_open {
+                                continue;
+                            }
+                            let target = if action == MuxAction::RenameTab {
+                                RenameTarget::Tab
+                            } else {
+                                RenameTarget::Workspace
+                            };
+                            let current = match target {
+                                RenameTarget::Tab => tree.tab().name.clone(),
+                                RenameTarget::Workspace => {
+                                    tree.workspaces[tree.active].name.clone()
+                                }
+                            };
+                            rename = Some(RenameForm::new(target, &current));
+                            continue;
+                        }
                         MuxAction::ToggleFlow => {
                             let id = tree
                                 .tab()
@@ -3249,7 +3316,12 @@ pub async fn run_mux(
                 }
                 CtEvent::Key(_) => {}
                 CtEvent::Mouse(mouse) => {
-                    if help.open || history_open || pending_confirm.is_some() || pending_save {
+                    if help.open
+                        || history_open
+                        || rename.is_some()
+                        || pending_confirm.is_some()
+                        || pending_save
+                    {
                         continue;
                     }
                     let size = terminal.size()?;
@@ -4495,6 +4567,37 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
+                    }
+                }
+
+                if let Some(form) = &rename {
+                    let rect = help_rect(area, 3);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(format!(" {} ", form.target.title())),
+                        rect,
+                    );
+                    frame.render_widget(
+                        Paragraph::new(format!("{}▏", form.text())),
+                        Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                    );
+                    if let Some(error) = &form.error {
+                        frame.render_widget(
+                            Paragraph::new(error.clone()).style(Style::default().fg(Color::Red)),
+                            Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
+                        );
+                    }
+                    if rect.height >= 4 {
+                        frame.render_widget(
+                            Paragraph::new("Enter guarda · Esc vuelve")
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, rect.y + rect.height - 2, inner_width, 1),
+                        );
                     }
                 }
 

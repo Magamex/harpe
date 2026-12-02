@@ -44,6 +44,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "m/M mueve",
         "</> mueve",
         ",/. reordena",
+        "r/R renombra",
     ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }
