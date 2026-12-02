@@ -371,6 +371,8 @@ pub fn viewport_cursor(snapshot: &ScreenSnapshot, offset: (u16, u16)) -> Option<
 pub struct RenderStats {
     pub frames_drawn: u64,
     pub frames_skipped_unchanged: u64,
+    /// Snapshots older than the last drawn version, always discarded.
+    pub frames_skipped_stale: u64,
     pub frames_skipped_fps: u64,
     pub frame_ms_total: f64,
     pub frame_ms_max: f64,
@@ -559,6 +561,12 @@ where
     ) -> Result<bool> {
         let kind = overlay.as_ref().map_or(0, Overlay::kind);
         let overlay_changed = kind != self.last_overlay || force;
+        if let Some(last) = self.last_version {
+            if snapshot.version < last {
+                stats.frames_skipped_stale += 1;
+                return Ok(false);
+            }
+        }
         if self.last_version == Some(snapshot.version) && !overlay_changed {
             stats.frames_skipped_unchanged += 1;
             return Ok(false);
@@ -805,6 +813,10 @@ mod tests {
         assert!(!without_help.contains("Ayuda del visor"));
         assert!(without_help.contains("mundo"));
         assert!(!renderer.draw_if_changed(&snapshot, &mut stats).unwrap());
+        assert_eq!(
+            stats.frames_skipped_stale, 1,
+            "the older snapshot is discarded by version, not by chance"
+        );
     }
 
     #[test]
@@ -864,6 +876,69 @@ mod tests {
             .draw_if_changed_with_bar(&snapshot, &mut stats, None)
             .unwrap());
         assert_eq!(stats.frames_skipped_unchanged, skipped + 2);
+    }
+
+    #[test]
+    fn older_snapshots_are_never_repainted() {
+        let mut emulator = Emulator::new(10, 3, 10);
+        emulator.process(b"N").unwrap();
+        let n = emulator.snapshot();
+        let mut n1 = n.clone();
+        n1.version += 1;
+        let mut n2 = n.clone();
+        n2.version += 2;
+
+        let mut renderer = Renderer::new(TestBackend::new(10, 3), 10_000).unwrap();
+        let mut stats = RenderStats::default();
+
+        assert!(draw_ignoring_fps(&mut renderer, &n, &mut stats));
+        assert!(draw_ignoring_fps(&mut renderer, &n1, &mut stats));
+        assert!(
+            !draw_ignoring_fps(&mut renderer, &n, &mut stats),
+            "an older version is never repainted"
+        );
+        assert_eq!(stats.frames_skipped_stale, 1);
+        assert!(
+            !draw_ignoring_fps(&mut renderer, &n1, &mut stats),
+            "the same version and overlay stay cached"
+        );
+        assert_eq!(stats.frames_skipped_unchanged, 1);
+        assert!(draw_ignoring_fps(&mut renderer, &n2, &mut stats));
+        assert!(!draw_ignoring_fps(&mut renderer, &n1, &mut stats));
+        assert_eq!(stats.frames_skipped_stale, 2);
+        assert_eq!(stats.frames_drawn, 3);
+    }
+
+    #[test]
+    fn draw_now_respects_the_same_monotonic_cache() {
+        let mut emulator = Emulator::new(10, 3, 10);
+        emulator.process(b"A").unwrap();
+        let n = emulator.snapshot();
+        let mut n1 = n.clone();
+        n1.version += 1;
+        let mut n2 = n.clone();
+        n2.version += 2;
+
+        // 1 fps: draw_now must still ignore the cap, but not the version guard.
+        let mut renderer = Renderer::new(TestBackend::new(10, 3), 1).unwrap();
+        let mut stats = RenderStats::default();
+        assert!(renderer.draw_now(&n, &mut stats).unwrap());
+        assert!(renderer.draw_now(&n1, &mut stats).unwrap());
+        assert!(!renderer.draw_now(&n, &mut stats).unwrap());
+        assert_eq!(stats.frames_skipped_stale, 1);
+        assert!(renderer.draw_now(&n2, &mut stats).unwrap());
+        assert_eq!(stats.frames_drawn, 3);
+    }
+
+    fn draw_ignoring_fps(
+        renderer: &mut Renderer<TestBackend>,
+        snapshot: &ScreenSnapshot,
+        stats: &mut RenderStats,
+    ) -> bool {
+        // Isolate the version cache from the FPS cap: the test checks the
+        // cache, not the wall clock.
+        renderer.last_draw = None;
+        renderer.draw_if_changed(snapshot, stats).unwrap()
     }
 
     fn flat_buffer(buffer: &ratatui::buffer::Buffer) -> String {
