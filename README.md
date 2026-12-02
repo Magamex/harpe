@@ -115,10 +115,13 @@ a izquierda o derecha con su layout, foco y paneles; en los bordes avisa, el
 orden guardado sólo cambia con `s`, y `t/T`, `m/M` y `<`/`>` usan la vecindad
 nueva. `Prefijo + r` renombra el tab activo y `R` el workspace, con un overlay de
 24 caracteres (`Enter` guarda, `Esc` vuelve); vacío, duplicado o un nombre que
-parezca secreto se rechazan, y `s` persiste los nombres en el layout. El hueco
-del topbar muestra `ws <nombre>` (recortado) cuando el workspace tiene nombre
-propio. Ver `docs/decisions/0011`, `docs/decisions/0110`,
-`docs/decisions/0112`, `docs/decisions/0113` y `docs/decisions/0114`.
+parezca secreto se rechazan, y `s` persiste los nombres en el layout.
+`Prefijo + N` crea un workspace nuevo con el panel enfocado (tab propio, nombre
+`workspaceN` y layout heredado) y lo activa; si el origen queda vacío se poda. Se
+renombra con `r`/`R` y `s` lo guarda. El hueco del topbar muestra `ws <nombre>`
+(recortado) cuando el workspace tiene nombre propio. Ver `docs/decisions/0011`,
+`docs/decisions/0110`, `docs/decisions/0112`, `docs/decisions/0113`,
+`docs/decisions/0114` y `docs/decisions/0116`.
 
 Los avisos efímeros (4 s) se muestran en una línea amarilla bajo la barra, a
 ancho completo, sin tapar modales ni redimensionar paneles; un clic sobre esa
