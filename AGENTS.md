@@ -1384,5 +1384,25 @@ YAML válido y `release` inerte en dispatch; queda **sin verificar** la rama
 `xattr -d com.apple.quarantine harpe`), porque no hay máquina ni CI acá.
 Verificado en lo verificable y commiteado en `2dcb06c`.
 
-Siguiente paso: publicar cuando haya remote y `gh auth`, y verificar macOS/Linux
-a mano; Fase 0 queda cerrada en lo verificable.
+Centésimo segundo slice del flujo propio implementado: notificaciones nativas
+(`docs/decisions/0121`). El mux emite OSC 9 (`ESC ] 9 ; texto BEL`) al stdout
+cuando un panel entra en «necesita decisión» y el terminal no tiene foco: un
+aviso por lote (el más antiguo, id corto y `+N`), cooldown de 2 s y drenaje
+después de `terminal.draw`. `notify.rs` aporta `Sink`/`StdoutSink`,
+`Mode { Auto, On, Off }`, `support` por entorno (`WT_SESSION`, `TERM_PROGRAM`
+iTerm/WezTerm/vscode, `TERM` kitty/wezterm/foot/ghostty), `clean` sin truncar,
+`sanitize` a 80 con `…` y `escape`; el toast y `DecisionNotice` también pasan la
+etiqueta por `clean`. Flags `--notify`/`--no-notify` excluyentes, `--plain` gana
+y `harpe agents` queda fuera; el envío deja eco en el historial con
+`push_from("mux", …)`. Se documenta la desviación de runtime: `main` crea un hilo
+de 16 MB con el runtime tokio (`worker_threads = 4`) porque en debug el futuro
+del mux desbordaba la pila de 1 MB incluso en `--version`; debug/release
+`--version`, `server serve`/`shutdown`, `agents` y `mux` en debug siguen con sus
+exit codes y apagado intactos. Tests: `notify` nuevo con 9 contratos,
+`decision_notices` 8/8 y suite de 111 a 112 targets; `verify-all` 112/112. En PTY
+se verificaron frame limpio, eco y captura del OSC; la notificación visual del SO
+no se pudo confirmar en esta terminal. El CHANGELOG no cambia a propósito.
+Verificado y commiteado en `a0512de`.
+
+Siguiente paso: arreglar el panic del mux con ids muertos (0122); Fase 0 queda
+cerrada en lo verificable.
