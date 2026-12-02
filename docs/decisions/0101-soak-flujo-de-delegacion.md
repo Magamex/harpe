@@ -146,3 +146,10 @@ corrida se calcularon desde las líneas `sample …` del log, que eran correctas
 - El defecto de CSV recuerda que el guion es tooling: se corrige y se valida con
   `-SelfTest`, sin repetir la corrida cuando los datos autoritativos (el log) son
   correctos.
+
+## Revisión (2026-12-01, 0105)
+
+Se retira el criterio «rango ≤ 20% de la mediana»: el guion nunca lo midió y el
+diente de sierra del GC da 28% en un proceso de 14 MB sin deriva. Queda el
+criterio absoluto que el guion sí mide (WS ≤ 128 MB, pico ≤ base + 16 MB, final
+≤ base). Ver `docs/decisions/0105`.
