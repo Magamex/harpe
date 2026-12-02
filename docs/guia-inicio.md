@@ -77,6 +77,10 @@ Para una terminal sin estados de agente:
 harpe mux --plain
 ```
 
+Si querés avisos del sistema cuando un panel necesita decisión y la ventana no
+tiene foco, `harpe mux --notify` (o automático en terminales compatibles);
+`--no-notify` lo apaga y `--plain` gana.
+
 Para repartir sesiones en pestañas y workspaces desde el arranque:
 
 ```powershell

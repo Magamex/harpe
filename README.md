@@ -97,6 +97,12 @@ la evidencia (`rev:`, `a:`, `d:`, `p:`), pero conserva paneles, tabs,
 workspaces, foco, mouse, layouts, resize, pegado y el panel de recursos. No
 cambia el daemon ni la vista `agents`. Ver `docs/decisions/0014`.
 
+Con `--notify` (o automático en terminales soportadas) el mux emite una
+notificación OSC 9 cuando un panel entra en «necesita decisión» y la ventana no
+tiene foco; `--no-notify` la apaga y `--plain` gana. Depende del terminal:
+Windows Terminal, iTerm2, WezTerm, kitty y VS Code la muestran; conhost y GNOME
+no. Ver `docs/decisions/0121`.
+
 Para separar trabajos en pestañas y workspaces (solo en el cliente, sin tocar el
 daemon):
 
