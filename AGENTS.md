@@ -1180,5 +1180,18 @@ porque el guion nunca lo midió y el GC oscila 28% en 14 MB sin deriva: queda el
 absoluto (WS ≤ 128 MB, pico ≤ base + 16 MB, final ≤ base) y `0101` lleva una
 sección de revisión. No cambia la suite (110 targets), el producto ni el guion.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Octogésimo séptimo slice del flujo propio implementado: filtro del inventario
+(`docs/decisions/0106`). `/` abre una barra de una línea y filtra en vivo por
+subcadena literal (sin gramática) sobre estado, motivo, hash, veredicto, ruta y
+nombre; `Enter` aplica, `Esc` limpia y `r` conserva consulta y foco (la fila se
+recuerda por ruta, o por candidato/estado/motivo si es `sin ruta`, con clamp si
+desapareció). Título `Delegaciones · visibles/total`, pie `filtro: …`, `b`/`y`
+operan sobre lo visible, sin coincidencias `Sin coincidencias` con cursor 0, y el
+detalle de `0104` tiene prioridad sobre `/`. No persiste, no toca `list` ni el
+daemon, y el tope de 40 con `ocultas` sigue igual. Tests primero
+(`picker_filter` de 58 a 60), `OK targets: 110` y verificación real: 7 filas,
+`2/7`, búsquedas por nombre/motivo/hash, `0/7`, detalle con prioridad, 80 y 118
+columnas, y `r` conservando foco y ruta; verificado y commiteado en `33d73f7`.
+
+Siguiente paso: retirar las filas vivas desde el inventario (0107); Fase 0 queda
+cerrada en lo verificable.
