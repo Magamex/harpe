@@ -110,8 +110,11 @@ siguiente y `M` al anterior, dentro del workspace, conservando layout y foco del
 destino; si el origen queda vacío se retira y el destino pasa a activo.
 `Prefijo + >` y `<` mueven el panel enfocado al tab activo del workspace
 siguiente o anterior, con la misma conservación; si el origen queda vacío se poda
-y el destino pasa a activo. El layout guardado sólo cambia con `s`. Ver
-`docs/decisions/0011`, `docs/decisions/0110` y `docs/decisions/0112`.
+y el destino pasa a activo. `Prefijo + ,` y `.` mueven el tab activo una posición
+a izquierda o derecha con su layout, foco y paneles; en los bordes avisa, el
+orden guardado sólo cambia con `s`, y `t/T`, `m/M` y `<`/`>` usan la vecindad
+nueva. Ver `docs/decisions/0011`, `docs/decisions/0110`,
+`docs/decisions/0112` y `docs/decisions/0113`.
 
 Los avisos efímeros (4 s) se muestran en una línea amarilla bajo la barra, a
 ancho completo, sin tapar modales ni redimensionar paneles; un clic sobre esa
