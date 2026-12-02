@@ -443,3 +443,28 @@ fn a_new_workspace_from_the_only_panel_prunes_the_source() -> Result<()> {
     assert_eq!(saved.workspaces[0].tabs[0].layout, layout);
     Ok(())
 }
+
+#[test]
+fn pruning_every_session_leaves_an_empty_tree() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![parse_tab_spec("aaa,bbb", 1)?])?;
+    assert_eq!(tree.remove_session("aaa"), 1);
+    assert_eq!(tree.remove_session("bbb"), 1);
+    assert!(tree.prune_empty() >= 1);
+    assert!(tree.is_empty());
+    assert_eq!(tree.workspaces.len(), 0);
+    assert_eq!(tree.active, 0);
+    assert_eq!(tree.pane_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn an_empty_tree_reports_no_active_ids_without_panicking() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?])?;
+    tree.remove_session("aaa");
+    tree.prune_empty();
+    assert!(tree.is_empty());
+    assert!(tree.active_ids().is_empty());
+    assert!(tree.active_ids().is_empty());
+    assert_eq!(tree.locate_session("aaa"), None);
+    Ok(())
+}

@@ -119,22 +119,35 @@ impl Workspaces {
 
     /// The tab currently visible; its panes are the only ones attached.
     pub fn tab(&self) -> &Tab {
+        debug_assert!(
+            !self.workspaces.is_empty(),
+            "tab() called on an empty workspace tree"
+        );
         let workspace = &self.workspaces[self.active];
         &workspace.tabs[workspace.active]
     }
 
     pub fn tab_mut(&mut self) -> &mut Tab {
+        debug_assert!(
+            !self.workspaces.is_empty(),
+            "tab_mut() called on an empty workspace tree"
+        );
         let workspace = &mut self.workspaces[self.active];
         &mut workspace.tabs[workspace.active]
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.workspaces.is_empty()
+    }
+
     pub fn active_ids(&self) -> Vec<String> {
-        self.tab()
-            .state
-            .panes
-            .iter()
-            .map(|pane| pane.id.clone())
-            .collect()
+        let Some(workspace) = self.workspaces.get(self.active) else {
+            return Vec::new();
+        };
+        let Some(tab) = workspace.tabs.get(workspace.active) else {
+            return Vec::new();
+        };
+        tab.state.panes.iter().map(|pane| pane.id.clone()).collect()
     }
 
     /// Where a session lives: workspace, tab and pane indices. Hidden tabs are

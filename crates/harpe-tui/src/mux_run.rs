@@ -283,28 +283,136 @@ fn attachable(info: &SessionInfo, tokens: &Tokens) -> bool {
     info.alive && (!info.delegated || tokens.contains_key(&info.id))
 }
 
+/// Explain why the initial tree has no panels. Pure so the CLI can fail before
+/// entering the alternate screen and the tests can cover each cause.
+pub fn empty_tree_reason(
+    requested: &[String],
+    infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
+    restored: bool,
+) -> String {
+    if restored {
+        return "el layout guardado no tiene sesiones vivas".to_owned();
+    }
+    let alive: Vec<&String> = requested
+        .iter()
+        .filter(|id| infos.get(*id).is_some_and(|info| info.alive))
+        .collect();
+    let dead: Vec<&String> = requested
+        .iter()
+        .filter(|id| !infos.get(*id).is_some_and(|info| info.alive))
+        .collect();
+    let untokened: Vec<&String> = alive
+        .iter()
+        .copied()
+        .filter(|id| {
+            infos
+                .get(*id)
+                .is_some_and(|info| info.delegated && !tokens.contains_key(*id))
+        })
+        .collect();
+
+    let mut reason = if !untokened.is_empty() {
+        "las sesiones delegadas necesitan --token ID=TOKEN".to_owned()
+    } else if requested.is_empty() {
+        "no hay sesiones vivas para el mux".to_owned()
+    } else if alive.is_empty() {
+        format!(
+            "ninguna de las sesiones pedidas está viva: {} · crea una con scripts\\new.ps1",
+            short_ids(&dead)
+        )
+    } else {
+        "no hay sesiones vivas para el mux".to_owned()
+    };
+    if !untokened.is_empty() && !dead.is_empty() {
+        reason.push_str(&format!(" · {} omitidas", dead.len()));
+    }
+    bound_reason(&reason, 160)
+}
+
+fn short_ids(ids: &[&String]) -> String {
+    let shown: Vec<String> = ids
+        .iter()
+        .take(3)
+        .map(|id| id.chars().take(8).collect())
+        .collect();
+    let mut text = shown.join(", ");
+    if ids.len() > 3 {
+        text.push_str(", …");
+    }
+    text
+}
+
+fn bound_reason(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut clipped: String = text.chars().take(max.saturating_sub(1)).collect();
+    clipped.push('…');
+    clipped
+}
+
+/// In-flight panic guard: the tree was pruned to nothing, so leave with an
+/// error instead of letting `tab()` index empty vectors.
+fn empty_tree_exit(notice: &mut NoticeLog) -> Result<()> {
+    set_notice(notice, "no queda ningún panel; saliendo");
+    bail!("no queda ningún panel; saliendo")
+}
+
+/// How many panels the initial prune removed and why. Dead panels and
+/// delegated panels without a token are different messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pruned {
+    pub dead: usize,
+    pub untokened: usize,
+}
+
+impl Pruned {
+    pub fn total(self) -> usize {
+        self.dead + self.untokened
+    }
+}
+
+/// One notice for the initial prune, never calling a dead panel delegated.
+pub fn prune_notice(pruned: Pruned) -> String {
+    match (pruned.dead, pruned.untokened) {
+        (0, untokened) => format!("{untokened} paneles delegados sin token: omitidos"),
+        (dead, 0) => format!("{dead} paneles ya no vivos: omitidos"),
+        (dead, untokened) => format!(
+            "{} paneles omitidos ({dead} ya no vivos, {untokened} sin token)",
+            dead + untokened
+        ),
+    }
+}
+
 /// Prune unattachable panels while keeping each tab's focus in range.
 fn prune_unattachable(
     tree: &mut Workspaces,
     infos: &HashMap<String, SessionInfo>,
     tokens: &Tokens,
-) -> usize {
-    let mut removed = 0;
+) -> Pruned {
+    let mut pruned = Pruned::default();
     for workspace in &mut tree.workspaces {
         for tab in &mut workspace.tabs {
-            let before = tab.state.panes.len();
-            tab.state.panes.retain(|meta| {
-                infos
-                    .get(&meta.id)
-                    .is_none_or(|info| attachable(info, tokens))
+            tab.state.panes.retain(|meta| match infos.get(&meta.id) {
+                Some(info) if info.alive && (!info.delegated || tokens.contains_key(&meta.id)) => {
+                    true
+                }
+                Some(info) if info.alive => {
+                    pruned.untokened += 1;
+                    false
+                }
+                _ => {
+                    pruned.dead += 1;
+                    false
+                }
             });
-            removed += before.saturating_sub(tab.state.panes.len());
             if tab.state.focused >= tab.state.panes.len() {
                 tab.state.focused = tab.state.panes.len().saturating_sub(1);
             }
         }
     }
-    removed
+    pruned
 }
 
 /// Gate one user event. A delegated panel with a token asks once and drops the
@@ -1240,6 +1348,11 @@ pub async fn run_mux(
     } else {
         None
     };
+    let requested: Vec<String> = specs
+        .iter()
+        .flat_map(|spec| spec.ids.iter().cloned())
+        .collect();
+    let restored = saved_layout.is_some();
     let mut tree = match &saved_layout {
         Some(file) => layout_store::restore(file)?,
         None => Workspaces::from_specs(specs)?,
@@ -1251,13 +1364,6 @@ pub async fn run_mux(
             }
         }
     }
-
-    install_panic_restore();
-    enter_dashboard_terminal()?;
-    let _guard = TerminalGuard;
-
-    let (mut cols, mut rows) = harpe_client::pipe::terminal_size();
-    let prefix_label = prefix.label();
 
     // A separate control connection polls agent states; attached connections
     // only carry the output stream plus input/resize frames. It also gives us
@@ -1289,6 +1395,11 @@ pub async fn run_mux(
     let mut trace = TraceWatcher::new(profile_dir.clone(), REVIEW_REFRESH);
     let mut trace_status = trace.current(Instant::now(), trace_enabled(profile_config.as_ref()));
     let mut pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
+    let pruned_panels = if saved_layout.is_some() {
+        Pruned::default()
+    } else {
+        prune_unattachable(&mut tree, &infos, tokens)
+    };
     let (dropped, dropped_label) = if saved_layout.is_some() {
         let live: std::collections::HashSet<String> = infos
             .iter()
@@ -1300,12 +1411,24 @@ pub async fn run_mux(
             "sesiones del layout ya no vivas: omitidas",
         )
     } else {
-        (prune_unattachable(&mut tree, &infos, tokens), "")
+        (pruned_panels.total(), "")
     };
     let pruned = tree.prune_empty();
-    if tree.active_ids().is_empty() {
-        bail!("no hay paneles adjuntables; las sesiones delegadas necesitan --token ID=TOKEN");
+    if tree.is_empty() {
+        // Fail as a CLI error before touching the alternate screen.
+        bail!(
+            "{}",
+            empty_tree_reason(&requested, &infos, tokens, restored)
+        );
     }
+
+    install_panic_restore();
+    enter_dashboard_terminal()?;
+    let _guard = TerminalGuard;
+
+    let (mut cols, mut rows) = harpe_client::pipe::terminal_size();
+    let prefix_label = prefix.label();
+
     let mut pending_confirm: Option<String> = None;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
@@ -1345,10 +1468,7 @@ pub async fn run_mux(
     } else if saved_layout.is_some() {
         set_notice(&mut notice, "layout restaurado");
     } else if dropped > 0 {
-        set_notice(
-            &mut notice,
-            format!("{dropped} paneles delegados sin token: omitidos"),
-        );
+        set_notice(&mut notice, prune_notice(pruned_panels));
     } else if pruned > 0 {
         set_notice(&mut notice, format!("{pruned} grupos vacíos: omitidos"));
     }
@@ -1372,6 +1492,11 @@ pub async fn run_mux(
     let mut last_frame = Instant::now();
 
     loop {
+        // Safety net: a branch that pruned the last panel must exit cleanly,
+        // never index an empty workspace tree.
+        if tree.is_empty() {
+            empty_tree_exit(&mut notice)?;
+        }
         // A picker footer notice belongs to the same history as the toast,
         // even though it is not a toast itself.
         mirror_picker_notice(&picker, &mut notice, &mut last_picker_notice);
@@ -1953,6 +2078,9 @@ pub async fn run_mux(
                                 let removed = tree.retain_sessions(&live);
                                 let pruned = tree.prune_empty();
                                 if removed > 0 || pruned > 0 {
+                                    if tree.is_empty() {
+                                        empty_tree_exit(&mut notice)?;
+                                    }
                                     reattach_active(
                                         &mut panes,
                                         &mut tree,
@@ -2051,6 +2179,9 @@ pub async fn run_mux(
                                 let pruned = tree.prune_empty();
                                 if closed > 0 {
                                     picker = None;
+                                    if tree.is_empty() {
+                                        empty_tree_exit(&mut notice)?;
+                                    }
                                     if in_tree > 0 || pruned > 0 {
                                         reattach_active(
                                             &mut panes,
@@ -2171,6 +2302,9 @@ pub async fn run_mux(
                                 tokens.remove(&id);
                                 tree.remove_session(&id);
                                 tree.prune_empty();
+                                if tree.is_empty() {
+                                    empty_tree_exit(&mut notice)?;
+                                }
                                 reattach_active(
                                     &mut panes,
                                     &mut tree,
@@ -2430,6 +2564,9 @@ pub async fn run_mux(
                                     tokens.remove(focused);
                                     tree.remove_session(focused);
                                     tree.prune_empty();
+                                    if tree.is_empty() {
+                                        empty_tree_exit(&mut notice)?;
+                                    }
                                     reattach_active(
                                         &mut panes,
                                         &mut tree,
@@ -4752,6 +4889,11 @@ async fn reattach_active(
     (cols, rows): (u16, u16),
     terminal_focused: bool,
 ) -> Result<()> {
+    if tree.is_empty() {
+        detach_panes(panes).await;
+        panes.clear();
+        return Ok(());
+    }
     detach_panes(panes).await;
     *panes = attach_tab(pipe, tree, infos, tokens, (cols, rows)).await?;
     let focused = tree
@@ -5218,9 +5360,61 @@ mod tests {
         .unwrap();
         tree.tab_mut().state.focused = 2;
 
-        assert_eq!(prune_unattachable(&mut tree, &infos, &tokens), 1);
+        assert_eq!(
+            prune_unattachable(&mut tree, &infos, &tokens),
+            Pruned {
+                dead: 0,
+                untokened: 1
+            }
+        );
         assert_eq!(tree.active_ids(), ["humano", "con-token"]);
         assert_eq!(tree.tab().state.focused, 1);
+    }
+
+    #[test]
+    fn dead_and_untokened_panels_are_counted_and_named_separately() {
+        let mut muerto = session_info("muerto", false);
+        muerto.alive = false;
+        let infos: HashMap<String, SessionInfo> = HashMap::from([
+            ("vivo".to_owned(), session_info("vivo", false)),
+            ("muerto".to_owned(), muerto),
+            ("sin-token".to_owned(), session_info("sin-token", true)),
+            ("con-token".to_owned(), session_info("con-token", true)),
+        ]);
+        let tokens = HashMap::from([("con-token".to_owned(), "t".to_owned())]);
+        let mut tree = Workspaces::from_specs(vec![TabSpec {
+            workspace: "w".to_owned(),
+            name: "tab1".to_owned(),
+            ids: ["vivo", "muerto", "sin-token", "con-token"]
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+        }])
+        .unwrap();
+
+        let pruned = prune_unattachable(&mut tree, &infos, &tokens);
+        assert_eq!(
+            pruned,
+            Pruned {
+                dead: 1,
+                untokened: 1
+            }
+        );
+        assert_eq!(tree.active_ids(), ["vivo", "con-token"]);
+        assert_eq!(
+            prune_notice(pruned),
+            "2 paneles omitidos (1 ya no vivos, 1 sin token)"
+        );
+        assert!(prune_notice(Pruned {
+            dead: 1,
+            untokened: 0
+        })
+        .contains("ya no vivos"));
+        assert!(prune_notice(Pruned {
+            dead: 0,
+            untokened: 1
+        })
+        .contains("delegados sin token"));
     }
 
     #[test]
