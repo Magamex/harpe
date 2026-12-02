@@ -45,7 +45,11 @@ use harpe_tui::trace::{observe as observe_trace, TraceStatus};
 use harpe_tui::workflow::observe_for;
 
 #[derive(Parser, Debug)]
-#[command(name = "harpe", about = "Harpe terminal viewer and control CLI")]
+#[command(
+    name = "harpe",
+    version,
+    about = "Harpe terminal viewer and control CLI"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
