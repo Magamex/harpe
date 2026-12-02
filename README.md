@@ -712,7 +712,7 @@ harpe server retire <id> --token <token> --approve
 
 El daemon comprueba el motivo, que el handoff esté acotado y llegue al comando,
 el SHA-256 del candidato, los guardarraíles del worktree y los límites de dos
-niveles y dos paneles por tarea. El mux acepta esos tokens con `--token
+niveles y tres paneles por tarea. El mux acepta esos tokens con `--token
 ID=TOKEN` y pide confirmación antes de teclear en un panel ajeno; ver
 `docs/decisions/0028` y `docs/decisions/0029`.
 

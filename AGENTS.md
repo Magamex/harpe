@@ -1422,5 +1422,21 @@ primero (`tabs` de 18 a 20, `mux_empty` nuevo con 4, lib de 47 a 48), targets de
 con aviso, los tres textos de poda, retiro del último panel que sale con error y
 muerte externa que conserva; verificado y commiteado en `f305fb8`.
 
-Siguiente paso: fan-out a varios agentes con comparación (0123); Fase 0 queda
-cerrada en lo verificable.
+Centésimo cuarto slice del flujo propio implementado: fan-out a varios agentes
+con comparación (`docs/decisions/0123`). El formulario `D` gana tres ranuras de
+comando (`Tab` las recorre antes del motivo) y `FAN_MAX`/`MAX_PANELS` suben a 3;
+`fan_targets` crea worktrees hermanos `<repo>-harpe-<tarea|hash8>-fan1..N` sobre
+un único candidato congelado y `fan_preflight` rechaza un lote inseguro o con
+hash mixto antes de escribir. El mux aplica todos los worktrees antes de lanzar
+ningún panel, avisa `fan: <hechos> de <total> worktrees; fan<n> falló: <motivo>`
+si uno falla y abre el tab `fan-<hash8>` con los paneles en el layout del padre;
+sólo un panel humano inicia un fan y la comparación es visual, sin diff ni merge.
+Sin daemon ni protocolo más allá de `MAX_PANELS`, sin modelo ni configuración
+global. Tests primero (`fanout` nuevo con 6, `delegate` +1, `tab_management` +1,
+`picker_filter` y `delegated_panel` ajustados), targets de 113 a 114 y
+`verify-all` 114/114; `clippy -D warnings` y build release en verde. La
+comprobación en PTY real del formulario y del tab queda pendiente. Verificado y
+commiteado en `e0a8340`.
+
+Siguiente paso: verificar el fan-out en PTY real y, si el uso lo pide, evaluar la
+comparación automática de resultados entre worktrees.

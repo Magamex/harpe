@@ -53,7 +53,8 @@ hermano. El límite `MAX_PANELS` era 2, insuficiente para un fan de tres.
 
 - Sin tecla nueva: `d` abre el mismo formulario del picker; `Tab` agrega ranuras.
 - Sin comparación automática, merge ni veredicto: el operador compara en el tab.
-- Sin cambios en el daemon, el protocolo, hooks, modelo o configuración global.
+- Sin cambios en el protocolo, hooks, modelo o configuración global; el daemon
+  sólo reexporta `MAX_PANELS`.
 - Sin entrada al CHANGELOG de `0.1.0` (el primer encabezado no cambia).
 - El fan no reintenta ni borra los worktrees ya creados si un `apply` posterior
   falla; el aviso dice cuántos quedaron.
@@ -78,6 +79,7 @@ hermano. El límite `MAX_PANELS` era 2, insuficiente para un fan de tres.
   (los Tab de los contratos pasan de 3 a 5); 61/61.
 - `cargo test --workspace` completo en verde; `fmt`, `clippy -D warnings` y
   `build --release` sin errores.
+- `target\verify-all.ps1` → `OK targets: 114`, `Failed targets: 0`.
 
 ## Verificación (Windows, 2026-12-02)
 
