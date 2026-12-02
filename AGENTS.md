@@ -1366,5 +1366,23 @@ con el mismo hash, `-Version 9.9.9` y el binario faltante rechazados sin tocar e
 zip, y `verify-all` 111/111 dos veces (un fallo transitorio de `memory_inject` no
 se reprodujo y queda como observación); verificado y commiteado en `5bfab57`.
 
-Siguiente paso: workflow de release (0120); Fase 0 queda cerrada en lo
-verificable.
+Centésimo primer slice del flujo propio implementado: workflow de release
+(`docs/decisions/0120`). `scripts/package.ps1` pasa a ser multiplataforma: seam
+de SO/arquitectura (`harpe`/`harpe.exe`), zip con `ZipFile` y entradas `/` en
+Windows, `tar.gz` con `GZipStream`/`TarWriter` y modos 0755/0644 en macOS/Linux,
+mismo contenido y raíz `harpe-v<versión>-<os>-<arch>/`, verificación por formato
+más `--version` y checksum, y `-CheckOnly` para validar versión/CHANGELOG sin
+empaquetar. Nuevo `.github/workflows/release.yml`: se dispara con tags `v*` y
+`workflow_dispatch`, matriz `windows-latest`/`macos-latest`/`ubuntu-latest` con
+`fail-fast: false`, build `--locked`, artifacts `harpe-<runner>`, y un job
+`release` separado (sólo en tag, `contents: write`, `dist/*`, borrador con
+`draft: true`) que no publica hasta que el dueño lo decida. El CHANGELOG no
+admite `## [Unreleased]` y el producto no cambia. Sin targets nuevos (sigue
+111). Verificación local: hash `eba742c5…`, 6 entradas con `/` y raíz correcta,
+YAML válido y `release` inerte en dispatch; queda **sin verificar** la rama
+`tar.gz` y el CI real de macOS/Linux (Gatekeeper exige
+`xattr -d com.apple.quarantine harpe`), porque no hay máquina ni CI acá.
+Verificado en lo verificable y commiteado en `2dcb06c`.
+
+Siguiente paso: publicar cuando haya remote y `gh auth`, y verificar macOS/Linux
+a mano; Fase 0 queda cerrada en lo verificable.
