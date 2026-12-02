@@ -1347,4 +1347,24 @@ de 16 a 18, `tab_management` de 18 a 19, `keys_cli` 3, `help_overlay` 6,
 poda del origen, renombrado, capas, 80/118 columnas y `--plain`; verificado y
 commiteado en `e6380b4`.
 
-Siguiente paso: guía de inicio (0117); Fase 0 queda cerrada en lo verificable.
+Centésimo slice del flujo propio implementado: paquete Windows
+(`docs/decisions/0119`). `harpe --version` y `-V` imprimen `harpe 0.1.0` desde el
+workspace (clap `version`), con `cli_version.rs` nuevo y target 111. Nuevo
+`scripts/package.ps1` (UTF-8 con BOM para PowerShell 5.1): lee la versión de
+`[workspace.package]` en el `Cargo.toml` raíz, acepta `-Version` opcional que
+debe coincidir, exige el binario release ya compilado (`CARGO_TARGET_DIR`
+respetado) y que `harpe --version` sea el esperado, y exige `## [<versión>]`
+como primera cabecera del CHANGELOG. Arma en `target/package` el zip
+`harpe-v<versión>-windows-x86_64.zip` con `harpe.exe`, README, CHANGELOG,
+`LICENSE-MIT`, `LICENSE-APACHE` y `docs/guia-inicio.md`, más `.sha256` con
+`<hash>  <zip>` y LF; luego expande y verifica los 6 archivos exactos, el
+`--version` empaquetado y el checksum recalculado. No compila, no firma y no
+publica. Tests primero (`cli_version` nuevo; targets de 110 a 111) y verificación
+real: zip de 2.470.448 bytes con sha256
+`2433737ab752a75bf1f0c8bfe8bd9592cfeae25316abd7435b60d31e00fd3340`, dos corridas
+con el mismo hash, `-Version 9.9.9` y el binario faltante rechazados sin tocar el
+zip, y `verify-all` 111/111 dos veces (un fallo transitorio de `memory_inject` no
+se reprodujo y queda como observación); verificado y commiteado en `5bfab57`.
+
+Siguiente paso: workflow de release (0120); Fase 0 queda cerrada en lo
+verificable.
