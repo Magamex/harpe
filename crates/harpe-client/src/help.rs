@@ -155,7 +155,7 @@ pub fn mux_help_lines(prefix: &str) -> Vec<String> {
         " Espacio       cambiar de layout".to_owned(),
         "Tabs y workspaces".to_owned(),
         " t · T         tab siguiente / anterior".to_owned(),
-        " w · W         workspace siguiente / anterior".to_owned(),
+        " w · W         workspace sig/ant · </> mueve workspace".to_owned(),
         " c · a · x     crear · agregar · cerrar tab · m/M mueve".to_owned(),
         " en picker     / filtra · - excluye · D delega · b · V · L".to_owned(),
         "Vista".to_owned(),

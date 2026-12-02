@@ -196,3 +196,62 @@ fn moving_the_only_panel_removes_the_source_tab_and_refuses_bad_targets() -> Res
     assert_eq!(dup.locate_session("aaa"), Some((0, 0, 0)));
     Ok(())
 }
+
+#[test]
+fn moving_the_focused_panel_to_the_next_workspace_keeps_the_target_layout_and_focus() -> Result<()>
+{
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("w1/tab1:aaa,bbb", 1)?,
+        parse_tab_spec("w2/tab2:ccc", 2)?,
+    ])?;
+    tree.workspaces[1].tabs[0].state.layout = LayoutMode::EvenVertical;
+    tree.workspaces[0].tabs[0].state.focused = 0;
+
+    let moved = tree.move_focused_to_workspace(1)?;
+    assert_eq!(moved, "w2/tab2");
+
+    assert_eq!(tree.active, 0, "the source workspace stays active");
+    assert_eq!(tree.active_ids(), vec!["bbb"]);
+    assert_eq!(tree.locate_session("aaa"), Some((1, 0, 1)));
+
+    tree.next_workspace();
+    assert_eq!(tree.active_ids(), vec!["ccc", "aaa"]);
+    assert_eq!(
+        tree.workspaces[1].tabs[0].state.layout,
+        LayoutMode::EvenVertical
+    );
+    assert_eq!(
+        tree.workspaces[1].tabs[0].state.focused, 0,
+        "the moved pane does not steal focus"
+    );
+    Ok(())
+}
+
+#[test]
+fn moving_the_only_panel_removes_the_source_workspace_and_refuses_bad_targets() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("w1/tab1:aaa", 1)?,
+        parse_tab_spec("w2/tab2:ccc", 2)?,
+    ])?;
+
+    let moved = tree.move_focused_to_workspace(1)?;
+    assert_eq!(moved, "w2/tab2");
+    assert_eq!(tree.workspaces.len(), 1);
+    assert_eq!(tree.active, 0);
+    assert_eq!(tree.tab().name, "tab2");
+    assert_eq!(tree.active_ids(), vec!["ccc", "aaa"]);
+
+    let mut single = Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?])?;
+    assert!(single.move_focused_to_workspace(1).is_err());
+    assert!(single.move_focused_to_workspace(-1).is_err());
+    assert_eq!(single.active_ids(), vec!["aaa"]);
+
+    let mut dup = Workspaces::from_specs(vec![
+        parse_tab_spec("w1/tab1:aaa", 1)?,
+        parse_tab_spec("w2/tab2:aaa", 2)?,
+    ])?;
+    assert!(dup.move_focused_to_workspace(1).is_err());
+    assert_eq!(dup.workspaces.len(), 2);
+    assert_eq!(dup.locate_session("aaa"), Some((0, 0, 0)));
+    Ok(())
+}

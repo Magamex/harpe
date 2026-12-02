@@ -3104,6 +3104,35 @@ pub async fn run_mux(
                             }
                             continue;
                         }
+                        MuxAction::MoveToNextWorkspace | MuxAction::MoveToPrevWorkspace => {
+                            if picker.is_some() || help.open || copy.active || history_open {
+                                continue;
+                            }
+                            let delta = if action == MuxAction::MoveToNextWorkspace {
+                                1
+                            } else {
+                                -1
+                            };
+                            match tree.move_focused_to_workspace(delta) {
+                                Ok(name) => {
+                                    reattach_active(
+                                        &mut panes,
+                                        &mut tree,
+                                        pipe,
+                                        &infos,
+                                        tokens,
+                                        (cols, rows),
+                                        terminal_focused,
+                                    )
+                                    .await?;
+                                    set_notice(&mut notice, format!("movido a {name}"));
+                                }
+                                Err(error) => {
+                                    set_notice(&mut notice, error.to_string());
+                                }
+                            }
+                            continue;
+                        }
                         MuxAction::ToggleFlow => {
                             let id = tree
                                 .tab()

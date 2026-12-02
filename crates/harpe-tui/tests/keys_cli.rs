@@ -42,6 +42,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "V · L",
         "h historial",
         "m/M mueve",
+        "</> mueve",
     ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }

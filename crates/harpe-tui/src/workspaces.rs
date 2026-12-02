@@ -240,6 +240,91 @@ impl Workspaces {
         })
     }
 
+    /// Move the focused pane of the active tab to the active tab of the next
+    /// (`delta = 1`) or previous (`delta = -1`) workspace. No wrap: the edge is
+    /// an error. The destination keeps its active tab, layout and focus. If the
+    /// source tab (and workspace) is left empty it is removed, as when closing.
+    pub fn move_focused_to_workspace(&mut self, delta: isize) -> Result<String> {
+        let from_workspace = self.active;
+        let to_workspace = from_workspace as isize + delta;
+        if to_workspace < 0 {
+            bail!("no hay workspace anterior");
+        }
+        let to_workspace = to_workspace as usize;
+        if to_workspace >= self.workspaces.len() {
+            bail!("no hay workspace siguiente");
+        }
+
+        let from_tab = self.workspaces[from_workspace].active;
+        let to_tab = self.workspaces[to_workspace].active;
+        let id = {
+            let tab = &self.workspaces[from_workspace].tabs[from_tab];
+            let Some(pane) = tab.state.panes.get(tab.state.focused) else {
+                bail!("sin panel enfocado");
+            };
+            pane.id.clone()
+        };
+        if self.workspaces[to_workspace].tabs[to_tab]
+            .state
+            .panes
+            .iter()
+            .any(|pane| pane.id == id)
+        {
+            bail!("la sesión ya está en ese workspace");
+        }
+        let name = format!(
+            "{}/{}",
+            self.workspaces[to_workspace].name, self.workspaces[to_workspace].tabs[to_tab].name
+        );
+
+        let meta = {
+            let tab = &mut self.workspaces[from_workspace].tabs[from_tab];
+            let meta = tab.state.panes.remove(tab.state.focused);
+            // The source focus falls to the neighbour, as when closing a pane.
+            tab.state.focused = tab
+                .state
+                .focused
+                .min(tab.state.panes.len().saturating_sub(1));
+            meta
+        };
+
+        if !self.workspaces[from_workspace].tabs[from_tab]
+            .state
+            .panes
+            .is_empty()
+        {
+            self.workspaces[to_workspace].tabs[to_tab]
+                .state
+                .panes
+                .push(meta);
+            return Ok(name);
+        }
+
+        // The source tab is gone; the workspace may be gone with it.
+        self.workspaces[from_workspace].tabs.remove(from_tab);
+        if self.workspaces[from_workspace].tabs.is_empty() {
+            self.workspaces.remove(from_workspace);
+            let destination = if from_workspace < to_workspace {
+                to_workspace - 1
+            } else {
+                to_workspace
+            };
+            self.active = destination;
+            self.workspaces[destination].tabs[to_tab]
+                .state
+                .panes
+                .push(meta);
+        } else {
+            let workspace = &mut self.workspaces[from_workspace];
+            workspace.active = workspace.active.min(workspace.tabs.len() - 1);
+            self.workspaces[to_workspace].tabs[to_tab]
+                .state
+                .panes
+                .push(meta);
+        }
+        Ok(name)
+    }
+
     /// Adds sessions to the active tab, ignoring ids it already owns.
     pub fn add_ids_to_active_tab(&mut self, ids: Vec<String>) -> usize {
         let tab = self.tab_mut();
