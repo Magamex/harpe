@@ -1252,5 +1252,19 @@ daemon no cambia. Tests primero (`tabs` de 8 a 10, `tab_management` de 14 a 15,
 AAA/BBB/CCC con el mismo PTY (`%H91%` → `persist`), origen vacío, duplicado,
 capas, guardar/restaurar y 80/118 columnas; verificado y commiteado en `1e237c9`.
 
-Siguiente paso: filtro del historial de avisos (0111); Fase 0 queda cerrada en lo
+Nonagésimo segundo slice del flujo propio implementado: filtro del historial
+(`docs/decisions/0111`). `/` con el detalle cerrado abre una barra literal:
+`matches`/`visible` filtran en vivo por texto u origen (`mux`/`picker`) sin
+mayúsculas; la edad (`hace 3 s`) no se filtra porque cambia con el reloj.
+`Enter` aplica y conserva, `Esc` limpia y cierra, el título pasa a
+`Avisos · V/T`, sin coincidencias `Sin coincidencias` con cursor 0, y las
+acciones (`j/k`, `Enter`/`i`, `y`) operan sobre lo visible. El historial es en
+vivo: una entrada nueva sube el total y el cursor se re-ancla por instante y
+texto, no por posición; el detalle mantiene la consulta detrás y bloquea `/`. No
+persiste y el `/` del visor, picker e inventario no cambia. Tests primero (lib de
+`harpe-tui` de 44 a 45), `OK targets: 110` y verificación real: `2/6`, `/hace`
+sin coincidencias, aviso en vivo sin robar foco, detalle con `/` bloqueado y
+80/118 columnas; verificado y commiteado en `c53d67f`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
