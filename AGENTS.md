@@ -1237,5 +1237,20 @@ persistencia, y el picker no conoce el historial. Tests primero (lib de
 61 bytes, mismo texto sin duplicar y 29 → 20 entradas; verificado y commiteado en
 `8d0970a`.
 
-Siguiente paso: mover el panel enfocado al tab siguiente/anterior (0110); Fase 0
-queda cerrada en lo verificable.
+Nonagésimo primero slice del flujo propio implementado: mover un panel entre
+tabs (`docs/decisions/0110`). `Prefijo + m` y `Prefijo + M` emiten
+`MuxAction::MoveToNextTab`/`MoveToPrevTab` (sin picker, ayuda, copia ni
+historial) y `move_focused_to_tab` saca el `PaneMeta` del tab activo y lo agrega
+al final del destino dentro del workspace, sin ciclo, sin duplicar y sin
+reordenar: el destino conserva layout, orden y foco. Si el origen queda con más
+paneles sigue activo y se readjunta con `reattach_active`; si tenía uno solo, el
+tab se retira, el destino pasa a activo y se adjunta con `attach_tab`
+(`prune_empty` si era el único tab del workspace). Avisa `movido a <tab>` o el
+error, el historial lo registra y el layout guardado sólo cambia con `s`. El
+daemon no cambia. Tests primero (`tabs` de 8 a 10, `tab_management` de 14 a 15,
+`keys_cli` 3, `help_overlay` 6), `OK targets: 110` y verificación real:
+AAA/BBB/CCC con el mismo PTY (`%H91%` → `persist`), origen vacío, duplicado,
+capas, guardar/restaurar y 80/118 columnas; verificado y commiteado en `1e237c9`.
+
+Siguiente paso: filtro del historial de avisos (0111); Fase 0 queda cerrada en lo
+verificable.
