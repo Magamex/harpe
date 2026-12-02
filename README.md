@@ -107,9 +107,11 @@ ocultas se desadjuntan al cambiar y vuelven a conectarse al volver. Si no se
 pasan `--tab`, todo sigue funcionando como un único tab con los ids dados (o
 con todas las sesiones vivas). `Prefijo + m` mueve el panel enfocado al tab
 siguiente y `M` al anterior, dentro del workspace, conservando layout y foco del
-destino; si el origen queda vacío se retira y el destino pasa a activo. El
-layout guardado sólo cambia con `s`. Ver `docs/decisions/0011` y
-`docs/decisions/0110`.
+destino; si el origen queda vacío se retira y el destino pasa a activo.
+`Prefijo + >` y `<` mueven el panel enfocado al tab activo del workspace
+siguiente o anterior, con la misma conservación; si el origen queda vacío se poda
+y el destino pasa a activo. El layout guardado sólo cambia con `s`. Ver
+`docs/decisions/0011`, `docs/decisions/0110` y `docs/decisions/0112`.
 
 Los avisos efímeros (4 s) se muestran en una línea amarilla bajo la barra, a
 ancho completo, sin tapar modales ni redimensionar paneles; un clic sobre esa
