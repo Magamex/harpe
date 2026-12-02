@@ -173,7 +173,15 @@ sin commit. `v` dentro de
 la confirmación muestra el handoff completo y `j`/`k` lo desplazan. Para un CLI
 que no sea OpenCode, escribe el handoff con `@harpe-delegation@`. `b` retira la
 delegación enfocada tras `y/N`, y `x`/`X` pueden cerrar paneles delegados cuando
-el mux conserva su token. `V` sobre una fila delegada abre un modal de dos pasos
+el mux conserva su token. El mismo `D` acepta hasta tres comandos (ranuras 1–3,
+`Tab` las recorre antes del motivo): con más de uno se crea un fan-out del mismo
+candidato congelado en worktrees hermanos `-fan1..N`, primero todos los worktrees
+y después todos los paneles, en un tab nuevo `fan-<hash8>` para compararlos lado
+a lado. Un fallo a mitad avisa
+`fan: <hechos> de <total> worktrees; fan<n> falló: <motivo>` sin dejar paneles
+huérfanos; el fan-out sólo sale de un panel humano y el cuarto panel se rechaza
+(`MAX_PANELS = 3`). La comparación es visual: no hay diff ni merge. Ver
+`docs/decisions/0123`. `V` sobre una fila delegada abre un modal de dos pasos
 (1 valió / 2 no valió / 3 incierto y una nota de hasta 200 caracteres) y
 registra el veredicto en `<repo>/.harpe`, que se refleja en `value` y `list`; sin
 nota no registra y un error deja corregir en el modal. Ver
@@ -628,6 +636,14 @@ CLI (`0090`) no cambia. Ver `docs/decisions/0093`.
 `--task` con un id que no existe ahora falla con
 `la tarea <id> no existe en <dir>/tasks`, en vez de mandar un handoff sin
 documento. Ver `docs/decisions/0094`.
+
+El formulario del mux acepta hasta tres comandos: `Tab` recorre comando 1 → 2 →
+3 → motivo → tarea → rutas. Con uno solo delega como siempre; con dos o tres
+crea un worktree y un panel por comando alrededor del mismo candidato congelado
+y los junta en un tab `fan-<hash8>` para compararlos. Los worktrees se crean
+antes de lanzar ningún panel: si uno falla, el aviso dice cuántos quedaron y no
+hay paneles huérfanos. Sólo un panel humano puede abrir un fan. Ver
+`docs/decisions/0123`.
 
 El worktree se crea como hermano del repo, nunca dentro salvo `--allow-inside`
 (con aviso de confusión), y pasa por los guardarraíles: las rutas sensibles se
