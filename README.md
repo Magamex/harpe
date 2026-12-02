@@ -139,9 +139,12 @@ nota no registra y un error deja corregir en el modal. Ver
 `docs/decisions/0097`. `L` abre el inventario `Delegaciones`: un resumen y una
 fila por delegación con estado, nombre del worktree, motivo, hash y costos;
 `j`/`k` mueve, `y` copia la ruta completa, `r` recarga y `L`/`Esc` vuelven.
-Desde el inventario, `b` retira una fila SIN panel vivo tras `y/N` con el mismo
-motor de `delegate remove`; con panel vivo (o varias sesiones sobre la ruta)
-avisa y no toca nada, y `sin ruta` no se retira; el pie indica `b retira`.
+Desde el inventario, `b` retira una fila sin panel tras `y/N` con el motor de
+`delegate remove` (`0102`) y, si el mux conserva su token, también una fila viva:
+el modal avisa `cierra el panel <id8> y borra el worktree` y usa
+`session.retire`; sin token muestra el comando exacto de `harpe server retire` y
+dos sesiones sobre la misma ruta se rechazan. `sin ruta` no se retira; el pie
+indica `b retira`. Ver `docs/decisions/0107`.
 Valorar sigue siendo `V` en la lista de sesiones. Ver `docs/decisions/0098` y
 `docs/decisions/0102`. El pie acorta los avisos largos y muestra `i detalle`;
 `i` abre `Aviso · detalle` con el texto completo y `y` lo copia. Con el detalle
