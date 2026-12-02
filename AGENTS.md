@@ -1404,5 +1404,23 @@ se verificaron frame limpio, eco y captura del OSC; la notificación visual del 
 no se pudo confirmar en esta terminal. El CHANGELOG no cambia a propósito.
 Verificado y commiteado en `a0512de`.
 
-Siguiente paso: arreglar el panic del mux con ids muertos (0122); Fase 0 queda
+Centésimo tercer slice del flujo propio implementado: un id muerto no tumbe el
+mux (`docs/decisions/0122`). La causa era la guarda `active_ids()`, que indexaba
+con el árbol vacío que deja `prune_empty`; `Workspaces` gana `is_empty()`,
+`active_ids()` usa `get()`, `tab()`/`tab_mut()` conservan firma con
+`debug_assert`, y la guarda de entrada pasa a `tree.is_empty()` con
+`empty_tree_reason`. La validación y la poda suben antes de
+`install_panic_restore`/`enter_dashboard_terminal`; en marcha, `reattach_active`
+tolera el vacío, las ramas que podan comprueban antes de reattach y salen con
+`no queda ningún panel; saliendo`, con red de seguridad en el loop.
+`prune_unattachable` devuelve `Pruned { dead, untokened }` y `prune_notice`
+distingue los tres textos. `0080` queda intacto: la muerte externa conserva el
+layout y no sale; sólo una acción del usuario que quita el último panel sale. Un
+id no listado sigue con el error de attach. Sin daemon ni protocolo. Tests
+primero (`tabs` de 18 a 20, `mux_empty` nuevo con 4, lib de 47 a 48), targets de
+112 a 113 y verificación real: id muerto exit 1 sin pantalla alternativa, mixto
+con aviso, los tres textos de poda, retiro del último panel que sale con error y
+muerte externa que conserva; verificado y commiteado en `f305fb8`.
+
+Siguiente paso: fan-out a varios agentes con comparación (0123); Fase 0 queda
 cerrada en lo verificable.
