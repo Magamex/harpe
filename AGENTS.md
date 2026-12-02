@@ -1283,5 +1283,21 @@ poda del workspace, duplicado, capas, guardar/restaurar y 80/118 columnas; queda
 anotado que un test de render de `harpe-client` tiene timing frágil y no es de
 este slice. Verificado y commiteado en `302033b`.
 
-Siguiente paso: reordenar el tab activo una posición (0113); Fase 0 queda cerrada
-en lo verificable.
+Nonagésimo cuarto slice del flujo propio implementado: reordenar el tab activo
+(`docs/decisions/0113`). `Prefijo + ,` y `.` emiten `MuxAction::MoveTabLeft` y
+`MoveTabRight` (sin picker, ayuda, copia, historial ni detalle) y `move_active_tab`
+intercambia el tab activo con su vecino mediante `swap`, moviendo su `name` y su
+`MuxState` (paneles, foco y layout) y ajustando `workspace.active` a la nueva
+posición. Sin wrap ni salto, sin reattach ni resize, y sin tocar sesiones: el tab
+activo sigue siendo el mismo objeto. En los bordes avisa
+`no hay tab a la izquierda`/`derecha`; el toast dice
+`tab <nombre> movido a la posición N`; el historial lo registra, `t/T`/`m/M`/`</>`
+usan la vecindad nueva y el orden guardado sólo cambia con `s` (esquema de `0048`
+intacto). El daemon no cambia.
+Tests primero (`tabs` de 12 a 14, `tab_management` de 16 a 17, `keys_cli` 3,
+`help_overlay` 6), `OK targets: 110` y verificación real: tab2 con BBB/CCC,
+`*1 tab2…`, bordes, vecindad nueva en `t/T`/`m/M`/`</>`, 118x24 sin resize y
+guardar/restaurar; verificado y commiteado en `df56773`.
+
+Siguiente paso: renombrar tab o workspace (0114); Fase 0 queda cerrada en lo
+verificable.
