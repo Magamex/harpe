@@ -802,6 +802,7 @@ name = "harpe-skills"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "harpe-delegate",
  "harpe-memory",
  "serde",
  "serde_json",

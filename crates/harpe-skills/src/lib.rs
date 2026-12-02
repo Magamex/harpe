@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{bail, Context, Result};
+use harpe_delegate::{FAN_MAX, MAX_DEPTH, MAX_PANELS};
 use harpe_memory::{contains_secret, date_utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -452,6 +453,99 @@ pub fn resolve_root(agent: &str, dir: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
+/// Id of the built-in skill that teaches other agents to orchestrate Harpe.
+pub const BUILTIN_ID: &str = "harpe";
+/// Every CLI command the builtin must mention.
+pub const BUILTIN_COMMANDS: [&str; 13] = [
+    "server list",
+    "server stats",
+    "server new",
+    "server close",
+    "delegate plan",
+    "delegate apply",
+    "server delegate",
+    "delegate list",
+    "delegate value",
+    "delegate remove",
+    "delegate prune",
+    "workflow state",
+    "tasks update",
+];
+
+/// The built-in Harpe skill. Its id is fixed: the source is `harpe.md` and the
+/// installed directory is `.opencode/skills/harpe/`.
+pub fn builtin_skill() -> Skill {
+    Skill {
+        id: BUILTIN_ID.to_owned(),
+        title: "Harpe: orquestar sesiones y delegaciones".to_owned(),
+        description: "Cómo inspeccionar, lanzar, delegar y cerrar sesiones de Harpe \
+                      desde la CLI, con sus límites y reglas."
+            .to_owned(),
+        date: String::new(),
+        why: "Otros agentes pueden orquestar Harpe sin adivinar comandos ni límites.".to_owned(),
+        contexts: vec!["general".to_owned()],
+        body: builtin_body(),
+    }
+}
+
+/// Everything except the date, which changes on every write.
+pub fn builtin_matches(existing: &Skill) -> bool {
+    let builtin = builtin_skill();
+    existing.id == builtin.id
+        && existing.title == builtin.title
+        && existing.description == builtin.description
+        && existing.why == builtin.why
+        && existing.contexts == builtin.contexts
+        && existing.body == builtin.body
+}
+
+/// Complete source Markdown; the date is today's, not part of the comparison.
+pub fn builtin_markdown() -> String {
+    let mut skill = builtin_skill();
+    skill.date = date_utc(SystemTime::now());
+    skill.to_markdown()
+}
+
+/// Parse one stored entry by id. The registered id is validated first.
+pub fn parse_skill(id: &str, raw: &str) -> Result<Skill> {
+    validate_id(id)?;
+    Skill::parse(id, raw)
+}
+
+fn builtin_body() -> String {
+    format!(
+        "Harpe es un multiplexor de sesiones con CLI. Úsala cuando necesites \
+inspeccionar, lanzar, delegar o cerrar sesiones de agentes sin abrir la TUI.\n\n\
+## Cuándo usarla\n\
+Cuando el operador pida otro agente, una sesión aislada o el estado de los \
+paneles. Si hace falta una TUI interactiva, pídela al humano; no parsees \
+`agents` ni `mux`.\n\n\
+## Leer\n\
+- `server list` y `server stats` muestran sesiones y recursos.\n\
+- `workflow state` dice el paso y la regla; `tasks update` avanza la tarea con \
+`--advance` o `--pending`.\n\n\
+## Crear y cerrar\n\
+- `server new` crea una sesión y `server close` la cierra.\n\
+- Una sesión creada por CLI no aparece sola en un tab: el humano la agrega con \
+el picker (`Prefijo+a`).\n\n\
+## Delegar\n\
+- `delegate plan` muestra el plan y `delegate apply` lo crea tras aprobación.\n\
+- `server delegate` lanza el panel; `delegate list`, `delegate value`, \
+`delegate remove` y `delegate prune` gestionan el ciclo.\n\
+- El motivo siempre debe ser nombrable: explorar, paralelo o verificar.\n\
+- El token se imprime una vez y no se guarda en archivos ni en memoria.\n\n\
+## Límites\n\
+- MAX_PANELS={MAX_PANELS} paneles por tarea.\n\
+- FAN_MAX={FAN_MAX} hermanos por fan-out; sale sólo de un panel humano y no se \
+anida.\n\
+- MAX_DEPTH={MAX_DEPTH} niveles de delegación.\n\n\
+## Reglas\n\
+- Nunca leas `.env`, claves ni secretos aunque estén en el candidato o en los \
+paths.\n\
+- El veredicto final es de la persona; no lo inventes."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,5 +574,57 @@ mod tests {
         assert_eq!(skill.seal(), changed.seal());
         changed.body = "Otro cuerpo".to_owned();
         assert_ne!(skill.seal(), changed.seal());
+    }
+
+    #[test]
+    fn the_builtin_skill_has_a_stable_shape_and_every_command() {
+        let skill = builtin_skill();
+        validate_id(&skill.id).unwrap();
+        assert_eq!(skill.id, BUILTIN_ID);
+        assert_eq!(skill.contexts, ["general"]);
+        assert!(!skill.title.is_empty());
+        assert!(!skill.description.is_empty());
+        assert!(!skill.why.is_empty());
+        assert!(skill.body.chars().count() <= MAX_ENTRY_CHARS);
+        assert!(!skill.body.chars().any(|ch| ch.is_control() && ch != '\n'));
+        assert!(
+            !contains_secret(&format!(
+                "{}\n{}\n{}\n{}",
+                skill.title, skill.description, skill.why, skill.body
+            )),
+            "the builtin must not look like a secret"
+        );
+        for command in BUILTIN_COMMANDS {
+            assert!(skill.body.contains(command), "falta {command:?}");
+        }
+        assert!(skill.body.contains(&format!("MAX_PANELS={MAX_PANELS}")));
+        assert!(skill.body.contains(&format!("FAN_MAX={FAN_MAX}")));
+        assert!(skill.body.contains(&format!("MAX_DEPTH={MAX_DEPTH}")));
+        for block in [
+            "## Cuándo usarla",
+            "## Leer",
+            "## Crear y cerrar",
+            "## Delegar",
+            "## Límites",
+            "## Reglas",
+        ] {
+            assert!(skill.body.contains(block), "falta {block:?}");
+        }
+    }
+
+    #[test]
+    fn the_builtin_round_trips_and_ignores_the_date() {
+        let markdown = builtin_markdown();
+        let parsed = parse_skill(BUILTIN_ID, &markdown).unwrap();
+        assert!(
+            builtin_matches(&parsed),
+            "parsed={parsed:?}\nbuiltin={:?}",
+            builtin_skill()
+        );
+        let mut edited = parsed.clone();
+        edited.date = "2000-01-01".to_owned();
+        assert!(builtin_matches(&edited));
+        edited.body.push_str("\nnota");
+        assert!(!builtin_matches(&edited));
     }
 }

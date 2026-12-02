@@ -21,8 +21,9 @@ use harpe_receipts::{ChecksConfig, ReceiptStore};
 use harpe_review::ReviewConfig;
 use harpe_server::{client, daemon, protocol};
 use harpe_skills::{
-    apply_skill, registry, render_skill, resolve_root, select as select_skills,
-    AddRequest as SkillRequest, SkillStore,
+    apply_skill, builtin_markdown, builtin_matches, builtin_skill, parse_skill, registry,
+    render_skill, resolve_root, select as select_skills, AddRequest as SkillRequest, SkillStore,
+    BUILTIN_ID,
 };
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
 use harpe_workflow::{
@@ -587,6 +588,15 @@ enum SkillCommand {
     Registry {
         #[arg(long, default_value = "general")]
         context: String,
+    },
+    /// The built-in Harpe skill: print its JSON plan or write the source.
+    Builtin {
+        /// Actually write `.harpe/skills/harpe.md`; dry run otherwise.
+        #[arg(long)]
+        apply: bool,
+        /// Replace a source that was edited by hand.
+        #[arg(long)]
+        force: bool,
     },
     /// Install skills in an agent's skill directory. Dry run by default.
     Install {
@@ -1418,6 +1428,75 @@ async fn cli_main() -> Result<()> {
                     let chosen = select_skills(&entries, &context);
                     let owned: Vec<_> = chosen.into_iter().cloned().collect();
                     println!("{}", serde_json::to_string_pretty(&registry(&owned))?);
+                    Ok(())
+                }
+                SkillCommand::Builtin { apply, force } => {
+                    let skill = builtin_skill();
+                    let target = store.root().join(format!("{BUILTIN_ID}.md"));
+                    if !apply {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "id": BUILTIN_ID,
+                                "target": target,
+                                "body_chars": skill.body.chars().count(),
+                            }))?
+                        );
+                        return Ok(());
+                    }
+                    let repo = std::env::current_dir()?;
+                    let check = harpe_guard::require_safe(&repo, &target, false)?;
+                    let target = check.path;
+                    if let Some(parent) = target.parent() {
+                        std::fs::create_dir_all(parent)
+                            .with_context(|| format!("create {}", parent.display()))?;
+                    }
+                    let existing = match std::fs::read_to_string(&target) {
+                        Ok(text) => Some(text),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) => {
+                            return Err(error)
+                                .with_context(|| format!("read {}", target.display()));
+                        }
+                    };
+                    if let Some(raw) = &existing {
+                        match parse_skill(BUILTIN_ID, raw) {
+                            Ok(current) if builtin_matches(&current) => {
+                                println!("sin cambios");
+                                return Ok(());
+                            }
+                            Ok(_) if !force => {
+                                bail!(
+                                    "el skill {BUILTIN_ID} fue editado; usa --force para \
+                                     sobrescribirlo"
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(_) if !force => {
+                                bail!(
+                                    "el archivo {} no es un skill de Harpe; usa --force",
+                                    target.display()
+                                );
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    let text = builtin_markdown();
+                    if let Some(backup) = harpe_guard::backup(&target)? {
+                        eprintln!("backup previo en {}", backup.display());
+                    }
+                    let name = target
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .context("invalid skill file name")?;
+                    let temporary = target.with_file_name(format!(".{name}.harpe-tmp"));
+                    std::fs::write(&temporary, &text)
+                        .with_context(|| format!("write {}", temporary.display()))?;
+                    if let Err(error) = std::fs::rename(&temporary, &target) {
+                        let _ = std::fs::remove_file(&temporary);
+                        return Err(error).with_context(|| format!("publish {}", target.display()));
+                    }
+                    println!("{}", target.display());
                     Ok(())
                 }
                 SkillCommand::Install {
