@@ -1507,3 +1507,180 @@ fn the_detail_copies_the_full_notice_and_leaves_the_row_window() {
     }
     assert_eq!(picker.inventory_cursor, 0);
 }
+
+fn filter_view() -> InventoryView {
+    InventoryView {
+        rows: vec![
+            InventoryRow {
+                estado: "con resultado".to_owned(),
+                reason: "explorar".to_owned(),
+                candidate: "aaaaaaaa".to_owned(),
+                files: 1,
+                bytes: 10,
+                panels: 1,
+                verdict: Some("valió".to_owned()),
+                worktree: Some(PathBuf::from("C:/repos/harpe/repo-harpe-uno")),
+            },
+            InventoryRow {
+                estado: "ausente".to_owned(),
+                reason: "verificar".to_owned(),
+                candidate: "bbbbbbbb".to_owned(),
+                files: 2,
+                bytes: 20,
+                panels: 0,
+                verdict: None,
+                worktree: Some(PathBuf::from("C:/repos/harpe/repo-harpe-dos")),
+            },
+            InventoryRow {
+                estado: "sin ruta".to_owned(),
+                reason: "sin motivo".to_owned(),
+                candidate: "no legible".to_owned(),
+                files: 0,
+                bytes: 0,
+                panels: 0,
+                verdict: None,
+                worktree: None,
+            },
+        ],
+        delegaciones: 3,
+        abiertas: 0,
+        ausentes: 1,
+        sin_ruta: 1,
+        ocultas: 0,
+        warnings: Vec::new(),
+    }
+}
+
+#[test]
+fn slash_filters_the_inventory_by_state_name_reason_and_route() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(filter_view());
+
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('/'))),
+        PickerInput::None
+    );
+    assert!(picker.inventory_filter_active);
+    for ch in "ausente".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    let rows = picker.inventory_visible_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].estado, "ausente");
+
+    assert_eq!(picker.handle_key(key(KeyCode::Enter)), PickerInput::None);
+    assert!(!picker.inventory_filter_active);
+    assert_eq!(picker.inventory_visible_rows().len(), 1);
+    assert!(picker.inventory_footer(68).contains("filtro: ausente"));
+
+    // Esc closes the inventory and clears the query.
+    assert_eq!(picker.handle_key(key(KeyCode::Esc)), PickerInput::None);
+    assert!(picker.inventory.is_none());
+    picker.show_inventory(filter_view());
+    assert_eq!(picker.inventory_visible_rows().len(), 3);
+
+    for (query, estado) in [
+        ("repo-harpe-uno", "con resultado"),
+        ("verificar", "ausente"),
+        ("bbbbbbbb", "ausente"),
+    ] {
+        picker.handle_key(key(KeyCode::Char('/')));
+        for ch in query.chars() {
+            picker.handle_key(key(KeyCode::Char(ch)));
+        }
+        let rows = picker.inventory_visible_rows();
+        assert_eq!(rows.len(), 1, "query {query}");
+        assert_eq!(rows[0].estado, estado, "query {query}");
+        // Esc while editing clears and closes the bar, not the inventory.
+        picker.handle_key(key(KeyCode::Esc));
+        assert!(picker.inventory.is_some());
+        assert!(picker.inventory_query.is_empty());
+    }
+
+    picker.handle_key(key(KeyCode::Char('/')));
+    for ch in "zzzz".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    assert_eq!(picker.inventory_visible_count(), 0);
+}
+
+#[test]
+fn the_filtered_inventory_keeps_b_and_y_on_the_visible_row_and_r_keeps_the_query() {
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(filter_view());
+    picker.handle_key(key(KeyCode::Char('/')));
+    for ch in "verificar".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    picker.handle_key(key(KeyCode::Enter));
+    assert_eq!(picker.inventory_visible_rows().len(), 1);
+    let visible = picker.inventory_visible_rows()[0].clone();
+
+    match picker.handle_key(key(KeyCode::Char('b'))) {
+        PickerInput::InventoryRetire(row) => assert_eq!(row.worktree, visible.worktree),
+        other => panic!("expected InventoryRetire, got {other:?}"),
+    }
+    match picker.handle_key(key(KeyCode::Char('y'))) {
+        PickerInput::Copy(route) => assert_eq!(route, "C:/repos/harpe/repo-harpe-dos"),
+        other => panic!("expected Copy, got {other:?}"),
+    }
+
+    // `r` asks for a reload and keeps the query across it.
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('r'))),
+        PickerInput::Inventory
+    );
+    picker.show_inventory(filter_view());
+    assert_eq!(picker.inventory_query, "verificar");
+    assert_eq!(picker.inventory_visible_rows().len(), 1);
+
+    // With more than one visible row, a reload keeps the focused row.
+    let mut picker = Picker::new(PickerMode::NewTab, vec![entry("id", "opencode", "Done")]);
+    picker.show_inventory(filter_view());
+    picker.handle_key(key(KeyCode::Char('/')));
+    for ch in "harpe".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    picker.handle_key(key(KeyCode::Enter));
+    assert_eq!(picker.inventory_visible_rows().len(), 2);
+    picker.handle_key(key(KeyCode::Char('j')));
+    assert_eq!(picker.inventory_cursor, 1);
+    picker.show_inventory(filter_view());
+    assert_eq!(picker.inventory_query, "harpe");
+    assert_eq!(picker.inventory_cursor, 1);
+    assert_eq!(
+        picker.focused_inventory_route().as_deref(),
+        Some("C:/repos/harpe/repo-harpe-dos")
+    );
+
+    // If the focused row disappears, the cursor lands on a valid visible row.
+    let mut without_second = filter_view();
+    without_second.rows.retain(|row| {
+        row.worktree.as_deref() != Some(std::path::Path::new("C:/repos/harpe/repo-harpe-dos"))
+    });
+    picker.show_inventory(without_second);
+    assert_eq!(picker.inventory_query, "harpe");
+    assert_eq!(picker.inventory_visible_rows().len(), 1);
+    assert_eq!(picker.inventory_cursor, 0);
+    assert_eq!(
+        picker.focused_inventory_route().as_deref(),
+        Some("C:/repos/harpe/repo-harpe-uno")
+    );
+
+    // `L` closes and clears; a fresh open has no filter.
+    assert_eq!(
+        picker.handle_key(key(KeyCode::Char('L'))),
+        PickerInput::None
+    );
+    assert!(picker.inventory.is_none());
+    picker.show_inventory(filter_view());
+    assert!(picker.inventory_query.is_empty());
+
+    // With the bar open, b/y/r are literal text.
+    picker.handle_key(key(KeyCode::Char('/')));
+    for ch in "byr".chars() {
+        picker.handle_key(key(KeyCode::Char(ch)));
+    }
+    assert_eq!(picker.inventory_query, "byr");
+    assert_eq!(picker.inventory_visible_rows().len(), 0);
+}

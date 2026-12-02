@@ -721,6 +721,49 @@ pub struct PendingInventoryRetire {
     pub estado: String,
 }
 
+/// A short literal query; the inventory has no grammar.
+const MAX_INVENTORY_QUERY: usize = 40;
+
+/// Stable identity of a row across a reload: the worktree route when there is
+/// one, otherwise the declared hash/state/reason of a `sin ruta` row.
+fn inventory_row_key(row: &InventoryRow) -> String {
+    match &row.worktree {
+        Some(path) => format!("p:{}", path.to_string_lossy().to_lowercase()),
+        None => format!(
+            "h:{}:{}:{}",
+            row.candidate.to_lowercase(),
+            row.estado.to_lowercase(),
+            row.reason.to_lowercase()
+        ),
+    }
+}
+
+/// Case-insensitive literal match over the declared row fields and the route.
+fn inventory_matches(row: &InventoryRow, lower_query: &str) -> bool {
+    let route = row
+        .worktree
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = row
+        .worktree
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    format!(
+        "{} {} {} {} {} {}",
+        row.estado,
+        row.reason,
+        row.candidate,
+        row.verdict.as_deref().unwrap_or(""),
+        route,
+        name
+    )
+    .to_lowercase()
+    .contains(lower_query)
+}
+
 /// Longest working directory accepted by the form.
 pub const MAX_CWD_CHARS: usize = 260;
 
@@ -896,6 +939,10 @@ pub struct Picker {
     pub inventory: Option<InventoryView>,
     pub inventory_cursor: usize,
     pub inventory_notice: Option<String>,
+    /// Literal filter over the inventory rows (case-insensitive).
+    pub inventory_query: String,
+    /// True while the one-line filter bar is being edited.
+    pub inventory_filter_active: bool,
     /// Full notice while the `i` detail view is open.
     pub inventory_detail: Option<String>,
     /// Inventory row waiting for the `y/N` retire confirmation.
@@ -924,6 +971,8 @@ impl Picker {
             inventory: None,
             inventory_cursor: 0,
             inventory_notice: None,
+            inventory_query: String::new(),
+            inventory_filter_active: false,
             inventory_detail: None,
             pending_inventory_retire: None,
             dismissed: false,
@@ -977,30 +1026,91 @@ impl Picker {
         }
     }
 
-    /// Show a fresh inventory snapshot and reset the cursor.
+    /// Show a fresh inventory snapshot. Reopening from scratch clears the
+    /// filter; reloading with `r` keeps it.
+    /// Show a fresh inventory snapshot. Reopening from scratch clears the
+    /// filter; reloading with `r` keeps it and the focused row when that row is
+    /// still visible.
     pub fn show_inventory(&mut self, view: InventoryView) {
+        let reload = self.inventory.is_some();
+        let previous = if reload {
+            self.focused_inventory_row()
+                .map(|row| (inventory_row_key(&row), self.inventory_cursor))
+        } else {
+            None
+        };
+        if !reload {
+            self.inventory_query.clear();
+            self.inventory_filter_active = false;
+        }
         self.inventory = Some(view);
-        self.inventory_cursor = 0;
         self.inventory_notice = None;
+        self.inventory_detail = None;
+        let visible = self.inventory_visible_rows();
+        self.inventory_cursor = match previous {
+            Some((key, old_cursor)) => visible
+                .iter()
+                .position(|row| inventory_row_key(row) == key)
+                .unwrap_or_else(|| old_cursor.min(visible.len().saturating_sub(1))),
+            None => 0,
+        };
     }
 
     pub fn set_inventory_notice(&mut self, text: impl Into<String>) {
         self.inventory_notice = Some(flat_bounded(&text.into(), 160));
     }
 
-    /// Footer of the inventory: the last copy/retire result, or the key hint.
-    /// A notice that does not fit is bounded to leave room for ` · i detalle`.
+    /// Rows matching the literal query, in report order.
+    pub fn inventory_visible_rows(&self) -> Vec<InventoryRow> {
+        let Some(view) = &self.inventory else {
+            return Vec::new();
+        };
+        if self.inventory_query.is_empty() {
+            return view.rows.clone();
+        }
+        let query = self.inventory_query.to_lowercase();
+        view.rows
+            .iter()
+            .filter(|row| inventory_matches(row, &query))
+            .cloned()
+            .collect()
+    }
+
+    pub fn inventory_visible_count(&self) -> usize {
+        self.inventory_visible_rows().len()
+    }
+
+    fn reset_inventory_filter(&mut self) {
+        self.inventory_query.clear();
+        self.inventory_filter_active = false;
+        self.inventory_cursor = 0;
+    }
+
+    /// Footer of the inventory: the filter bar, the last copy/retire result,
+    /// or the key hint. A notice that does not fit leaves room for `i detalle`.
     pub fn inventory_footer(&self, width: usize) -> String {
         let width = width.max(1);
-        let Some(notice) = &self.inventory_notice else {
-            return "b retira · y copia ruta · r recarga · L/Esc vuelve".to_owned();
-        };
-        if notice.chars().count() <= width {
-            return notice.clone();
+        if self.inventory_filter_active {
+            return flat_bounded(
+                &format!(
+                    "filtro: {} · Enter aplica · Esc limpia",
+                    self.inventory_query
+                ),
+                width,
+            );
         }
-        let suffix = " · i detalle";
-        let available = width.saturating_sub(suffix.chars().count()).max(1);
-        format!("{}{suffix}", flat_bounded(notice, available))
+        if let Some(notice) = &self.inventory_notice {
+            if notice.chars().count() <= width {
+                return notice.clone();
+            }
+            let suffix = " · i detalle";
+            let available = width.saturating_sub(suffix.chars().count()).max(1);
+            return format!("{}{suffix}", flat_bounded(notice, available));
+        }
+        if !self.inventory_query.is_empty() {
+            return flat_bounded(&format!("filtro: {}", self.inventory_query), width);
+        }
+        "b retira · y copia ruta · r recarga · L/Esc vuelve".to_owned()
     }
 
     /// The full notice wrapped by characters to the interior width.
@@ -1020,28 +1130,28 @@ impl Picker {
     }
 
     pub fn move_inventory(&mut self, delta: isize) {
-        let Some(view) = &self.inventory else {
-            return;
-        };
-        if view.rows.is_empty() {
+        let count = self.inventory_visible_count();
+        if count == 0 {
             self.inventory_cursor = 0;
             return;
         }
-        let last = view.rows.len() - 1;
+        let last = count - 1;
         self.inventory_cursor =
             (self.inventory_cursor as isize + delta).clamp(0, last as isize) as usize;
     }
 
     /// Full worktree of the focused inventory row, the same string `list` uses.
     pub fn focused_inventory_route(&self) -> Option<String> {
-        let row = self.inventory.as_ref()?.rows.get(self.inventory_cursor)?;
-        row.worktree
+        self.focused_inventory_row()?
+            .worktree
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned())
     }
 
-    pub fn focused_inventory_row(&self) -> Option<&InventoryRow> {
-        self.inventory.as_ref()?.rows.get(self.inventory_cursor)
+    pub fn focused_inventory_row(&self) -> Option<InventoryRow> {
+        self.inventory_visible_rows()
+            .get(self.inventory_cursor)
+            .cloned()
     }
 
     /// Open the `y/N` modal for one audited inventory row.
@@ -1242,8 +1352,15 @@ impl Picker {
         if self.inventory_detail.is_some() {
             return " Aviso · detalle ".to_owned();
         }
-        if self.inventory.is_some() {
-            return " Delegaciones ".to_owned();
+        if let Some(view) = &self.inventory {
+            if self.inventory_query.is_empty() {
+                return " Delegaciones ".to_owned();
+            }
+            return format!(
+                " Delegaciones · {}/{} ",
+                self.inventory_visible_count(),
+                view.delegaciones
+            );
         }
         if let Some(pending) = &self.pending_outcome {
             return format!(" Resultado · {} ", pending.id);
@@ -1324,6 +1441,8 @@ impl Picker {
         self.inventory = None;
         self.inventory_cursor = 0;
         self.inventory_notice = None;
+        self.inventory_query.clear();
+        self.inventory_filter_active = false;
         self.inventory_detail = None;
         self.pending_inventory_retire = None;
         self.dismissed = true;
@@ -1528,13 +1647,52 @@ impl Picker {
             }
         }
         if self.inventory.is_some() {
+            if self.inventory_filter_active {
+                match key.code {
+                    KeyCode::Enter => {
+                        self.inventory_filter_active = false;
+                        return PickerInput::None;
+                    }
+                    KeyCode::Esc => {
+                        self.reset_inventory_filter();
+                        return PickerInput::None;
+                    }
+                    KeyCode::Backspace => {
+                        self.inventory_query.pop();
+                        self.inventory_cursor = 0;
+                        return PickerInput::None;
+                    }
+                    KeyCode::Up => {
+                        self.move_inventory(-1);
+                        return PickerInput::None;
+                    }
+                    KeyCode::Down => {
+                        self.move_inventory(1);
+                        return PickerInput::None;
+                    }
+                    KeyCode::Char(ch) => {
+                        if !ch.is_control()
+                            && self.inventory_query.chars().count() < MAX_INVENTORY_QUERY
+                        {
+                            self.inventory_query.push(ch);
+                            self.inventory_cursor = 0;
+                        }
+                        return PickerInput::None;
+                    }
+                    _ => return PickerInput::None,
+                }
+            }
             match key.code {
                 KeyCode::Esc | KeyCode::Char('L') => {
                     self.inventory = None;
-                    self.inventory_cursor = 0;
+                    self.reset_inventory_filter();
                     self.inventory_notice = None;
                     self.inventory_detail = None;
                     self.pending_inventory_retire = None;
+                    return PickerInput::None;
+                }
+                KeyCode::Char('/') => {
+                    self.inventory_filter_active = true;
                     return PickerInput::None;
                 }
                 KeyCode::Char('j') | KeyCode::Down => {
@@ -1553,9 +1711,10 @@ impl Picker {
                     return PickerInput::None;
                 }
                 KeyCode::Char('b') => {
-                    return match self.focused_inventory_row().cloned() {
+                    return match self.focused_inventory_row() {
+                        None => PickerInput::None,
                         Some(row) if row.worktree.is_some() => PickerInput::InventoryRetire(row),
-                        _ => {
+                        Some(_) => {
                             self.set_inventory_notice("sin ruta; no se retira");
                             PickerInput::None
                         }

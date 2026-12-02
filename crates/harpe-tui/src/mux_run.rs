@@ -1010,7 +1010,11 @@ fn inventory_summary(view: &InventoryView, width: usize) -> String {
 fn inventory_lines(view: &InventoryView, width: usize) -> Vec<String> {
     let mut lines = vec![flat_bounded(&inventory_summary(view, width), width)];
     if view.rows.is_empty() {
-        lines.push("Sin delegaciones".to_owned());
+        lines.push(if view.delegaciones > 0 {
+            "Sin coincidencias".to_owned()
+        } else {
+            "Sin delegaciones".to_owned()
+        });
     }
     for row in &view.rows {
         let verdict = row.verdict.as_deref().unwrap_or("sin veredicto");
@@ -3670,10 +3674,21 @@ pub async fn run_mux(
                         }
                     } else if let Some(view) = &active.inventory {
                         let inner_width = rect.width.saturating_sub(2);
-                        let lines = inventory_lines(view, usize::from(inner_width));
+                        let visible_rows = active.inventory_visible_rows();
+                        let mut filtered = view.clone();
+                        filtered.rows = visible_rows.clone();
+                        let lines = inventory_lines(&filtered, usize::from(inner_width));
                         let content_rows = usize::from(rect.height.saturating_sub(2));
-                        let cursor_line = 1 + active.inventory_cursor;
-                        let start = cursor_line.saturating_sub(content_rows.saturating_sub(1));
+                        let cursor_line = if visible_rows.is_empty() {
+                            usize::MAX
+                        } else {
+                            1 + active.inventory_cursor
+                        };
+                        let start = if visible_rows.is_empty() {
+                            0
+                        } else {
+                            cursor_line.saturating_sub(content_rows.saturating_sub(1))
+                        };
                         for (offset, line) in
                             lines.iter().skip(start).take(content_rows).enumerate()
                         {
@@ -4833,10 +4848,22 @@ mod tests {
         assert!(summary.contains("99 ocultas"), "{summary}");
         assert!(summary.contains("99 sin ruta"), "{summary}");
 
-        // An empty inventory says so instead of only showing zeros.
+        // No visible rows: a filter with a total says `Sin coincidencias`, a
+        // genuinely empty report says `Sin delegaciones`.
+        let filtered = InventoryView {
+            rows: Vec::new(),
+            ..view.clone()
+        };
+        assert!(
+            inventory_lines(&filtered, 68)
+                .iter()
+                .any(|line| line == "Sin coincidencias"),
+            "missing filtered empty text"
+        );
         let empty = InventoryView {
             rows: Vec::new(),
-            ..view
+            delegaciones: 0,
+            ..filtered
         };
         assert!(
             inventory_lines(&empty, 68)
