@@ -113,8 +113,12 @@ siguiente o anterior, con la misma conservación; si el origen queda vacío se p
 y el destino pasa a activo. `Prefijo + ,` y `.` mueven el tab activo una posición
 a izquierda o derecha con su layout, foco y paneles; en los bordes avisa, el
 orden guardado sólo cambia con `s`, y `t/T`, `m/M` y `<`/`>` usan la vecindad
-nueva. Ver `docs/decisions/0011`, `docs/decisions/0110`,
-`docs/decisions/0112` y `docs/decisions/0113`.
+nueva. `Prefijo + r` renombra el tab activo y `R` el workspace, con un overlay de
+24 caracteres (`Enter` guarda, `Esc` vuelve); vacío, duplicado o un nombre que
+parezca secreto se rechazan, y `s` persiste los nombres en el layout. El hueco
+del topbar muestra `ws <nombre>` (recortado) cuando el workspace tiene nombre
+propio. Ver `docs/decisions/0011`, `docs/decisions/0110`,
+`docs/decisions/0112`, `docs/decisions/0113` y `docs/decisions/0114`.
 
 Los avisos efímeros (4 s) se muestran en una línea amarilla bajo la barra, a
 ancho completo, sin tapar modales ni redimensionar paneles; un clic sobre esa
