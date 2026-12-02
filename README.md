@@ -63,6 +63,11 @@ se repite para enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el ta
 paneles angostos. `Done` significa "idle esperando input": esas sesiones sí se
 redimensionan; solo un proceso muerto conserva su último frame.
 
+`Prefijo + h` abre `Avisos · N` con los últimos 20 avisos del mux (tiempo
+relativo, `j`/`k`, `Enter`/`i` para el detalle, `y` para copiar y `Esc`/`h` para
+volver). El toast sigue igual y el historial vive en memoria: no se guarda en
+disco. Ver `docs/decisions/0108`.
+
 Cada título de panel incluye su panel de recursos compacto: memoria del child y
 sus descendientes, CPU sumada (puede superar 100% en multicore) y cantidad de
 hijos, p. ej. `90.0 MiB · 12% · 3p`. El daemon toma una muestra por segundo; el
