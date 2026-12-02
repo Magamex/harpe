@@ -1266,5 +1266,22 @@ persiste y el `/` del visor, picker e inventario no cambia. Tests primero (lib d
 sin coincidencias, aviso en vivo sin robar foco, detalle con `/` bloqueado y
 80/118 columnas; verificado y commiteado en `c53d67f`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Nonagésimo tercer slice del flujo propio implementado: mover un panel entre
+workspaces (`docs/decisions/0112`). `Prefijo + >` y `<` emiten
+`MuxAction::MoveToNextWorkspace`/`MoveToPrevWorkspace` (sin picker, ayuda, copia,
+historial ni detalle) y `move_focused_to_workspace` saca el `PaneMeta` del tab
+activo del origen y lo agrega al final del tab activo del destino, sin ciclo, sin
+duplicar y sin elegir tab: el destino conserva tab activo, layout y foco. Si el
+origen conserva paneles, sigue activo y se readjunta con `reattach_active`; si el
+tab queda vacío se retira y, si el workspace queda vacío, `prune_empty` lo poda y
+el destino pasa a activo con `attach_tab`. Avisa `movido a <workspace>/<tab>` o
+el error, el historial lo registra, el layout guardado sólo cambia con `s` y el
+esquema de `0048` no cambia. El daemon no cambia. Tests primero (`tabs` de 10 a
+12, `tab_management` de 15 a 16, `keys_cli` 3, `help_overlay` 6),
+`OK targets: 110` y verificación real: AAA/BBB/CCC con `%H93%` → `persist`,
+poda del workspace, duplicado, capas, guardar/restaurar y 80/118 columnas; queda
+anotado que un test de render de `harpe-client` tiene timing frágil y no es de
+este slice. Verificado y commiteado en `302033b`.
+
+Siguiente paso: reordenar el tab activo una posición (0113); Fase 0 queda cerrada
+en lo verificable.
