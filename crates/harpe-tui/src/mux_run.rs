@@ -3133,6 +3133,29 @@ pub async fn run_mux(
                             }
                             continue;
                         }
+                        MuxAction::MoveTabLeft | MuxAction::MoveTabRight => {
+                            if picker.is_some() || help.open || copy.active || history_open {
+                                continue;
+                            }
+                            let delta = if action == MuxAction::MoveTabLeft {
+                                -1
+                            } else {
+                                1
+                            };
+                            match tree.move_active_tab(delta) {
+                                Ok(name) => {
+                                    let position = tree.workspaces[tree.active].active + 1;
+                                    set_notice(
+                                        &mut notice,
+                                        format!("tab {name} movido a la posición {position}"),
+                                    );
+                                }
+                                Err(error) => {
+                                    set_notice(&mut notice, error.to_string());
+                                }
+                            }
+                            continue;
+                        }
                         MuxAction::ToggleFlow => {
                             let id = tree
                                 .tab()

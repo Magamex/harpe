@@ -308,3 +308,38 @@ fn prefix_moves_the_focused_panel_to_next_and_previous_workspace() {
         assert_eq!(prefix.handle(key(KeyCode::Char(ch), modifiers)), expected);
     }
 }
+
+#[test]
+fn prefix_reorders_the_active_tab_left_and_right() {
+    let mut prefix = Prefix::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    let prefix_key = key(KeyCode::Char('b'), KeyModifiers::CONTROL);
+
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char(','), KeyModifiers::NONE)),
+        MuxAction::MoveTabLeft
+    );
+    assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+    assert_eq!(
+        prefix.handle(key(KeyCode::Char('.'), KeyModifiers::NONE)),
+        MuxAction::MoveTabRight
+    );
+
+    // Panel moves, tab/workspace cycling and tab actions keep their keys.
+    for (ch, modifiers, expected) in [
+        ('m', KeyModifiers::NONE, MuxAction::MoveToNextTab),
+        ('M', KeyModifiers::SHIFT, MuxAction::MoveToPrevTab),
+        ('>', KeyModifiers::SHIFT, MuxAction::MoveToNextWorkspace),
+        ('<', KeyModifiers::SHIFT, MuxAction::MoveToPrevWorkspace),
+        ('t', KeyModifiers::NONE, MuxAction::NextTab),
+        ('T', KeyModifiers::SHIFT, MuxAction::PrevTab),
+        ('w', KeyModifiers::NONE, MuxAction::NextWorkspace),
+        ('W', KeyModifiers::SHIFT, MuxAction::PrevWorkspace),
+        ('c', KeyModifiers::NONE, MuxAction::NewTab),
+        ('a', KeyModifiers::NONE, MuxAction::AddToTab),
+        ('x', KeyModifiers::NONE, MuxAction::CloseTab),
+    ] {
+        assert_eq!(prefix.handle(prefix_key), MuxAction::Ignored);
+        assert_eq!(prefix.handle(key(KeyCode::Char(ch), modifiers)), expected);
+    }
+}

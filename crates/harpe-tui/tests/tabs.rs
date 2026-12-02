@@ -255,3 +255,70 @@ fn moving_the_only_panel_removes_the_source_workspace_and_refuses_bad_targets() 
     assert_eq!(dup.locate_session("aaa"), Some((0, 0, 0)));
     Ok(())
 }
+
+#[test]
+fn moving_the_active_tab_keeps_its_state_and_the_new_order() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("aaa,bbb", 1)?,
+        parse_tab_spec("ccc,ddd,eee", 2)?,
+        parse_tab_spec("fff,ggg", 3)?,
+    ])?;
+    tree.workspaces[0].tabs[0].state.layout = LayoutMode::EvenVertical;
+    tree.workspaces[0].tabs[1].state.layout = LayoutMode::MainHorizontal;
+    tree.workspaces[0].tabs[2].state.layout = LayoutMode::Tiled;
+    tree.workspaces[0].tabs[1].state.focused = 2;
+    tree.select_tab(1);
+
+    let moved = tree.move_active_tab(-1)?;
+    assert_eq!(moved, "tab2");
+    assert_eq!(tree.workspaces[0].active, 0);
+    assert_eq!(tree.tab().name, "tab2");
+    assert_eq!(tree.active_ids(), vec!["ccc", "ddd", "eee"]);
+    assert_eq!(tree.tab().state.layout, LayoutMode::MainHorizontal);
+    assert_eq!(tree.tab().state.focused, 2);
+    let names: Vec<&str> = tree.workspaces[0]
+        .tabs
+        .iter()
+        .map(|tab| tab.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["tab2", "tab1", "tab3"]);
+
+    let moved = tree.move_active_tab(1)?;
+    assert_eq!(moved, "tab2");
+    assert_eq!(tree.workspaces[0].active, 1);
+    assert_eq!(tree.tab().name, "tab2");
+    assert_eq!(tree.active_ids(), vec!["ccc", "ddd", "eee"]);
+    let names: Vec<&str> = tree.workspaces[0]
+        .tabs
+        .iter()
+        .map(|tab| tab.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["tab1", "tab2", "tab3"]);
+    Ok(())
+}
+
+#[test]
+fn reorder_refuses_the_edges_and_a_single_tab() -> Result<()> {
+    let mut tree = Workspaces::from_specs(vec![
+        parse_tab_spec("aaa", 1)?,
+        parse_tab_spec("bbb", 2)?,
+        parse_tab_spec("ccc", 3)?,
+    ])?;
+
+    assert!(tree.move_active_tab(-1).is_err());
+    assert_eq!(
+        tree.workspaces[0].active, 0,
+        "a rejected move changes nothing"
+    );
+
+    tree.select_tab(2);
+    assert!(tree.move_active_tab(1).is_err());
+    assert_eq!(tree.workspaces[0].active, 2);
+
+    let mut single = Workspaces::from_specs(vec![parse_tab_spec("aaa", 1)?])?;
+    assert!(single.move_active_tab(-1).is_err());
+    assert!(single.move_active_tab(1).is_err());
+    assert_eq!(single.workspaces[0].active, 0);
+    assert_eq!(single.active_ids(), vec!["aaa"]);
+    Ok(())
+}

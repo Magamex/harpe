@@ -325,6 +325,25 @@ impl Workspaces {
         Ok(name)
     }
 
+    /// Move the active tab one position left (`delta = -1`) or right
+    /// (`delta = 1`) inside its workspace. The moved tab stays active with its
+    /// panes, focus and layout; only the tab-bar order changes. No wrap.
+    pub fn move_active_tab(&mut self, delta: isize) -> Result<String> {
+        let workspace = &mut self.workspaces[self.active];
+        let from = workspace.active;
+        let to = from as isize + delta;
+        if to < 0 {
+            bail!("no hay tab a la izquierda");
+        }
+        let to = to as usize;
+        if to >= workspace.tabs.len() {
+            bail!("no hay tab a la derecha");
+        }
+        workspace.tabs.swap(from, to);
+        workspace.active = to;
+        Ok(workspace.tabs[to].name.clone())
+    }
+
     /// Adds sessions to the active tab, ignoring ids it already owns.
     pub fn add_ids_to_active_tab(&mut self, ids: Vec<String>) -> usize {
         let tab = self.tab_mut();
