@@ -28,6 +28,8 @@ pub enum MuxAction {
     PrevWorkspace,
     /// Prefix + g: jump to the oldest panel waiting for a decision.
     FocusNotice,
+    /// Prefix + h: open the bounded notice history.
+    History,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -156,6 +158,7 @@ impl Prefix {
                 KeyCode::Char('x') => MuxAction::CloseTab,
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
                 KeyCode::Char('g') => MuxAction::FocusNotice,
+                KeyCode::Char('h') => MuxAction::History,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,

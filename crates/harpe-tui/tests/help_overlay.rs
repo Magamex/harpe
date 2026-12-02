@@ -70,6 +70,7 @@ fn help_lines_are_bounded_and_name_every_mode() {
         "excluye",
         "V · L",
         "g",
+        "h historial",
         "/",
         "]",
         "[",

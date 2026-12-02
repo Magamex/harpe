@@ -40,6 +40,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "en picker",
         "excluye",
         "V · L",
+        "h historial",
     ] {
         assert!(stdout.contains(needle), "falta {needle}");
     }

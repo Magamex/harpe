@@ -46,6 +46,7 @@ use crate::copy::{
 };
 use crate::delegation::{project_paths, with_handoff};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
+use crate::history::{age_label, detail_lines as history_lines, NoticeLog};
 use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
@@ -147,8 +148,8 @@ async fn fetch_sessions(client: &mut Client) -> Result<Vec<SessionInfo>> {
     serde_json::from_value(response).context("invalid session.list response")
 }
 
-fn set_notice(notice: &mut Option<(String, Instant)>, text: impl Into<String>) {
-    *notice = Some((text.into(), Instant::now()));
+fn set_notice(notice: &mut NoticeLog, text: impl Into<String>) {
+    notice.push(text);
 }
 
 /// One full-width row under the top bar for the ephemeral notice.
@@ -265,7 +266,7 @@ fn gate_input(
     id: &str,
     tokens: &Tokens,
     pending: &mut Option<String>,
-    notice: &mut Option<(String, Instant)>,
+    notice: &mut NoticeLog,
 ) -> bool {
     match trust.decision(id, tokens.contains_key(id)) {
         InputDecision::Allow => true,
@@ -814,7 +815,7 @@ async fn open_picker_or_notice(
     infos: &mut HashMap<String, SessionInfo>,
     states: &mut HashMap<String, String>,
     picker: &mut Option<Picker>,
-    notice: &mut Option<(String, Instant)>,
+    notice: &mut NoticeLog,
     profile_dir: &Path,
     profile_config: Option<&ProfileConfig>,
     plain: bool,
@@ -853,7 +854,7 @@ async fn close_tab(
     tokens: &Tokens,
     (cols, rows): (u16, u16),
     terminal_focused: bool,
-    notice: &mut Option<(String, Instant)>,
+    notice: &mut NoticeLog,
 ) -> Result<()> {
     match tree.close_active_tab() {
         Ok(()) => {
@@ -1106,7 +1107,7 @@ fn task_choices(dir: &Path) -> Result<Vec<TaskChoice>> {
 
 /// A store that cannot be read never blocks delegating: the form opens with
 /// `sin tarea` and a bounded notice explains why.
-fn tasks_or_notice(dir: &Path, notice: &mut Option<(String, Instant)>) -> Vec<TaskChoice> {
+fn tasks_or_notice(dir: &Path, notice: &mut NoticeLog) -> Vec<TaskChoice> {
     match task_choices(dir) {
         Ok(tasks) => tasks,
         Err(error) => {
@@ -1257,12 +1258,17 @@ pub async fn run_mux(
     let mut copy = CopyState::default();
     let mut copy_pane: Option<String> = None;
     let mut help = HelpState::default();
+    let mut history_open = false;
+    let mut history_cursor = 0_usize;
+    let mut history_detail: Option<String> = None;
+    let mut history_scroll = 0_usize;
+    let mut history_notice: Option<String> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
     let mut terminal_focused = true;
     let mut picker: Option<Picker> = None;
-    let mut notice: Option<(String, Instant)> = None;
+    let mut notice = NoticeLog::default();
     if let Some(error) = profile_error.take() {
         set_notice(&mut notice, error);
     }
@@ -1365,6 +1371,96 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if history_open && !is_detach_chord(key) {
+                        if let Some(detail) = history_detail.clone() {
+                            match key.code {
+                                KeyCode::Char('y' | 'Y') => {
+                                    let bytes = detail.len();
+                                    match copy::write_clipboard(&detail).await {
+                                        Ok(()) => {
+                                            history_notice =
+                                                Some(format!("copiado: {bytes} bytes"));
+                                        }
+                                        Err(error) => {
+                                            let reason: String = error
+                                                .root_cause()
+                                                .to_string()
+                                                .chars()
+                                                .take(80)
+                                                .collect();
+                                            history_notice =
+                                                Some(format!("portapapeles: {reason}"));
+                                        }
+                                    }
+                                }
+                                KeyCode::Char('i') | KeyCode::Esc => {
+                                    history_detail = None;
+                                    history_scroll = 0;
+                                    history_notice = None;
+                                }
+                                KeyCode::Char('h') => {
+                                    history_open = false;
+                                    history_detail = None;
+                                    history_notice = None;
+                                }
+                                KeyCode::Char('j') | KeyCode::Down => {
+                                    history_scroll = history_scroll.saturating_add(1);
+                                }
+                                KeyCode::Char('k') | KeyCode::Up => {
+                                    history_scroll = history_scroll.saturating_sub(1);
+                                }
+                                _ => {}
+                            }
+                            continue;
+                        }
+                        let count = notice.len();
+                        match key.code {
+                            KeyCode::Esc | KeyCode::Char('h') => {
+                                history_open = false;
+                                history_notice = None;
+                            }
+                            KeyCode::Char('j') | KeyCode::Down => {
+                                if count > 0 {
+                                    history_cursor = (history_cursor + 1).min(count - 1);
+                                }
+                            }
+                            KeyCode::Char('k') | KeyCode::Up => {
+                                history_cursor = history_cursor.saturating_sub(1);
+                            }
+                            KeyCode::Enter | KeyCode::Char('i') => {
+                                if let Some(entry) = notice.entries().get(history_cursor) {
+                                    history_detail = Some(entry.text.clone());
+                                    history_scroll = 0;
+                                    history_notice = None;
+                                }
+                            }
+                            KeyCode::Char('y') => {
+                                if let Some(text) =
+                                    notice.entries().get(history_cursor).map(|e| e.text.clone())
+                                {
+                                    let bytes = text.len();
+                                    match copy::write_clipboard(&text).await {
+                                        Ok(()) => {
+                                            history_notice =
+                                                Some(format!("copiado: {bytes} bytes"));
+                                        }
+                                        Err(error) => {
+                                            let reason: String = error
+                                                .root_cause()
+                                                .to_string()
+                                                .chars()
+                                                .take(80)
+                                                .collect();
+                                            history_notice =
+                                                Some(format!("portapapeles: {reason}"));
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
                     if help.open && !is_detach_chord(key) {
                         if help_action(key) == HelpAction::Close {
                             help.close();
@@ -2698,6 +2794,21 @@ pub async fn run_mux(
                             help.open();
                             continue;
                         }
+                        MuxAction::History => {
+                            if picker.is_some() || help.open || copy.active {
+                                continue;
+                            }
+                            copy.exit();
+                            copy_pane = None;
+                            search.close();
+                            search_pane = None;
+                            history_open = true;
+                            history_cursor = 0;
+                            history_detail = None;
+                            history_scroll = 0;
+                            history_notice = None;
+                            continue;
+                        }
                         MuxAction::NextMatch | MuxAction::PrevMatch => {
                             let focused = tree.tab().state.focused;
                             let id = tree.tab().state.panes[focused].id.clone();
@@ -2925,7 +3036,7 @@ pub async fn run_mux(
                 }
                 CtEvent::Key(_) => {}
                 CtEvent::Mouse(mouse) => {
-                    if help.open || pending_confirm.is_some() || pending_save {
+                    if help.open || history_open || pending_confirm.is_some() || pending_save {
                         continue;
                     }
                     let size = terminal.size()?;
@@ -2938,10 +3049,11 @@ pub async fn run_mux(
                     if click {
                         if let Some(rect) = toast_rect(area) {
                             let visible = notice
+                                .current
                                 .as_ref()
-                                .is_some_and(|(_, when)| when.elapsed() < Duration::from_secs(4));
+                                .is_some_and(|entry| entry.at.elapsed() < Duration::from_secs(4));
                             if visible && rect.contains(Position::new(mouse.column, mouse.row)) {
-                                notice = None;
+                                notice.dismiss_current();
                                 continue;
                             }
                         }
@@ -3118,7 +3230,12 @@ pub async fn run_mux(
                             }
                         }
                     }
-                    if help.open || picker.is_some() || pending_confirm.is_some() || pending_save {
+                    if help.open
+                        || history_open
+                        || picker.is_some()
+                        || pending_confirm.is_some()
+                        || pending_save
+                    {
                         continue;
                     }
                     let focused = tree.tab().state.focused;
@@ -3382,11 +3499,12 @@ pub async fn run_mux(
 
                 // The toast paints over the panels and under every overlay.
                 if let Some(rect) = toast_rect(area) {
-                    if let Some((text, _)) = notice
+                    if let Some(entry) = notice
+                        .current
                         .as_ref()
-                        .filter(|(_, when)| when.elapsed() < Duration::from_secs(4))
+                        .filter(|entry| entry.at.elapsed() < Duration::from_secs(4))
                     {
-                        let line = toast_line(text, rect.width);
+                        let line = toast_line(&entry.text, rect.width);
                         frame.render_widget(
                             Paragraph::new(line)
                                 .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
@@ -4047,6 +4165,81 @@ pub async fn run_mux(
                     }
                 }
 
+                if history_open {
+                    let entries = notice.entries();
+                    let rect = help_rect(area, 14);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    if let Some(detail) = &history_detail {
+                        let wrapped = history_lines(detail, usize::from(inner_width));
+                        let page = usize::from(rect.height.saturating_sub(2));
+                        let start = history_scroll.min(wrapped.len().saturating_sub(1));
+                        frame.render_widget(
+                            Block::default()
+                                .borders(Borders::ALL)
+                                .border_style(Style::default().fg(Color::Cyan))
+                                .title(" Aviso · detalle "),
+                            rect,
+                        );
+                        for (index, line) in wrapped.iter().skip(start).take(page).enumerate() {
+                            frame.render_widget(
+                                Paragraph::new(line.clone())
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + 1 + index as u16, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new(
+                                    history_notice
+                                        .clone()
+                                        .unwrap_or_else(|| "y copia · i/Esc vuelve".to_owned()),
+                                )
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
+                    } else {
+                        let page = usize::from(rect.height.saturating_sub(2));
+                        let start = history_cursor.saturating_sub(page.saturating_sub(1));
+                        frame.render_widget(
+                            Block::default()
+                                .borders(Borders::ALL)
+                                .border_style(Style::default().fg(Color::Cyan))
+                                .title(format!(" Avisos · {} ", entries.len())),
+                            rect,
+                        );
+                        for (offset, entry) in entries.iter().skip(start).take(page).enumerate() {
+                            let index = start + offset;
+                            let age = age_label(entry.at.elapsed());
+                            let available =
+                                usize::from(inner_width).saturating_sub(age.chars().count() + 3);
+                            let text = clip_tail(&entry.text, available);
+                            let style = if index == history_cursor {
+                                Style::default().fg(Color::Yellow)
+                            } else {
+                                Style::default()
+                            };
+                            frame.render_widget(
+                                Paragraph::new(format!("{age} · {text}")).style(style),
+                                Rect::new(rect.x + 1, rect.y + 1 + offset as u16, inner_width, 1),
+                            );
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new(history_notice.clone().unwrap_or_else(|| {
+                                    "j/k mover · Enter/i detalle · y copia · Esc/h vuelve"
+                                        .to_owned()
+                                }))
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
+                    }
+                }
+
                 if copy.active || search.open {
                     let rect = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
                     frame.render_widget(Clear, rect);
@@ -4667,7 +4860,7 @@ mod tests {
         )]));
         let tokens = HashMap::from([("ajeno".to_owned(), "t".to_owned())]);
         let mut pending = None;
-        let mut notice = None;
+        let mut notice = NoticeLog::default();
 
         assert!(!gate_input(
             &trust,
@@ -4875,10 +5068,10 @@ mod tests {
         let bad = root.join("bad");
         std::fs::create_dir_all(bad.join(".harpe")).unwrap();
         std::fs::write(bad.join(".harpe/tasks"), "no es un directorio").unwrap();
-        let mut notice = None;
+        let mut notice = NoticeLog::default();
         assert!(tasks_or_notice(&bad, &mut notice).is_empty());
-        let (text, _) = notice.expect("notice");
-        assert!(text.starts_with("tareas: "), "{text}");
+        let entry = notice.current.expect("notice");
+        assert!(entry.text.starts_with("tareas: "), "{}", entry.text);
 
         std::fs::remove_dir_all(&root).ok();
     }

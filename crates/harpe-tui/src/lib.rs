@@ -8,6 +8,7 @@ pub mod compose;
 pub mod copy;
 pub mod delegation;
 pub mod help;
+pub mod history;
 pub mod input;
 pub mod layout;
 pub mod layout_store;
