@@ -1,0 +1,242 @@
+# Guía de inicio
+
+Recorrido corto para pasar de un repo recién clonado a delegar un trabajo real
+desde el mux. Son ocho pasos; los cinco primeros son el camino mínimo.
+
+Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.1.0` no
+publica binarios: se compila desde el código.
+
+## 1. Antes de empezar
+
+Necesitás:
+
+- Windows 10 u 11, con Windows Terminal o PowerShell 7.
+- Rust y Git si vas a compilar (esta guía asume que sí).
+- Un repo git de prueba, no el repo real, para las primeras delegaciones.
+- OpenCode instalado y verificado; Claude y Codex están documentados, pero
+  OpenCode es el camino probado de extremo a extremo.
+
+Comprobá las herramientas:
+
+```powershell
+git --version
+cargo --version
+rustc --version
+```
+
+Si `cargo` o `rustc` fallan, instalá Rust con `rustup` y volvé a abrir la
+terminal.
+
+## 2. Compilar y arrancar el daemon
+
+La primera compilación usa el binario release:
+
+```powershell
+cargo build --release
+.\target\release\harpe.exe server serve
+```
+
+En el resto de la guía, `harpe` es `.\target\release\harpe.exe` o el binario del
+PATH. El comando del daemon es `harpe server serve`; sólo la primera vez hace
+falta la ruta completa. El daemon es dueño de los PTY: crear sesiones, adjuntar y
+cerrar el cliente no lo mata, y las sesiones siguen vivas. Escucha en el pipe
+local por defecto (`\\.\pipe\harpe`); `Ctrl+C` en esa terminal lo detiene.
+
+Dejá esa terminal abierta y usá otra para los pasos siguientes.
+
+## 3. Primera sesión y `harpe agents`
+
+Creá una sesión que arranque OpenCode, listala y adjuntate:
+
+```powershell
+harpe server new -- cmd.exe /c opencode
+harpe agents
+harpe server attach <id>
+```
+
+`harpe agents` muestra una fila por sesión con estado, decisión pendiente,
+scrollback y recursos del árbol de procesos. Usá el id que imprime
+`server new` o el de la fila de `agents` en lugar de `<id>`. Movete con `j`/`k`
+o las flechas, `Enter` adjunta a la sesión enfocada y `q` sale. Dentro de una
+sesión adjunta, `Ctrl+Shift+Q` desadjunta y la deja viva en el daemon.
+
+Si `harpe agents` no muestra nada, revisá que el daemon siga en la otra terminal
+y que ambos usen el mismo pipe.
+
+## 4. El mux
+
+El mux abre un panel por sesión viva:
+
+```powershell
+harpe mux
+```
+
+Para una terminal sin estados de agente:
+
+```powershell
+harpe mux --plain
+```
+
+Para repartir sesiones en pestañas y workspaces desde el arranque:
+
+```powershell
+harpe mux --tab 'proyecto/repo:aaa,bbb' --tab 'proyecto/tests:ccc'
+```
+
+Cada `--tab` es `[workspace/][nombre:]id1,id2,...` y se puede repetir. Para
+recuperar la disposición guardada:
+
+```powershell
+harpe mux --restore-layout
+```
+
+Y para ver la tabla de teclas sin abrir nada:
+
+```powershell
+harpe keys --view mux
+```
+
+`Ctrl+B` arma el prefijo. Después:
+
+- `?` abre la ayuda; `s` guarda el layout con confirmación `y/N`.
+- `n`/`p` o `↑`/`↓` mueven el foco; `0..9` enfoca por índice; `Espacio` cambia
+  de layout.
+- `t`/`T` cambia de tab; `w`/`W` de workspace.
+- `c` crea un tab, `a` agrega sesiones y `x` cierra.
+- `d` desadjunta del mux y `q` sale.
+- `m`/`M` mueve el panel enfocado al tab siguiente o anterior; `<`/`>` al
+  workspace siguiente o anterior.
+- `,`/`.` reordena el tab activo; `r`/`R` renombra tab o workspace; `N` crea un
+  workspace nuevo con el panel enfocado.
+- `h` abre el historial de avisos del mux.
+
+El prefijo se repite para enviarlo al PTY del panel enfocado.
+
+## 5. Delegar en cinco minutos
+
+Esta es la pieza central: un agente trabaja en un worktree aislado, con un
+candidato congelado y un handoff acotado.
+
+Dentro del mux, sobre una fila:
+
+1. `D` abre el formulario de delegación.
+2. `Tab` recorre comando, motivo, tarea y rutas.
+3. El motivo es uno de `explorar`, `paralelo` o `verificar`.
+4. En `rutas`, `Espacio` marca o desmarca y `a` alterna todas; por defecto van
+   todas.
+5. `Enter` muestra el plan: archivos, bytes y hash del candidato.
+6. `v` abre el handoff completo dentro de la confirmación; `j`/`k` lo desplazan.
+7. `y` crea el worktree, lanza el panel delegado y audita la delegación.
+
+Nada se ejecuta solo: el plan no escribe, y en el mux el `apply` necesita la
+confirmación `y`. Un panel delegado sólo se adjunta al mux si le pasás su token
+una vez con `--token ID=TOKEN` (repetible); el token queda en memoria y no
+aparece en `session.list`.
+
+Después del trabajo:
+
+- `b` sobre la fila delegada (lista de sesiones o inventario) retira el
+  worktree; si el panel está vivo y el mux conserva su token, lo cierra y
+  después borra.
+- `V` registra el veredicto humano: `1` valió, `2` no valió, `3` incierto, más
+  una nota obligatoria de hasta 200 caracteres.
+- `L` abre el inventario de delegaciones; `/` filtra, `i` abre el detalle de un
+  aviso, `y` copia la ruta completa y `b` retira una fila sin panel (o una viva
+  si el mux conserva su token).
+
+Los mismos pasos desde la CLI:
+
+```powershell
+harpe delegate plan --task <id>
+harpe delegate apply --task <id> --approve
+harpe delegate list
+harpe delegate outcome --worktree <ruta> --verdict valio --note 'encontró la causa'
+harpe delegate value
+harpe delegate remove --worktree <ruta> --approve
+harpe delegate prune
+harpe server retire <id> --token <token> --approve
+```
+
+`plan`, `list`, `value`, `trace` y `prune` sin `--approve` son de sólo lectura;
+`prune` sólo lista hasta que se aprueba. `apply` y `remove` no sobrescriben
+destinos y dejan una línea en `.harpe/delegations.jsonl`. Si un worktree tiene un
+panel vivo, el camino seguro para borrarlo es `server retire` con su token, no
+`delegate remove` a ciegas.
+
+## 6. Opcional: memoria, tareas, instrucciones, skills y workflow
+
+Memoria de proyecto en Markdown:
+
+```powershell
+harpe memory init
+harpe memory add --title 'Usar sysinfo' --kind decision --why 'medir el proceso' --body 'El daemon muestrea cada segundo.'
+harpe memory search sysinfo
+harpe memory context --limit 10
+```
+
+Tareas proporcionales: las chicas corren directo y no crean archivo; las grandes
+generan un documento con especificación, avance y pendiente:
+
+```powershell
+harpe tasks init
+harpe tasks plan --title 'Corregir un typo' --spec 'Cambiar Colour por Color.'
+harpe tasks list
+harpe tasks show <id>
+harpe tasks update <id> --advance 'probé el cambio' --pending 'falta el rollback'
+harpe tasks prompt <id>
+```
+
+Instrucciones y skills por contexto:
+
+```powershell
+harpe instructions init
+harpe skills init
+```
+
+Workflow derivado de archivos, de sólo lectura:
+
+```powershell
+harpe workflow state
+harpe workflow next
+harpe workflow handoff --text
+harpe workflow prompt --text
+```
+
+El detalle de cada pieza está en el [README](../README.md); acá sólo van los
+comandos de arranque.
+
+## 7. Guardar la disposición
+
+Con el prefijo armado, `s` abre un modal `y/N`: `y` escribe
+`.harpe/mux-layout.json` con backup y reemplazo atómico; `n` no toca archivos.
+Al volver a arrancar con `--restore-layout`, Harpe restaura workspace, tab, foco
+y layout; las sesiones que ya no estén vivas se omiten con un aviso y no se
+reviven.
+
+Los nombres de tabs y workspaces (`r`/`R`) y el orden (`m/M`, `<`/`>`, `,`/`.`)
+se guardan en ese mismo archivo. El layout sólo se escribe con `s`: los
+movimientos no lo guardan solos.
+
+## 8. Límites y problemas
+
+- MVP fase 1, no producción. Windows es la plataforma verificada a mano; macOS y
+  Linux pasan formato, clippy, tests y build en CI, pero la verificación manual
+  queda pendiente.
+- No hay binarios publicados de `0.1.0`: si falta el ejecutable, corré
+  `cargo build --release`.
+- «No hay sesiones»: el daemon no está corriendo, está en otra terminal o ambos
+  clientes usan pipes distintos.
+- Un panel delegado no aparece: al mux le falta `--token ID=TOKEN`. Sin token, el
+  cierre o el retiro siguen pidiendo `--token`.
+- El prefijo no responde: hay que armar `Ctrl+B` y después la tecla; en el
+  picker, además, el campo de filtro captura las letras.
+- Los títulos se ven sin estado: puede ser `--plain`, que oculta el icono del
+  detector y la evidencia de las filas.
+- Un worktree ausente que sigue en `git worktree list` se poda con
+  `harpe delegate prune`; revisá el dry-run antes de aprobar.
+
+Más detalle:
+
+- [README](../README.md)
+- [Decisiones de diseño](decisions/)
+- `harpe keys --view mux` para la tabla de teclas del mux.

@@ -20,6 +20,8 @@ un único binario, `harpe`. No apto para uso en producción.
 
 ## Inicio rápido (Windows)
 
+[Guía de inicio](docs/guia-inicio.md)
+
 En una terminal, iniciar el daemon; en otra, crear una sesión y adjuntar:
 
 ```powershell
