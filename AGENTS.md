@@ -1223,5 +1223,19 @@ feedback del picker queda en su pie y en el detalle de `0104`. Tests primero
 copia de 276 bytes en 5 líneas a 80 y 4 a 118, capas respetadas, 27 → 20 y
 pantallas de 80/118 columnas; verificado y commiteado en `b3a8e65`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Nonagésimo slice del flujo propio implementado: avisos del picker en el
+historial (`docs/decisions/0109`). `NoticeEntry` gana `origin` (`mux` o
+`picker`): `push` sigue actualizando el toast y `push_from` agrega sólo al
+historial sin tocarlo y descarta el texto idéntico al de la entrada más nueva.
+El mux refleja `inventory_notice` con `mirror_picker_notice` cuando cambia
+respecto de `last_picker_notice`; al cerrar el picker no se añade nada y se
+limpia el último. La lista prefija `picker · ` sólo a esas entradas, el detalle
+dice `origen:` y `y` copia el texto sin prefijo. Sin teclas nuevas, filtro ni
+persistencia, y el picker no conoce el historial. Tests primero (lib de
+`harpe-tui` de 42 a 44 con `push_from` y `mirror_picker_notice`),
+`OK targets: 110` y verificación real: panel sin token, retiro fallido, copia de
+61 bytes, mismo texto sin duplicar y 29 → 20 entradas; verificado y commiteado en
+`8d0970a`.
+
+Siguiente paso: mover el panel enfocado al tab siguiente/anterior (0110); Fase 0
+queda cerrada en lo verificable.
