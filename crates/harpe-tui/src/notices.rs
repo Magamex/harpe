@@ -11,6 +11,7 @@ use harpe_server::session::SessionInfo;
 use harpe_workflow::NextKind;
 
 use crate::agents::label;
+use crate::notify::clean;
 
 /// Room on the top bar for the workspace label and one transient notice.
 pub const MAX_NOTICE_CHARS: usize = 30;
@@ -72,7 +73,7 @@ impl DecisionNotices {
             };
             let notice = DecisionNotice {
                 id: (*id).clone(),
-                label: label(&info.command, id),
+                label: clean(&label(&info.command, id)),
             };
             // Keep the oldest prompts: a newer edge must not hide one that
             // has been waiting longer.
@@ -113,7 +114,8 @@ pub fn notice_text<'a>(notices: impl IntoIterator<Item = &'a DecisionNotice>) ->
     };
     let suffix = format!(" {short_id}{extra}");
     let budget = MAX_NOTICE_CHARS.saturating_sub("! ".chars().count() + suffix.chars().count());
-    format!("! {}{suffix}", bound(&first.label, budget))
+    let label = clean(&first.label);
+    format!("! {}{suffix}", bound(&label, budget))
 }
 
 fn bound(text: &str, max: usize) -> String {

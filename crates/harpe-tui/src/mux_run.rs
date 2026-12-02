@@ -57,7 +57,8 @@ use crate::layout::LayoutMode;
 use crate::layout_store::{self, FILE_NAME};
 use crate::memory::{preview as memory_preview, with_memory};
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
-use crate::notices::{notice_text, DecisionNotices};
+use crate::notices::{notice_text, DecisionNotice, DecisionNotices};
+use crate::notify::{Mode as NotifyMode, Notifier};
 use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
 use crate::picker::{
     flat_bounded, notice_first, picker_rect, picker_row_at, wrap_route, DelegateField,
@@ -519,6 +520,13 @@ struct PendingPrompt {
     text: String,
     preview: PromptPreview,
     profile: String,
+}
+
+/// Native notification state, boxed so the mux future does not grow its stack
+/// frame: in debug builds it is already close to the main thread limit.
+struct NativeNotifications {
+    notifier: Notifier,
+    pending: Vec<DecisionNotice>,
 }
 
 /// Whether at least one panel still shows the review piece, including its
@@ -1207,6 +1215,7 @@ pub async fn run_mux(
     profile_dir: PathBuf,
     memory_dir: Option<PathBuf>,
     restore_layout: bool,
+    notify_mode: Option<NotifyMode>,
     tokens: &mut Tokens,
 ) -> Result<()> {
     let (mut profile_config, mut profile_error) = match ProfileConfig::load(&profile_dir) {
@@ -1321,6 +1330,13 @@ pub async fn run_mux(
     let mut picker: Option<Picker> = None;
     let mut notice = NoticeLog::default();
     let mut last_picker_notice: Option<String> = None;
+    // Boxed so the very large mux future does not grow its stack frame.
+    let mut notifications = notify_mode.map(|mode| {
+        Box::new(NativeNotifications {
+            notifier: Notifier::new(mode),
+            pending: Vec::new(),
+        })
+    });
     if let Some(error) = profile_error.take() {
         set_notice(&mut notice, error);
     }
@@ -1405,8 +1421,13 @@ pub async fn run_mux(
                 trace_status = trace.current(now, trace_enabled(profile_config.as_ref()));
                 pane_trace = trace_for(&trace_status, &infos, profile_config.as_ref());
                 let fresh = decision_notices.observe_visible(&infos, &steps, &visible_ids(&tree));
-                if !fresh.is_empty() && !plain {
-                    set_notice(&mut notice, notice_text(decision_notices.pending()));
+                if !fresh.is_empty() {
+                    if !plain {
+                        set_notice(&mut notice, notice_text(decision_notices.pending()));
+                    }
+                    if let Some(state) = notifications.as_mut() {
+                        state.pending.extend(fresh);
+                    }
                 }
             }
             last_state_poll = Some(now);
@@ -4642,6 +4663,21 @@ pub async fn run_mux(
                 }
             })?;
             last_frame = Instant::now();
+            // The OSC 9 bytes are written only after the frame is committed,
+            // never from inside the draw closure.
+            if let Some(state) = notifications.as_mut() {
+                if !state.pending.is_empty() {
+                    let batch = std::mem::take(&mut state.pending);
+                    if let Some(text) =
+                        state
+                            .notifier
+                            .on_decision(&batch, terminal_focused, Instant::now())
+                    {
+                        // Keep an echo in the notice history without a toast.
+                        notice.push_from("mux", text);
+                    }
+                }
+            }
         }
     }
 }

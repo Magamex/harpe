@@ -38,6 +38,7 @@ use harpe_tui::layout::LayoutMode;
 use harpe_tui::memory::with_memory;
 use harpe_tui::mux::Prefix;
 use harpe_tui::mux_run::{resolve_tabs, run_mux};
+use harpe_tui::notify::Mode as NotifyMode;
 use harpe_tui::panel_trust::parse_token_bindings;
 use harpe_tui::review::{observe as observe_review, ReviewStatus};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
@@ -112,6 +113,12 @@ enum Command {
         /// Tmux-pure mode: no agent states or notices, just panes and resources.
         #[arg(long)]
         plain: bool,
+        /// Force native OSC 9 notifications for blocked agents.
+        #[arg(long, conflicts_with = "no_notify")]
+        notify: bool,
+        /// Disable native OSC 9 notifications.
+        #[arg(long)]
+        no_notify: bool,
         /// Which severities the `a:<n>` title marker counts. `high` counts
         /// only alto and medio findings; it never changes files or profiles.
         #[arg(long, value_enum, default_value_t = AnnotationSeverity::All)]
@@ -841,8 +848,27 @@ enum ServerCommand {
     },
 }
 
-#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // The mux state machine is huge in debug builds: with the default 1 MB
+    // stack even `--version` overflows before parsing. Give the CLI a roomier
+    // thread instead of shrinking the feature set.
+    let thread = std::thread::Builder::new()
+        .name("harpe".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .enable_all()
+                .build()?
+                .block_on(cli_main())
+        })?;
+    match thread.join() {
+        Ok(result) => result,
+        Err(_) => anyhow::bail!("el hilo principal terminó con pánico"),
+    }
+}
+
+async fn cli_main() -> Result<()> {
     match Cli::parse().command {
         Command::View {
             command,
@@ -894,6 +920,8 @@ async fn main() -> Result<()> {
             tabs,
             tokens: token_args,
             plain,
+            notify,
+            no_notify,
             severity,
             profile_dir,
             memory_dir,
@@ -908,6 +936,17 @@ async fn main() -> Result<()> {
             let mut tokens = parse_token_bindings(&token_args)?;
             let prefix = Prefix::parse(&prefix)?;
             let layout = LayoutMode::parse(&layout).unwrap_or_default();
+            // `--plain` wins over both notification flags: the notifier is not
+            // even constructed in that mode.
+            let notify_mode = if plain {
+                None
+            } else if notify {
+                Some(NotifyMode::On)
+            } else if no_notify {
+                Some(NotifyMode::Off)
+            } else {
+                Some(NotifyMode::Auto)
+            };
             let specs = resolve_tabs(&pipe, tabs, ids).await?;
             run_mux(
                 &pipe,
@@ -920,6 +959,7 @@ async fn main() -> Result<()> {
                 profile_dir,
                 memory_dir,
                 restore_layout,
+                notify_mode,
                 &mut tokens,
             )
             .await
