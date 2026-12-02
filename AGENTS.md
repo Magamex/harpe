@@ -1208,5 +1208,20 @@ real: p1 retirada, p2 sin token avisada, p3+p4 ambigua, carrera cancelada y
 `closed:true` que deja el worktree (retirado después por el flujo de `0102`);
 verificado y commiteado en `6bf22f3`.
 
-Siguiente paso: historial de avisos del mux (0108); Fase 0 queda cerrada en lo
+Octogésimo noveno slice del flujo propio implementado: historial de avisos del
+mux (`docs/decisions/0108`). `NoticeLog` guarda en memoria el aviso actual y
+hasta 20 entradas `{texto, instante}` (texto ≤512 con `flat_bounded`), sin
+deduplicar; el toast de `0095` no cambia. `Prefijo + h` abre `Avisos · N` (sólo
+sin picker, ayuda o copia), con `hace N` relativo vía `age_label`, `j`/`k`,
+`Enter`/`i` para `Aviso · detalle` con el texto completo envuelto, `y` para
+copiar y `Esc`/`h` para volver. La ayuda suma `h historial de avisos` en la línea
+de `g` (sin fila nueva), `?` sigue siendo ayuda y el historial muere con el mux,
+sin búsqueda ni persistencia. Sólo los avisos de `set_notice` entran; el
+feedback del picker queda en su pie y en el detalle de `0104`. Tests primero
+(lib de `harpe-tui` de 40 a 42 con `history.rs` nuevo, `keys_cli` 3,
+`help_overlay` 6), `OK targets: 110` y verificación real: 5 avisos con edades,
+copia de 276 bytes en 5 líneas a 80 y 4 a 118, capas respetadas, 27 → 20 y
+pantallas de 80/118 columnas; verificado y commiteado en `b3a8e65`.
+
+Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
 verificable.
