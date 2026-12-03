@@ -1616,4 +1616,29 @@ no se activa bracketed paste en la terminal exterior. `P` no cambia. Tests:
 todo-o-nada una línea; `Ctrl+Enter` quedó cubierto por test. Sin dependencias,
 daemon, protocolo, emulador ni modelo. Verificado y commiteado en `c03560c`.
 
-Siguiente paso: bandeja de entrada (0132).
+Centésimo decimotercer slice del flujo propio implementado: bandeja de entrada
+(`docs/decisions/0132`). Nuevo `inbox.rs` puro (`InboxRow`, `Reason`,
+`collect`, `visible`, `footer`, `reason_text`) que recorre todos los workspaces y
+tabs, también ocultos, una fila por panel y sin IO ni git. Motivos:
+`Permission` (`needs_decision` o paso `Decide`), `Error` (`state == "Error"`),
+`Queued` (cola no vacía; `waiting` si no está `Done`) y `Closed` (cerrado,
+delegado o con cola; un humano sin cola no entra), con prioridad
+permiso→error→cola→cerrado y desempate por workspace/tab/posición/id. Dedupe por
+panel: permiso más cola es una sola fila. `Prefijo + I` abre
+`Bandeja · N pendientes` desde cualquier tab/workspace sin otro overlay; fila
+`permiso · opencode 3f9a1c02 · workspace1/fan-1a2b3c4d` con `place`
+`workspace/tab`; `j/k`, `Enter` salta, `r` refresca y `Esc/q` cierra; tope 12 con
+`+N más` y `nada pendiente` si no hay filas. El salto cierra la bandeja,
+verifica `infos`/`alive`/`attachable`/`locate_session` y usa
+`focus_session` + `reattach_active`, el camino de `g`, avisando
+`no se puede saltar: sin panel`/`sesión cerrada`/`sin token`. `I` entra en la
+ayuda y `harpe keys --view mux`; sin polling ni persistencia, `g` intacto y
+`harpe agents` sigue siendo la vista completa. Tests: `inbox` unitarios 6/6,
+`tests/inbox` 5/5, lib 94/94, `keys_cli` 3/3, targets de 121 a 122 y
+`verify-all` 122/122. PTY: bandeja vacía, cola en tab oculto
+`1 en cola (espera)`, `Enter` al tab oculto con foco/adjunto y cierre; permiso y
+`Closed` quedan cubiertos por tests/código. Sin dependencias, daemon ni protocolo.
+Verificado y commiteado en `60652e0`.
+
+Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con broadcast, multilínea y
+bandeja; publicar sigue pendiente de remote y gh.
