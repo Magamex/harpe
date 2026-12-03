@@ -9,15 +9,30 @@ use std::path::Path;
 use crossterm::event::KeyCode;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::diff::{DiffLine, DiffView, Status as DiffStatus};
+use crate::diff_annotations::{Annotations, Slot};
 
 pub struct DiffState {
     pub view: DiffView,
     pub file: usize,
     pub line: usize,
+}
+
+pub struct AnnotationEditor {
+    pub slot: Slot,
+    pub text: String,
+    pub error: Option<String>,
+}
+
+pub struct DiffUi<'a> {
+    pub annotations: &'a Annotations,
+    pub editor: Option<&'a AnnotationEditor>,
+    pub list: bool,
+    pub cursor: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +116,14 @@ pub fn title(dir: &Path, width: u16) -> String {
 }
 
 /// Draw exactly the previous overlay: summary, file list, body and footer.
-pub fn render(frame: &mut Frame, area: Rect, title: &str, state: &DiffState, notice: Option<&str>) {
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    state: &DiffState,
+    notice: Option<&str>,
+    ui: &DiffUi<'_>,
+) {
     let rect = crate::help::help_rect(area, 20);
     frame.render_widget(Clear, rect);
     let inner_width = rect.width.saturating_sub(2);
@@ -125,14 +147,65 @@ pub fn render(frame: &mut Frame, area: Rect, title: &str, state: &DiffState, not
             .map(|note| format!(" · {note}"))
             .unwrap_or_default()
     };
+    let annotation_count = ui.annotations.of_dir(&state.view.dir).len();
+    let annotation_note = if annotation_count == 0 {
+        String::new()
+    } else if annotation_count == 1 {
+        " · 1 anotación".to_owned()
+    } else {
+        format!(" · {annotation_count} anotaciones")
+    };
     frame.render_widget(
         Paragraph::new(fit_diff(
-            &format!("{total_files} archivos · +{added} −{removed}{summary_note}"),
+            &format!("{total_files} archivos · +{added} −{removed}{annotation_note}{summary_note}"),
             inner_width,
         ))
         .style(Style::default().fg(Color::Yellow)),
         Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
     );
+
+    if ui.list {
+        let footer_y = rect.y + rect.height - 1;
+        let items = ui.annotations.of_dir(&state.view.dir);
+        let start_y = rect.y + 2;
+        let available = usize::from(footer_y.saturating_sub(start_y));
+        let start = ui.cursor.saturating_sub(available.saturating_sub(1));
+        for (offset, annotation) in items.iter().skip(start).take(available).enumerate() {
+            let line = if annotation.stale {
+                "(línea perdida)".to_owned()
+            } else {
+                format!("línea {}", annotation.index + 1)
+            };
+            let text = format!(
+                "{} · {line} · {}",
+                annotation.path,
+                fit_diff(&annotation.note, inner_width)
+            );
+            let mut style = Style::default().fg(Color::Gray);
+            if start + offset == ui.cursor {
+                style = style.add_modifier(Modifier::REVERSED);
+            }
+            frame.render_widget(
+                Paragraph::new(fit_diff(&text, inner_width)).style(style),
+                Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+            );
+        }
+        if items.is_empty() {
+            frame.render_widget(
+                Paragraph::new("sin anotaciones").style(Style::default().fg(Color::Gray)),
+                Rect::new(rect.x + 1, start_y, inner_width, 1),
+            );
+        }
+        if rect.height >= 3 {
+            frame.render_widget(
+                Paragraph::new("j/k anotación · x borra · Esc vuelve")
+                    .alignment(Alignment::Center)
+                    .style(Style::default().fg(Color::Gray)),
+                Rect::new(rect.x + 1, footer_y, inner_width, 1),
+            );
+        }
+        return;
+    }
 
     let footer_y = rect.y + rect.height - 1;
     let inner_height = rect.height.saturating_sub(2);
@@ -212,6 +285,7 @@ pub fn render(frame: &mut Frame, area: Rect, title: &str, state: &DiffState, not
 
     if let Some(file) = file {
         let start = state.line.saturating_sub(page.saturating_sub(1));
+        let marks = ui.annotations.of_dir(&state.view.dir);
         for (offset, (kind, text)) in file.lines.iter().skip(start).take(page).enumerate() {
             let index = start + offset;
             let y = body_y.saturating_add(offset as u16);
@@ -232,8 +306,24 @@ pub fn render(frame: &mut Frame, area: Rect, title: &str, state: &DiffState, not
             if index == state.line {
                 style = style.add_modifier(Modifier::REVERSED);
             }
+            let mark = marks
+                .iter()
+                .find(|annotation| annotation.path == file.path && annotation.index == index);
+            let (prefix, gutter) = match mark {
+                Some(annotation) if annotation.stale => ("· ", Style::default().fg(Color::Gray)),
+                Some(_) => ("● ", Style::default().fg(Color::Green)),
+                None => ("  ", Style::default()),
+            };
+            let gutter = if index == state.line {
+                gutter.add_modifier(Modifier::REVERSED)
+            } else {
+                gutter
+            };
             frame.render_widget(
-                Paragraph::new(fit_diff(text, inner_width)).style(style),
+                Paragraph::new(Line::from(vec![
+                    Span::styled(prefix, gutter),
+                    Span::styled(fit_diff(text, inner_width.saturating_sub(2)), style),
+                ])),
                 Rect::new(rect.x + 1, y, inner_width, 1),
             );
         }
@@ -242,15 +332,39 @@ pub fn render(frame: &mut Frame, area: Rect, title: &str, state: &DiffState, not
         } else {
             state.line.min(file.lines.len() - 1) + 1
         };
-        let footer = notice.map(str::to_owned).unwrap_or_else(|| {
-            format!(
-                "archivo {}/{} · línea {}/{} · j/k n/p g/G r y · Esc",
-                state.file + 1,
-                total_files,
-                position,
-                file.lines.len()
-            )
-        });
+        let footer = if let Some(editor) = ui.editor {
+            let count = editor.text.chars().count();
+            let status = if let Some(error) = &editor.error {
+                let short = error
+                    .strip_prefix("Anotar: ")
+                    .or_else(|| error.strip_prefix("anota: "))
+                    .unwrap_or(error);
+                format!(" · {short} · Esc")
+            } else {
+                " · Enter guarda · Esc cancela".to_owned()
+            };
+            let fixed = format!("Anotar:  {count}/200{status}");
+            let available = usize::from(inner_width).saturating_sub(fixed.chars().count());
+            let shown = if count <= available {
+                editor.text.clone()
+            } else if available == 0 {
+                String::new()
+            } else {
+                let skip = count.saturating_sub(available.saturating_sub(1));
+                format!("…{}", editor.text.chars().skip(skip).collect::<String>())
+            };
+            format!("Anotar: {shown} {count}/200{status}")
+        } else {
+            notice.map(str::to_owned).unwrap_or_else(|| {
+                format!(
+                    "archivo {}/{} · línea {}/{} · j/k n/p g/G r y · Esc",
+                    state.file + 1,
+                    total_files,
+                    position,
+                    file.lines.len()
+                )
+            })
+        };
         frame.render_widget(
             Paragraph::new(fit_diff(&footer, inner_width))
                 .alignment(Alignment::Center)

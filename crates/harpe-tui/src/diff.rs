@@ -116,6 +116,7 @@ pub fn collect(dir: &Path) -> DiffView {
 
     let mut patched: HashMap<String, DiffFile> = parse_patch(&patch)
         .into_iter()
+        .filter(|file| !is_operational_path(&file.path))
         .map(|file| (file.path.clone(), file))
         .collect();
     if patched.values().any(|file| {
@@ -149,8 +150,14 @@ pub fn collect(dir: &Path) -> DiffView {
         } else if code.starts_with('D') {
             status = Status::Deleted;
         }
+        if is_operational_path(&path) {
+            continue;
+        }
 
         if code == "??" {
+            if is_operational_path(&path) {
+                continue;
+            }
             untracked += 1;
             let file = if untracked <= MAX_UNTRACKED_FILES {
                 preview_file(dir, &path)
@@ -193,6 +200,12 @@ pub fn collect(dir: &Path) -> DiffView {
     leftover.sort_by(|left, right| left.path.cmp(&right.path));
     view.files.extend(leftover);
     view
+}
+
+/// Harpe's own operational files never appear in a panel diff.
+fn is_operational_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    !harpe_delegate::is_candidate_path(path) || normalized == ".harpe-annotations.md"
 }
 
 fn run_diff(dir: &Path, head: bool) -> Option<String> {

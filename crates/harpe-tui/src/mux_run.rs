@@ -48,8 +48,9 @@ use crate::copy::{
     CopyAction, CopyState,
 };
 use crate::delegation::{project_paths, with_handoff};
-use crate::diff::collect as collect_diff;
-use crate::diff_overlay::{self, DiffKey, DiffState};
+use crate::diff::{collect as collect_diff, DiffLine, DiffView, Status as DiffStatus};
+use crate::diff_annotations::{self as annotation_notes, Annotations, PanelRef, Slot};
+use crate::diff_overlay::{self, AnnotationEditor, DiffKey, DiffState, DiffUi};
 use crate::fan::{
     compare as compare_fans, summary as fan_summary, Cell as FanCell, FanEntry, FanRow,
 };
@@ -347,6 +348,171 @@ pub fn fan_entry_label(
         .unwrap_or_else(|| pane_label.to_owned());
     let short: String = id.chars().take(8).collect();
     format!("{base} {short}")
+}
+
+fn diff_slot(state: &DiffState) -> Option<Slot> {
+    let file = state.view.files.get(state.file)?;
+    let (kind, text) = file.lines.get(state.line)?;
+    if file.status == DiffStatus::Binary || matches!(kind, DiffLine::Hunk | DiffLine::Meta) {
+        return None;
+    }
+    Some(Slot {
+        dir: state.view.dir.clone(),
+        path: file.path.clone(),
+        kind: *kind,
+        text: text.clone(),
+        occurrence: annotation_notes::occurrence_at(file, state.line),
+        index: state.line,
+    })
+}
+
+fn annotation_key(
+    code: KeyCode,
+    state: &DiffState,
+    notes: &mut Annotations,
+    editor: &mut Option<AnnotationEditor>,
+    list: &mut bool,
+    cursor: &mut usize,
+    notice: &mut Option<String>,
+) -> bool {
+    if let Some(mut current) = editor.take() {
+        match code {
+            KeyCode::Enter => match notes.put(current.slot.clone(), &current.text) {
+                Ok(()) => *notice = Some("anotación guardada".to_owned()),
+                Err(error) => {
+                    current.error = Some(error.to_owned());
+                    *notice = None;
+                    *editor = Some(current);
+                }
+            },
+            KeyCode::Esc => *notice = None,
+            KeyCode::Backspace => {
+                current.text.pop();
+                current.error = None;
+                *editor = Some(current);
+            }
+            KeyCode::Char(ch)
+                if !ch.is_control()
+                    && current.text.chars().count() < annotation_notes::MAX_NOTE_CHARS =>
+            {
+                current.text.push(ch);
+                current.error = None;
+                *editor = Some(current);
+            }
+            _ => *editor = Some(current),
+        }
+        return true;
+    }
+    if *list {
+        let items = notes.of_dir(&state.view.dir);
+        match code {
+            KeyCode::Esc => *list = false,
+            KeyCode::Char('j') | KeyCode::Down => {
+                *cursor = (*cursor + 1).min(items.len().saturating_sub(1));
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                *cursor = cursor.saturating_sub(1);
+            }
+            KeyCode::Char('x') => {
+                if let Some(annotation) = items.get(*cursor) {
+                    let slot = Slot {
+                        dir: annotation.dir.clone(),
+                        path: annotation.path.clone(),
+                        kind: annotation.kind,
+                        text: annotation.text.clone(),
+                        occurrence: annotation.occurrence,
+                        index: annotation.index,
+                    };
+                    notes.remove(&slot);
+                    *cursor = cursor.saturating_sub(1);
+                    *notice = Some("anotación borrada".to_owned());
+                }
+            }
+            _ => {}
+        }
+        return true;
+    }
+    match code {
+        KeyCode::Char('A') => {
+            *list = true;
+            *cursor = 0;
+            true
+        }
+        KeyCode::Char('a') => {
+            let Some(file) = state.view.files.get(state.file) else {
+                return true;
+            };
+            if file.status == DiffStatus::Binary {
+                *notice = Some("anotar: un binario no tiene líneas".to_owned());
+                return true;
+            }
+            let Some((kind, _)) = file.lines.get(state.line) else {
+                return true;
+            };
+            if matches!(kind, DiffLine::Hunk | DiffLine::Meta) {
+                *notice = Some("anotar: elegí una línea de contenido".to_owned());
+                return true;
+            }
+            if let Some(slot) = diff_slot(state) {
+                *editor = Some(AnnotationEditor {
+                    slot,
+                    text: String::new(),
+                    error: None,
+                });
+                *notice = None;
+            }
+            true
+        }
+        KeyCode::Char('e') => {
+            let Some(slot) = diff_slot(state) else {
+                *notice = Some("anotar: elegí una línea de contenido".to_owned());
+                return true;
+            };
+            match notes.get(&slot) {
+                Some(annotation) => {
+                    *editor = Some(AnnotationEditor {
+                        slot,
+                        text: annotation.note.clone(),
+                        error: None,
+                    });
+                    *notice = None;
+                }
+                None => *notice = Some("anotar: no hay una nota en esta línea".to_owned()),
+            }
+            true
+        }
+        KeyCode::Char('x') => {
+            let Some(slot) = diff_slot(state) else {
+                *notice = Some("anotar: elegí una línea de contenido".to_owned());
+                return true;
+            };
+            if notes.remove(&slot) {
+                *notice = Some("anotación borrada".to_owned());
+            } else {
+                *notice = Some("anotar: no hay una nota en esta línea".to_owned());
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn write_annotations(
+    profile_dir: &Path,
+    view: &DiffView,
+    panel: &PanelRef,
+    notes: &Annotations,
+) -> Result<PathBuf, String> {
+    let text = annotation_notes::export(view, panel, notes)?;
+    let dir = profile_dir.join("annotations");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let id8: String = panel.id.chars().take(8).collect();
+    let target = dir.join(format!("{id8}.md"));
+    let _ = harpe_guard::backup(&target).map_err(|error| error.to_string())?;
+    let temporary = target.with_file_name(format!(".{id8}.harpe-tmp"));
+    std::fs::write(&temporary, &text).map_err(|error| error.to_string())?;
+    std::fs::rename(&temporary, &target).map_err(|error| error.to_string())?;
+    Ok(target)
 }
 
 /// Session ids owning a panel in any workspace or tab. A blocked session
@@ -1619,6 +1785,11 @@ pub async fn run_mux(
     let mut history_notice: Option<String> = None;
     let mut diff_open: Option<DiffState> = None;
     let mut diff_notice: Option<String> = None;
+    let mut diff_notes = Annotations::default();
+    let mut diff_editor: Option<AnnotationEditor> = None;
+    let mut diff_annotation_list = false;
+    let mut diff_annotation_cursor = 0_usize;
+    let mut diff_export: Option<PathBuf> = None;
     let mut fan_compare: Option<FanCompareState> = None;
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -1761,34 +1932,78 @@ pub async fn run_mux(
                         let mut close = false;
                         if let Some(mut state) = fan.diff.take() {
                             let mut back = false;
-                            match key.code {
-                                KeyCode::Esc | KeyCode::Tab => back = true,
-                                KeyCode::Char('q') => close = true,
-                                KeyCode::Char('r') => {}
-                                _ => {
-                                    if let Some(action) = diff_overlay::map_key(key.code) {
-                                        diff_overlay::apply(&mut state, action);
-                                        if action == DiffKey::Copy {
-                                            if let Some(path) = state
-                                                .view
-                                                .files
-                                                .get(state.file)
-                                                .map(|file| file.path.clone())
-                                            {
-                                                match copy::write_clipboard(&path).await {
-                                                    Ok(()) => {
-                                                        fan.diff_notice =
-                                                            Some(format!("copiado: {path}"))
-                                                    }
-                                                    Err(error) => {
-                                                        let reason: String = error
-                                                            .root_cause()
-                                                            .to_string()
-                                                            .chars()
-                                                            .take(80)
-                                                            .collect();
-                                                        fan.diff_notice =
-                                                            Some(format!("portapapeles: {reason}"));
+                            let handled = annotation_key(
+                                key.code,
+                                &state,
+                                &mut diff_notes,
+                                &mut diff_editor,
+                                &mut diff_annotation_list,
+                                &mut diff_annotation_cursor,
+                                &mut fan.diff_notice,
+                            );
+                            if !handled {
+                                match key.code {
+                                    KeyCode::Esc | KeyCode::Tab => back = true,
+                                    KeyCode::Char('q') => close = true,
+                                    KeyCode::Char('r') => {}
+                                    KeyCode::Char('w') => {
+                                        if let Some(entry) = fan.entries.get(fan.cursor) {
+                                            let panel = PanelRef {
+                                                label: entry.label.clone(),
+                                                id: entry.id.clone(),
+                                                dir: state.view.dir.clone(),
+                                            };
+                                            match write_annotations(
+                                                &profile_dir,
+                                                &state.view,
+                                                &panel,
+                                                &diff_notes,
+                                            ) {
+                                                Ok(path) => {
+                                                    fan.diff_notice = Some(format!(
+                                                        "handoff en {}",
+                                                        path.display()
+                                                    ));
+                                                    diff_export = Some(path);
+                                                }
+                                                Err(error) => {
+                                                    fan.diff_notice = Some(error);
+                                                    diff_export = None;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    _ => {
+                                        if let Some(action) = diff_overlay::map_key(key.code) {
+                                            diff_overlay::apply(&mut state, action);
+                                            if action == DiffKey::Copy {
+                                                if let Some(path) = diff_export
+                                                    .as_ref()
+                                                    .map(|path| path.display().to_string())
+                                                    .or_else(|| {
+                                                        state
+                                                            .view
+                                                            .files
+                                                            .get(state.file)
+                                                            .map(|file| file.path.clone())
+                                                    })
+                                                {
+                                                    match copy::write_clipboard(&path).await {
+                                                        Ok(()) => {
+                                                            fan.diff_notice =
+                                                                Some(format!("copiado: {path}"))
+                                                        }
+                                                        Err(error) => {
+                                                            let reason: String = error
+                                                                .root_cause()
+                                                                .to_string()
+                                                                .chars()
+                                                                .take(80)
+                                                                .collect();
+                                                            fan.diff_notice = Some(format!(
+                                                                "portapapeles: {reason}"
+                                                            ));
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1799,6 +2014,9 @@ pub async fn run_mux(
                             if back {
                                 fan.diff = None;
                                 fan.diff_notice = None;
+                                diff_editor = None;
+                                diff_annotation_list = false;
+                                diff_export = None;
                             } else if !close {
                                 fan.diff = Some(state);
                             }
@@ -1815,18 +2033,27 @@ pub async fn run_mux(
                                 KeyCode::Enter | KeyCode::Tab => {
                                     if let Some(entry) = fan.entries.get(fan.cursor) {
                                         if let Some(view) = &entry.view {
+                                            diff_notes.reanchor(view);
                                             fan.diff = Some(DiffState {
                                                 view: view.clone(),
                                                 file: 0,
                                                 line: 0,
                                             });
                                             fan.diff_notice = None;
+                                            diff_editor = None;
+                                            diff_annotation_list = false;
+                                            diff_export = None;
                                         }
                                     }
                                 }
                                 KeyCode::Char('r') => {
                                     let (entries, ms) =
                                         collect_fan_entries(&tree, &infos, mux_cwd.as_deref());
+                                    for entry in &entries {
+                                        if let Some(view) = &entry.view {
+                                            diff_notes.reanchor(view);
+                                        }
+                                    }
                                     fan.rows = compare_fans(&entries);
                                     fan.summary = fan_summary(&fan.rows);
                                     fan.entries = entries;
@@ -1850,35 +2077,89 @@ pub async fn run_mux(
                         let mut state = diff_open.take().expect("checked");
                         let mut close = false;
                         let mut copy: Option<String> = None;
-                        if let Some(action) = diff_overlay::map_key(key.code) {
-                            diff_overlay::apply(&mut state, action);
-                            match action {
-                                DiffKey::Close => close = true,
-                                DiffKey::Copy => {
-                                    copy = state
-                                        .view
-                                        .files
-                                        .get(state.file)
-                                        .map(|file| file.path.clone());
+                        let handled = annotation_key(
+                            key.code,
+                            &state,
+                            &mut diff_notes,
+                            &mut diff_editor,
+                            &mut diff_annotation_list,
+                            &mut diff_annotation_cursor,
+                            &mut diff_notice,
+                        );
+                        if !handled {
+                            match key.code {
+                                KeyCode::Char('w') => {
+                                    let focused = tree.tab().state.focused;
+                                    if let Some(meta) = tree.tab().state.panes.get(focused) {
+                                        let id = meta.id.clone();
+                                        let panel = PanelRef {
+                                            label: "humano".to_owned(),
+                                            id,
+                                            dir: state.view.dir.clone(),
+                                        };
+                                        match write_annotations(
+                                            &profile_dir,
+                                            &state.view,
+                                            &panel,
+                                            &diff_notes,
+                                        ) {
+                                            Ok(path) => {
+                                                diff_notice =
+                                                    Some(format!("handoff en {}", path.display()));
+                                                diff_export = Some(path);
+                                            }
+                                            Err(error) => {
+                                                diff_notice = Some(error);
+                                                diff_export = None;
+                                            }
+                                        }
+                                    }
                                 }
-                                DiffKey::Refresh => {
-                                    state.view = collect_diff(&state.view.dir);
-                                    state.file = 0;
-                                    state.line = 0;
-                                    diff_notice = None;
+                                _ => {
+                                    if let Some(action) = diff_overlay::map_key(key.code) {
+                                        diff_overlay::apply(&mut state, action);
+                                        match action {
+                                            DiffKey::Close => close = true,
+                                            DiffKey::Copy => {
+                                                copy = diff_export
+                                                    .as_ref()
+                                                    .map(|path| path.display().to_string())
+                                                    .or_else(|| {
+                                                        state
+                                                            .view
+                                                            .files
+                                                            .get(state.file)
+                                                            .map(|file| file.path.clone())
+                                                    });
+                                            }
+                                            DiffKey::Refresh => {
+                                                state.view = collect_diff(&state.view.dir);
+                                                diff_notes.reanchor(&state.view);
+                                                state.file = 0;
+                                                state.line = 0;
+                                                diff_editor = None;
+                                                diff_annotation_list = false;
+                                                diff_export = None;
+                                                diff_notice = None;
+                                            }
+                                            DiffKey::Up
+                                            | DiffKey::Down
+                                            | DiffKey::PageUp
+                                            | DiffKey::PageDown
+                                            | DiffKey::First
+                                            | DiffKey::Last
+                                            | DiffKey::NextFile
+                                            | DiffKey::PrevFile => {}
+                                        }
+                                    }
                                 }
-                                DiffKey::Up
-                                | DiffKey::Down
-                                | DiffKey::PageUp
-                                | DiffKey::PageDown
-                                | DiffKey::First
-                                | DiffKey::Last
-                                | DiffKey::NextFile
-                                | DiffKey::PrevFile => {}
                             }
                         }
                         if close {
                             diff_notice = None;
+                            diff_editor = None;
+                            diff_annotation_list = false;
+                            diff_export = None;
                         } else {
                             if let Some(path) = copy {
                                 match copy::write_clipboard(&path).await {
@@ -3640,6 +3921,9 @@ pub async fn run_mux(
                                 diff: None,
                                 diff_notice: None,
                             });
+                            diff_editor = None;
+                            diff_annotation_list = false;
+                            diff_export = None;
                             continue;
                         }
                         MuxAction::Diff => {
@@ -3663,11 +3947,16 @@ pub async fn run_mux(
                                 set_notice(&mut notice, "diff: no sé el directorio del panel");
                                 continue;
                             };
+                            let view = collect_diff(&dir);
+                            diff_notes.reanchor(&view);
                             diff_open = Some(DiffState {
-                                view: collect_diff(&dir),
+                                view,
                                 file: 0,
                                 line: 0,
                             });
+                            diff_editor = None;
+                            diff_annotation_list = false;
+                            diff_export = None;
                             diff_notice = None;
                             continue;
                         }
@@ -5316,12 +5605,19 @@ pub async fn run_mux(
                             width.saturating_sub(raw_prefix.chars().count().saturating_add(2));
                         let path = clip_tail(&state.view.dir.display().to_string(), path_width);
                         let title = format!(" {raw_prefix}{path} ");
+                        let ui = DiffUi {
+                            annotations: &diff_notes,
+                            editor: diff_editor.as_ref(),
+                            list: diff_annotation_list,
+                            cursor: diff_annotation_cursor,
+                        };
                         diff_overlay::render(
                             frame,
                             area,
                             &title,
                             state,
                             fan.diff_notice.as_deref(),
+                            &ui,
                         );
                     } else {
                         let rect = help_rect(area, 20);
@@ -5450,7 +5746,13 @@ pub async fn run_mux(
 
                 if let Some(state) = &diff_open {
                     let title = diff_overlay::title(&state.view.dir, help_rect(area, 20).width);
-                    diff_overlay::render(frame, area, &title, state, diff_notice.as_deref());
+                    let ui = DiffUi {
+                        annotations: &diff_notes,
+                        editor: diff_editor.as_ref(),
+                        list: diff_annotation_list,
+                        cursor: diff_annotation_cursor,
+                    };
+                    diff_overlay::render(frame, area, &title, state, diff_notice.as_deref(), &ui);
                 }
 
                 if let Some(form) = &rename {

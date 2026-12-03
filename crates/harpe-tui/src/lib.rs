@@ -8,6 +8,7 @@ pub mod compose;
 pub mod copy;
 pub mod delegation;
 pub mod diff;
+pub mod diff_annotations;
 pub mod diff_overlay;
 pub mod fan;
 pub mod fanout;
