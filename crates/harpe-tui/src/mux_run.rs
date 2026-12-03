@@ -46,7 +46,8 @@ use crate::copy::{
     CopyAction, CopyState,
 };
 use crate::delegation::{project_paths, with_handoff};
-use crate::diff::{collect as collect_diff, DiffLine, DiffView, Status as DiffStatus};
+use crate::diff::collect as collect_diff;
+use crate::diff_overlay::{self, DiffKey, DiffState};
 use crate::fanout::{self, FAN_MAX};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
 use crate::history::{
@@ -247,7 +248,7 @@ fn retire_notice(worktree: &Path) -> String {
 /// flattened. A normal notice that does not fit keeps its beginning and ends
 /// in `…`; a notice carrying a route keeps its tail and prepends `…`, because
 /// the end of a route is what identifies it.
-fn clip_tail(text: &str, width: usize) -> String {
+pub(crate) fn clip_tail(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
     }
@@ -267,24 +268,6 @@ fn clip_tail(text: &str, width: usize) -> String {
     let keep = width.saturating_sub(1);
     let tail: String = flat.chars().skip(count.saturating_sub(keep)).collect();
     format!("…{tail}")
-}
-
-/// One diff row: controls become spaces and a long line ends in `…`.
-fn fit_diff(text: &str, width: u16) -> String {
-    let width = usize::from(width);
-    if width == 0 {
-        return String::new();
-    }
-    let flat: String = text
-        .chars()
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
-        .collect();
-    if flat.chars().count() <= width {
-        return flat;
-    }
-    let mut clipped: String = flat.chars().take(width.saturating_sub(1)).collect();
-    clipped.push('…');
-    clipped
 }
 
 /// Session ids owning a panel in any workspace or tab. A blocked session
@@ -1543,9 +1526,7 @@ pub async fn run_mux(
     let mut history_detail: Option<NoticeEntry> = None;
     let mut history_scroll = 0_usize;
     let mut history_notice: Option<String> = None;
-    let mut diff_open: Option<DiffView> = None;
-    let mut diff_file = 0_usize;
-    let mut diff_line = 0_usize;
+    let mut diff_open: Option<DiffState> = None;
     let mut diff_notice: Option<String> = None;
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -1684,77 +1665,54 @@ pub async fn run_mux(
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
                     if diff_open.is_some() && !is_detach_chord(key) {
+                        let mut state = diff_open.take().expect("checked");
                         let mut close = false;
-                        let mut refresh = false;
-                        let mut copy_path: Option<String> = None;
-                        if let Some(view) = diff_open.as_ref() {
-                            let count = view.files.len();
-                            let lines = view
-                                .files
-                                .get(diff_file)
-                                .map(|file| file.lines.len())
-                                .unwrap_or(0);
-                            match key.code {
-                                KeyCode::Esc | KeyCode::Char('q') => close = true,
-                                KeyCode::Char('j') | KeyCode::Down => {
-                                    if lines > 0 {
-                                        diff_line = (diff_line + 1).min(lines - 1);
-                                    }
+                        let mut copy: Option<String> = None;
+                        if let Some(action) = diff_overlay::map_key(key.code) {
+                            diff_overlay::apply(&mut state, action);
+                            match action {
+                                DiffKey::Close => close = true,
+                                DiffKey::Copy => {
+                                    copy = state
+                                        .view
+                                        .files
+                                        .get(state.file)
+                                        .map(|file| file.path.clone());
                                 }
-                                KeyCode::Char('k') | KeyCode::Up => {
-                                    diff_line = diff_line.saturating_sub(1);
+                                DiffKey::Refresh => {
+                                    state.view = collect_diff(&state.view.dir);
+                                    state.file = 0;
+                                    state.line = 0;
+                                    diff_notice = None;
                                 }
-                                KeyCode::PageDown => {
-                                    diff_line = (diff_line + 10).min(lines.saturating_sub(1));
-                                }
-                                KeyCode::PageUp => {
-                                    diff_line = diff_line.saturating_sub(10);
-                                }
-                                KeyCode::Char('g') => diff_line = 0,
-                                KeyCode::Char('G') => diff_line = lines.saturating_sub(1),
-                                KeyCode::Char('n') => {
-                                    if count > 0 {
-                                        diff_file = (diff_file + 1) % count;
-                                        diff_line = 0;
-                                    }
-                                }
-                                KeyCode::Char('p') => {
-                                    if count > 0 {
-                                        diff_file = (diff_file + count - 1) % count;
-                                        diff_line = 0;
-                                    }
-                                }
-                                KeyCode::Char('r') => refresh = true,
-                                KeyCode::Char('y') => {
-                                    if let Some(file) = view.files.get(diff_file) {
-                                        copy_path = Some(file.path.clone());
-                                    }
-                                }
-                                _ => {}
+                                DiffKey::Up
+                                | DiffKey::Down
+                                | DiffKey::PageUp
+                                | DiffKey::PageDown
+                                | DiffKey::First
+                                | DiffKey::Last
+                                | DiffKey::NextFile
+                                | DiffKey::PrevFile => {}
                             }
                         }
                         if close {
-                            diff_open = None;
                             diff_notice = None;
-                        }
-                        if let Some(path) = copy_path {
-                            match copy::write_clipboard(&path).await {
-                                Ok(()) => diff_notice = Some(format!("copiado: {path}")),
-                                Err(error) => {
-                                    let reason: String =
-                                        error.root_cause().to_string().chars().take(80).collect();
-                                    diff_notice = Some(format!("portapapeles: {reason}"));
+                        } else {
+                            if let Some(path) = copy {
+                                match copy::write_clipboard(&path).await {
+                                    Ok(()) => diff_notice = Some(format!("copiado: {path}")),
+                                    Err(error) => {
+                                        let reason: String = error
+                                            .root_cause()
+                                            .to_string()
+                                            .chars()
+                                            .take(80)
+                                            .collect();
+                                        diff_notice = Some(format!("portapapeles: {reason}"));
+                                    }
                                 }
                             }
-                        }
-                        if refresh {
-                            if let Some(view) = diff_open.as_ref() {
-                                let view = collect_diff(&view.dir);
-                                diff_open = Some(view);
-                                diff_file = 0;
-                                diff_line = 0;
-                                diff_notice = None;
-                            }
+                            diff_open = Some(state);
                         }
                         continue;
                     }
@@ -3492,9 +3450,11 @@ pub async fn run_mux(
                                 set_notice(&mut notice, "diff: no sé el directorio del panel");
                                 continue;
                             };
-                            diff_open = Some(collect_diff(&dir));
-                            diff_file = 0;
-                            diff_line = 0;
+                            diff_open = Some(DiffState {
+                                view: collect_diff(&dir),
+                                file: 0,
+                                line: 0,
+                            });
                             diff_notice = None;
                             continue;
                         }
@@ -5130,179 +5090,9 @@ pub async fn run_mux(
                     }
                 }
 
-                if let Some(view) = &diff_open {
-                    let rect = help_rect(area, 20);
-                    frame.render_widget(Clear, rect);
-                    let inner_width = rect.width.saturating_sub(2);
-                    let total_files = view.files.len();
-                    let added: usize = view.files.iter().map(|file| file.added).sum();
-                    let removed: usize = view.files.iter().map(|file| file.removed).sum();
-                    let title_path = clip_tail(
-                        &view.dir.display().to_string(),
-                        usize::from(rect.width.saturating_sub(10)),
-                    );
-                    frame.render_widget(
-                        Block::default()
-                            .borders(Borders::ALL)
-                            .border_style(Style::default().fg(Color::Cyan))
-                            .title(format!(" diff: {title_path} ")),
-                        rect,
-                    );
-                    let summary_note = if total_files == 0 {
-                        String::new()
-                    } else {
-                        view.notes
-                            .first()
-                            .map(|note| format!(" · {note}"))
-                            .unwrap_or_default()
-                    };
-                    frame.render_widget(
-                        Paragraph::new(fit_diff(
-                            &format!("{total_files} archivos · +{added} −{removed}{summary_note}"),
-                            inner_width,
-                        ))
-                        .style(Style::default().fg(Color::Yellow)),
-                        Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
-                    );
-
-                    let footer_y = rect.y + rect.height - 1;
-                    let inner_height = rect.height.saturating_sub(2);
-                    let list_visible = inner_height >= 8 && total_files > 0;
-                    let file = view.files.get(diff_file);
-                    let (body_y, page) = if list_visible {
-                        let list_rows = total_files.min(6);
-                        let start = diff_file
-                            .saturating_sub(list_rows / 2)
-                            .min(total_files.saturating_sub(list_rows));
-                        for (offset, listed) in
-                            view.files.iter().skip(start).take(list_rows).enumerate()
-                        {
-                            let index = start + offset;
-                            let marker = if index == diff_file { "▸ " } else { "  " };
-                            let suffix = match listed.status {
-                                DiffStatus::Added => " · nuevo",
-                                DiffStatus::Deleted => " · borrado",
-                                DiffStatus::Renamed => " · renombrado",
-                                DiffStatus::Binary => " · binario",
-                                DiffStatus::Modified => "",
-                            };
-                            let text = format!(
-                                "{marker}{} +{} −{}{suffix}",
-                                listed.path, listed.added, listed.removed
-                            );
-                            let mut style = if listed.status == DiffStatus::Binary {
-                                Style::default().fg(Color::Magenta)
-                            } else {
-                                Style::default().fg(Color::Gray)
-                            };
-                            if index == diff_file {
-                                style = style.add_modifier(Modifier::REVERSED);
-                            }
-                            frame.render_widget(
-                                Paragraph::new(fit_diff(&text, inner_width)).style(style),
-                                Rect::new(rect.x + 1, rect.y + 2 + offset as u16, inner_width, 1),
-                            );
-                        }
-                        let separator_y = rect.y + 2 + list_rows as u16;
-                        frame.render_widget(
-                            Paragraph::new("─".repeat(usize::from(inner_width)))
-                                .style(Style::default().fg(Color::Gray)),
-                            Rect::new(rect.x + 1, separator_y, inner_width, 1),
-                        );
-                        let body_y = separator_y + 1;
-                        (body_y, usize::from(footer_y.saturating_sub(body_y)).max(1))
-                    } else {
-                        if let Some(file) = file {
-                            let suffix = match file.status {
-                                DiffStatus::Added => " · nuevo",
-                                DiffStatus::Deleted => " · borrado",
-                                DiffStatus::Renamed => " · renombrado",
-                                DiffStatus::Binary => " · binario",
-                                DiffStatus::Modified => "",
-                            };
-                            let header =
-                                format!("{} +{} −{}{suffix}", file.path, file.added, file.removed);
-                            let header_style = if file.status == DiffStatus::Binary {
-                                Style::default().fg(Color::Magenta)
-                            } else {
-                                Style::default().fg(Color::Gray)
-                            };
-                            frame.render_widget(
-                                Paragraph::new(fit_diff(&header, inner_width)).style(header_style),
-                                Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
-                            );
-                        }
-                        let body_y = rect.y + 3;
-                        (body_y, usize::from(footer_y.saturating_sub(body_y)).max(1))
-                    };
-
-                    if let Some(file) = file {
-                        let start = diff_line.saturating_sub(page.saturating_sub(1));
-                        for (offset, (kind, text)) in
-                            file.lines.iter().skip(start).take(page).enumerate()
-                        {
-                            let index = start + offset;
-                            let y = body_y.saturating_add(offset as u16);
-                            if y >= footer_y {
-                                break;
-                            }
-                            let mut style = if file.status == DiffStatus::Binary {
-                                Style::default().fg(Color::Magenta)
-                            } else {
-                                match kind {
-                                    DiffLine::Add => Style::default().fg(Color::Green),
-                                    DiffLine::Del => Style::default().fg(Color::Red),
-                                    DiffLine::Hunk => Style::default().fg(Color::Cyan),
-                                    DiffLine::Meta => Style::default().fg(Color::Gray),
-                                    DiffLine::Context => Style::default(),
-                                }
-                            };
-                            if index == diff_line {
-                                style = style.add_modifier(Modifier::REVERSED);
-                            }
-                            frame.render_widget(
-                                Paragraph::new(fit_diff(text, inner_width)).style(style),
-                                Rect::new(rect.x + 1, y, inner_width, 1),
-                            );
-                        }
-                        let position = if file.lines.is_empty() {
-                            0
-                        } else {
-                            diff_line.min(file.lines.len() - 1) + 1
-                        };
-                        let footer = diff_notice.clone().unwrap_or_else(|| {
-                            format!(
-                                "archivo {}/{} · línea {}/{} · j/k n/p g/G r y · Esc",
-                                diff_file + 1,
-                                total_files,
-                                position,
-                                file.lines.len()
-                            )
-                        });
-                        frame.render_widget(
-                            Paragraph::new(fit_diff(&footer, inner_width))
-                                .alignment(Alignment::Center)
-                                .style(Style::default().fg(Color::Gray)),
-                            Rect::new(rect.x + 1, footer_y, inner_width, 1),
-                        );
-                    } else {
-                        frame.render_widget(
-                            Paragraph::new(fit_diff(
-                                view.notes.first().map_or("(sin archivos)", String::as_str),
-                                inner_width,
-                            ))
-                            .style(Style::default().fg(Color::Gray)),
-                            Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
-                        );
-                        if rect.height >= 3 {
-                            frame.render_widget(
-                                Paragraph::new("Esc/q cierra")
-                                    .alignment(Alignment::Center)
-                                    .style(Style::default().fg(Color::Gray)),
-                                Rect::new(rect.x + 1, footer_y, inner_width, 1),
-                            );
-                        }
-                    }
+                if let Some(state) = &diff_open {
+                    let title = diff_overlay::title(&state.view.dir, help_rect(area, 20).width);
+                    diff_overlay::render(frame, area, &title, state, diff_notice.as_deref());
                 }
 
                 if let Some(form) = &rename {
