@@ -10,7 +10,8 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas
 que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
 comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea,
-bandeja de entrada, capacidades por panel y confianza de entrada.
+bandeja de entrada, capacidades por panel, confianza de entrada y filtro de
+salida.
 
 ### Añadido
 
@@ -59,6 +60,10 @@ bandeja de entrada, capacidades por panel y confianza de entrada.
   manual por panel delegado. `Manual` exige confirmación para teclas de control
   aunque el panel esté desbloqueado; el pase permite teclas, cola y difusión sin
   preguntar y expira solo. No cambia los permisos internos del agente.
+- **Filtro de salida.** `Prefijo+O` abre el scrollback filtrado (blancos,
+  duplicados `[xN]` y líneas largas), con `t` para volver al texto crudo, `y`
+  para copiar el modo visible y `w` para guardar la ventana cruda en
+  `.harpe/logs/<id8>.log` con backup. No filtra el PTY en vivo.
 
 ### Cambiado
 
@@ -80,7 +85,7 @@ bandeja de entrada, capacidades por panel y confianza de entrada.
 
 ### Calidad
 
-- Suite de **124 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **125 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
