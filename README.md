@@ -90,6 +90,11 @@ al pulsar `Enter` en la lista y confirmar `y/N` para enviarlo ya. La cola admite
 5 mensajes de hasta 500 caracteres, muestra `· N en cola` en el título y se
 descarta al cerrar el panel. Ver `docs/decisions/0128`.
 
+`Prefijo + B` difunde el mismo mensaje a los paneles de un tab
+`fan-<hash8>` con 2 o más: lista destinatarios, preflight todo-o-nada (si falta
+uno o una cola está llena, no encola nada), confirma con `y/N` y encola en cada
+cola; no envía, cada una drena al quedar idle. Ver `docs/decisions/0130`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.

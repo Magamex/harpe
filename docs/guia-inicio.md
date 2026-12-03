@@ -140,7 +140,9 @@ una vez con `--token ID=TOKEN` (repetible); el token queda en memoria y no
 aparece en `session.list`.
 
 Si lanzaste un fan (varios comandos en `D`), `Prefijo+C` compara los worktrees:
-`fanN`, archivos y `difiere`/`solo en`, con `Enter` para el diff.
+`fanN`, archivos y `difiere`/`solo en`, con `Enter` para el diff. `Prefijo+B`
+difunde el mismo mensaje a sus paneles: `y/N` confirma y cada cola lo envía al
+quedar idle.
 
 Después del trabajo:
 
