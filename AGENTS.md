@@ -1661,5 +1661,32 @@ OpenCode con filas verificadas, `cmd.exe /k` con `agente ?` y ninguna fila
 verificada, delegado con token, 80 columnas alineadas y `K` sin abrir con picker.
 Sin dependencias ni cambios de protocolo. Verificado y commiteado en `7d868db`.
 
-Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con capacidades y publicar
-cuando haya remote y gh.
+Centésimo decimoquinto slice del flujo propio implementado: confianza de entrada
+(`docs/decisions/0134`). `panel_trust.rs` gana
+`Level { Manual, Assisted, Autonomous { until } }` por panel delegado en memoria,
+con default `Assisted`; un humano no se gatea. `Assisted` pide la primera tecla o
+texto y tras `y` queda desbloqueado; `Manual`, ya desbloqueado, deja pasar texto
+y teclas normales pero pide SIEMPRE `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Esc` y `Char`
+con CONTROL;
+`Autonomous` permite antes de `until` y al expirar cae a `Assisted` con aviso.
+`Prefijo + Y` (sin otro overlay) confirma
+`¿pase de 15 min para <label>? y/N`, sube a autónomo, luego a manual y luego a
+asistido; en humano avisa `la confianza es para paneles delegados` y sin token
+`sin token no se puede habilitar`. Badge `[pase 14m]`/`[manual]` en el título
+(asistido sin badge) y avisos `confianza: …` al historial. El gate usa
+`Payload::Keys` para el teclado y `Payload::Text` para cola/difusión; un pase
+libera una cola declinada y `n` no re-pregunta hasta un nuevo intento.
+`observe` conserva niveles/desbloqueos de paneles vivos y limpia los que
+desaparecen; sin herencia entre paneles/tabs/corridas. Se corrigió el singular
+del aviso de poda (`1 panel …: omitido`). Alcance: sólo entrada reenviada por
+Harpe, no permisos del agente, sin hooks ni parseo del diálogo. Tests: `trust`
+5/5, `panel_trust` 9/9, `queue` 7/7, `broadcast` 5/5, lib 115/115, `keys_cli`
+3/3, targets de 123 a 124 y `verify-all` 124/124. PTY: ciclo `Y`, badge
+15→14→12m, pase con tecla/`Esc`/`Ctrl+C`/cola/difusión, manual pidiendo controles,
+cola bloqueada sin envío, `n` sin re-preguntar, nueva delegación conserva el pase
+y panel muerto no lo hereda; la expiración real quedó en tests con reloj
+inyectado. Sin dependencias, daemon, protocolo, detector ni tokens nuevos.
+Verificado y commiteado en `628a77c`.
+
+Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con confianza de entrada y
+publicar cuando haya remote y gh.
