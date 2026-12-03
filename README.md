@@ -101,6 +101,12 @@ declaran bracketed paste (2004); sin ese modo se rechaza al encolar
 (`el panel no acepta pegado`) y una línea sigue igual. Ver
 `docs/decisions/0131`.
 
+`Prefijo + I` abre la bandeja de lo pendiente en todos los tabs y workspaces:
+permiso, error, cola o cerrado con trabajo, en ese orden y una fila por panel.
+`Enter` salta al panel, `r` refresca y el tope es 12 filas con `+N más`; es de
+sólo lectura y `harpe agents` sigue siendo la vista completa. Ver
+`docs/decisions/0132`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.

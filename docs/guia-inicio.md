@@ -114,6 +114,8 @@ harpe keys --view mux
   workspace nuevo con el panel enfocado.
 - `i` encola un mensaje para el panel enfocado; sale al quedar idle, o `Enter`
   en la lista para enviarlo ya con `y/N`.
+- `I` abre la bandeja de lo que espera (permiso, error, cola o cerrado);
+  `Enter` salta al panel.
 - `h` abre el historial de avisos del mux.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.
