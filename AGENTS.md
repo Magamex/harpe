@@ -1591,5 +1591,29 @@ intacto, `n` cancela, pegado sin fuga, panel cerrado etiquetado `fan2` que
 rechaza todo y 80/118 columnas. Sin dependencias, daemon, protocolo ni modelo.
 Verificado y commiteado en `aad1b4a`.
 
-Siguiente paso: multilínea seguro con bracketed paste (0131) y bandeja de
-entrada (0132).
+Centésimo duodécimo slice del flujo propio implementado: mensajes multilínea
+(`docs/decisions/0131`). Nuevo `message.rs` con `Editor` compartido por la cola
+(`i`) y la difusión (`B`): `Enter` inserta salto, `F2` envía/encola
+(`Ctrl+Enter` alias si llega el modificador), `Esc` cierra, flechas/Home/End/
+Backspace/Delete editan, ventana de 6 líneas con scroll y pie
+`1.234/2.000 · 12/40 líneas · F2 enviar`. Límites 2.000 caracteres/40 líneas;
+se acepta `\n`, se rechazan otros controles, el editor no trunca al enviar y el
+pegado se recorta con aviso. `queue.rs` valida multilínea, normaliza `\r\n`,
+genera `preview` y `paste_bytes` (`ESC[200~` + texto + `ESC[201~` + `\r`) y
+`decide(..., supports_paste)` puede devolver `Unsupported`. Si el panel declara
+`modes.bracketed_paste` (2004) se usa el bloque también para una línea; sin 2004
+una línea va tipeada y el multilínea se rechaza al encolar
+(`el panel no acepta pegado`); al drenar se revalida y un multilínea sin soporte
+se descarta con `cola descartada: <label> dejó de aceptar pegado`. La difusión
+suma `supports_paste` a `FanTarget` y mantiene todo-o-nada
+(`difundir: <label> no acepta pegado`). `ESC` prohibido impide inyectar el
+terminador. El pegado de Orca entra como `Paste`, conserva `\n` y no se reenvía;
+no se activa bracketed paste en la terminal exterior. `P` no cambia. Tests:
+`queue` unitarios 13/13, `message` 4/4, `broadcast` 7/7, `multiline` 5/5,
+`queue` integración 6/6, lib 88/88, `keys_cli` 3/3, targets de 120 a 121 y
+`verify-all` 121/121. PTY: OpenCode con 2004 recibió tres líneas con `F2`,
+`cmd.exe` sin 2004 rechazó el multilínea y aceptó una línea, `B` mixto rechazó
+todo-o-nada una línea; `Ctrl+Enter` quedó cubierto por test. Sin dependencias,
+daemon, protocolo, emulador ni modelo. Verificado y commiteado en `c03560c`.
+
+Siguiente paso: bandeja de entrada (0132).
