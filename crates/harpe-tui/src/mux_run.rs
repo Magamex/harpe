@@ -47,6 +47,7 @@ use crate::copy::{
     self, copy_action, copy_bounds, copy_marker as copy_marker_for, point_at, selection_rows,
     CopyAction, CopyState,
 };
+use crate::cross_search::{self, Report};
 use crate::delegation::{project_paths, with_handoff};
 use crate::diff::{collect as collect_diff, DiffLine, DiffView, Status as DiffStatus};
 use crate::diff_annotations::{self as annotation_notes, Annotations, PanelRef, Slot};
@@ -1065,6 +1066,79 @@ fn output_options(area: Rect) -> output::Options {
     }
 }
 
+const CROSS_PAGE: usize = 12;
+
+struct CrossSearchUi {
+    query: String,
+    report: Report,
+    /// Actual tab pane index for each searched panel, in tab order.
+    indices: Vec<usize>,
+    history: Vec<usize>,
+    cursor: usize,
+    scroll: usize,
+    notice: Option<String>,
+}
+
+fn cross_search_build(
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    panes: &[Pane],
+    query: &str,
+) -> (Report, Vec<usize>, Vec<usize>) {
+    let mut searched: Vec<(String, &Emulator)> = Vec::new();
+    let mut indices = Vec::new();
+    let mut history = Vec::new();
+    for (index, meta) in tree.tab().state.panes.iter().enumerate() {
+        let Some(pane) = panes.get(index) else {
+            continue;
+        };
+        if infos.get(&meta.id).is_none_or(|info| !info.alive) {
+            continue;
+        }
+        searched.push((panel_notice_label(tree, infos, &meta.id), &pane.emu));
+        indices.push(index);
+        history.push(pane.snapshot.scrollback.total_lines);
+    }
+    let report = cross_search::collect(&searched, query, 200);
+    (report, indices, history)
+}
+
+/// Rows of the grouped list. `Some(hit)` is a selectable hit; `None` is a
+/// panel heading.
+fn cross_rows(ui: &CrossSearchUi) -> Vec<(Option<usize>, String)> {
+    let mut rows = Vec::new();
+    let mut current: Option<&str> = None;
+    for (index, hit) in ui.report.hits.iter().enumerate() {
+        if current != Some(hit.label.as_str()) {
+            rows.push((None, hit.label.clone()));
+            current = Some(hit.label.as_str());
+        }
+        let history = ui.history.get(hit.panel).copied().unwrap_or(0);
+        rows.push((
+            Some(index),
+            format!(
+                "  línea {} · {}",
+                cross_search::display_line(hit.line, history),
+                hit.text
+            ),
+        ));
+    }
+    rows
+}
+
+fn cross_keep_cursor_visible(ui: &mut CrossSearchUi) {
+    let rows = cross_rows(ui);
+    let Some(row) = rows.iter().position(|(hit, _)| *hit == Some(ui.cursor)) else {
+        ui.scroll = 0;
+        return;
+    };
+    if row < ui.scroll {
+        ui.scroll = row;
+    } else if row >= ui.scroll + CROSS_PAGE {
+        ui.scroll = row + 1 - CROSS_PAGE;
+    }
+}
+
 /// Re-read the attached pane. A dead panel keeps its last frame untouched.
 fn refresh_output(
     ui: &mut OutputUi,
@@ -2015,6 +2089,7 @@ pub async fn run_mux(
     let mut inbox_ui: Option<InboxUi> = None;
     let mut capabilities_ui: Option<CapabilitiesUi> = None;
     let mut output_ui: Option<OutputUi> = None;
+    let mut cross_search_ui: Option<CrossSearchUi> = None;
     let mut prev_states: HashMap<String, String> = HashMap::new();
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -2186,7 +2261,10 @@ pub async fn run_mux(
                         &id,
                         tokens.contains_key(&id),
                         ready,
-                        pending_confirm.is_some() || pending_pass.is_some() || output_ui.is_some(),
+                        pending_confirm.is_some()
+                            || pending_pass.is_some()
+                            || output_ui.is_some()
+                            || cross_search_ui.is_some(),
                         now,
                     );
                     match action {
@@ -2294,6 +2372,100 @@ pub async fn run_mux(
                                 &mut notice,
                                 autonomous_notice(&panel_notice_label(&tree, &infos, &id)),
                             );
+                        }
+                        continue;
+                    }
+                    if cross_search_ui.is_some() && !is_detach_chord(key) {
+                        let mut ui = cross_search_ui.take().expect("checked");
+                        let mut close = false;
+                        let mut recalc = false;
+                        let last = ui.report.hits.len().saturating_sub(1);
+                        match key.code {
+                            KeyCode::Esc | KeyCode::Char('q') => close = true,
+                            KeyCode::Char('r') => recalc = true,
+                            KeyCode::Enter => {
+                                if let Some(hit) = ui.report.hits.get(ui.cursor).cloned() {
+                                    let actual = ui.indices.get(hit.panel).copied();
+                                    let meta =
+                                        actual.and_then(|index| tree.tab().state.panes.get(index));
+                                    match (actual, meta) {
+                                        (Some(actual), Some(meta))
+                                            if panes.get(actual).is_some() =>
+                                        {
+                                            let meta_id = meta.id.clone();
+                                            if tree.locate_session(&meta_id).is_none()
+                                                || !infos
+                                                    .get(&meta_id)
+                                                    .is_some_and(|info| info.alive)
+                                            {
+                                                ui.notice =
+                                                    Some(cross_search::PANEL_GONE.to_owned());
+                                            } else {
+                                                close = true;
+                                                set_focus(
+                                                    &mut panes,
+                                                    &mut tree.tab_mut().state,
+                                                    actual,
+                                                    terminal_focused,
+                                                )
+                                                .await?;
+                                                let _ = tree.focus_session(&meta_id);
+                                                panes[actual].emu.scroll_to_line(hit.line);
+                                                panes[actual].snapshot =
+                                                    panes[actual].emu.snapshot();
+                                            }
+                                        }
+                                        _ => {
+                                            ui.notice = Some(cross_search::PANEL_GONE.to_owned());
+                                        }
+                                    }
+                                }
+                            }
+                            KeyCode::Char('j') | KeyCode::Down => {
+                                ui.cursor = (ui.cursor + 1).min(last);
+                                cross_keep_cursor_visible(&mut ui);
+                            }
+                            KeyCode::Char('k') | KeyCode::Up => {
+                                ui.cursor = ui.cursor.saturating_sub(1);
+                                cross_keep_cursor_visible(&mut ui);
+                            }
+                            KeyCode::PageUp => {
+                                ui.cursor = ui.cursor.saturating_sub(CROSS_PAGE);
+                                cross_keep_cursor_visible(&mut ui);
+                            }
+                            KeyCode::PageDown => {
+                                ui.cursor = (ui.cursor + CROSS_PAGE).min(last);
+                                cross_keep_cursor_visible(&mut ui);
+                            }
+                            KeyCode::Backspace => {
+                                if ui.query.pop().is_some() {
+                                    recalc = true;
+                                }
+                            }
+                            KeyCode::Char(ch)
+                                if !ch.is_control()
+                                    && !key
+                                        .modifiers
+                                        .contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                                    && ui.query.chars().count() < 64 =>
+                            {
+                                ui.query.push(ch);
+                                recalc = true;
+                            }
+                            _ => {}
+                        }
+                        if recalc {
+                            let (report, indices, history) =
+                                cross_search_build(&tree, &infos, &panes, &ui.query);
+                            ui.report = report;
+                            ui.indices = indices;
+                            ui.history = history;
+                            ui.cursor = 0;
+                            ui.scroll = 0;
+                            ui.notice = None;
+                        }
+                        if !close {
+                            cross_search_ui = Some(ui);
                         }
                         continue;
                     }
@@ -4775,6 +4947,40 @@ pub async fn run_mux(
                             });
                             continue;
                         }
+                        MuxAction::CrossSearch => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || inbox_ui.is_some()
+                                || capabilities_ui.is_some()
+                                || output_ui.is_some()
+                                || cross_search_ui.is_some()
+                                || rename.is_some()
+                                || pending_confirm.is_some()
+                                || pending_pass.is_some()
+                                || pending_prompt.is_some()
+                            {
+                                continue;
+                            }
+                            let (report, indices, history) =
+                                cross_search_build(&tree, &infos, &panes, "");
+                            cross_search_ui = Some(CrossSearchUi {
+                                query: String::new(),
+                                report,
+                                indices,
+                                history,
+                                cursor: 0,
+                                scroll: 0,
+                                notice: None,
+                            });
+                            continue;
+                        }
                         MuxAction::Inbox => {
                             if picker.is_some()
                                 || help.open
@@ -6891,6 +7097,93 @@ pub async fn run_mux(
                                 .alignment(Alignment::Center)
                                 .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                            );
+                        }
+                    }
+                }
+
+                if let Some(ui) = &cross_search_ui {
+                    let rect = help_rect(area, 18);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    let footer_y = rect.y + rect.height - 1;
+                    let panes_count = ui.indices.len();
+                    let noun = if panes_count == 1 { "panel" } else { "paneles" };
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(format!(" buscar en el tab · {panes_count} {noun} ")),
+                        rect,
+                    );
+                    let start_y = rect.y + 1;
+                    frame.render_widget(
+                        Paragraph::new(diff_overlay::fit_diff(
+                            &format!("buscar: {}", ui.query),
+                            inner_width,
+                        ))
+                        .style(Style::default().fg(Color::Yellow)),
+                        Rect::new(rect.x + 1, start_y, inner_width, 1),
+                    );
+                    let notice_space = u16::from(ui.notice.is_some());
+                    let view_bottom = footer_y.saturating_sub(1 + notice_space);
+                    let rows = cross_rows(ui);
+                    if rows.is_empty() {
+                        frame.render_widget(
+                            Paragraph::new("sin resultados")
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, start_y + 1, inner_width, 1),
+                        );
+                    } else {
+                        let page =
+                            usize::from(view_bottom.saturating_sub(start_y + 1)).min(CROSS_PAGE);
+                        for (offset, (hit, text)) in
+                            rows.iter().skip(ui.scroll).take(page).enumerate()
+                        {
+                            let mut style = if hit.is_none() {
+                                Style::default().fg(Color::Yellow)
+                            } else {
+                                Style::default().fg(Color::Gray)
+                            };
+                            if *hit == Some(ui.cursor) {
+                                style = style.add_modifier(Modifier::REVERSED);
+                            }
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(text, inner_width))
+                                    .style(style),
+                                Rect::new(rect.x + 1, start_y + 1 + offset as u16, inner_width, 1),
+                            );
+                        }
+                    }
+                    let panels = if panes_count == 1 {
+                        "1 panel".to_owned()
+                    } else {
+                        format!("{panes_count} paneles")
+                    };
+                    let results = if ui.report.total == 1 {
+                        "1 resultado".to_owned()
+                    } else {
+                        format!("{} resultados", ui.report.total)
+                    };
+                    let footer = if ui.report.omitted > 0 {
+                        format!("{panels} · {results} · +{}", ui.report.omitted)
+                    } else {
+                        format!("{panels} · {results}")
+                    };
+                    if rect.height >= 3 {
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(&footer, inner_width))
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                        );
+                    }
+                    if let Some(notice) = &ui.notice {
+                        if rect.height >= 4 {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(notice, inner_width))
+                                    .style(Style::default().fg(Color::Red)),
+                                Rect::new(rect.x + 1, footer_y.saturating_sub(1), inner_width, 1),
                             );
                         }
                     }

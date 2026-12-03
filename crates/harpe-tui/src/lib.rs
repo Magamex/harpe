@@ -8,6 +8,7 @@ pub mod capabilities;
 pub mod command;
 pub mod compose;
 pub mod copy;
+pub mod cross_search;
 pub mod delegation;
 pub mod diff;
 pub mod diff_annotations;

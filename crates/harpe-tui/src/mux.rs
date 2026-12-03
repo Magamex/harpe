@@ -46,6 +46,8 @@ pub enum MuxAction {
     TrustLevel,
     /// Prefix + O: filtered scrollback of the focused panel.
     Output,
+    /// Prefix + X: search all panels of the active tab.
+    CrossSearch,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -210,6 +212,7 @@ impl Prefix {
                 KeyCode::Char('K') => MuxAction::Capabilities,
                 KeyCode::Char('Y') => MuxAction::TrustLevel,
                 KeyCode::Char('O') => MuxAction::Output,
+                KeyCode::Char('X') => MuxAction::CrossSearch,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,

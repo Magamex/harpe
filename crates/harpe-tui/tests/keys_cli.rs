@@ -49,6 +49,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "K capacidades",
         "Y confianza",
         "O salida",
+        "X buscar en el tab",
         "m/M mueve",
         "</> mueve",
         ",/. reordena",
