@@ -113,7 +113,8 @@ harpe keys --view mux
 - `,`/`.` reordena el tab activo; `r`/`R` renombra tab o workspace; `N` crea un
   workspace nuevo con el panel enfocado.
 - `i` encola un mensaje para el panel enfocado; sale al quedar idle, o `Enter`
-  en la lista para enviarlo ya con `y/N`.
+  en la lista para enviarlo ya con `y/N`. En la lista, `e` corrige un mensaje sin
+  borrarlo.
 - `I` abre la bandeja de lo que espera (permiso, error, cola o cerrado);
   `Enter` salta al panel.
 - `K` muestra qué soporta el panel (pegado, mouse, foco, convenciones

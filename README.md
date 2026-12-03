@@ -95,7 +95,9 @@ la lista y el export. `L` copia `archivo:línea` de la fila actual y, en la list
 enviar y el mensaje sale cuando el panel pasa a `Done` (uno por transición), o
 al pulsar `Enter` en la lista y confirmar `y/N` para enviarlo ya. La cola admite
 5 mensajes de hasta 500 caracteres, muestra `· N en cola` en el título y se
-descarta al cerrar el panel. Ver `docs/decisions/0128`.
+descarta al cerrar el panel. En la lista, `e` edita el seleccionado: `F2` guarda
+con el mismo id y orden y `Esc` cancela. Ver `docs/decisions/0128` y
+`docs/decisions/0141`.
 
 `Prefijo + B` difunde el mismo mensaje a los paneles de un tab
 `fan-<hash8>` con 2 o más: lista destinatarios, preflight todo-o-nada (si falta
