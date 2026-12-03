@@ -28,19 +28,24 @@ pub enum Drain {
     Send(String),
 }
 
+/// Shared message rules: trim, reject empty/control text and cap at 500.
+pub fn validate(text: &str) -> Result<String, &'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("mensaje vacío");
+    }
+    if text.chars().any(char::is_control) {
+        return Err("el mensaje no admite controles");
+    }
+    Ok(text.chars().take(MAX_MESSAGE_CHARS).collect())
+}
+
 impl Queue {
     pub fn enqueue(&mut self, text: &str) -> Result<(), &'static str> {
-        let text = text.trim();
-        if text.is_empty() {
-            return Err("mensaje vacío");
-        }
-        if text.chars().any(char::is_control) {
-            return Err("el mensaje no admite controles");
-        }
+        let text = validate(text)?;
         if self.entries.len() >= MAX_MESSAGES {
             return Err("cola llena (5/5): enviá o borrá uno");
         }
-        let text: String = text.chars().take(MAX_MESSAGE_CHARS).collect();
         self.next_id = self.next_id.saturating_add(1);
         self.entries.push_back(Message {
             id: self.next_id,

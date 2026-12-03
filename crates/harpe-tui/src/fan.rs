@@ -39,7 +39,8 @@ pub fn targets(
     infos: &std::collections::HashMap<String, SessionInfo>,
     tokens: &Tokens,
 ) -> Vec<FanTarget> {
-    tree.tab()
+    let mut rows: Vec<FanTarget> = tree
+        .tab()
         .state
         .panes
         .iter()
@@ -64,7 +65,30 @@ pub fn targets(
                 problem,
             }
         })
-        .collect()
+        .collect();
+    // A dead fan panel loses its worktree and therefore its `-fanN` suffix.
+    // In a fan tab, fall back to the panel's position so the message still
+    // says `fan2` instead of repeating the short id.
+    if tree.tab().name.starts_with("fan-") {
+        let mut used: HashSet<String> = rows
+            .iter()
+            .filter(|row| row.problem.as_deref() != Some("sin panel"))
+            .map(|row| row.label.clone())
+            .collect();
+        for (index, row) in rows.iter_mut().enumerate() {
+            if row.problem.as_deref() == Some("sin panel") {
+                let mut number = index + 1;
+                let mut candidate = format!("fan{number}");
+                while used.contains(&candidate) {
+                    number += 1;
+                    candidate = format!("fan{number}");
+                }
+                used.insert(candidate.clone());
+                row.label = candidate;
+            }
+        }
+    }
+    rows
 }
 
 /// Same label rules as `Prefijo+C`: `fanN` from the worktree suffix, else

@@ -39,6 +39,7 @@ use crate::annotations::{
     marker_with as annotation_marker_for, observe as observe_annotations, AnnotationSeverity,
     AnnotationStatus, AnnotationWatcher,
 };
+use crate::broadcast::{self as broadcast_plan, Broadcast};
 use crate::command::split_command_line;
 use crate::compose::{compose as compose_prompt, delegation_summary};
 use crate::copy::{
@@ -50,7 +51,7 @@ use crate::diff::{collect as collect_diff, DiffLine, DiffView, Status as DiffSta
 use crate::diff_annotations::{self as annotation_notes, Annotations, PanelRef, Slot};
 use crate::diff_overlay::{self, AnnotationEditor, DiffKey, DiffState, DiffUi};
 use crate::fan::{
-    compare as compare_fans, summary as fan_summary, Cell as FanCell, FanEntry, FanRow,
+    compare as compare_fans, summary as fan_summary, Cell as FanCell, FanEntry, FanRow, FanTarget,
 };
 use crate::fanout::{self, FAN_MAX};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
@@ -884,6 +885,13 @@ struct QueueUi {
     list: bool,
     cursor: usize,
     confirm: Option<u64>,
+}
+
+struct BroadcastUi {
+    targets: Vec<FanTarget>,
+    text: String,
+    pending: Option<(String, Vec<String>)>,
+    notice: Option<String>,
 }
 
 /// Whether at least one panel still shows the review piece, including its
@@ -1781,6 +1789,7 @@ pub async fn run_mux(
     let mut fan_compare: Option<FanCompareState> = None;
     let mut queues: HashMap<String, Queue> = HashMap::new();
     let mut queue_ui: Option<QueueUi> = None;
+    let mut broadcast_ui: Option<BroadcastUi> = None;
     let mut prev_states: HashMap<String, String> = HashMap::new();
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -1926,9 +1935,15 @@ pub async fn run_mux(
                         }
                     }
                 }
-                let focused_index = tree.tab().state.focused;
-                if let Some(meta) = tree.tab().state.panes.get(focused_index) {
-                    let id = meta.id.clone();
+                let pane_targets: Vec<(usize, String, String)> = tree
+                    .tab()
+                    .state
+                    .panes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, meta)| (index, meta.id.clone(), meta.label.clone()))
+                    .collect();
+                for (index, id, pane_label) in pane_targets {
                     let state = states.get(&id).cloned().unwrap_or_default();
                     let prev = prev_states
                         .get(&id)
@@ -1938,8 +1953,8 @@ pub async fn run_mux(
                         .get_mut(&id)
                         .map(|queue| queue::decide(queue, &state, &prev));
                     if let Some(Drain::Send(text)) = drain {
-                        if let Some(pane) = panes.get_mut(focused_index) {
-                            let label = fan_entry_label(&id, &meta.label, infos.get(&id), None);
+                        if let Some(pane) = panes.get_mut(index) {
+                            let label = fan_entry_label(&id, &pane_label, infos.get(&id), None);
                             match send_queue_text(pane, &text).await {
                                 Ok(()) => {
                                     let first: String = text.chars().take(40).collect();
@@ -1989,6 +2004,71 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if broadcast_ui.is_some() && !is_detach_chord(key) {
+                        let mut ui = broadcast_ui.take().expect("checked");
+                        let mut close = false;
+                        if let Some((message, ids)) = ui.pending.clone() {
+                            match key.code {
+                                KeyCode::Char('y' | 'Y') => {
+                                    let mut failure = None;
+                                    for id in &ids {
+                                        if let Err(error) =
+                                            queues.entry(id.clone()).or_default().enqueue(&message)
+                                        {
+                                            failure = Some(error);
+                                            break;
+                                        }
+                                    }
+                                    if let Some(error) = failure {
+                                        ui.notice = Some(format!("difundir: {error}"));
+                                        ui.pending = None;
+                                    } else {
+                                        let first: String = message.chars().take(40).collect();
+                                        set_notice(
+                                            &mut notice,
+                                            format!("difundido a {} paneles: {first}", ids.len()),
+                                        );
+                                        close = true;
+                                    }
+                                }
+                                KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                                    ui.pending = None;
+                                    ui.notice = None;
+                                }
+                                _ => {}
+                            }
+                        } else {
+                            match key.code {
+                                KeyCode::Esc => close = true,
+                                KeyCode::Enter => {
+                                    match broadcast_plan::plan(&ui.targets, &queues, &ui.text) {
+                                        Broadcast::Queued { text, ids } => {
+                                            ui.pending = Some((text, ids));
+                                            ui.notice = None;
+                                        }
+                                        Broadcast::Rejected(reason) => ui.notice = Some(reason),
+                                    }
+                                }
+                                KeyCode::Backspace => {
+                                    ui.text.pop();
+                                }
+                                KeyCode::Char(ch)
+                                    if !ch.is_control()
+                                        && ui.text.chars().count()
+                                            < crate::queue::MAX_MESSAGE_CHARS =>
+                                {
+                                    ui.text.push(ch);
+                                }
+                                _ => {}
+                            }
+                        }
+                        if close {
+                            broadcast_ui = None;
+                        } else {
+                            broadcast_ui = Some(ui);
+                        }
+                        continue;
+                    }
                     if queue_ui.is_some() && !is_detach_chord(key) {
                         let mut ui = queue_ui.take().expect("checked");
                         let mut close = false;
@@ -4088,6 +4168,41 @@ pub async fn run_mux(
                             help.open();
                             continue;
                         }
+                        MuxAction::Broadcast => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || rename.is_some()
+                            {
+                                continue;
+                            }
+                            let tab_name = tree.tab().name.clone();
+                            if !tab_name.starts_with("fan-") {
+                                set_notice(&mut notice, "difundir: este tab no es un fan");
+                                continue;
+                            }
+                            if tree.tab().state.panes.len() < 2 {
+                                set_notice(
+                                    &mut notice,
+                                    "difundir: el fan necesita 2 o más paneles",
+                                );
+                                continue;
+                            }
+                            let targets = crate::fan::targets(&tree, &infos, tokens);
+                            broadcast_ui = Some(BroadcastUi {
+                                targets,
+                                text: String::new(),
+                                pending: None,
+                                notice: None,
+                            });
+                            continue;
+                        }
                         MuxAction::Queue => {
                             if picker.is_some()
                                 || help.open
@@ -4562,6 +4677,7 @@ pub async fn run_mux(
                         || history_open
                         || rename.is_some()
                         || queue_ui.is_some()
+                        || broadcast_ui.is_some()
                         || pending_confirm.is_some()
                         || pending_save
                     {
@@ -4757,6 +4873,20 @@ pub async fn run_mux(
                                 form.push(ch);
                             }
                         }
+                    }
+                    if let Some(ui) = broadcast_ui.as_mut() {
+                        if ui.pending.is_none() {
+                            for ch in text
+                                .chars()
+                                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                            {
+                                if ui.text.chars().count() >= queue::MAX_MESSAGE_CHARS {
+                                    break;
+                                }
+                                ui.text.push(ch);
+                            }
+                        }
+                        continue;
                     }
                     if let Some(ui) = queue_ui.as_mut() {
                         if !ui.list && ui.confirm.is_none() {
@@ -5840,6 +5970,92 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
                             );
                         }
+                    }
+                }
+
+                if let Some(ui) = &broadcast_ui {
+                    let rect = help_rect(area, 12);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    let footer_y = rect.y + rect.height - 1;
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(" difundir al fan "),
+                        rect,
+                    );
+                    let mut y = rect.y + 1;
+                    for target in &ui.targets {
+                        if y >= footer_y {
+                            break;
+                        }
+                        let text = if let Some(problem) = &target.problem {
+                            format!("{} · {problem}", target.label)
+                        } else {
+                            format!("{} · disponible", target.label)
+                        };
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(&text, inner_width))
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, y, inner_width, 1),
+                        );
+                        y = y.saturating_add(1);
+                    }
+                    if y < footer_y {
+                        let count = ui.text.chars().count();
+                        let prefix = "Mensaje: ";
+                        let suffix = format!(" {count}/500");
+                        let available = usize::from(inner_width)
+                            .saturating_sub(prefix.chars().count() + suffix.chars().count());
+                        let shown = if count <= available {
+                            ui.text.clone()
+                        } else if available == 0 {
+                            String::new()
+                        } else {
+                            let skip = count.saturating_sub(available.saturating_sub(1));
+                            format!("…{}", ui.text.chars().skip(skip).collect::<String>())
+                        };
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(
+                                &format!("{prefix}{shown}{suffix}"),
+                                inner_width,
+                            ))
+                            .style(Style::default().fg(Color::Yellow)),
+                            Rect::new(rect.x + 1, y, inner_width, 1),
+                        );
+                        y = y.saturating_add(1);
+                    }
+                    if let Some(notice) = &ui.notice {
+                        if y < footer_y {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(notice, inner_width))
+                                    .style(Style::default().fg(Color::Red)),
+                                Rect::new(rect.x + 1, y, inner_width, 1),
+                            );
+                        }
+                    }
+                    let footer = if let Some((_, ids)) = &ui.pending {
+                        let labels: Vec<&str> = ui
+                            .targets
+                            .iter()
+                            .map(|target| target.label.as_str())
+                            .collect();
+                        format!(
+                            "difundir a {} paneles ({})? y/N",
+                            ids.len(),
+                            labels.join(", ")
+                        )
+                    } else {
+                        "Enter confirma · Esc cierra".to_owned()
+                    };
+                    if rect.height >= 3 {
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(&footer, inner_width))
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                        );
                     }
                 }
 

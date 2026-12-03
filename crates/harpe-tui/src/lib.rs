@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod annotations;
+pub mod broadcast;
 pub mod command;
 pub mod compose;
 pub mod copy;
