@@ -1076,6 +1076,7 @@ struct QueueUi {
     list: bool,
     cursor: usize,
     confirm: Option<u64>,
+    editing_id: Option<u64>,
 }
 
 struct BroadcastUi {
@@ -2900,6 +2901,16 @@ pub async fn run_mux(
                                             }
                                         }
                                     }
+                                    KeyCode::Char('e') => {
+                                        if let Some(message) = queues
+                                            .get(&ui.id)
+                                            .and_then(|queue| queue.entries().get(ui.cursor))
+                                        {
+                                            ui.editor.load(&message.text);
+                                            ui.editing_id = Some(message.id);
+                                            ui.list = false;
+                                        }
+                                    }
                                     KeyCode::Enter => {
                                         if let Some(queue) = queues.get(&ui.id) {
                                             if let Some(message) = queue.entries().get(ui.cursor) {
@@ -2911,7 +2922,7 @@ pub async fn run_mux(
                                 }
                             }
                         } else {
-                            if key.code == KeyCode::Tab {
+                            if key.code == KeyCode::Tab && ui.editing_id.is_none() {
                                 ui.list = true;
                             } else {
                                 match ui.editor.handle_key(key.code, key.modifiers) {
@@ -2926,18 +2937,57 @@ pub async fn run_mux(
                                             .is_some_and(|pane| {
                                                 pane.snapshot.modes.bracketed_paste
                                             });
-                                        let queue = queues.entry(ui.id.clone()).or_default();
-                                        match queue.enqueue_with(&ui.editor.text, supports) {
-                                            Ok(()) => {
-                                                trust.allow_retry(&ui.id);
-                                                ui.editor = message::Editor::new();
-                                                ui.cursor = 0;
-                                                set_notice(&mut notice, "mensaje en cola");
+                                        if let Some(id) = ui.editing_id {
+                                            let result = queues
+                                                .get_mut(&ui.id)
+                                                .map(|queue| {
+                                                    queue.replace(id, &ui.editor.text, supports)
+                                                })
+                                                .unwrap_or(Err("el mensaje ya no está"));
+                                            match result {
+                                                Ok(()) => {
+                                                    trust.allow_retry(&ui.id);
+                                                    ui.editor = message::Editor::new();
+                                                    ui.editing_id = None;
+                                                    ui.list = true;
+                                                    ui.cursor = queues
+                                                        .get(&ui.id)
+                                                        .and_then(|queue| {
+                                                            queue.entries().iter().position(
+                                                                |message| message.id == id,
+                                                            )
+                                                        })
+                                                        .unwrap_or(0);
+                                                    set_notice(&mut notice, "mensaje actualizado");
+                                                }
+                                                Err(error) => {
+                                                    set_notice(&mut notice, error.to_owned())
+                                                }
                                             }
-                                            Err(error) => set_notice(&mut notice, error.to_owned()),
+                                        } else {
+                                            let queue = queues.entry(ui.id.clone()).or_default();
+                                            match queue.enqueue_with(&ui.editor.text, supports) {
+                                                Ok(()) => {
+                                                    trust.allow_retry(&ui.id);
+                                                    ui.editor = message::Editor::new();
+                                                    ui.cursor = 0;
+                                                    set_notice(&mut notice, "mensaje en cola");
+                                                }
+                                                Err(error) => {
+                                                    set_notice(&mut notice, error.to_owned())
+                                                }
+                                            }
                                         }
                                     }
-                                    KeyResult::Close => close = true,
+                                    KeyResult::Close => {
+                                        if ui.editing_id.is_some() {
+                                            ui.editing_id = None;
+                                            ui.editor = message::Editor::new();
+                                            ui.list = true;
+                                        } else {
+                                            close = true;
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
@@ -5321,6 +5371,7 @@ pub async fn run_mux(
                                 list: false,
                                 cursor: 0,
                                 confirm: None,
+                                editing_id: None,
                             });
                             continue;
                         }
@@ -7216,7 +7267,15 @@ pub async fn run_mux(
                         Block::default()
                             .borders(Borders::ALL)
                             .border_style(Style::default().fg(Color::Cyan))
-                            .title(format!(" cola: {} · {count} ", ui.label)),
+                            .title(format!(
+                                " cola: {} · {count}{} ",
+                                ui.label,
+                                if ui.editing_id.is_some() {
+                                    " · editando mensaje"
+                                } else {
+                                    ""
+                                }
+                            )),
                         rect,
                     );
                     if ui.list {
@@ -7274,7 +7333,7 @@ pub async fn run_mux(
                             };
                             format!("{prefix}{shown}{suffix}")
                         } else {
-                            "j/k · x borra · Enter enviar ya · Esc editor".to_owned()
+                            "j/k · x borra · e edita · Enter enviar ya · Esc editor".to_owned()
                         };
                         if rect.height >= 3 {
                             frame.render_widget(
@@ -7295,11 +7354,15 @@ pub async fn run_mux(
                             hint_y,
                             &ui.editor,
                         );
-                        let hint = ui
-                            .editor
-                            .warning
-                            .as_deref()
-                            .unwrap_or("Enter salto · Tab lista · Esc cierra");
+                        let hint =
+                            ui.editor
+                                .warning
+                                .as_deref()
+                                .unwrap_or(if ui.editing_id.is_some() {
+                                    "F2 guarda · Esc cancela"
+                                } else {
+                                    "Enter salto · Tab lista · Esc cierra"
+                                });
                         frame.render_widget(
                             Paragraph::new(diff_overlay::fit_diff(hint, inner_width))
                                 .alignment(Alignment::Center)

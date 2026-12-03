@@ -48,6 +48,15 @@ impl Editor {
         Self::default()
     }
 
+    /// Replace the editor contents with an existing message and put the cursor
+    /// at the end, scrolled so the last line is visible.
+    pub fn load(&mut self, text: &str) {
+        self.text = text.to_owned();
+        self.cursor = self.chars();
+        self.scroll = self.lines().saturating_sub(VISIBLE_LINES);
+        self.warning = None;
+    }
+
     pub fn chars(&self) -> usize {
         self.text.chars().count()
     }

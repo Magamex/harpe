@@ -26,7 +26,6 @@ pub struct Queue {
     sent_in_idle: bool,
     next_id: u64,
 }
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Drain {
     None,
@@ -138,6 +137,28 @@ impl Queue {
         }
         self.entries.remove(index);
         true
+    }
+
+    /// Replace the text of one queued message without changing its id or
+    /// position. Validation and paste support match `enqueue_with`; on any
+    /// error the original message is untouched.
+    pub fn replace(
+        &mut self,
+        id: u64,
+        text: &str,
+        supports_paste: bool,
+    ) -> Result<(), &'static str> {
+        let index = self
+            .entries
+            .iter()
+            .position(|message| message.id == id)
+            .ok_or("el mensaje ya no está")?;
+        let text = validate(text)?;
+        if !supports_paste && text.contains('\n') {
+            return Err("el panel no acepta pegado");
+        }
+        self.entries[index].text = text;
+        Ok(())
     }
 
     pub fn discard(&mut self) -> usize {
@@ -393,6 +414,66 @@ mod tests {
             Drain::Send("uno".to_owned())
         );
         assert!(!queue.ready("Done"));
+    }
+
+    #[test]
+    fn replace_keeps_id_and_order_and_accepts_valid_text() {
+        let mut queue = Queue::default();
+        queue.enqueue("uno").unwrap();
+        queue.enqueue("dos").unwrap();
+        let first = queue.entries()[0].id;
+        let second = queue.entries()[1].id;
+        queue.replace(first, "uno editado", false).unwrap();
+        queue.replace(second, "dos editado", true).unwrap();
+        assert_eq!(queue.entries()[0].id, first);
+        assert_eq!(queue.entries()[1].id, second);
+        assert_eq!(queue.entries()[0].text, "uno editado");
+        assert_eq!(queue.entries()[1].text, "dos editado");
+        assert_eq!(
+            decide(&mut queue, "Done", "Working", false),
+            Drain::Send("uno editado".to_owned())
+        );
+    }
+
+    #[test]
+    fn replace_rejects_invalid_text_and_paste_without_changing_the_original() {
+        let mut queue = Queue::default();
+        queue.enqueue("original").unwrap();
+        let id = queue.entries()[0].id;
+        for text in ["", "   ", "\u{1b}", "a\rb", "a\tb"] {
+            assert!(queue.replace(id, text, true).is_err(), "{text:?}");
+            assert_eq!(queue.entries()[0].text, "original");
+        }
+        assert_eq!(
+            queue
+                .replace(id, &"x".repeat(MAX_MESSAGE_CHARS + 1), true)
+                .unwrap_err(),
+            "el mensaje supera 2.000 caracteres"
+        );
+        let forty_one = (1..=MAX_MESSAGE_LINES + 1)
+            .map(|line| format!("l{line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            queue.replace(id, &forty_one, true).unwrap_err(),
+            "el mensaje supera 40 líneas"
+        );
+        assert_eq!(
+            queue.replace(id, "uno\ndos", false).unwrap_err(),
+            "el panel no acepta pegado"
+        );
+        assert_eq!(queue.entries()[0].text, "original");
+    }
+
+    #[test]
+    fn replace_a_missing_message_is_an_error() {
+        let mut queue = Queue::default();
+        queue.enqueue("uno").unwrap();
+        assert_eq!(
+            queue.replace(999, "otro", true).unwrap_err(),
+            "el mensaje ya no está"
+        );
+        assert_eq!(queue.entries()[0].text, "uno");
     }
 
     #[test]
