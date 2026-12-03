@@ -1710,5 +1710,28 @@ apertura filtrada, `t`, `y`, `w` crudo con backup, ticker y `r`, panel muerto,
 80/118 columnas y guardas; el panel en vivo siguió sin filtrar. Sin
 dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `99f15aa`.
 
-Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con el filtro de salida y
-publicar cuando haya remote y gh.
+Centésimo decimoséptimo slice del flujo propio implementado: búsqueda entre
+paneles (`docs/decisions/0136`). Nuevo `cross_search.rs` con
+`Hit { panel, label, line, column, text }`,
+`Report { hits, per_panel, total, omitted }`, `collect`, `display_line` y
+`jump`; el matching y el plegado salen de
+`Emulator::search` (literal, case-insensitive, historial y pantalla), sin
+reimplementarlos. `Prefijo + X` busca en los paneles vivos del tab activo, sin
+otro overlay: título `buscar en el tab · N paneles` (singular `1 panel`),
+consulta de 64 caracteres, lista agrupada `fan1`/`fan2` con `  línea N · texto`,
+pie `3 paneles · 200 resultados · +412` y `sin resultados` si no hay. Tope 200 con
+base `200/paneles`, resto a los primeros y cupo no usado redistribuido en orden
+de tab (300+4 → `196/4`, `+104`; 3×100 → `67/67/66`, `+100`); `text` se recorta a
+80 con `…` y `display_line` es 1-based desde la línea más vieja. `Enter` enfoca
+con `focus_session` + `set_focus`, hace `scroll_to_line`, regenera snapshot y
+cierra; si el panel murió avisa `ese panel ya no está` y no enfoca; `Esc/q` no
+mueve nada. Sin tabs ocultos, `agents` ni visor; `/` por panel sigue igual. Límite
+declarado: las líneas envueltas pueden repetir un hit y `Aa` espera una API del
+emulador. Tests: `cross_search` unitarios 6/6, `tests/cross_search` 4/4, lib
+129/129, `keys_cli` 3/3, targets de 125 a 126 y `verify-all` 126/126. PTY: fan de
+2, agrupación, salto con foco/scroll, `Esc` inmóvil, case-insensitive, reparto
+196/4, panel cerrado con `r`, título singular y 80/118 columnas. Sin
+dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `edda711`.
+
+Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con la búsqueda entre paneles
+y publicar cuando haya remote y gh.
