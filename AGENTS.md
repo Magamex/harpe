@@ -1554,5 +1554,20 @@ en `Done`, lista/steer corto, 500 chars con contador y 80 columnas; los casos de
 transición larga y descarte quedaron en la integración. Sin dependencias, daemon,
 protocolo, detector ni modelo. Verificado y commiteado en `b68e854`.
 
-Siguiente paso: publicar v0.1.0 (pendiente de remote y gh); el modo remoto espera
+Centésimo décimo slice del flujo propio implementado: release v0.2.0 preparada
+(`docs/decisions/0129`). El workspace pasa a `0.2.0` en `Cargo.toml` y
+`Cargo.lock`; `harpe --version` imprime `harpe 0.2.0`. Se agrega
+`## [0.2.0] — 2026-12-03` al CHANGELOG con las ocho piezas posteriores a
+`v0.1.0` (notificaciones OSC 9, arreglo del id muerto, fan-out 2–3, skill de
+Harpe, diff del panel, comparación del fan, anotaciones con handoff y
+cola/steer), agrupadas en Añadido/Cambiado/Corregido/Calidad/Notas y sin
+`[Unreleased]` porque `package.ps1` exige la versión como primer encabezado. El
+README y la guía mencionan `0.2.0` y aclaran que está preparada, no publicada, y
+sin binarios. No se toca código de producto, tests, daemon, protocolo ni
+workflow; no se crea tag ni se hace push. Tests: `fmt`, clippy y build release
+limpios; `verify-all` 119/119; `scripts/package.ps1 -CheckOnly` →
+`CheckOnly OK: harpe 0.2.0`; `harpe --version` → `0.2.0`. Verificado y
+commiteado en `6046c39`.
+
+Siguiente paso: publicar v0.2.0 cuando haya remote y gh; el modo remoto espera
 una segunda máquina.
