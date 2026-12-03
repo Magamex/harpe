@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpe_tui::diff::{collect, DiffFile, DiffLine, DiffRow, DiffView, Status};
-use harpe_tui::diff_annotations::Annotations;
+use harpe_tui::diff_annotations::{Annotations, Slot};
 use harpe_tui::diff_overlay::{self, DiffState, DiffUi};
 use harpe_tui::fan::{compare, Cell, FanEntry};
 use ratatui::backend::TestBackend;
@@ -220,6 +220,58 @@ fn the_gutter_aligns_three_to_six_digit_numbers_within_sixty_four_columns() {
         assert!(text.lines().all(|line| line.chars().count() <= 64));
         assert!(text.contains('…'), "long text was not clipped: {text}");
     }
+}
+
+#[test]
+fn the_annotation_list_uses_the_real_file_line() {
+    let annotations = {
+        let mut notes = Annotations::default();
+        notes
+            .put(
+                Slot {
+                    dir: PathBuf::from("C:/repo"),
+                    path: "src/a.rs".to_owned(),
+                    kind: DiffLine::Add,
+                    text: "+cuarenta y dos".to_owned(),
+                    occurrence: 1,
+                    index: 0,
+                    file_line: Some(42),
+                },
+                "nota real",
+            )
+            .unwrap();
+        notes
+    };
+    let state = DiffState {
+        view: view(file(
+            "src/a.rs",
+            vec![row(DiffLine::Add, "+cuarenta y dos", Some(42))],
+        )),
+        file: 0,
+        line: 0,
+    };
+    let ui = DiffUi {
+        annotations: &annotations,
+        editor: None,
+        list: true,
+        cursor: 0,
+    };
+    let mut terminal = Terminal::new(TestBackend::new(64, 20)).unwrap();
+    terminal
+        .draw(|frame| {
+            diff_overlay::render(
+                frame,
+                Rect::new(0, 0, 64, 20),
+                " diff: C:/repo ",
+                &state,
+                None,
+                &ui,
+            )
+        })
+        .unwrap();
+    let text = flat(&terminal);
+    assert!(text.contains("línea 42"), "{text}");
+    assert!(!text.contains("línea 1"), "{text}");
 }
 
 #[test]

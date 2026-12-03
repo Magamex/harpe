@@ -408,6 +408,7 @@ fn diff_slot(state: &DiffState) -> Option<Slot> {
         text: row.text.clone(),
         occurrence: annotation_notes::occurrence_at(file, state.line),
         index: state.line,
+        file_line: row.line,
     })
 }
 
@@ -467,6 +468,7 @@ fn annotation_key(
                         text: annotation.text.clone(),
                         occurrence: annotation.occurrence,
                         index: annotation.index,
+                        file_line: annotation.file_line,
                     };
                     notes.remove(&slot);
                     *cursor = cursor.saturating_sub(1);

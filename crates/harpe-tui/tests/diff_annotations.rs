@@ -86,6 +86,7 @@ fn add_note(
         text: row.text,
         occurrence: occurrence_at(file, line),
         index: line,
+        file_line: row.line,
     };
     notes.put(slot, note).unwrap();
 }
@@ -193,9 +194,10 @@ fn reanchor_follows_moved_lines_and_marks_deleted_ones_stale() {
     let expected = moved.files[0]
         .lines
         .iter()
-        .position(|row| row.kind == harpe_tui::diff::DiffLine::Add && row.text == "+uno")
+        .find(|row| row.kind == harpe_tui::diff::DiffLine::Add && row.text == "+uno")
         .expect("+uno missing after move")
-        + 1;
+        .line
+        .expect("real line missing");
     let text = export(&moved, &panel(&repo), &notes).unwrap();
     assert!(text.contains(&format!("línea {expected}")), "{text}");
 
@@ -203,7 +205,7 @@ fn reanchor_follows_moved_lines_and_marks_deleted_ones_stale() {
     let gone = collect(&repo.repo);
     notes.reanchor(&gone);
     let text = export(&gone, &panel(&repo), &notes).unwrap();
-    assert!(text.contains("(línea perdida)"), "{text}");
+    assert!(text.contains("(perdida)"), "{text}");
 }
 
 #[test]
@@ -281,6 +283,7 @@ fn a_secret_note_is_rejected_and_the_previous_export_stays() {
         text: row.text,
         occurrence: occurrence_at(file, line),
         index: line,
+        file_line: row.line,
     };
     assert_eq!(
         notes.put(slot, "API_KEY=abcdef123456").unwrap_err(),

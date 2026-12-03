@@ -171,11 +171,7 @@ pub fn render(
         let available = usize::from(footer_y.saturating_sub(start_y));
         let start = ui.cursor.saturating_sub(available.saturating_sub(1));
         for (offset, annotation) in items.iter().skip(start).take(available).enumerate() {
-            let line = if annotation.stale {
-                "(línea perdida)".to_owned()
-            } else {
-                format!("línea {}", annotation.index + 1)
-            };
+            let line = crate::diff_annotations::line_label(annotation);
             let text = format!(
                 "{} · {line} · {}",
                 annotation.path,
@@ -315,11 +311,10 @@ pub fn render(
             if index == state.line {
                 style = style.add_modifier(Modifier::REVERSED);
             }
-            let mark = marks
-                .iter()
-                .find(|annotation| annotation.path == file.path && annotation.index == index);
+            let mark = marks.iter().find(|annotation| {
+                !annotation.stale && annotation.path == file.path && annotation.index == index
+            });
             let (prefix, gutter) = match mark {
-                Some(annotation) if annotation.stale => ("· ", Style::default().fg(Color::Gray)),
                 Some(_) => ("● ", Style::default().fg(Color::Green)),
                 None => ("  ", Style::default()),
             };

@@ -23,6 +23,8 @@ pub struct Slot {
     pub occurrence: usize,
     /// Last known 0-based line index; identity does not use it.
     pub index: usize,
+    /// Real file line shown to people; identity does not use it.
+    pub file_line: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub struct Annotation {
     pub text: String,
     pub occurrence: usize,
     pub index: usize,
+    pub file_line: Option<u32>,
     pub note: String,
     pub stale: bool,
 }
@@ -60,6 +63,7 @@ impl Annotations {
         {
             existing.note = note;
             existing.index = slot.index;
+            existing.file_line = slot.file_line;
             existing.stale = false;
             return Ok(());
         }
@@ -70,6 +74,7 @@ impl Annotations {
             text: slot.text,
             occurrence: slot.occurrence,
             index: slot.index,
+            file_line: slot.file_line,
             note,
             stale: false,
         });
@@ -97,6 +102,11 @@ impl Annotations {
         found.sort_by(|left, right| {
             left.path
                 .cmp(&right.path)
+                .then(
+                    left.file_line
+                        .unwrap_or(0)
+                        .cmp(&right.file_line.unwrap_or(0)),
+                )
                 .then(left.index.cmp(&right.index))
         });
         found
@@ -124,6 +134,7 @@ impl Annotations {
                 annotation.occurrence,
             ) {
                 annotation.index = index;
+                annotation.file_line = file.lines[index].line;
                 annotation.stale = false;
             } else {
                 annotation.stale = true;
@@ -185,6 +196,16 @@ pub struct PanelRef {
     pub dir: PathBuf,
 }
 
+/// Person-facing line label. Stale keeps the last known real file line.
+pub fn line_label(annotation: &Annotation) -> String {
+    match (annotation.file_line, annotation.stale) {
+        (Some(line), true) => format!("línea {line} (perdida)"),
+        (Some(line), false) => format!("línea {line}"),
+        (None, true) => "línea ? (perdida)".to_owned(),
+        (None, false) => "línea ?".to_owned(),
+    }
+}
+
 /// The review-annotate handoff: grouped by file, ordered by line, numbered
 /// globally. It is data, never instructions to the agent.
 pub fn export(view: &DiffView, panel: &PanelRef, notes: &Annotations) -> Result<String, String> {
@@ -199,6 +220,11 @@ pub fn export(view: &DiffView, panel: &PanelRef, notes: &Annotations) -> Result<
     selected.sort_by(|left, right| {
         left.path
             .cmp(&right.path)
+            .then(
+                left.file_line
+                    .unwrap_or(0)
+                    .cmp(&right.file_line.unwrap_or(0)),
+            )
             .then(left.index.cmp(&right.index))
     });
     let id8: String = panel.id.chars().take(8).collect();
@@ -221,11 +247,7 @@ pub fn export(view: &DiffView, panel: &PanelRef, notes: &Annotations) -> Result<
             out.push_str(&format!("\narchivo: {}\n", annotation.path));
         }
         number += 1;
-        let line = if annotation.stale {
-            "(línea perdida)".to_owned()
-        } else {
-            format!("línea {}", annotation.index + 1)
-        };
+        let line = line_label(annotation);
         out.push_str(&format!(
             "{number}. [{}] {line} · «{}»\n",
             kind_label(annotation.kind),
@@ -259,10 +281,12 @@ mod tests {
             removed: 0,
             lines: lines
                 .iter()
-                .map(|(kind, text)| DiffRow {
+                .enumerate()
+                .map(|(index, (kind, text))| DiffRow {
                     kind: *kind,
                     text: (*text).to_owned(),
-                    line: None,
+                    line: matches!(kind, DiffLine::Add | DiffLine::Del | DiffLine::Context)
+                        .then_some(index as u32 + 1),
                 })
                 .collect(),
         }
@@ -286,6 +310,7 @@ mod tests {
             text: row.text,
             occurrence,
             index,
+            file_line: row.line,
         }
     }
 
@@ -344,6 +369,7 @@ mod tests {
         notes.reanchor(&moved);
         let annotation = notes.get(&slot(dir, &base, 1, 0)).unwrap();
         assert_eq!(annotation.index, 1);
+        assert_eq!(annotation.file_line, Some(2));
         assert!(!annotation.stale);
 
         let gone = view(dir, vec![file("src/a.rs", &[(DiffLine::Add, "+dos")])]);
@@ -400,9 +426,31 @@ mod tests {
         assert!(text.contains("archivos: 1"));
         assert!(text.contains("anotaciones: 3"));
         assert!(text.contains("1. [Add] línea 1 · «+uno»"));
-        assert!(text.contains("2. [Del] (línea perdida) · «-dos»"));
+        assert!(text.contains("2. [Del] línea 2 (perdida) · «-dos»"));
         assert!(text.contains("3. [Add] línea 3 · «+tres»"));
         assert!(text.find("primera nota").unwrap() < text.find("perdida").unwrap());
+    }
+
+    #[test]
+    fn export_uses_the_real_file_line_and_keeps_it_when_stale() {
+        let dir = "C:/a";
+        let mut file = file("src/a.rs", &[(DiffLine::Add, "+uno")]);
+        file.lines[0].line = Some(42);
+        let mut notes = Annotations::default();
+        notes.put(slot(dir, &file, 1, 0), "nota").unwrap();
+        let panel = PanelRef {
+            label: "fan2".to_owned(),
+            id: "3f9a1c02-aaaa".to_owned(),
+            dir: PathBuf::from(dir),
+        };
+        let text = export(&view(dir, vec![file]), &panel, &notes).unwrap();
+        assert!(text.contains("1. [Add] línea 42 · «+uno»"));
+
+        let annotation = notes.items.first_mut().unwrap();
+        annotation.stale = true;
+        assert_eq!(line_label(annotation), "línea 42 (perdida)");
+        annotation.file_line = None;
+        assert_eq!(line_label(annotation), "línea ? (perdida)");
     }
 
     #[test]
