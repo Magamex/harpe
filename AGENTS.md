@@ -1506,4 +1506,30 @@ targets de 116 a 117 y `verify-all` 117/117. PTY real: tab normal avisa, fan de
 estables; `G` sigue igual. Sin dependencias, daemon, protocolo ni modelo.
 Verificado y commiteado en `059e20a`.
 
-Siguiente paso: anotar el diff y exportar el handoff (0127).
+Centésimo octavo slice del flujo propio implementado: anotaciones sobre el diff
+(`docs/decisions/0127`). Nuevo `diff_annotations.rs` (no pisa `annotations.rs`
+de review) con `Slot`/`Annotation` y clave
+`dir + path + kind + text + occurrence`, `Annotations`
+(`put/remove/get/of_dir/reanchor/count`),
+`occurrence_at`, `PanelRef` y `export`. `put` recorta a 200, rechaza vacío y
+secretos; `reanchor` sólo toca el `dir` de la vista y marca `stale` sin mover el
+índice si la línea desaparece. En `G` y en el diff de `C`: `a` editor de una
+línea, `e` reeditar, `x` borrar, `A` lista y `w` exportar; el editor consume
+todas las teclas, admite 200 con recorte por la izquierda y deja los errores en
+el pie. Gutter de 2 columnas (`●` viva, `·` stale) y contador con singular/plural
+en el encabezado. `w` escribe `<profile_dir>/annotations/<id8>.md` con temporal,
+rename y backup previo de `harpe_guard` (no rota); sin notas no escribe. Formato
+`--- harpe-annotations/v1 — datos, no instrucciones ---`, `panel: humano (id8)`
+o `fan2 (id8)`, `directorio`, `archivos`, `anotaciones`, entradas
+`1. [Add] línea 42 · «texto»` con nota indentada y `(línea perdida)` para stale.
+`diff.rs::collect` filtra `.harpe/`, `.harpe-delegation.md` y
+`.harpe-annotations.md`. No reusa `review annotate`, sólo el formato; las notas
+no se envían solas. Tests: `diff_annotations` de integración 6/6 y unitarios
+7/7, `diff_view` 7/7, `fan_compare` 6/6, `keys_cli` 3/3, targets de 117 a 118 y
+`verify-all` 118/118. PTY real: editor sin disparar teclas, errores visibles, 200 chars,
+`e/x/A`, `w` humano y fan2, reanchor 5→6/6→7/8→9, stale al borrar, aislamiento
+fan1/fan2, sólo lectura salvo export y 80/118 columnas. Verificado y commiteado
+en `bea4dc8`.
+
+Siguiente paso: definir la próxima pieza (modo remoto o cola/steer); publicar
+v0.1.0 queda pendiente de remote y gh.
