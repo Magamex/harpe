@@ -157,8 +157,8 @@ fn a_done_transition_sends_the_queued_line_and_keeps_the_session() {
 
         let mut queue = Queue::default();
         queue.enqueue("echo QUEUE_ONE").unwrap();
-        assert_eq!(decide(&mut queue, "Working", "Working"), Drain::None);
-        let Drain::Send(text) = decide(&mut queue, "Done", "Working") else {
+        assert_eq!(decide(&mut queue, "Working", "Working", false), Drain::None);
+        let Drain::Send(text) = decide(&mut queue, "Done", "Working", false) else {
             panic!("expected a send");
         };
         send_line(&mut attached, &text).await.unwrap();
@@ -198,13 +198,13 @@ fn two_messages_leave_one_per_transition() {
         let mut queue = Queue::default();
         queue.enqueue("echo FIRST_Q").unwrap();
         queue.enqueue("echo SECOND_Q").unwrap();
-        let Drain::Send(first) = decide(&mut queue, "Done", "Working") else {
+        let Drain::Send(first) = decide(&mut queue, "Done", "Working", false) else {
             panic!("first");
         };
         send_line(&mut attached, &first).await.unwrap();
-        assert_eq!(decide(&mut queue, "Done", "Done"), Drain::None);
-        assert_eq!(decide(&mut queue, "Working", "Done"), Drain::None);
-        let Drain::Send(second) = decide(&mut queue, "Done", "Working") else {
+        assert_eq!(decide(&mut queue, "Done", "Done", false), Drain::None);
+        assert_eq!(decide(&mut queue, "Working", "Done", false), Drain::None);
+        let Drain::Send(second) = decide(&mut queue, "Done", "Working", false) else {
             panic!("second");
         };
         send_line(&mut attached, &second).await.unwrap();
@@ -279,11 +279,11 @@ fn the_queue_keeps_five_messages_in_order_and_rejects_the_sixth() {
         "cola llena (5/5): enviá o borrá uno"
     );
     for index in 0..MAX_MESSAGES {
-        let Drain::Send(text) = decide(&mut queue, "Done", "Working") else {
+        let Drain::Send(text) = decide(&mut queue, "Done", "Working", false) else {
             panic!("missing message {index}");
         };
         assert_eq!(text, format!("m{index}"));
-        decide(&mut queue, "Working", "Done");
+        decide(&mut queue, "Working", "Done", false);
     }
     assert!(queue.is_empty());
 }

@@ -42,7 +42,8 @@ fn targets(ids: &[&str]) -> (Workspaces, Vec<fan::FanTarget>) {
         .map(|id| ((*id).to_owned(), info(id, "opencode", true)))
         .collect();
     let tokens = HashMap::new();
-    let targets = fan::targets(&tree, &infos, &tokens);
+    let paste: HashMap<String, bool> = ids.iter().map(|id| ((*id).to_owned(), true)).collect();
+    let targets = fan::targets(&tree, &infos, &tokens, &paste);
     (tree, targets)
 }
 
@@ -62,12 +63,12 @@ fn two_panels_receive_the_same_text_once() {
     }
     for id in &ids {
         let queue = queues.get_mut(id).unwrap();
-        assert_eq!(decide(queue, "Working", "Working"), Drain::None);
+        assert_eq!(decide(queue, "Working", "Working", true), Drain::None);
         assert_eq!(
-            decide(queue, "Done", "Working"),
+            decide(queue, "Done", "Working", true),
             Drain::Send("mismo mensaje".to_owned())
         );
-        assert_eq!(decide(queue, "Done", "Done"), Drain::None);
+        assert_eq!(decide(queue, "Done", "Done", true), Drain::None);
         assert!(queue.is_empty());
     }
 }
@@ -79,7 +80,7 @@ fn a_closed_panel_rejects_and_leaves_the_other_queue_alone() {
         ("aaa".to_owned(), info("aaa", "opencode", true)),
         ("bbb".to_owned(), info("bbb", "opencode", false)),
     ]);
-    let targets = fan::targets(&tree, &infos, &HashMap::new());
+    let targets = fan::targets(&tree, &infos, &HashMap::new(), &HashMap::new());
     let mut queues = HashMap::from([("aaa".to_owned(), Queue::default())]);
     assert!(matches!(
         plan(&targets, &queues, "hola"),
@@ -115,7 +116,7 @@ fn invalid_text_does_not_touch_any_queue() {
         ("aaa".to_owned(), Queue::default()),
         ("bbb".to_owned(), Queue::default()),
     ]);
-    for text in ["", "linea\nrota", "\u{1b}", &"x".repeat(501)] {
+    for text in ["", "linea\rrota", "\u{1b}", &"x".repeat(2_001)] {
         assert!(matches!(
             plan(&targets, &queues, text),
             Broadcast::Rejected(_)
@@ -142,7 +143,7 @@ fn broadcasting_does_not_change_the_tree_focus_tab_or_order() {
         .iter()
         .map(|id| ((*id).to_owned(), info(id, "opencode", true)))
         .collect();
-    let targets = fan::targets(&tree, &infos, &HashMap::new());
+    let targets = fan::targets(&tree, &infos, &HashMap::new(), &HashMap::new());
     let mut queues = HashMap::new();
     let Broadcast::Queued { text, ids } = plan(&targets, &queues, "hola") else {
         panic!("expected queued");

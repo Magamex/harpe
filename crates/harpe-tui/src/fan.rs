@@ -3,7 +3,7 @@
 //! Each entry owns one collected `DiffView`. The comparison never runs git and
 //! never writes: it only groups files by path and hashes their changed lines.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -30,6 +30,7 @@ pub struct FanTarget {
     pub id: String,
     pub label: String,
     pub problem: Option<String>,
+    pub supports_paste: bool,
 }
 
 /// Enumerate the active tab panels with the same labels the compare overlay
@@ -38,6 +39,7 @@ pub fn targets(
     tree: &Workspaces,
     infos: &std::collections::HashMap<String, SessionInfo>,
     tokens: &Tokens,
+    paste: &HashMap<String, bool>,
 ) -> Vec<FanTarget> {
     let mut rows: Vec<FanTarget> = tree
         .tab()
@@ -63,6 +65,7 @@ pub fn targets(
                 id: meta.id.clone(),
                 label,
                 problem,
+                supports_paste: paste.get(&meta.id).copied().unwrap_or(false),
             }
         })
         .collect();

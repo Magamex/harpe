@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::fan::FanTarget;
-use crate::queue::{validate, Queue, MAX_MESSAGE_CHARS};
+use crate::queue::{validate, Queue};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Broadcast {
@@ -15,9 +15,6 @@ pub enum Broadcast {
 pub fn plan(targets: &[FanTarget], queues: &HashMap<String, Queue>, text: &str) -> Broadcast {
     if targets.len() < 2 {
         return Broadcast::Rejected("difundir: el fan necesita 2 o más paneles".to_owned());
-    }
-    if text.trim().chars().count() > MAX_MESSAGE_CHARS {
-        return Broadcast::Rejected("difundir: el mensaje supera 500 caracteres".to_owned());
     }
     let text = match validate(text) {
         Ok(text) => text,
@@ -39,6 +36,13 @@ pub fn plan(targets: &[FanTarget], queues: &HashMap<String, Queue>, text: &str) 
             ));
         }
     }
+    if text.contains('\n') {
+        for target in targets {
+            if !target.supports_paste {
+                return Broadcast::Rejected(format!("difundir: {} no acepta pegado", target.label));
+            }
+        }
+    }
     Broadcast::Queued {
         text,
         ids: targets.iter().map(|target| target.id.clone()).collect(),
@@ -58,6 +62,7 @@ mod tests {
             id: id.to_owned(),
             label: label.to_owned(),
             problem: None,
+            supports_paste: true,
         }
     }
 
@@ -116,6 +121,7 @@ mod tests {
                 id: "b".to_owned(),
                 label: "fan2".to_owned(),
                 problem: Some("sin token".to_owned()),
+                supports_paste: true,
             },
         ];
         let queues = HashMap::new();
@@ -142,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn text_limits_reject_empty_controls_and_over_five_hundred() {
+    fn text_limits_reject_empty_controls_and_over_two_thousand() {
         let targets = [target("a", "fan1"), target("b", "fan2")];
         let queues = HashMap::new();
         assert!(matches!(
@@ -150,7 +156,7 @@ mod tests {
             Broadcast::Rejected(_)
         ));
         assert!(matches!(
-            plan(&targets, &queues, "a\nb"),
+            plan(&targets, &queues, "a\rb"),
             Broadcast::Rejected(_)
         ));
         assert!(matches!(
@@ -158,11 +164,37 @@ mod tests {
             Broadcast::Rejected(_)
         ));
         assert!(matches!(
-            plan(&targets, &queues, &"x".repeat(501)),
+            plan(&targets, &queues, &"x".repeat(2_001)),
             Broadcast::Rejected(_)
         ));
         assert!(matches!(
-            plan(&targets, &queues, &"x".repeat(500)),
+            plan(&targets, &queues, &"x".repeat(2_000)),
+            Broadcast::Queued { .. }
+        ));
+        assert!(matches!(
+            plan(&targets, &queues, "una\ndos"),
+            Broadcast::Queued { .. }
+        ));
+    }
+
+    #[test]
+    fn a_multiline_batch_needs_paste_on_every_target() {
+        let targets = [
+            target("a", "fan1"),
+            FanTarget {
+                id: "b".to_owned(),
+                label: "fan2".to_owned(),
+                problem: None,
+                supports_paste: false,
+            },
+        ];
+        let queues = HashMap::new();
+        assert_eq!(
+            plan(&targets, &queues, "una\ndos"),
+            Broadcast::Rejected("difundir: fan2 no acepta pegado".to_owned())
+        );
+        assert!(matches!(
+            plan(&targets, &queues, "una"),
             Broadcast::Queued { .. }
         ));
     }
@@ -178,7 +210,7 @@ mod tests {
             ("bbb".to_owned(), info("bbb", "claude", false, None, true)),
         ]);
         let tokens = HashMap::from([("aaa".to_owned(), "t".to_owned())]);
-        let targets = fan::targets(&tree, &infos, &tokens);
+        let targets = fan::targets(&tree, &infos, &tokens, &HashMap::new());
         assert_eq!(targets[0].label, "fan1");
         assert_eq!(targets[1].label, format!("claude {}", "bbb"));
         assert!(targets.iter().all(|target| target.problem.is_none()));
@@ -199,7 +231,7 @@ mod tests {
             ("ccc".to_owned(), info("ccc", "claude", false, None, false)),
         ]);
         let tokens = HashMap::new();
-        let targets = fan::targets(&tree, &infos, &tokens);
+        let targets = fan::targets(&tree, &infos, &tokens, &HashMap::new());
         assert_eq!(targets[0].problem.as_deref(), Some("sin token"));
         assert_eq!(targets[1].problem.as_deref(), Some("sin token"));
         assert_eq!(targets[2].problem.as_deref(), Some("sin panel"));
