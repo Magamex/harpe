@@ -1640,5 +1640,26 @@ ayuda y `harpe keys --view mux`; sin polling ni persistencia, `g` intacto y
 `Closed` quedan cubiertos por tests/código. Sin dependencias, daemon ni protocolo.
 Verificado y commiteado en `60652e0`.
 
-Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con broadcast, multilínea y
-bandeja; publicar sigue pendiente de remote y gh.
+Centésimo decimocuarto slice del flujo propio implementado: capacidades por panel
+(`docs/decisions/0133`). Nuevo `capabilities.rs` puro (`Source`, `Row`,
+`detect_agent`, `profile`, `rows`, `header`, `render`) con fuentes textuales
+`runtime`, `verificado`, `sin verificar`, `manual`, `comando`, `detector` y
+`mux`. `detect_agent` encuentra `opencode`/`claude`/`codex` en `cmd /c`, `npx`,
+`bash -lc` o `.exe` sin confundir un valor de opción (`--model sonnet`);
+`cmd.exe /k` o vacío dan `?`. Filas: agente, estado, pegado/mouse/foco/pantalla
+alterna/cursor (runtime), instrucciones y skills desde
+`harpe_instructions::resolve_target` y `harpe_skills::resolve_root` (`Ok` →
+`verificado`, `Err` → `manual`/`sin verificar`), prompt inicial, permisos,
+delegado, worktree y token; `modes: None` da `?`, nunca `no`. Sólo OpenCode queda
+`verificado`; Claude y Codex son manuales. `Prefijo + K` abre
+`capacidades · <label>` sobre el panel enfocado del tab activo, sin otro overlay;
+`r` relee los modos, `Esc/q` cierra, `j/k` no hacen nada y sin panel avisa
+`sin panel`. Ayuda y `harpe keys --view mux` suman `K capacidades`. Sin CLI ni
+protocolo. Tests: `capabilities` unitarios 6/6, `tests/capabilities` 5/5, lib
+100/100, `keys_cli` 3/3, targets de 122 a 123 y `verify-all` 123/123. PTY:
+OpenCode con filas verificadas, `cmd.exe /k` con `agente ?` y ninguna fila
+verificada, delegado con token, 80 columnas alineadas y `K` sin abrir con picker.
+Sin dependencias ni cambios de protocolo. Verificado y commiteado en `7d868db`.
+
+Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con capacidades y publicar
+cuando haya remote y gh.
