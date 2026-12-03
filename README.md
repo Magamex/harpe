@@ -84,6 +84,10 @@ marca las vivas (`●`) y las perdidas (`·`); `w` deja el handoff en
 `.harpe/annotations/<id8>.md` con backup y no envía nada al agente. Ver
 `docs/decisions/0127`.
 
+El diff numera líneas reales (la nueva en `+`/contexto, la vieja en `-`) y el
+handoff exporta esa línea; una nota cuyo texto ya no aparece sale `(perdida)` en
+la lista y el export. Ver `docs/decisions/0137`.
+
 `Prefijo + i` abre la cola de mensajes del panel enfocado: `Enter` encola sin
 enviar y el mensaje sale cuando el panel pasa a `Done` (uno por transición), o
 al pulsar `Enter` en la lista y confirmar `y/N` para enviarlo ya. La cola admite
