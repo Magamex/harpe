@@ -48,6 +48,8 @@ pub enum MuxAction {
     Output,
     /// Prefix + X: search all panels of the active tab.
     CrossSearch,
+    /// Prefix + Z: zoom the focused panel in the active tab.
+    Zoom,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -213,6 +215,7 @@ impl Prefix {
                 KeyCode::Char('Y') => MuxAction::TrustLevel,
                 KeyCode::Char('O') => MuxAction::Output,
                 KeyCode::Char('X') => MuxAction::CrossSearch,
+                KeyCode::Char('Z') => MuxAction::Zoom,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,

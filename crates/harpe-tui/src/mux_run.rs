@@ -65,7 +65,7 @@ use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
 };
-use crate::layout::LayoutMode;
+use crate::layout::{pty_size, LayoutMode};
 use crate::layout_store::{self, FILE_NAME};
 use crate::memory::{preview as memory_preview, with_memory};
 use crate::message::{self, KeyResult};
@@ -102,9 +102,6 @@ const SCROLLBACK: usize = 10_000;
 /// The PTY follows the pane size instead of keeping a full-terminal grid: a
 /// wide PTY clipped into a narrow pane shows half a TUI and hides what you
 /// type. Very narrow panes still get a usable floor and scroll horizontally.
-const MIN_PTY_COLS: u16 = 40;
-const MIN_PTY_ROWS: u16 = 24;
-
 struct Pane {
     client: Client,
     emu: Emulator,
@@ -1065,6 +1062,44 @@ fn output_options(area: Rect) -> output::Options {
     output::Options {
         max_cols: usize::from(help_rect(area, 18).width.saturating_sub(2)),
         ..output::Options::default()
+    }
+}
+
+/// Index of the zoom target in the active tab, if it still exists.
+pub fn zoom_index(tree: &Workspaces, zoom: &Option<String>) -> Option<usize> {
+    zoom.as_ref().and_then(|id| {
+        tree.tab()
+            .state
+            .panes
+            .iter()
+            .position(|meta| &meta.id == id)
+    })
+}
+
+/// Toggle zoom for one panel id.
+pub fn toggle_zoom(zoom: &mut Option<String>, id: &str) {
+    if zoom.as_deref() == Some(id) {
+        *zoom = None;
+    } else {
+        *zoom = Some(id.to_owned());
+    }
+}
+
+/// A zoom survives only while its pane stays in the active tab and keeps the
+/// focus. Tab changes, focus changes and removals drop it.
+pub fn prune_zoom(tree: &Workspaces, zoom: &mut Option<String>) {
+    let focused = tree
+        .tab()
+        .state
+        .panes
+        .get(tree.tab().state.focused)
+        .map(|meta| meta.id.as_str());
+    if zoom.as_deref() != focused {
+        *zoom = None;
+        return;
+    }
+    if zoom_index(tree, zoom).is_none() {
+        *zoom = None;
     }
 }
 
@@ -2061,6 +2096,7 @@ pub async fn run_mux(
 
     let mut pending_confirm: Option<String> = None;
     let mut pending_pass: Option<String> = None;
+    let mut zoom: Option<String> = None;
     let mut pending_text = false;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
@@ -2180,6 +2216,7 @@ pub async fn run_mux(
         }
 
         let now = Instant::now();
+        prune_zoom(&tree, &mut zoom);
         if last_state_poll.is_none_or(|when| now.duration_since(when) >= STATE_POLL) {
             let response = control
                 .request(request("session.list", json!({})))
@@ -4723,6 +4760,10 @@ pub async fn run_mux(
                         }
                         continue;
                     }
+                    if zoom.is_some() && key.code == KeyCode::Esc && !is_detach_chord(key) {
+                        zoom = None;
+                        continue;
+                    }
                     let action = prefix.handle(key);
                     match action {
                         MuxAction::PassThrough => {
@@ -4981,6 +5022,15 @@ pub async fn run_mux(
                                 scroll: 0,
                                 notice: None,
                             });
+                            continue;
+                        }
+                        MuxAction::Zoom => {
+                            let focused = tree.tab().state.focused;
+                            let Some(meta) = tree.tab().state.panes.get(focused) else {
+                                continue;
+                            };
+                            let id = meta.id.clone();
+                            toggle_zoom(&mut zoom, &id);
                             continue;
                         }
                         MuxAction::Inbox => {
@@ -5684,7 +5734,13 @@ pub async fn run_mux(
                             continue;
                         }
                         let rects = tree.tab().state.rects(body);
-                        if let Some(rect) = rects.get(focused).copied().map(pane_area) {
+                        let zoomed = zoom_index(&tree, &zoom);
+                        let rect = if zoomed == Some(focused) {
+                            Some(body)
+                        } else {
+                            rects.get(focused).copied()
+                        };
+                        if let Some(rect) = rect.map(pane_area) {
                             let (top, bottom, max_col) = copy_bounds(&panes[focused].snapshot);
                             let point = point_at(
                                 mouse.column,
@@ -5734,8 +5790,19 @@ pub async fn run_mux(
 
                     // Hover and other mouse kinds never change focus. They are
                     // still forwarded to the focused pane so scroll works there.
-                    let rects = tree.tab().state.rects(body);
-                    let index = if click {
+                    let mut rects = tree.tab().state.rects(body);
+                    let zoomed = zoom_index(&tree, &zoom);
+                    if let Some(index) = zoomed {
+                        if let Some(rect) = rects.get_mut(index) {
+                            *rect = body;
+                        }
+                    }
+                    let index = if let Some(index) = zoomed {
+                        if !body.contains(Position::new(mouse.column, mouse.row)) {
+                            continue;
+                        }
+                        index
+                    } else if click {
                         tree.tab()
                             .state
                             .pane_at(mouse.column, mouse.row, body)
@@ -5860,11 +5927,19 @@ pub async fn run_mux(
         let active_tab = tree.workspaces[tree.active].active;
         let layout = tree.tab().state.layout;
         let metas = &tree.tab().state.panes;
-        let rects = tree.tab().state.rects(body);
-        for (index, (pane, rect)) in panes.iter_mut().zip(&rects).enumerate() {
-            let inner = pane_area(*rect);
+        let zoomed = zoom_index(&tree, &zoom);
+        let mut rects = tree.tab().state.rects(body);
+        if let Some(index) = zoomed {
+            if let Some(rect) = rects.get_mut(index) {
+                *rect = body;
+            }
+        }
+        let visible = crate::layout::visible_rects(layout, body, metas.len(), zoomed);
+        for &(index, rect) in &visible {
+            let pane = &mut panes[index];
+            let inner = pane_area(rect);
             if should_resize(infos.get(&metas[index].id).map(|info| info.alive)) {
-                let (width, height) = pty_size(*rect, (cols, rows));
+                let (width, height) = pty_size(rect, (cols, rows));
                 if pane.cols != width || pane.rows != height {
                     // The emulator must use the same geometry as the child:
                     // with a 204-column grid decoding an 89-column redraw,
@@ -5938,8 +6013,9 @@ pub async fn run_mux(
                 frame.render_widget(Paragraph::new(CLOSE_TAB_LABEL).style(button_style), close);
                 frame.render_widget(Paragraph::new(right_label).alignment(Alignment::Right), ws);
 
-                for (index, (pane, rect)) in panes.iter().zip(&rects).enumerate() {
-                    let inner = pane_area(*rect);
+                for &(index, rect) in &visible {
+                    let pane = &panes[index];
+                    let inner = pane_area(rect);
                     if inner.width > 0 && inner.height > 0 {
                         paint_frame_area_viewport(
                             frame,
@@ -6051,7 +6127,7 @@ pub async fn run_mux(
                             .borders(Borders::ALL)
                             .title(title)
                             .border_style(border),
-                        *rect,
+                        rect,
                     );
                 }
                 // The visible cursor is the focused pane's, at its viewport
@@ -7847,24 +7923,6 @@ fn axis_offset(cursor: u16, view: u16, live: u16, current: u16) -> u16 {
         current
     };
     next.min(max)
-}
-
-/// Size advertised to a live child. Narrow panes clip the viewport instead of
-/// forcing the TUI to redraw at an unreadable width.
-fn pty_size(rect: Rect, terminal: (u16, u16)) -> (u16, u16) {
-    let width = rect
-        .width
-        .saturating_sub(2)
-        .max(1)
-        .max(MIN_PTY_COLS)
-        .min(terminal.0);
-    let height = rect
-        .height
-        .saturating_sub(2)
-        .max(1)
-        .max(MIN_PTY_ROWS)
-        .min(terminal.1);
-    (width, height)
 }
 
 /// Returns true when this chunk turned focus reporting (mode 1004) on.

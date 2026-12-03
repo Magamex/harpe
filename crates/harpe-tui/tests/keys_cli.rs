@@ -50,6 +50,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "Y confianza",
         "O salida",
         "X buscar en el tab",
+        "Z zoom",
         "m/M mueve",
         "</> mueve",
         ",/. reordena",

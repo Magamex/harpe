@@ -148,3 +148,94 @@ pub fn compute_layout(mode: LayoutMode, area: Rect, count: usize) -> Vec<Rect> {
         }
     }
 }
+
+/// Size advertised to a live child. Narrow panes clip the viewport instead of
+/// forcing the TUI to redraw at an unreadable width.
+pub const MIN_PTY_COLS: u16 = 40;
+pub const MIN_PTY_ROWS: u16 = 24;
+
+pub fn pty_size(rect: Rect, terminal: (u16, u16)) -> (u16, u16) {
+    let width = rect
+        .width
+        .saturating_sub(2)
+        .max(1)
+        .max(MIN_PTY_COLS)
+        .min(terminal.0);
+    let height = rect
+        .height
+        .saturating_sub(2)
+        .max(1)
+        .max(MIN_PTY_ROWS)
+        .min(terminal.1);
+    (width, height)
+}
+
+/// Rects to draw for one tab. A valid zoom index gets the whole body; anything
+/// else falls back to the normal layout, including invalid/stale indices.
+pub fn visible_rects(
+    mode: LayoutMode,
+    area: Rect,
+    count: usize,
+    zoom: Option<usize>,
+) -> Vec<(usize, Rect)> {
+    match zoom {
+        Some(index) if index < count => vec![(index, area)],
+        _ => compute_layout(mode, area, count)
+            .into_iter()
+            .enumerate()
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body() -> Rect {
+        Rect::new(0, 1, 120, 40)
+    }
+
+    #[test]
+    fn a_valid_zoom_is_the_single_full_body_rect() {
+        let visible = visible_rects(LayoutMode::EvenHorizontal, body(), 3, Some(1));
+        assert_eq!(visible, vec![(1, body())]);
+    }
+
+    #[test]
+    fn zoom_keeps_the_focused_panel_index() {
+        let visible = visible_rects(LayoutMode::Tiled, body(), 4, Some(3));
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].0, 3);
+    }
+
+    #[test]
+    fn leaving_zoom_restores_every_layout_rect() {
+        let normal = visible_rects(LayoutMode::MainVertical, body(), 4, None);
+        let layout = compute_layout(LayoutMode::MainVertical, body(), 4);
+        assert_eq!(normal.len(), 4);
+        assert_eq!(
+            normal.into_iter().map(|(_, rect)| rect).collect::<Vec<_>>(),
+            layout
+        );
+    }
+
+    #[test]
+    fn an_invalid_zoom_index_falls_back_without_panicking() {
+        let visible = visible_rects(LayoutMode::EvenVertical, body(), 2, Some(9));
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].0, 0);
+        assert_eq!(visible[1].0, 1);
+    }
+
+    #[test]
+    fn an_empty_tab_or_zero_area_has_no_rects() {
+        assert!(visible_rects(LayoutMode::Tiled, body(), 0, Some(0)).is_empty());
+        assert!(visible_rects(LayoutMode::Tiled, Rect::new(0, 1, 0, 0), 2, None).is_empty());
+    }
+
+    #[test]
+    fn a_tiny_zoom_rect_still_uses_the_pty_minimum() {
+        assert_eq!(pty_size(Rect::new(0, 1, 10, 5), (80, 24)), (40, 24));
+        assert_eq!(pty_size(Rect::new(0, 1, 120, 40), (200, 60)), (118, 38));
+    }
+}
