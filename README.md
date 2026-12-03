@@ -78,6 +78,12 @@ una fila por panel con archivos y líneas, y debajo hasta 12 rutas que difieren 
 están en un solo panel. `j`/`k` elige, `Enter`/`Tab` abre el diff de ese panel,
 `r` refresca y `Esc`/`q` cierra; no hay merge. Ver `docs/decisions/0126`.
 
+En el diff de `G` o `C`, `a` anota la línea enfocada, `e` reedita, `x` borra,
+`A` lista las notas y `w` exporta. La nota admite 200 caracteres y el gutter
+marca las vivas (`●`) y las perdidas (`·`); `w` deja el handoff en
+`.harpe/annotations/<id8>.md` con backup y no envía nada al agente. Ver
+`docs/decisions/0127`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.
