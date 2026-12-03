@@ -139,6 +139,8 @@ aparece en `session.list`.
 
 Después del trabajo:
 
+- `G` abre el diff del panel (su worktree si es delegado; el cwd del mux si es
+  humano); `n`/`p` cambia de archivo, `y` copia la ruta y `Esc` cierra.
 - `b` sobre la fila delegada (lista de sesiones o inventario) retira el
   worktree; si el panel está vivo y el mux conserva su token, lo cierra y
   después borra.

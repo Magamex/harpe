@@ -68,6 +68,11 @@ se repite para enviarlo al PTY (`--prefix ctrl-a` lo cambia). El PTY sigue el ta
 paneles angostos. `Done` significa "idle esperando input": esas sesiones sí se
 redimensionan; solo un proceso muerto conserva su último frame.
 
+`Prefijo + G` abre el diff del panel enfocado, de sólo lectura: usa el worktree
+si el panel es delegado y el cwd del mux si es humano. Muestra archivos, líneas
+y estado con topes (6.000 líneas o 512 KB de parche, 1.500 por archivo); `n`/`p`
+cambia de archivo, `y` copia la ruta y `Esc` cierra. Ver `docs/decisions/0125`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.
