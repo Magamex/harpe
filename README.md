@@ -86,7 +86,9 @@ marca las vivas (`●`) y las perdidas (`·`); `w` deja el handoff en
 
 El diff numera líneas reales (la nueva en `+`/contexto, la vieja en `-`) y el
 handoff exporta esa línea; una nota cuyo texto ya no aparece sale `(perdida)` en
-la lista y el export. Ver `docs/decisions/0137`.
+la lista y el export. `L` copia `archivo:línea` de la fila actual y, en la lista
+`A`, `y` copia la nota seleccionada (sólo la ruta si está `(perdida)`). Ver
+`docs/decisions/0137` y `docs/decisions/0139`.
 
 `Prefijo + i` abre la cola de mensajes del panel enfocado: `Enter` encola sin
 enviar y el mensaje sale cuando el panel pasa a `Done` (uno por transición), o
