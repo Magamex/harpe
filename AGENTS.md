@@ -1755,4 +1755,24 @@ dígitos alineados, anotación 100/42, reanchor 100→101, stale sin marca, Del 
 fan `igual`. Sin daemon, protocolo ni emulador. Verificado y commiteado en
 `8b72da5`.
 
-Siguiente paso: zoom de panel (0138).
+Centésimo decimonoveno slice del flujo propio implementado: zoom de panel
+(`docs/decisions/0138`). `Prefijo + Z` alterna el zoom del panel enfocado a todo
+el cuerpo del tab, con la barra visible; sale con `Z` o `Esc` sin overlay, una
+`Z` suelta se escribe y con otro overlay `Esc` lo cierra primero. Estado
+`zoom: Option<String>` en memoria por tab, no persistido, podado al cambiar de
+tab, mover el foco o cerrar/desaparecer el panel. `layout::visible_rects` devuelve
+sólo el rect del ampliado y `pty_size` es geometría pura (mínimo 40×24, recorte al
+terminal): sólo el panel ampliado se redimensiona (143×57 en la prueba); los
+ocultos conservan `cols/rows` y no refluyen, y al salir se restauran los rects
+exactos (143×37, 71×24, 70×24), foco y orden. En zoom el mouse usa coordenadas
+locales del ampliado, la barra sigue y no hay clics a ocultos; a 80 columnas el
+zoom es 78×27 y al volver 40×26; a 118/120, 118×37. Ayuda y
+`harpe keys --view mux` suman `Z zoom`. Tests: `zoom` 5/5, geometría 6/6, lib
+142/142, `keys_cli` 3/3, targets de 127 a 128 y `verify-all` 128/128. PTY: entrar
+y salir con `Z`/`Esc`, escribir en el ampliado, oculto sin refluir, overlays
+encima, poda por foco/tab/cierre, mouse local, 80/118 columnas y regresiones de
+`G`/`C`/`i`/`B`/`I`/`K`/`O`/`X`/`Y`/`P`/`g`. Sin dependencias, daemon, protocolo
+ni PTY ajeno. Verificado y commiteado en `da61fd3`.
+
+Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con números de línea y zoom,
+y publicar cuando haya remote y gh.
