@@ -144,6 +144,9 @@ Si lanzaste un fan (varios comandos en `D`), `Prefijo+C` compara los worktrees:
 difunde el mismo mensaje a sus paneles: `y/N` confirma y cada cola lo envía al
 quedar idle.
 
+En la cola o en la difusión, `Enter` agrega una línea y `F2` envía; un prompt
+multilínea sólo va a paneles que aceptan pegado.
+
 Después del trabajo:
 
 - `G` abre el diff del panel (su worktree si es delegado; el cwd del mux si es

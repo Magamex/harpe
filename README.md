@@ -95,6 +95,12 @@ descarta al cerrar el panel. Ver `docs/decisions/0128`.
 uno o una cola está llena, no encola nada), confirma con `y/N` y encola en cada
 cola; no envía, cada una drena al quedar idle. Ver `docs/decisions/0130`.
 
+En la cola y en la difusión, `Enter` agrega una línea y `F2` envía; el borrador
+admite 2.000 caracteres y 40 líneas. Un mensaje multilínea sólo va a paneles que
+declaran bracketed paste (2004); sin ese modo se rechaza al encolar
+(`el panel no acepta pegado`) y una línea sigue igual. Ver
+`docs/decisions/0131`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.
