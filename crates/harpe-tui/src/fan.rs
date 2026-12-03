@@ -5,9 +5,14 @@
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use harpe_server::session::SessionInfo;
+
+use crate::agents::label as agent_label;
 use crate::diff::{DiffFile, DiffLine, DiffView};
+use crate::panel_trust::Tokens;
+use crate::workspaces::Workspaces;
 
 /// One panel of the fan, already collected (or failed with a reason).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +22,74 @@ pub struct FanEntry {
     pub dir: Option<PathBuf>,
     pub view: Option<DiffView>,
     pub problem: Option<String>,
+}
+
+/// One panel of the active fan tab, before any git work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FanTarget {
+    pub id: String,
+    pub label: String,
+    pub problem: Option<String>,
+}
+
+/// Enumerate the active tab panels with the same labels the compare overlay
+/// uses. This is pure: no git, no files, no session.list.
+pub fn targets(
+    tree: &Workspaces,
+    infos: &std::collections::HashMap<String, SessionInfo>,
+    tokens: &Tokens,
+) -> Vec<FanTarget> {
+    tree.tab()
+        .state
+        .panes
+        .iter()
+        .map(|meta| {
+            let info = infos.get(&meta.id);
+            let dir = match info {
+                Some(info) if info.delegated => info.worktree.as_deref(),
+                _ => None,
+            };
+            let label = entry_label(&meta.id, &meta.label, info, dir);
+            let problem = match info {
+                None => Some("sin panel".to_owned()),
+                Some(info) if !info.alive => Some("sin panel".to_owned()),
+                Some(info) if info.delegated && !tokens.contains_key(&meta.id) => {
+                    Some("sin token".to_owned())
+                }
+                _ => None,
+            };
+            FanTarget {
+                id: meta.id.clone(),
+                label,
+                problem,
+            }
+        })
+        .collect()
+}
+
+/// Same label rules as `Prefijo+C`: `fanN` from the worktree suffix, else
+/// `<command or label> <id8>`.
+pub fn entry_label(
+    id: &str,
+    pane_label: &str,
+    info: Option<&SessionInfo>,
+    dir: Option<&Path>,
+) -> String {
+    if let Some(name) = dir
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+    {
+        if let Some((_, suffix)) = name.rsplit_once("-fan") {
+            if !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit()) {
+                return format!("fan{suffix}");
+            }
+        }
+    }
+    let base = info
+        .map(|info| agent_label(&info.command, id))
+        .unwrap_or_else(|| pane_label.to_owned());
+    let short: String = id.chars().take(8).collect();
+    format!("{base} {short}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

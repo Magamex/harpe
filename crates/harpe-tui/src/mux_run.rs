@@ -34,9 +34,7 @@ use ratatui::Terminal;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
-use crate::agents::{
-    format_bytes, label as agent_label, resource_level, resource_style, state_icon,
-};
+use crate::agents::{format_bytes, resource_level, resource_style, state_icon};
 use crate::annotations::{
     marker_with as annotation_marker_for, observe as observe_annotations, AnnotationSeverity,
     AnnotationStatus, AnnotationWatcher,
@@ -282,44 +280,38 @@ pub(crate) fn clip_tail(text: &str, width: usize) -> String {
 fn collect_fan_entries(
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
     mux_cwd: Option<&Path>,
 ) -> (Vec<FanEntry>, u128) {
     let started = Instant::now();
     let mut entries = Vec::new();
-    for meta in &tree.tab().state.panes {
-        let info = infos.get(&meta.id);
+    for target in crate::fan::targets(tree, infos, tokens) {
+        let info = infos.get(&target.id);
         let dir = match info {
             Some(info) if info.delegated => info.worktree.clone(),
             Some(_) => mux_cwd.map(Path::to_path_buf),
             None => None,
         };
-        let label = fan_entry_label(&meta.id, &meta.label, info, dir.as_deref());
-        let mut problem = None;
-        let view = if info.is_none() {
-            problem = Some("sin panel".to_owned());
-            None
+        let (view, problem) = if target.problem.is_some() {
+            (None, target.problem)
         } else if let Some(dir) = &dir {
             if !dir.exists() {
-                problem = Some("sin worktree".to_owned());
-                None
+                (None, Some("sin worktree".to_owned()))
             } else {
                 let view = collect_diff(dir);
-                if view
+                let problem = view
                     .notes
                     .iter()
                     .any(|note| note.contains("repositorio git"))
-                {
-                    problem = Some("no es un repositorio git".to_owned());
-                }
-                Some(view)
+                    .then(|| "no es un repositorio git".to_owned());
+                (Some(view), problem)
             }
         } else {
-            problem = Some("sin worktree".to_owned());
-            None
+            (None, Some("sin worktree".to_owned()))
         };
         entries.push(FanEntry {
-            label,
-            id: meta.id.clone(),
+            label: target.label,
+            id: target.id,
             dir,
             view,
             problem,
@@ -334,21 +326,7 @@ pub fn fan_entry_label(
     info: Option<&SessionInfo>,
     dir: Option<&Path>,
 ) -> String {
-    if let Some(name) = dir
-        .and_then(|dir| dir.file_name())
-        .and_then(|name| name.to_str())
-    {
-        if let Some((_, suffix)) = name.rsplit_once("-fan") {
-            if !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit()) {
-                return format!("fan{suffix}");
-            }
-        }
-    }
-    let base = info
-        .map(|info| agent_label(&info.command, id))
-        .unwrap_or_else(|| pane_label.to_owned());
-    let short: String = id.chars().take(8).collect();
-    format!("{base} {short}")
+    crate::fan::entry_label(id, pane_label, info, dir)
 }
 
 fn diff_slot(state: &DiffState) -> Option<Slot> {
@@ -2261,8 +2239,12 @@ pub async fn run_mux(
                                     }
                                 }
                                 KeyCode::Char('r') => {
-                                    let (entries, ms) =
-                                        collect_fan_entries(&tree, &infos, mux_cwd.as_deref());
+                                    let (entries, ms) = collect_fan_entries(
+                                        &tree,
+                                        &infos,
+                                        tokens,
+                                        mux_cwd.as_deref(),
+                                    );
                                     for entry in &entries {
                                         if let Some(view) = &entry.view {
                                             diff_notes.reanchor(view);
@@ -4152,7 +4134,7 @@ pub async fn run_mux(
                                 continue;
                             }
                             let (entries, elapsed_ms) =
-                                collect_fan_entries(&tree, &infos, mux_cwd.as_deref());
+                                collect_fan_entries(&tree, &infos, tokens, mux_cwd.as_deref());
                             let rows = compare_fans(&entries);
                             let summary = fan_summary(&rows);
                             fan_compare = Some(FanCompareState {
