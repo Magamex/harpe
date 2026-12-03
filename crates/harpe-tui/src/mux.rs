@@ -30,6 +30,8 @@ pub enum MuxAction {
     FocusNotice,
     /// Prefix + h: open the bounded notice history.
     History,
+    /// Prefix + G: read-only diff of the focused panel's directory.
+    Diff,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -186,6 +188,7 @@ impl Prefix {
                 KeyCode::Char('f' | 'F') => MuxAction::ToggleFlow,
                 KeyCode::Char('g') => MuxAction::FocusNotice,
                 KeyCode::Char('h') => MuxAction::History,
+                KeyCode::Char('G') => MuxAction::Diff,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,

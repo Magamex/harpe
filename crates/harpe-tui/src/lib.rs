@@ -7,6 +7,7 @@ pub mod command;
 pub mod compose;
 pub mod copy;
 pub mod delegation;
+pub mod diff;
 pub mod fanout;
 pub mod help;
 pub mod history;
