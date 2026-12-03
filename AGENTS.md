@@ -1774,5 +1774,20 @@ encima, poda por foco/tab/cierre, mouse local, 80/118 columnas y regresiones de
 `G`/`C`/`i`/`B`/`I`/`K`/`O`/`X`/`Y`/`P`/`g`. Sin dependencias, daemon, protocolo
 ni PTY ajeno. Verificado y commiteado en `da61fd3`.
 
-Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con números de línea y zoom,
-y publicar cuando haya remote y gh.
+Centésimo vigésimo slice del flujo propio implementado: copiar path:línea
+(`docs/decisions/0139`). En el diff (`G` y el modo diff de `C`), `L` copia
+`<path>:<línea real>` de la fila actual; si `DiffRow.line` es `None`
+(`Hunk`/`Meta`/binario) avisa `esta línea no tiene número` y no copia, y `y` sigue
+copiando sólo la ruta. En la lista `A`, `y` copia la anotación seleccionada: viva
+→ `<path>:<file_line>`, `stale` → sólo `<path>`; sin selección no copia, y el
+aviso `copiado: …` vive en el pie de la lista y se limpia al entrar/salir. El
+helper puro `diff_annotations::line_ref(path, Option<u32>)` y `diff_line_ref`
+comparten formato; el portapapeles queda en el mux y no se abre archivo ni editor
+ni se toca el PTY. Pies del diff y lista y ayuda (`L ruta:línea`) actualizados.
+Tests: `path_line` nuevo 5/5, `diff_numbers` 6/6, `diff_annotations` 6/6,
+`annotations` 8/8, lib 143/143, `keys_cli` 3/3, targets de 128 a 129 y
+`verify-all` 129/129. PTY: `L` con `big.txt:42`, avisos en Hunk/`index`/binario,
+fan `f.txt:42` sin mover foco, `A` viva y stale, pies a 80 columnas. Sin
+dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `00462b8`.
+
+Siguiente paso: filtrar anotaciones (A3).
