@@ -113,6 +113,12 @@ inicial con su fuente (`runtime`, `verificado`, `manual` o `?`), más permisos,
 delegación y token. `r` refresca. No inventa: sólo OpenCode está verificado y
 `?` no es `no`. Ver `docs/decisions/0133`.
 
+`Prefijo + Y` cambia la confianza de entrada de un panel delegado: `asistido`
+(pide la primera vez), `autónomo 15 min` (pase con badge `[pase 14m]`) o
+`manual` (los controles piden siempre). Gobierna sólo la entrada que Harpe
+reenvía; no son los permisos del agente, y un panel humano no se gatea. Ver
+`docs/decisions/0134`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.
