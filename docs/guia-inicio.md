@@ -121,6 +121,7 @@ harpe keys --view mux
 - `Y` sube un pase de 15 min o baja a manual; en manual `Ctrl+C` pide siempre.
 - `O` abre la salida reciente filtrada; `t` alterna cruda y `w` guarda el log
   crudo.
+- `X` busca en todos los paneles del tab; `Enter` salta al panel/línea.
 - `h` abre el historial de avisos del mux.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.
