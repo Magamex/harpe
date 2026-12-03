@@ -9,7 +9,8 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas
 que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
-comparación del fan, anotaciones y cola de mensajes.
+comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea y
+bandeja de entrada.
 
 ### Añadido
 
@@ -35,10 +36,21 @@ comparación del fan, anotaciones y cola de mensajes.
   borran, `A` lista y `w` exporta un handoff a `.harpe/annotations/<id8>.md` con
   backup. El anclaje es por texto y ocurrencia, marca las notas perdidas como
   `stale` y no envía nada al agente.
-- **Cola de mensajes por panel.** `Prefijo+i` encola hasta 5 mensajes de 500
-  caracteres y drena uno por transición `Working → Done` del panel enfocado;
-  `Enter` en la lista hace steer inmediato con `y/N`. El indicador `· N en cola`
-  vive en el título y la cola se descarta al cerrar o morir el panel.
+- **Cola de mensajes por panel.** `Prefijo+i` encola mensajes de hasta 2.000
+  caracteres y 40 líneas y drena uno por transición `Working → Done` de cada
+  panel adjunto; `Enter` inserta línea y `F2` encola. `Enter` en la lista hace
+  steer inmediato con `y/N`. El indicador `· N en cola` vive en el título y la
+  cola se descarta al cerrar o morir el panel.
+- **Difusión al fan.** `Prefijo+B` manda el mismo mensaje a los paneles del tab
+  fan con preflight todo-o-nada: si uno no está disponible o tiene la cola
+  llena, no recibe ninguno; cada cola lo envía cuando su panel queda idle.
+- **Mensajes multilínea.** Los editores de la cola y la difusión comparten
+  `Enter` para nueva línea y `F2` para enviar, con 2.000 caracteres/40 líneas.
+  El envío usa bracketed paste sólo en paneles que lo declaran y rechaza el
+  multilínea en los que no.
+- **Bandeja de entrada.** `Prefijo+I` lista, desde cualquier tab, los paneles que
+  esperan permiso, error, cola sin drenar o cierre delegado, con prioridad,
+  `workspace/tab` y salto al panel con `Enter`.
 
 ### Cambiado
 
@@ -60,7 +72,7 @@ comparación del fan, anotaciones y cola de mensajes.
 
 ### Calidad
 
-- Suite de **119 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **122 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
