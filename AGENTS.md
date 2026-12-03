@@ -1461,5 +1461,26 @@ por la política de privacidad del modelo por defecto): leyó la skill, corrió
 `server list` y devolvió sesiones y límites 3/3/2. Verificado y commiteado en
 `e5fb6d2`.
 
-Siguiente paso: definir la siguiente pieza; Fase 0 queda cerrada en lo
-verificable.
+Centésimo sexto slice del flujo propio implementado: diff del panel en el mux
+(`docs/decisions/0125`). Nuevo `Prefijo + G`: overlay de sólo lectura con el
+diff del panel enfocado, sólo sin picker/ayuda/copia/historial/búsqueda/diff. Usa
+el `info.worktree` si el panel es delegado y `mux_cwd` si es humano (el daemon no
+publica `cwd`); sin directorio avisa `diff: no sé el directorio del panel`. Nuevo
+`diff.rs` puro (`DiffView`, `DiffFile`, `Status`, `DiffLine`; `collect` nunca
+falla y `parse_patch` no invoca git) con git de lectura
+(`status --porcelain=v1 --untracked-files=all` y
+`diff HEAD --no-color --no-ext-diff --no-textconv -M`, `core.quotepath=false`,
+fallback sin `HEAD`); no toca índice ni archivos. Topes
+6.000 líneas/512 KB de parche y 1.500 por archivo, preview de no rastreados
+(120 líneas/16 KB, máximo 25) y detección de binario. Render con título
+`diff: <ruta>` recortado por `clip_tail`, resumen `N archivos · +A −R`, lista de
+6 filas con `▸` y pie `j/k n/p g/G r y · Esc`; teclas `j/k`, flechas, PgUp/PgDn,
+`g/G`, `n/p`, `r`, `y`, `Esc`/`q`. Sin repo o sin git degrada a
+`no es un repositorio git` una sola vez. Tests: unitarios de `diff` 4/4,
+`diff_view` nuevo 7/7, `keys_cli` 3/3, targets de 115 a 116 y `verify-all`
+116/116. PTY real a 80/118 columnas: delegado usa su worktree, `n/p` mueve la
+marca, 3.000 líneas cortan con marcador y el índice/`git status` quedan
+idénticos. Sin dependencias nuevas ni daemon/protocolo/modelo. Verificado y
+commiteado en `0cc9542`.
+
+Siguiente paso: comparar los paneles del fan (0126) y anotar el diff (0127).
