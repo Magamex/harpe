@@ -58,6 +58,7 @@ use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpStat
 use crate::history::{
     age_label, detail_lines as history_lines, visible as history_visible, NoticeEntry, NoticeLog,
 };
+use crate::inbox::{self, InboxRow};
 use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
@@ -513,6 +514,28 @@ fn attachable(info: &SessionInfo, tokens: &Tokens) -> bool {
     info.alive && (!info.delegated || tokens.contains_key(&info.id))
 }
 
+/// Why an inbox row cannot be focused yet, using the same rules as `g`.
+fn inbox_jump_problem(
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
+    id: &str,
+) -> Option<&'static str> {
+    let Some(info) = infos.get(id) else {
+        return Some("sin panel");
+    };
+    if !info.alive {
+        return Some("sesión cerrada");
+    }
+    if !attachable(info, tokens) {
+        return Some("sin token");
+    }
+    if tree.locate_session(id).is_none() {
+        return Some("sin panel");
+    }
+    None
+}
+
 /// Explain why the initial tree has no panels. Pure so the CLI can fail before
 /// entering the alternate screen and the tests can cover each cause.
 pub fn empty_tree_reason(
@@ -893,6 +916,11 @@ struct BroadcastUi {
     editor: message::Editor,
     pending: Option<(String, Vec<String>)>,
     notice: Option<String>,
+}
+
+struct InboxUi {
+    rows: Vec<InboxRow>,
+    cursor: usize,
 }
 
 /// Whether at least one panel still shows the review piece, including its
@@ -1791,6 +1819,7 @@ pub async fn run_mux(
     let mut queues: HashMap<String, Queue> = HashMap::new();
     let mut queue_ui: Option<QueueUi> = None;
     let mut broadcast_ui: Option<BroadcastUi> = None;
+    let mut inbox_ui: Option<InboxUi> = None;
     let mut prev_states: HashMap<String, String> = HashMap::new();
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -2021,6 +2050,56 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if inbox_ui.is_some() && !is_detach_chord(key) {
+                        let mut ui = inbox_ui.take().expect("checked");
+                        let mut close = false;
+                        match key.code {
+                            KeyCode::Esc | KeyCode::Char('q') => close = true,
+                            KeyCode::Char('j') | KeyCode::Down => {
+                                let shown = ui.rows.len().min(inbox::MAX_ROWS);
+                                ui.cursor = (ui.cursor + 1).min(shown.saturating_sub(1));
+                            }
+                            KeyCode::Char('k') | KeyCode::Up => {
+                                ui.cursor = ui.cursor.saturating_sub(1);
+                            }
+                            KeyCode::Char('r') => {
+                                ui.rows = inbox::collect(&tree, &infos, &steps, &queues);
+                                let shown = ui.rows.len().min(inbox::MAX_ROWS);
+                                ui.cursor = ui.cursor.min(shown.saturating_sub(1));
+                            }
+                            KeyCode::Enter => {
+                                let row = ui.rows.get(ui.cursor).cloned();
+                                if let Some(row) = row {
+                                    if let Some(reason) =
+                                        inbox_jump_problem(&tree, &infos, tokens, &row.id)
+                                    {
+                                        set_notice(
+                                            &mut notice,
+                                            format!("no se puede saltar: {reason}"),
+                                        );
+                                    } else {
+                                        close = true;
+                                        tree.focus_session(&row.id);
+                                        reattach_active(
+                                            &mut panes,
+                                            &mut tree,
+                                            pipe,
+                                            &infos,
+                                            tokens,
+                                            (cols, rows),
+                                            terminal_focused,
+                                        )
+                                        .await?;
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        if !close {
+                            inbox_ui = Some(ui);
+                        }
+                        continue;
+                    }
                     if broadcast_ui.is_some() && !is_detach_chord(key) {
                         let mut ui = broadcast_ui.take().expect("checked");
                         let mut close = false;
@@ -4182,6 +4261,27 @@ pub async fn run_mux(
                             help.open();
                             continue;
                         }
+                        MuxAction::Inbox => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || inbox_ui.is_some()
+                                || rename.is_some()
+                            {
+                                continue;
+                            }
+                            inbox_ui = Some(InboxUi {
+                                rows: inbox::collect(&tree, &infos, &steps, &queues),
+                                cursor: 0,
+                            });
+                            continue;
+                        }
                         MuxAction::Broadcast => {
                             if picker.is_some()
                                 || help.open
@@ -6164,6 +6264,57 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, footer_y, inner_width, 1),
                             );
                         }
+                    }
+                }
+
+                if let Some(ui) = &inbox_ui {
+                    let rect = help_rect(area, 13);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    let footer_y = rect.y + rect.height - 1;
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(format!(" Bandeja · {} pendientes ", ui.rows.len())),
+                        rect,
+                    );
+                    let start_y = rect.y + 1;
+                    let (shown, extra) = inbox::visible(&ui.rows);
+                    if shown.is_empty() {
+                        frame.render_widget(
+                            Paragraph::new(inbox::EMPTY_TEXT)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, start_y, inner_width, 1),
+                        );
+                    } else {
+                        for (offset, row) in shown.iter().enumerate() {
+                            let text = row.line();
+                            let mut style = Style::default().fg(Color::Gray);
+                            if offset == ui.cursor {
+                                style = style.add_modifier(Modifier::REVERSED);
+                            }
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(&text, inner_width))
+                                    .style(style),
+                                Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+                            );
+                        }
+                    }
+                    let extra_text = inbox::footer(extra);
+                    let controls = "j/k · Enter salta · r refresca · Esc cierra";
+                    let footer = if extra_text.is_empty() {
+                        controls.to_owned()
+                    } else {
+                        format!("{extra_text} · {controls}")
+                    };
+                    if rect.height >= 3 {
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(&footer, inner_width))
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                        );
                     }
                 }
 

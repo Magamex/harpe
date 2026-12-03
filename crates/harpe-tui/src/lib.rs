@@ -15,6 +15,7 @@ pub mod fan;
 pub mod fanout;
 pub mod help;
 pub mod history;
+pub mod inbox;
 pub mod input;
 pub mod layout;
 pub mod layout_store;

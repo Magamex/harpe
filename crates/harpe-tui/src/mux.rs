@@ -38,6 +38,8 @@ pub enum MuxAction {
     Queue,
     /// Prefix + B: broadcast one message to the fan panels.
     Broadcast,
+    /// Prefix + I: pending-work inbox across all workspaces and tabs.
+    Inbox,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -198,6 +200,7 @@ impl Prefix {
                 KeyCode::Char('C') => MuxAction::Compare,
                 KeyCode::Char('i') => MuxAction::Queue,
                 KeyCode::Char('B') => MuxAction::Broadcast,
+                KeyCode::Char('I') => MuxAction::Inbox,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,

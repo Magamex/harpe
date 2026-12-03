@@ -1,0 +1,357 @@
+//! Pending-work inbox across every workspace and tab.
+//!
+//! The rows are derived only from the last polled `SessionInfo`, the already
+//! filtered workflow steps and the local queues. Nothing is persisted and the
+//! inbox never polls by itself or talks to the daemon.
+
+use std::collections::HashMap;
+
+use harpe_server::session::SessionInfo;
+use harpe_workflow::NextKind;
+
+use crate::agents::label as agent_label;
+use crate::queue::Queue;
+use crate::workspaces::Workspaces;
+
+/// Rows shown before the `+N más` footer.
+pub const MAX_ROWS: usize = 12;
+pub const EMPTY_TEXT: &str = "nada pendiente";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Permission,
+    Error,
+    Queued { count: usize, waiting: bool },
+    Closed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboxRow {
+    pub id: String,
+    pub label: String,
+    pub place: String,
+    pub reasons: Vec<Reason>,
+}
+
+/// Text of one reason. Queued work says `(espera)` until the panel is `Done`.
+pub fn reason_text(reason: &Reason) -> String {
+    match reason {
+        Reason::Permission => "permiso".to_owned(),
+        Reason::Error => "error".to_owned(),
+        Reason::Queued { count, waiting } if *waiting => {
+            format!("{count} en cola (espera)")
+        }
+        Reason::Queued { count, .. } => format!("{count} en cola"),
+        Reason::Closed => "cerrado".to_owned(),
+    }
+}
+
+impl InboxRow {
+    pub fn summary(&self) -> String {
+        self.reasons
+            .iter()
+            .map(reason_text)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// Exact overlay row: reasons, label and `workspace/tab`.
+    pub fn line(&self) -> String {
+        format!("{} · {} · {}", self.summary(), self.label, self.place)
+    }
+}
+
+/// Footer suffix when more rows exist than the panel can show.
+pub fn footer(extra: usize) -> String {
+    if extra == 0 {
+        String::new()
+    } else {
+        format!("+{extra} más")
+    }
+}
+
+fn rank(row: &InboxRow) -> u8 {
+    row.reasons
+        .iter()
+        .map(|reason| match reason {
+            Reason::Permission => 0,
+            Reason::Error => 1,
+            Reason::Queued { .. } => 2,
+            Reason::Closed => 3,
+        })
+        .min()
+        .unwrap_or(4)
+}
+
+/// Walk the whole tree, including hidden tabs and workspaces, and keep only
+/// panels with a pending reason. Ties follow workspace, tab, position and id.
+pub fn collect(
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    steps: &HashMap<String, NextKind>,
+    queues: &HashMap<String, Queue>,
+) -> Vec<InboxRow> {
+    let mut rows: Vec<(u8, usize, usize, usize, InboxRow)> = Vec::new();
+    for (workspace_index, workspace) in tree.workspaces.iter().enumerate() {
+        for (tab_index, tab) in workspace.tabs.iter().enumerate() {
+            for (pane_index, pane) in tab.state.panes.iter().enumerate() {
+                let info = infos.get(&pane.id);
+                let state = info.map(|info| info.state.as_str()).unwrap_or_default();
+                let queued = queues.get(&pane.id).map_or(0, Queue::len);
+                let mut reasons = Vec::new();
+                if info.is_some_and(|info| info.needs_decision)
+                    || steps.get(&pane.id) == Some(&NextKind::Decide)
+                {
+                    reasons.push(Reason::Permission);
+                }
+                if state == "Error" {
+                    reasons.push(Reason::Error);
+                }
+                if queued > 0 {
+                    reasons.push(Reason::Queued {
+                        count: queued,
+                        waiting: state != "Done",
+                    });
+                }
+                if state == "Closed" && (info.is_some_and(|info| info.delegated) || queued > 0) {
+                    reasons.push(Reason::Closed);
+                }
+                if reasons.is_empty() {
+                    continue;
+                }
+                let short: String = pane.id.chars().take(8).collect();
+                let label = info
+                    .map(|info| format!("{} {short}", agent_label(&info.command, &pane.id)))
+                    .unwrap_or(short);
+                let row = InboxRow {
+                    id: pane.id.clone(),
+                    label,
+                    place: format!("{}/{}", workspace.name, tab.name),
+                    reasons,
+                };
+                let priority = rank(&row);
+                rows.push((priority, workspace_index, tab_index, pane_index, row));
+            }
+        }
+    }
+    rows.sort_by(|left, right| {
+        (left.0, left.1, left.2, left.3, &left.4.id).cmp(&(
+            right.0,
+            right.1,
+            right.2,
+            right.3,
+            &right.4.id,
+        ))
+    });
+    rows.into_iter().map(|(_, _, _, _, row)| row).collect()
+}
+
+/// First `MAX_ROWS` rows plus how many were left out.
+pub fn visible(rows: &[InboxRow]) -> (&[InboxRow], usize) {
+    let shown = rows.len().min(MAX_ROWS);
+    (&rows[..shown], rows.len() - shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::parse_tab_spec;
+    use harpe_server::resources::ResourceUsage;
+
+    fn info(id: &str, state: &str, delegated: bool, needs_decision: bool) -> SessionInfo {
+        SessionInfo {
+            id: id.to_owned(),
+            command: vec!["opencode".to_owned()],
+            alive: true,
+            cols: 80,
+            rows: 24,
+            state: state.to_owned(),
+            needs_decision,
+            lines: 1,
+            bytes: 16,
+            limit_lines: 10_000,
+            pid: None,
+            usage: ResourceUsage::default(),
+            delegated,
+            worktree: delegated.then(|| std::path::PathBuf::from("C:/repo-fan1")),
+            repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
+        }
+    }
+
+    fn tree(specs: &[&str]) -> Workspaces {
+        Workspaces::from_specs(
+            specs
+                .iter()
+                .enumerate()
+                .map(|(index, spec)| parse_tab_spec(spec, index + 1).unwrap())
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn permission_and_a_pending_message_share_one_row() {
+        let tree = tree(&["ws/fan-1:aaa,bbb"]);
+        let mut infos = HashMap::from([(
+            "aaa".to_owned(),
+            info("aaa", "WaitingPermission", false, true),
+        )]);
+        infos.insert("bbb".to_owned(), info("bbb", "Working", false, false));
+        let mut steps = HashMap::new();
+        steps.insert("aaa".to_owned(), NextKind::Decide);
+        let mut queues: HashMap<String, Queue> = HashMap::new();
+        queues
+            .entry("aaa".to_owned())
+            .or_default()
+            .enqueue("uno")
+            .unwrap();
+        let rows = collect(&tree, &infos, &steps, &queues);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "aaa");
+        assert_eq!(
+            rows[0].reasons,
+            vec![
+                Reason::Permission,
+                Reason::Queued {
+                    count: 1,
+                    waiting: true
+                }
+            ]
+        );
+        assert_eq!(rows[0].summary(), "permiso · 1 en cola (espera)");
+    }
+
+    #[test]
+    fn a_stale_notice_without_a_reason_does_not_enter() {
+        let tree = tree(&["ws/uno:aaa"]);
+        let infos = HashMap::from([
+            ("aaa".to_owned(), info("aaa", "Working", false, false)),
+            ("viejo".to_owned(), info("viejo", "Done", false, true)),
+        ]);
+        let rows = collect(&tree, &infos, &HashMap::new(), &HashMap::new());
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn an_error_without_a_queue_enters_and_working_without_reasons_does_not() {
+        let tree = tree(&["ws/fan-1:aaa,bbb"]);
+        let infos = HashMap::from([
+            ("aaa".to_owned(), info("aaa", "Error", false, false)),
+            ("bbb".to_owned(), info("bbb", "Working", false, false)),
+        ]);
+        let rows = collect(&tree, &infos, &HashMap::new(), &HashMap::new());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "aaa");
+        assert_eq!(rows[0].reasons, vec![Reason::Error]);
+    }
+
+    #[test]
+    fn closed_humans_do_not_enter_but_delegated_or_queued_ones_do() {
+        let tree = tree(&["ws/fan-1:hum,del,que"]);
+        let infos = HashMap::from([
+            ("hum".to_owned(), info("hum", "Closed", false, false)),
+            ("del".to_owned(), info("del", "Closed", true, false)),
+            ("que".to_owned(), info("que", "Closed", false, false)),
+        ]);
+        let mut queues: HashMap<String, Queue> = HashMap::new();
+        queues
+            .entry("que".to_owned())
+            .or_default()
+            .enqueue("uno")
+            .unwrap();
+        let rows = collect(&tree, &infos, &HashMap::new(), &queues);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.id != "hum"));
+        let delegated = rows.iter().find(|row| row.id == "del").unwrap();
+        assert_eq!(delegated.reasons, vec![Reason::Closed]);
+        let queued = rows.iter().find(|row| row.id == "que").unwrap();
+        assert_eq!(
+            queued.reasons,
+            vec![
+                Reason::Queued {
+                    count: 1,
+                    waiting: true
+                },
+                Reason::Closed
+            ]
+        );
+    }
+
+    #[test]
+    fn priority_then_workspace_tab_position_and_id_is_stable() {
+        let tree = tree(&["w1/fan-1:aaa,bbb", "w1/otro:ccc,ddd", "w2/fan-2:eee,fff"]);
+        let infos = HashMap::from([
+            ("aaa".to_owned(), info("aaa", "Working", false, false)),
+            ("bbb".to_owned(), info("bbb", "Error", false, false)),
+            ("ccc".to_owned(), info("ccc", "Working", false, false)),
+            ("ddd".to_owned(), info("ddd", "Working", false, true)),
+            ("eee".to_owned(), info("eee", "Working", false, false)),
+            ("fff".to_owned(), info("fff", "Working", false, false)),
+        ]);
+        let mut queues: HashMap<String, Queue> = HashMap::new();
+        queues
+            .entry("aaa".to_owned())
+            .or_default()
+            .enqueue("uno")
+            .unwrap();
+        queues
+            .entry("eee".to_owned())
+            .or_default()
+            .enqueue("uno")
+            .unwrap();
+        queues
+            .entry("fff".to_owned())
+            .or_default()
+            .enqueue("uno")
+            .unwrap();
+        let rows = collect(&tree, &infos, &HashMap::new(), &queues);
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        // Permission first, then error, then queues in tree order.
+        assert_eq!(ids, vec!["ddd", "bbb", "aaa", "eee", "fff"]);
+    }
+
+    #[test]
+    fn queued_waiting_follows_done_and_a_session_without_a_panel_is_absent() {
+        let tree = tree(&["ws/fan-1:aaa,bbb"]);
+        let infos = HashMap::from([
+            ("aaa".to_owned(), info("aaa", "Working", false, false)),
+            ("bbb".to_owned(), info("bbb", "Done", false, false)),
+            (
+                "sinpanel".to_owned(),
+                info("sinpanel", "Working", false, true),
+            ),
+        ]);
+        let mut queues: HashMap<String, Queue> = HashMap::new();
+        queues
+            .entry("aaa".to_owned())
+            .or_default()
+            .enqueue("uno")
+            .unwrap();
+        queues
+            .entry("bbb".to_owned())
+            .or_default()
+            .enqueue("dos")
+            .unwrap();
+        let rows = collect(&tree, &infos, &HashMap::new(), &queues);
+        assert_eq!(rows.len(), 2);
+        let aaa = rows.iter().find(|row| row.id == "aaa").unwrap();
+        assert_eq!(
+            aaa.reasons,
+            vec![Reason::Queued {
+                count: 1,
+                waiting: true
+            }]
+        );
+        assert_eq!(aaa.summary(), "1 en cola (espera)");
+        let bbb = rows.iter().find(|row| row.id == "bbb").unwrap();
+        assert_eq!(
+            bbb.reasons,
+            vec![Reason::Queued {
+                count: 1,
+                waiting: false
+            }]
+        );
+        assert_eq!(bbb.summary(), "1 en cola");
+        assert!(rows.iter().all(|row| row.id != "sinpanel"));
+    }
+}
