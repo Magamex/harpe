@@ -40,6 +40,7 @@ use crate::annotations::{
     AnnotationStatus, AnnotationWatcher,
 };
 use crate::broadcast::{self as broadcast_plan, Broadcast};
+use crate::capabilities::{self, Row as CapabilityRow};
 use crate::command::split_command_line;
 use crate::compose::{compose as compose_prompt, delegation_summary};
 use crate::copy::{
@@ -330,6 +331,44 @@ pub fn fan_entry_label(
     dir: Option<&Path>,
 ) -> String {
     crate::fan::entry_label(id, pane_label, info, dir)
+}
+
+/// Re-read one panel's capabilities. `r` calls this again so the modes come
+/// from the attached pane, never from a stale copy.
+fn capabilities_snapshot(
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    tokens: &Tokens,
+    panes: &[Pane],
+    id: &str,
+) -> Result<(String, String, Vec<CapabilityRow>), &'static str> {
+    let index = tree
+        .tab()
+        .state
+        .panes
+        .iter()
+        .position(|meta| meta.id == id)
+        .ok_or("sin panel")?;
+    let meta = &tree.tab().state.panes[index];
+    let pane = panes.get(index).ok_or("sin panel")?;
+    let info = infos.get(id).ok_or("sin panel")?;
+    if !info.alive {
+        return Err("sin panel");
+    }
+    let dir = if info.delegated {
+        info.worktree.as_deref()
+    } else {
+        None
+    };
+    let label = fan_entry_label(id, &meta.label, Some(info), dir);
+    let agent = capabilities::detect_agent(&info.command);
+    let rows = capabilities::rows(
+        Some(info),
+        agent.as_deref(),
+        Some(&pane.snapshot.modes),
+        tokens.contains_key(id),
+    )?;
+    Ok((label, capabilities::header(info), rows))
 }
 
 fn diff_slot(state: &DiffState) -> Option<Slot> {
@@ -921,6 +960,14 @@ struct BroadcastUi {
 struct InboxUi {
     rows: Vec<InboxRow>,
     cursor: usize,
+}
+
+struct CapabilitiesUi {
+    id: Option<String>,
+    label: String,
+    header: String,
+    rows: Vec<CapabilityRow>,
+    notice: Option<String>,
 }
 
 /// Whether at least one panel still shows the review piece, including its
@@ -1820,6 +1867,7 @@ pub async fn run_mux(
     let mut queue_ui: Option<QueueUi> = None;
     let mut broadcast_ui: Option<BroadcastUi> = None;
     let mut inbox_ui: Option<InboxUi> = None;
+    let mut capabilities_ui: Option<CapabilitiesUi> = None;
     let mut prev_states: HashMap<String, String> = HashMap::new();
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -2050,6 +2098,40 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if capabilities_ui.is_some() && !is_detach_chord(key) {
+                        let mut ui = capabilities_ui.take().expect("checked");
+                        let mut close = false;
+                        match key.code {
+                            KeyCode::Esc | KeyCode::Char('q') => close = true,
+                            KeyCode::Char('r') => match ui.id.as_deref() {
+                                Some(id) => {
+                                    match capabilities_snapshot(&tree, &infos, tokens, &panes, id) {
+                                        Ok((label, header, rows)) => {
+                                            ui.label = label;
+                                            ui.header = header;
+                                            ui.rows = rows;
+                                            ui.notice = None;
+                                        }
+                                        Err(error) => {
+                                            ui.rows.clear();
+                                            ui.header.clear();
+                                            ui.notice = Some(error.to_owned());
+                                        }
+                                    }
+                                }
+                                None => {
+                                    ui.rows.clear();
+                                    ui.header.clear();
+                                    ui.notice = Some("sin panel".to_owned());
+                                }
+                            },
+                            _ => {}
+                        }
+                        if !close {
+                            capabilities_ui = Some(ui);
+                        }
+                        continue;
+                    }
                     if inbox_ui.is_some() && !is_detach_chord(key) {
                         let mut ui = inbox_ui.take().expect("checked");
                         let mut close = false;
@@ -4282,6 +4364,57 @@ pub async fn run_mux(
                             });
                             continue;
                         }
+                        MuxAction::Capabilities => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || inbox_ui.is_some()
+                                || capabilities_ui.is_some()
+                                || rename.is_some()
+                            {
+                                continue;
+                            }
+                            let focused = tree.tab().state.focused;
+                            let id = tree
+                                .tab()
+                                .state
+                                .panes
+                                .get(focused)
+                                .map(|meta| meta.id.clone());
+                            let (label, header, rows, notice) = match id.as_deref() {
+                                None => (
+                                    "sin panel".to_owned(),
+                                    String::new(),
+                                    Vec::new(),
+                                    Some("sin panel".to_owned()),
+                                ),
+                                Some(id) => {
+                                    match capabilities_snapshot(&tree, &infos, tokens, &panes, id) {
+                                        Ok((label, header, rows)) => (label, header, rows, None),
+                                        Err(error) => (
+                                            "sin panel".to_owned(),
+                                            String::new(),
+                                            Vec::new(),
+                                            Some(error.to_owned()),
+                                        ),
+                                    }
+                                }
+                            };
+                            capabilities_ui = Some(CapabilitiesUi {
+                                id,
+                                label,
+                                header,
+                                rows,
+                                notice,
+                            });
+                            continue;
+                        }
                         MuxAction::Broadcast => {
                             if picker.is_some()
                                 || help.open
@@ -6264,6 +6397,54 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, footer_y, inner_width, 1),
                             );
                         }
+                    }
+                }
+
+                if let Some(ui) = &capabilities_ui {
+                    let count = if ui.notice.is_some() {
+                        1
+                    } else {
+                        1 + ui.rows.len()
+                    };
+                    let rect = help_rect(area, count + 1);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    let footer_y = rect.y + rect.height - 1;
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(format!(" capacidades · {} ", ui.label)),
+                        rect,
+                    );
+                    let start_y = rect.y + 1;
+                    if let Some(notice) = &ui.notice {
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(notice, inner_width))
+                                .style(Style::default().fg(Color::Red)),
+                            Rect::new(rect.x + 1, start_y, inner_width, 1),
+                        );
+                    } else {
+                        let lines = capabilities::render(&ui.header, &ui.rows, inner_width);
+                        for (offset, line) in lines.iter().enumerate() {
+                            let style = if offset == 0 {
+                                Style::default().fg(Color::Yellow)
+                            } else {
+                                Style::default().fg(Color::Gray)
+                            };
+                            frame.render_widget(
+                                Paragraph::new(line.clone()).style(style),
+                                Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+                            );
+                        }
+                    }
+                    if rect.height >= 3 {
+                        frame.render_widget(
+                            Paragraph::new("r refresca · Esc/q cierra")
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                        );
                     }
                 }
 

@@ -165,7 +165,7 @@ pub fn mux_help_lines(prefix: &str) -> Vec<String> {
         " P             prompt compuesto, con y/N".to_owned(),
         " s             guardar layout, con y/N".to_owned(),
         " g decisión · h historial · G diff".to_owned(),
-        " C comparar · i cola · B difundir · I bandeja".to_owned(),
+        " C comparar · i cola · B difundir · I bandeja · K capacidades".to_owned(),
         "Salida".to_owned(),
         " d             desadjuntar del mux".to_owned(),
         " q · Esc       salir del mux".to_owned(),

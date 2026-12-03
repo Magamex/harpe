@@ -40,6 +40,8 @@ pub enum MuxAction {
     Broadcast,
     /// Prefix + I: pending-work inbox across all workspaces and tabs.
     Inbox,
+    /// Prefix + K: capabilities of the focused panel.
+    Capabilities,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -201,6 +203,7 @@ impl Prefix {
                 KeyCode::Char('i') => MuxAction::Queue,
                 KeyCode::Char('B') => MuxAction::Broadcast,
                 KeyCode::Char('I') => MuxAction::Inbox,
+                KeyCode::Char('K') => MuxAction::Capabilities,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,
