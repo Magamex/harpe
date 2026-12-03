@@ -9,8 +9,8 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas
 que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
-comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea y
-bandeja de entrada.
+comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea,
+bandeja de entrada y capacidades por panel.
 
 ### Añadido
 
@@ -51,6 +51,10 @@ bandeja de entrada.
 - **Bandeja de entrada.** `Prefijo+I` lista, desde cualquier tab, los paneles que
   esperan permiso, error, cola sin drenar o cierre delegado, con prioridad,
   `workspace/tab` y salto al panel con `Enter`.
+- **Capacidades por panel.** `Prefijo+K` muestra, con la fuente de cada dato, qué
+  soporta el panel: modos runtime (pegado, mouse, foco, pantalla alterna) y
+  convenciones verificadas sólo donde el repo las probó. Lo desconocido es `?`,
+  no una promesa.
 
 ### Cambiado
 
@@ -72,7 +76,7 @@ bandeja de entrada.
 
 ### Calidad
 
-- Suite de **122 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **123 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
