@@ -183,6 +183,8 @@ fn the_gutter_aligns_three_to_six_digit_numbers_within_sixty_four_columns() {
         editor: None,
         list: false,
         cursor: 0,
+        filter: "",
+        editing_filter: false,
     };
     for (max_line, expected) in [(42u32, " 42 "), (1000u32, "1000 "), (100_000u32, "100000 ")] {
         let state = DiffState {
@@ -255,6 +257,8 @@ fn the_annotation_list_uses_the_real_file_line() {
         editor: None,
         list: true,
         cursor: 0,
+        filter: "",
+        editing_filter: false,
     };
     let mut terminal = Terminal::new(TestBackend::new(64, 20)).unwrap();
     terminal

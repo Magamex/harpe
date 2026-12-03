@@ -33,6 +33,8 @@ pub struct DiffUi<'a> {
     pub editor: Option<&'a AnnotationEditor>,
     pub list: bool,
     pub cursor: usize,
+    pub filter: &'a str,
+    pub editing_filter: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,18 +159,32 @@ pub fn render(
     } else {
         format!(" · {annotation_count} anotaciones")
     };
-    frame.render_widget(
-        Paragraph::new(fit_diff(
-            &format!("{total_files} archivos · +{added} −{removed}{annotation_note}{summary_note}"),
-            inner_width,
-        ))
-        .style(Style::default().fg(Color::Yellow)),
-        Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
-    );
+    if !ui.list {
+        frame.render_widget(
+            Paragraph::new(fit_diff(
+                &format!(
+                    "{total_files} archivos · +{added} −{removed}{annotation_note}{summary_note}"
+                ),
+                inner_width,
+            ))
+            .style(Style::default().fg(Color::Yellow)),
+            Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+        );
+    }
 
     if ui.list {
         let footer_y = rect.y + rect.height - 1;
-        let items = ui.annotations.of_dir(&state.view.dir);
+        let all = ui.annotations.of_dir(&state.view.dir);
+        let items = crate::diff_annotations::filter_annotations(&all, ui.filter);
+        let mut header = format!("anotaciones · {}/{}", items.len(), all.len());
+        if !ui.filter.is_empty() {
+            header.push_str(&format!(" · filtro: {}", ui.filter));
+        }
+        frame.render_widget(
+            Paragraph::new(fit_diff(&header, inner_width))
+                .style(Style::default().fg(Color::Yellow)),
+            Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+        );
         let start_y = rect.y + 2;
         let available = usize::from(footer_y.saturating_sub(start_y));
         let start = ui.cursor.saturating_sub(available.saturating_sub(1));
@@ -189,15 +205,24 @@ pub fn render(
             );
         }
         if items.is_empty() {
+            let text = if all.is_empty() {
+                "sin anotaciones"
+            } else {
+                "sin coincidencias"
+            };
             frame.render_widget(
-                Paragraph::new("sin anotaciones").style(Style::default().fg(Color::Gray)),
+                Paragraph::new(text).style(Style::default().fg(Color::Gray)),
                 Rect::new(rect.x + 1, start_y, inner_width, 1),
             );
         }
         if rect.height >= 3 {
-            let footer = notice
-                .map(str::to_owned)
-                .unwrap_or_else(|| "j/k · x borra · y ruta:línea · Esc vuelve".to_owned());
+            let footer = if ui.editing_filter {
+                format!("filtro: {} · Enter aplica · Esc limpia", ui.filter)
+            } else {
+                notice.map(str::to_owned).unwrap_or_else(|| {
+                    "j/k · / filtra · x borra · y ruta:línea · Esc vuelve".to_owned()
+                })
+            };
             frame.render_widget(
                 Paragraph::new(fit_diff(&footer, inner_width))
                     .alignment(Alignment::Center)

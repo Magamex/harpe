@@ -276,6 +276,28 @@ fn kind_label(kind: DiffLine) -> &'static str {
     }
 }
 
+/// Case-insensitive filter over path, note, kind label and real line. The
+/// directory is intentionally excluded.
+pub fn filter_annotations<'a>(items: &[&'a Annotation], query: &str) -> Vec<&'a Annotation> {
+    let needle = query.to_lowercase();
+    if needle.is_empty() {
+        return items.to_vec();
+    }
+    items
+        .iter()
+        .copied()
+        .filter(|annotation| {
+            annotation.path.to_lowercase().contains(&needle)
+                || annotation.note.to_lowercase().contains(&needle)
+                || kind_label(annotation.kind).to_lowercase().contains(&needle)
+                || annotation
+                    .file_line
+                    .map(|line| line.to_string())
+                    .is_some_and(|line| line.contains(&needle))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,6 +352,47 @@ mod tests {
             line_ref(r"C:\carpeta con espacio\a.rs", Some(7)),
             r"C:\carpeta con espacio\a.rs:7"
         );
+    }
+
+    #[test]
+    fn filtering_matches_path_note_kind_and_line_case_insensitively() {
+        let dir = "C:/a";
+        let file = file(
+            "src/a.rs",
+            &[
+                (DiffLine::Add, "+uno"),
+                (DiffLine::Del, "-dos"),
+                (DiffLine::Context, " tres"),
+            ],
+        );
+        let mut notes = Annotations::default();
+        notes.put(slot(dir, &file, 1, 0), "primera").unwrap();
+        notes
+            .put(slot(dir, &file, 1, 1), "segunda del cuidado")
+            .unwrap();
+        notes.put(slot(dir, &file, 1, 2), "tercera").unwrap();
+        let items = notes.of_dir(Path::new(dir));
+        assert_eq!(filter_annotations(&items, "A.RS").len(), 3);
+        assert_eq!(filter_annotations(&items, "CUIDADO").len(), 1);
+        assert_eq!(filter_annotations(&items, "del").len(), 1);
+        assert_eq!(filter_annotations(&items, "context").len(), 1);
+        assert_eq!(filter_annotations(&items, "2").len(), 1);
+        assert_eq!(filter_annotations(&items, "C:/A").len(), 0);
+    }
+
+    #[test]
+    fn an_empty_filter_returns_everything_and_a_miss_keeps_order() {
+        let dir = "C:/a";
+        let file = file(
+            "src/a.rs",
+            &[(DiffLine::Add, "+uno"), (DiffLine::Del, "-dos")],
+        );
+        let mut notes = Annotations::default();
+        notes.put(slot(dir, &file, 1, 0), "primera").unwrap();
+        notes.put(slot(dir, &file, 1, 1), "segunda").unwrap();
+        let items = notes.of_dir(Path::new(dir));
+        assert_eq!(filter_annotations(&items, "").len(), 2);
+        assert!(filter_annotations(&items, "missing").is_empty());
     }
 
     #[test]

@@ -440,6 +440,8 @@ fn annotation_key(
     cursor: &mut usize,
     notice: &mut Option<String>,
     copy: &mut Option<String>,
+    filter: &mut String,
+    editing: &mut bool,
 ) -> bool {
     if let Some(mut current) = editor.take() {
         match code {
@@ -470,10 +472,45 @@ fn annotation_key(
         return true;
     }
     if *list {
-        let items = notes.of_dir(&state.view.dir);
+        let all = notes.of_dir(&state.view.dir);
+        if *editing {
+            let mut changed = false;
+            match code {
+                KeyCode::Enter => *editing = false,
+                KeyCode::Esc => {
+                    filter.clear();
+                    *editing = false;
+                    *cursor = 0;
+                    changed = true;
+                }
+                KeyCode::Backspace => {
+                    changed = filter.pop().is_some();
+                }
+                KeyCode::Char(ch)
+                    if !ch.is_control() && !ch.is_whitespace() && filter.chars().count() < 64 =>
+                {
+                    filter.push(ch);
+                    changed = true;
+                }
+                _ => {}
+            }
+            if changed {
+                let items = annotation_notes::filter_annotations(&all, filter);
+                *cursor = (*cursor).min(items.len().saturating_sub(1));
+            }
+            return true;
+        }
+        let items = annotation_notes::filter_annotations(&all, filter);
         match code {
             KeyCode::Esc => {
                 *list = false;
+                filter.clear();
+                *editing = false;
+                *cursor = 0;
+                *notice = None;
+            }
+            KeyCode::Char('/') | KeyCode::Char('f') => {
+                *editing = true;
                 *notice = None;
             }
             KeyCode::Char('j') | KeyCode::Down => {
@@ -494,7 +531,9 @@ fn annotation_key(
                         file_line: annotation.file_line,
                     };
                     notes.remove(&slot);
-                    *cursor = cursor.saturating_sub(1);
+                    let remaining = notes.of_dir(&state.view.dir);
+                    let items = annotation_notes::filter_annotations(&remaining, filter);
+                    *cursor = (*cursor).min(items.len().saturating_sub(1));
                     *notice = Some("anotación borrada".to_owned());
                 }
             }
@@ -518,6 +557,8 @@ fn annotation_key(
         KeyCode::Char('A') => {
             *list = true;
             *cursor = 0;
+            filter.clear();
+            *editing = false;
             *notice = None;
             true
         }
@@ -2158,6 +2199,8 @@ pub async fn run_mux(
     let mut diff_editor: Option<AnnotationEditor> = None;
     let mut diff_annotation_list = false;
     let mut diff_annotation_cursor = 0_usize;
+    let mut diff_annotation_filter = String::new();
+    let mut diff_annotation_editing = false;
     let mut diff_export: Option<PathBuf> = None;
     let mut fan_compare: Option<FanCompareState> = None;
     let mut queues: HashMap<String, Queue> = HashMap::new();
@@ -2921,6 +2964,8 @@ pub async fn run_mux(
                                 &mut diff_annotation_cursor,
                                 &mut fan.diff_notice,
                                 &mut copy,
+                                &mut diff_annotation_filter,
+                                &mut diff_annotation_editing,
                             );
                             if let Some(text) = copy.take() {
                                 match copy::write_clipboard(&text).await {
@@ -3036,6 +3081,8 @@ pub async fn run_mux(
                                 fan.diff_notice = None;
                                 diff_editor = None;
                                 diff_annotation_list = false;
+                                diff_annotation_filter.clear();
+                                diff_annotation_editing = false;
                                 diff_export = None;
                             } else if !close {
                                 fan.diff = Some(state);
@@ -3062,6 +3109,8 @@ pub async fn run_mux(
                                             fan.diff_notice = None;
                                             diff_editor = None;
                                             diff_annotation_list = false;
+                                            diff_annotation_filter.clear();
+                                            diff_annotation_editing = false;
                                             diff_export = None;
                                         }
                                     }
@@ -3110,6 +3159,8 @@ pub async fn run_mux(
                             &mut diff_annotation_cursor,
                             &mut diff_notice,
                             &mut copy,
+                            &mut diff_annotation_filter,
+                            &mut diff_annotation_editing,
                         );
                         if !handled {
                             match key.code {
@@ -3168,6 +3219,8 @@ pub async fn run_mux(
                                                 state.line = 0;
                                                 diff_editor = None;
                                                 diff_annotation_list = false;
+                                                diff_annotation_filter.clear();
+                                                diff_annotation_editing = false;
                                                 diff_export = None;
                                                 diff_notice = None;
                                             }
@@ -3188,6 +3241,8 @@ pub async fn run_mux(
                             diff_notice = None;
                             diff_editor = None;
                             diff_annotation_list = false;
+                            diff_annotation_filter.clear();
+                            diff_annotation_editing = false;
                             diff_export = None;
                         } else {
                             if let Some(path) = copy {
@@ -5300,6 +5355,8 @@ pub async fn run_mux(
                             });
                             diff_editor = None;
                             diff_annotation_list = false;
+                            diff_annotation_filter.clear();
+                            diff_annotation_editing = false;
                             diff_export = None;
                             continue;
                         }
@@ -5333,6 +5390,8 @@ pub async fn run_mux(
                             });
                             diff_editor = None;
                             diff_annotation_list = false;
+                            diff_annotation_filter.clear();
+                            diff_annotation_editing = false;
                             diff_export = None;
                             diff_notice = None;
                             continue;
@@ -7536,6 +7595,8 @@ pub async fn run_mux(
                             editor: diff_editor.as_ref(),
                             list: diff_annotation_list,
                             cursor: diff_annotation_cursor,
+                            filter: &diff_annotation_filter,
+                            editing_filter: diff_annotation_editing,
                         };
                         diff_overlay::render(
                             frame,
@@ -7677,6 +7738,8 @@ pub async fn run_mux(
                         editor: diff_editor.as_ref(),
                         list: diff_annotation_list,
                         cursor: diff_annotation_cursor,
+                        filter: &diff_annotation_filter,
+                        editing_filter: diff_annotation_editing,
                     };
                     diff_overlay::render(frame, area, &title, state, diff_notice.as_deref(), &ui);
                 }
