@@ -107,6 +107,12 @@ permiso, error, cola o cerrado con trabajo, en ese orden y una fila por panel.
 sólo lectura y `harpe agents` sigue siendo la vista completa. Ver
 `docs/decisions/0132`.
 
+`Prefijo + K` muestra las capacidades del panel enfocado: agente detectado,
+pegado, mouse, foco, pantalla alterna y cursor; instrucciones, skills y prompt
+inicial con su fuente (`runtime`, `verificado`, `manual` o `?`), más permisos,
+delegación y token. `r` refresca. No inventa: sólo OpenCode está verificado y
+`?` no es `no`. Ver `docs/decisions/0133`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.

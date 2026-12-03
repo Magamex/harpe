@@ -116,6 +116,8 @@ harpe keys --view mux
   en la lista para enviarlo ya con `y/N`.
 - `I` abre la bandeja de lo que espera (permiso, error, cola o cerrado);
   `Enter` salta al panel.
+- `K` muestra qué soporta el panel (pegado, mouse, foco, convenciones
+  verificadas); `r` refresca.
 - `h` abre el historial de avisos del mux.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.
