@@ -150,8 +150,8 @@ fn find_occurrence(
         return None;
     }
     let mut seen = 0;
-    for (index, (line_kind, line_text)) in file.lines.iter().enumerate() {
-        if *line_kind == kind && line_text == text {
+    for (index, row) in file.lines.iter().enumerate() {
+        if row.kind == kind && row.text == text {
             seen += 1;
             if seen == occurrence {
                 return Some(index);
@@ -163,15 +163,15 @@ fn find_occurrence(
 
 /// 1-based occurrence of `(kind, text)` at `index`.
 pub fn occurrence_at(file: &DiffFile, index: usize) -> usize {
-    let Some((kind, text)) = file.lines.get(index) else {
+    let Some(row) = file.lines.get(index) else {
         return 0;
     };
     let mut seen = 0;
-    for (line_index, (line_kind, line_text)) in file.lines.iter().enumerate() {
+    for (line_index, previous) in file.lines.iter().enumerate() {
         if line_index == index {
             break;
         }
-        if line_kind == kind && line_text == text {
+        if previous.kind == row.kind && previous.text == row.text {
             seen += 1;
         }
     }
@@ -249,7 +249,7 @@ fn kind_label(kind: DiffLine) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::Status;
+    use crate::diff::{DiffRow, Status};
 
     fn file(path: &str, lines: &[(DiffLine, &str)]) -> DiffFile {
         DiffFile {
@@ -259,7 +259,11 @@ mod tests {
             removed: 0,
             lines: lines
                 .iter()
-                .map(|(kind, text)| (*kind, (*text).to_owned()))
+                .map(|(kind, text)| DiffRow {
+                    kind: *kind,
+                    text: (*text).to_owned(),
+                    line: None,
+                })
                 .collect(),
         }
     }
@@ -274,12 +278,12 @@ mod tests {
     }
 
     fn slot(dir: &str, file: &DiffFile, occurrence: usize, index: usize) -> Slot {
-        let (kind, text) = file.lines[index].clone();
+        let row = file.lines[index].clone();
         Slot {
             dir: PathBuf::from(dir),
             path: file.path.clone(),
-            kind,
-            text,
+            kind: row.kind,
+            text: row.text,
             occurrence,
             index,
         }

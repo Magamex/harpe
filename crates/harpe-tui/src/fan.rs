@@ -180,15 +180,15 @@ pub fn compare(entries: &[FanEntry]) -> Vec<FanRow> {
 pub fn change_hash(file: &DiffFile) -> u64 {
     let mut hasher = DefaultHasher::new();
     (file.status as u8).hash(&mut hasher);
-    for (kind, text) in &file.lines {
-        match kind {
+    for row in &file.lines {
+        match row.kind {
             DiffLine::Add => {
                 1u8.hash(&mut hasher);
-                text.hash(&mut hasher);
+                row.text.hash(&mut hasher);
             }
             DiffLine::Del => {
                 2u8.hash(&mut hasher);
-                text.hash(&mut hasher);
+                row.text.hash(&mut hasher);
             }
             DiffLine::Context | DiffLine::Hunk | DiffLine::Meta => {}
         }
@@ -237,7 +237,15 @@ pub fn summary(rows: &[FanRow]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::{DiffLine, Status};
+    use crate::diff::{DiffLine, DiffRow, Status};
+
+    fn row(kind: DiffLine, text: &str) -> DiffRow {
+        DiffRow {
+            kind,
+            text: text.to_owned(),
+            line: None,
+        }
+    }
 
     fn file(path: &str, lines: &[(DiffLine, &str)]) -> DiffFile {
         DiffFile {
@@ -251,10 +259,7 @@ mod tests {
                 .iter()
                 .filter(|(kind, _)| *kind == DiffLine::Del)
                 .count(),
-            lines: lines
-                .iter()
-                .map(|(kind, text)| (*kind, (*text).to_owned()))
-                .collect(),
+            lines: lines.iter().map(|(kind, text)| row(*kind, text)).collect(),
         }
     }
 
@@ -315,11 +320,11 @@ mod tests {
         let mut context = base.clone();
         context
             .lines
-            .insert(0, (DiffLine::Meta, "index 111..222".to_owned()));
-        context.lines.push((DiffLine::Context, " otro".to_owned()));
+            .insert(0, row(DiffLine::Meta, "index 111..222"));
+        context.lines.push(row(DiffLine::Context, " otro"));
         assert_eq!(change_hash(&base), change_hash(&context));
         let mut different = base.clone();
-        different.lines.push((DiffLine::Add, "+dos".to_owned()));
+        different.lines.push(row(DiffLine::Add, "+dos"));
         assert_ne!(change_hash(&base), change_hash(&different));
     }
 

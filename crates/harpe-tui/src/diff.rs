@@ -34,12 +34,20 @@ pub enum DiffLine {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffRow {
+    pub kind: DiffLine,
+    pub text: String,
+    /// Real file line: new for Add/Context, old for Del. Meta/Hunk carry none.
+    pub line: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffFile {
     pub path: String,
     pub status: Status,
     pub added: usize,
     pub removed: usize,
-    pub lines: Vec<(DiffLine, String)>,
+    pub lines: Vec<DiffRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +132,7 @@ pub fn collect(dir: &Path) -> DiffView {
             || file
                 .lines
                 .iter()
-                .any(|(kind, text)| *kind == DiffLine::Meta && text.starts_with('…'))
+                .any(|row| row.kind == DiffLine::Meta && row.text.starts_with('…'))
     }) {
         view.truncated = true;
     }
@@ -250,14 +258,23 @@ fn preview_file(dir: &Path, path: &str) -> DiffFile {
         };
     }
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(PREVIEW_BYTES)]);
-    let mut lines: Vec<(DiffLine, String)> = text
+    let mut lines: Vec<DiffRow> = text
         .lines()
         .take(PREVIEW_LINES)
-        .map(|line| (DiffLine::Add, line.to_owned()))
+        .enumerate()
+        .map(|(index, line)| DiffRow {
+            kind: DiffLine::Add,
+            text: line.to_owned(),
+            line: Some(index as u32 + 1),
+        })
         .collect();
     let added = lines.len();
     if bytes.len() > PREVIEW_BYTES || text.lines().count() > PREVIEW_LINES {
-        lines.push((DiffLine::Meta, "… preview recortado".to_owned()));
+        lines.push(DiffRow {
+            kind: DiffLine::Meta,
+            text: "… preview recortado".to_owned(),
+            line: None,
+        });
     }
     DiffFile {
         path: path.to_owned(),
@@ -268,12 +285,29 @@ fn preview_file(dir: &Path, path: &str) -> DiffFile {
     }
 }
 
+/// Start lines from `@@ -old +new @@` (the counts after commas are optional).
+fn parse_hunk(line: &str) -> Option<(u32, u32)> {
+    let mut old = None;
+    let mut new = None;
+    for token in line.split_whitespace() {
+        if let Some(value) = token.strip_prefix('-') {
+            old = value.split(',').next()?.parse::<u32>().ok();
+        } else if let Some(value) = token.strip_prefix('+') {
+            new = value.split(',').next()?.parse::<u32>().ok();
+        }
+    }
+    Some((old?, new?))
+}
+
 /// Parse a unified diff. `+++`/`---` headers never count as content, binary
 /// files have no hunks and a rename takes the new path.
 pub fn parse_patch(text: &str) -> Vec<DiffFile> {
     let mut files: Vec<DiffFile> = Vec::new();
     let mut current: Option<DiffFile> = None;
     let mut stored = 0usize;
+    let mut old = 0u32;
+    let mut new = 0u32;
+    let mut numbered = false;
     for line in text.lines() {
         if line.starts_with("diff --git ") {
             if let Some(file) = current.take() {
@@ -292,6 +326,7 @@ pub fn parse_patch(text: &str) -> Vec<DiffFile> {
                 removed: 0,
                 lines: Vec::new(),
             });
+            numbered = false;
             continue;
         }
         let Some(file) = current.as_mut() else {
@@ -316,36 +351,66 @@ pub fn parse_patch(text: &str) -> Vec<DiffFile> {
         }
         if line.starts_with("Binary files ") {
             file.status = Status::Binary;
-            push_line(file, DiffLine::Meta, "binario".to_owned(), &mut stored);
+            push_line(
+                file,
+                DiffLine::Meta,
+                "binario".to_owned(),
+                None,
+                &mut stored,
+            );
             continue;
         }
         if let Some(path) = line.strip_prefix("+++ b/") {
             file.path = path.to_owned();
-            push_line(file, DiffLine::Meta, line.to_owned(), &mut stored);
+            push_line(file, DiffLine::Meta, line.to_owned(), None, &mut stored);
             continue;
         }
         if line.starts_with("+++ ") || line.starts_with("--- ") {
-            push_line(file, DiffLine::Meta, line.to_owned(), &mut stored);
+            push_line(file, DiffLine::Meta, line.to_owned(), None, &mut stored);
             continue;
         }
-        let (kind, counted) = if line.starts_with("@@") {
-            (DiffLine::Hunk, false)
-        } else if line.starts_with('+') {
+        if line.starts_with("@@") {
+            if let Some((old_start, new_start)) = parse_hunk(line) {
+                old = old_start;
+                new = new_start;
+                numbered = true;
+            } else {
+                numbered = false;
+            }
+            push_line(file, DiffLine::Hunk, line.to_owned(), None, &mut stored);
+            continue;
+        }
+        let (kind, line_number) = if line.starts_with('+') {
             file.added += 1;
-            (DiffLine::Add, true)
+            let number = numbered.then_some(new);
+            if numbered {
+                new += 1;
+            }
+            (DiffLine::Add, number)
         } else if line.starts_with('-') {
             file.removed += 1;
-            (DiffLine::Del, true)
+            let number = numbered.then_some(old);
+            if numbered {
+                old += 1;
+            }
+            (DiffLine::Del, number)
         } else if line.starts_with(' ') {
-            (DiffLine::Context, true)
+            let number = numbered.then_some(new);
+            if numbered {
+                old += 1;
+                new += 1;
+            }
+            (DiffLine::Context, number)
         } else {
-            (DiffLine::Meta, false)
+            (DiffLine::Meta, None)
         };
-        let _ = counted;
-        push_line(file, kind, line.to_owned(), &mut stored);
+        push_line(file, kind, line.to_owned(), line_number, &mut stored);
         if stored >= MAX_PATCH_LINES {
-            file.lines
-                .push((DiffLine::Meta, "… parche recortado".to_owned()));
+            file.lines.push(DiffRow {
+                kind: DiffLine::Meta,
+                text: "… parche recortado".to_owned(),
+                line: None,
+            });
             break;
         }
     }
@@ -355,19 +420,28 @@ pub fn parse_patch(text: &str) -> Vec<DiffFile> {
     files
 }
 
-fn push_line(file: &mut DiffFile, kind: DiffLine, text: String, stored: &mut usize) {
+fn push_line(
+    file: &mut DiffFile,
+    kind: DiffLine,
+    text: String,
+    line: Option<u32>,
+    stored: &mut usize,
+) {
     if file.lines.len() >= MAX_FILE_LINES {
         if !file
             .lines
             .iter()
-            .any(|(kind, text)| *kind == DiffLine::Meta && text.starts_with('…'))
+            .any(|row| row.kind == DiffLine::Meta && row.text.starts_with('…'))
         {
-            file.lines
-                .push((DiffLine::Meta, "… archivo recortado".to_owned()));
+            file.lines.push(DiffRow {
+                kind: DiffLine::Meta,
+                text: "… archivo recortado".to_owned(),
+                line: None,
+            });
         }
         return;
     }
-    file.lines.push((kind, text));
+    file.lines.push(DiffRow { kind, text, line });
     *stored += 1;
 }
 
@@ -401,7 +475,7 @@ diff --git a/b.rs b/b.rs
         assert!(files[0]
             .lines
             .iter()
-            .any(|(kind, text)| *kind == DiffLine::Hunk && text.starts_with("@@")));
+            .any(|row| row.kind == DiffLine::Hunk && row.text.starts_with("@@")));
     }
 
     #[test]
@@ -414,10 +488,7 @@ Binary files a/img.png and b/img.png differ
         let files = parse_patch(patch);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].status, Status::Binary);
-        assert!(files[0]
-            .lines
-            .iter()
-            .all(|(kind, _)| *kind == DiffLine::Meta));
+        assert!(files[0].lines.iter().all(|row| row.kind == DiffLine::Meta));
     }
 
     #[test]
@@ -440,6 +511,170 @@ rename to new.rs
     }
 
     #[test]
+    fn two_hunks_restart_old_and_new_and_keep_real_lines() {
+        let patch = "\
+diff --git a/x b/x
+--- a/x
++++ b/x
+@@ -1,2 +1,2 @@
+ ctx
+-old
++new
+@@ -10,2 +10,2 @@
+ ctx2
+-old2
++new2
+";
+        let file = &parse_patch(patch)[0];
+        let context: Vec<_> = file
+            .lines
+            .iter()
+            .filter(|row| row.kind == DiffLine::Context)
+            .map(|row| row.line)
+            .collect();
+        let added: Vec<_> = file
+            .lines
+            .iter()
+            .filter(|row| row.kind == DiffLine::Add)
+            .map(|row| row.line)
+            .collect();
+        let deleted: Vec<_> = file
+            .lines
+            .iter()
+            .filter(|row| row.kind == DiffLine::Del)
+            .map(|row| row.line)
+            .collect();
+        assert_eq!(context, vec![Some(1), Some(10)]);
+        assert_eq!(deleted, vec![Some(2), Some(11)]);
+        assert_eq!(added, vec![Some(2), Some(11)]);
+    }
+
+    #[test]
+    fn a_deletion_uses_the_old_side_line() {
+        let patch = "\
+diff --git a/x b/x
+--- a/x
++++ b/x
+@@ -5,2 +4,1 @@
+-old one
+-old two
++new one
+";
+        let file = &parse_patch(patch)[0];
+        let rows: Vec<_> = file
+            .lines
+            .iter()
+            .filter(|row| matches!(row.kind, DiffLine::Del | DiffLine::Add))
+            .map(|row| (row.kind, row.line))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (DiffLine::Del, Some(5)),
+                (DiffLine::Del, Some(6)),
+                (DiffLine::Add, Some(4))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_short_hunk_and_a_new_file_number_from_one() {
+        let patch = "\
+diff --git a/x b/x
+--- a/x
++++ b/x
+@@ -5 +5,3 @@
+ ctx
++added
++added two
+diff --git a/new b/new
+new file mode 100644
+--- /dev/null
++++ b/new
+@@ -0,0 +1,3 @@
++one
++two
++three
+";
+        let files = parse_patch(patch);
+        let added: Vec<_> = files[0]
+            .lines
+            .iter()
+            .filter(|row| row.kind == DiffLine::Add)
+            .map(|row| row.line)
+            .collect();
+        assert_eq!(added, vec![Some(6), Some(7)]);
+        let fresh: Vec<_> = files[1]
+            .lines
+            .iter()
+            .filter(|row| row.kind == DiffLine::Add)
+            .map(|row| row.line)
+            .collect();
+        assert_eq!(fresh, vec![Some(1), Some(2), Some(3)]);
+    }
+
+    #[test]
+    fn a_no_newline_marker_is_meta_and_does_not_increment() {
+        let patch = "\
+diff --git a/x b/x
+--- a/x
++++ b/x
+@@ -1 +1,2 @@
+-old
++new
+\\ No newline at end of file
++after
+";
+        let file = &parse_patch(patch)[0];
+        let adds: Vec<_> = file
+            .lines
+            .iter()
+            .filter(|row| row.kind == DiffLine::Add)
+            .map(|row| (row.line, row.text.as_str()))
+            .collect();
+        assert_eq!(adds, vec![(Some(1), "+new"), (Some(2), "+after")]);
+        let marker = file
+            .lines
+            .iter()
+            .find(|row| row.text.starts_with('\\'))
+            .expect("no-newline marker missing");
+        assert_eq!(marker.kind, DiffLine::Meta);
+        assert_eq!(marker.line, None);
+    }
+
+    #[test]
+    fn metadata_and_binary_rows_have_no_numbers() {
+        let patch = "\
+diff --git a/img.png b/img.png
+index 1111111..2222222 100644
+Binary files a/img.png and b/img.png differ
+";
+        let file = &parse_patch(patch)[0];
+        assert!(file.lines.iter().all(|row| row.line.is_none()));
+    }
+
+    #[test]
+    fn a_broken_hunk_degrades_to_none_and_the_next_hunk_recovers() {
+        let patch = "\
+diff --git a/x b/x
+--- a/x
++++ b/x
+@@ nonsense @@
++sin numero
+@@ -7 +7 @@
++con numero
+";
+        let file = &parse_patch(patch)[0];
+        let added: Vec<_> = file
+            .lines
+            .iter()
+            .filter(|row| row.kind == DiffLine::Add)
+            .map(|row| (row.text.as_str(), row.line))
+            .collect();
+        assert_eq!(added, vec![("+sin numero", None), ("+con numero", Some(7))]);
+    }
+
+    #[test]
     fn seven_thousand_lines_stop_at_the_patch_cap_with_a_marker() {
         let mut patch = String::new();
         for file in 0..7 {
@@ -456,6 +691,6 @@ rename to new.rs
         assert!(files.iter().any(|file| file
             .lines
             .iter()
-            .any(|(kind, text)| *kind == DiffLine::Meta && text.starts_with('…'))));
+            .any(|row| row.kind == DiffLine::Meta && row.text.starts_with('…'))));
     }
 }

@@ -71,7 +71,7 @@ fn a_modified_file_reports_counts_and_lines() {
     assert!(file
         .lines
         .iter()
-        .any(|(kind, text)| *kind == DiffLine::Add && text == "+tres"));
+        .any(|row| row.kind == DiffLine::Add && row.text == "+tres"));
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn an_untracked_file_is_added_with_a_preview() {
     assert_eq!(file.status, Status::Added);
     assert_eq!(file.added, 3);
     assert_eq!(file.lines.len(), 3);
-    assert!(file.lines.iter().all(|(kind, _)| *kind == DiffLine::Add));
+    assert!(file.lines.iter().all(|row| row.kind == DiffLine::Add));
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_tracked_binary_is_marked_without_hunks() {
     assert!(!file
         .lines
         .iter()
-        .any(|(kind, _)| *kind == DiffLine::Add || *kind == DiffLine::Del));
+        .any(|row| row.kind == DiffLine::Add || row.kind == DiffLine::Del));
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn a_three_thousand_line_file_stops_at_the_per_file_cap() {
     assert!(file
         .lines
         .iter()
-        .any(|(kind, text)| { *kind == DiffLine::Meta && text.starts_with('…') }));
+        .any(|row| row.kind == DiffLine::Meta && row.text.starts_with('…')));
 }
 
 #[test]

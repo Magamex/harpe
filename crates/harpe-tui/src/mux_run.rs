@@ -397,15 +397,15 @@ fn capabilities_snapshot(
 
 fn diff_slot(state: &DiffState) -> Option<Slot> {
     let file = state.view.files.get(state.file)?;
-    let (kind, text) = file.lines.get(state.line)?;
-    if file.status == DiffStatus::Binary || matches!(kind, DiffLine::Hunk | DiffLine::Meta) {
+    let row = file.lines.get(state.line)?;
+    if file.status == DiffStatus::Binary || matches!(row.kind, DiffLine::Hunk | DiffLine::Meta) {
         return None;
     }
     Some(Slot {
         dir: state.view.dir.clone(),
         path: file.path.clone(),
-        kind: *kind,
-        text: text.clone(),
+        kind: row.kind,
+        text: row.text.clone(),
         occurrence: annotation_notes::occurrence_at(file, state.line),
         index: state.line,
     })
@@ -491,10 +491,10 @@ fn annotation_key(
                 *notice = Some("anotar: un binario no tiene líneas".to_owned());
                 return true;
             }
-            let Some((kind, _)) = file.lines.get(state.line) else {
+            let Some(row) = file.lines.get(state.line) else {
                 return true;
             };
-            if matches!(kind, DiffLine::Hunk | DiffLine::Meta) {
+            if matches!(row.kind, DiffLine::Hunk | DiffLine::Meta) {
                 *notice = Some("anotar: elegí una línea de contenido".to_owned());
                 return true;
             }

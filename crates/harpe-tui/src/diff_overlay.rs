@@ -286,12 +286,21 @@ pub fn render(
     if let Some(file) = file {
         let start = state.line.saturating_sub(page.saturating_sub(1));
         let marks = ui.annotations.of_dir(&state.view.dir);
-        for (offset, (kind, text)) in file.lines.iter().skip(start).take(page).enumerate() {
+        let number_width = file
+            .lines
+            .iter()
+            .filter_map(|row| row.line)
+            .max()
+            .map(|number| number.to_string().len().clamp(3, 10))
+            .unwrap_or(3);
+        for (offset, row) in file.lines.iter().skip(start).take(page).enumerate() {
             let index = start + offset;
             let y = body_y.saturating_add(offset as u16);
             if y >= footer_y {
                 break;
             }
+            let kind = row.kind;
+            let text = &row.text;
             let mut style = if file.status == DiffStatus::Binary {
                 Style::default().fg(Color::Magenta)
             } else {
@@ -319,10 +328,18 @@ pub fn render(
             } else {
                 gutter
             };
+            let number = row
+                .line
+                .map(|line| format!("{line:>number_width$} "))
+                .unwrap_or_else(|| " ".repeat(number_width + 1));
+            let text_width = inner_width
+                .saturating_sub((number_width + 1) as u16)
+                .saturating_sub(2);
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
+                    Span::styled(number, Style::default().fg(Color::DarkGray)),
                     Span::styled(prefix, gutter),
-                    Span::styled(fit_diff(text, inner_width.saturating_sub(2)), style),
+                    Span::styled(fit_diff(text, text_width), style),
                 ])),
                 Rect::new(rect.x + 1, y, inner_width, 1),
             );

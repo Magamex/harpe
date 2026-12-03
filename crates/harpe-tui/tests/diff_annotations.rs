@@ -78,12 +78,12 @@ fn add_note(
     note: &str,
 ) {
     let file = &view.files[file];
-    let (kind, text) = file.lines[line].clone();
+    let row = file.lines[line].clone();
     let slot = Slot {
         dir: view.dir.clone(),
         path: file.path.clone(),
-        kind,
-        text,
+        kind: row.kind,
+        text: row.text,
         occurrence: occurrence_at(file, line),
         index: line,
     };
@@ -95,9 +95,9 @@ fn content_lines(view: &harpe_tui::diff::DiffView) -> Vec<usize> {
         .lines
         .iter()
         .enumerate()
-        .filter(|(_, (kind, _))| {
+        .filter(|(_, row)| {
             matches!(
-                kind,
+                row.kind,
                 harpe_tui::diff::DiffLine::Add
                     | harpe_tui::diff::DiffLine::Del
                     | harpe_tui::diff::DiffLine::Context
@@ -183,7 +183,7 @@ fn reanchor_follows_moved_lines_and_marks_deleted_ones_stale() {
     let plus = first.files[0]
         .lines
         .iter()
-        .position(|(kind, text)| *kind == harpe_tui::diff::DiffLine::Add && text == "+uno")
+        .position(|row| row.kind == harpe_tui::diff::DiffLine::Add && row.text == "+uno")
         .expect("+uno missing");
     add_note(&mut notes, &first, 0, plus, "sigue");
 
@@ -193,7 +193,7 @@ fn reanchor_follows_moved_lines_and_marks_deleted_ones_stale() {
     let expected = moved.files[0]
         .lines
         .iter()
-        .position(|(kind, text)| *kind == harpe_tui::diff::DiffLine::Add && text == "+uno")
+        .position(|row| row.kind == harpe_tui::diff::DiffLine::Add && row.text == "+uno")
         .expect("+uno missing after move")
         + 1;
     let text = export(&moved, &panel(&repo), &notes).unwrap();
@@ -246,9 +246,9 @@ fn content_lines_for(view: &harpe_tui::diff::DiffView, file: usize) -> Vec<usize
         .lines
         .iter()
         .enumerate()
-        .filter(|(_, (kind, _))| {
+        .filter(|(_, row)| {
             matches!(
-                kind,
+                row.kind,
                 harpe_tui::diff::DiffLine::Add
                     | harpe_tui::diff::DiffLine::Del
                     | harpe_tui::diff::DiffLine::Context
@@ -273,12 +273,12 @@ fn a_secret_note_is_rejected_and_the_previous_export_stays() {
     let before = fs::read_to_string(&target).unwrap();
 
     let file = &view.files[0];
-    let (kind, text) = file.lines[line].clone();
+    let row = file.lines[line].clone();
     let slot = Slot {
         dir: view.dir.clone(),
         path: file.path.clone(),
-        kind,
-        text,
+        kind: row.kind,
+        text: row.text,
         occurrence: occurrence_at(file, line),
         index: line,
     };
