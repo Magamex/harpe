@@ -1483,4 +1483,27 @@ marca, 3.000 líneas cortan con marcador y el índice/`git status` quedan
 idénticos. Sin dependencias nuevas ni daemon/protocolo/modelo. Verificado y
 commiteado en `0cc9542`.
 
-Siguiente paso: comparar los paneles del fan (0126) y anotar el diff (0127).
+Centésimo séptimo slice del flujo propio implementado: comparación del fan
+(`docs/decisions/0126`). `Prefijo + C` abre la comparación sólo si el tab activo
+se llama `fan-<hash8>` y tiene 2 o más paneles, y no hay otro overlay abierto;
+en otro tab avisa `comparar: este tab no es un fan`. La ayuda y
+`harpe keys --view mux` muestran `G diff · C comparar`. Cada panel se recolecta
+al abrir (git sólo ahí y al `r`) con etiqueta `fanN` si el basename termina en
+`-fan<N>`, o `<label o comando> <id8>`; los fallos son por panel (`sin panel`,
+`sin worktree`, `no es un repositorio git`). `fan.rs` puro aporta `FanEntry`,
+`FanRow`, `Cell {Missing,Equal,Differs,Only}`, `compare`, `change_hash`
+(`DefaultHasher` sobre estado y líneas `Add`/`Del`, ignora contexto/hunk/meta) y
+`summary` con singular/plural. La lista muestra
+`fan1 · N archivos · +A −R · cambió` y hasta 12 rutas `difiere`/`solo en fanN`
+(o `sin diferencias`); `Enter`/`Tab` reutiliza `diff_overlay` (`DiffState`) con
+título `diff: fan2 · <worktree>`, `Esc`/`Tab` vuelve, `q` cierra, `y` copia y
+`r` no hace nada en ese modo. `r` en la lista recollecta y actualiza conteos/tiempo.
+Sólo lectura: índice, `git status` y `git worktree list` idénticos. Antecedente
+`bfbd04e` extrajo el overlay de diff; `0127` lo reutiliza. Tests: `fan`
+unitarios 5/5, `fan_compare` nuevo 6/6, `diff_view` 7/7, `keys_cli` 3/3,
+targets de 116 a 117 y `verify-all` 117/117. PTY real: tab normal avisa, fan de
+2 con `225 ms`, `Enter`/`Tab`/`Esc`/`q`/`r`, worktree borrado y 80/118 columnas
+estables; `G` sigue igual. Sin dependencias, daemon, protocolo ni modelo.
+Verificado y commiteado en `059e20a`.
+
+Siguiente paso: anotar el diff y exportar el handoff (0127).
