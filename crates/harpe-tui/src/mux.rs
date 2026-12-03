@@ -34,6 +34,8 @@ pub enum MuxAction {
     Diff,
     /// Prefix + C: compare the fan panels in the active tab.
     Compare,
+    /// Prefix + i: queue a message for the focused panel.
+    Queue,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -192,6 +194,7 @@ impl Prefix {
                 KeyCode::Char('h') => MuxAction::History,
                 KeyCode::Char('G') => MuxAction::Diff,
                 KeyCode::Char('C') => MuxAction::Compare,
+                KeyCode::Char('i') => MuxAction::Queue,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,

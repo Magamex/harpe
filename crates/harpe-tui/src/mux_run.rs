@@ -75,6 +75,7 @@ use crate::picker::{
     DelegateFormRequest, FanInfo, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
     PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
+use crate::queue::{self, Drain, Queue};
 use crate::rename::{RenameForm, RenameTarget};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
@@ -896,6 +897,15 @@ struct FanCompareState {
     elapsed_ms: u128,
     diff: Option<DiffState>,
     diff_notice: Option<String>,
+}
+
+struct QueueUi {
+    id: String,
+    label: String,
+    text: String,
+    list: bool,
+    cursor: usize,
+    confirm: Option<u64>,
 }
 
 /// Whether at least one panel still shows the review piece, including its
@@ -1791,6 +1801,9 @@ pub async fn run_mux(
     let mut diff_annotation_cursor = 0_usize;
     let mut diff_export: Option<PathBuf> = None;
     let mut fan_compare: Option<FanCompareState> = None;
+    let mut queues: HashMap<String, Queue> = HashMap::new();
+    let mut queue_ui: Option<QueueUi> = None;
+    let mut prev_states: HashMap<String, String> = HashMap::new();
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
@@ -1892,6 +1905,77 @@ pub async fn run_mux(
                     .iter()
                     .map(|(id, info)| (id.clone(), info.state.clone()))
                     .collect();
+                let dead: Vec<String> = queues
+                    .keys()
+                    .filter(|id| infos.get(*id).is_none_or(|info| !info.alive))
+                    .cloned()
+                    .collect();
+                for id in dead {
+                    if let Some(queue) = queues.remove(&id) {
+                        let lost = queue.len();
+                        prev_states.remove(&id);
+                        if lost > 0 {
+                            let label = infos
+                                .get(&id)
+                                .map(|info| fan_entry_label(&id, &id, Some(info), None))
+                                .unwrap_or_else(|| id.chars().take(8).collect());
+                            set_notice(
+                                &mut notice,
+                                format!("cola descartada: {label} ({lost} mensajes)"),
+                            );
+                        }
+                    }
+                }
+                let visible = visible_ids(&tree);
+                let detached: Vec<String> = queues
+                    .keys()
+                    .filter(|id| !visible.contains(*id))
+                    .cloned()
+                    .collect();
+                for id in detached {
+                    if let Some(queue) = queues.remove(&id) {
+                        let lost = queue.len();
+                        prev_states.remove(&id);
+                        if lost > 0 {
+                            let label = infos
+                                .get(&id)
+                                .map(|info| fan_entry_label(&id, &id, Some(info), None))
+                                .unwrap_or_else(|| id.chars().take(8).collect());
+                            set_notice(
+                                &mut notice,
+                                format!("cola descartada: {label} ({lost} mensajes)"),
+                            );
+                        }
+                    }
+                }
+                let focused_index = tree.tab().state.focused;
+                if let Some(meta) = tree.tab().state.panes.get(focused_index) {
+                    let id = meta.id.clone();
+                    let state = states.get(&id).cloned().unwrap_or_default();
+                    let prev = prev_states
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| state.clone());
+                    let drain = queues
+                        .get_mut(&id)
+                        .map(|queue| queue::decide(queue, &state, &prev));
+                    if let Some(Drain::Send(text)) = drain {
+                        if let Some(pane) = panes.get_mut(focused_index) {
+                            let label = fan_entry_label(&id, &meta.label, infos.get(&id), None);
+                            match send_queue_text(pane, &text).await {
+                                Ok(()) => {
+                                    let first: String = text.chars().take(40).collect();
+                                    set_notice(&mut notice, format!("enviado a {label}: {first}"));
+                                }
+                                Err(error) => set_notice(
+                                    &mut notice,
+                                    format!("no se pudo enviar: {}", error.root_cause()),
+                                ),
+                            }
+                        }
+                    }
+                    prev_states.insert(id, state);
+                }
                 trust.observe(&infos);
                 steps = steps_for(&profile_dir, &infos, profile_config.as_ref());
                 annotation_status =
@@ -1927,6 +2011,136 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if queue_ui.is_some() && !is_detach_chord(key) {
+                        let mut ui = queue_ui.take().expect("checked");
+                        let mut close = false;
+                        if ui.list {
+                            if let Some(expected) = ui.confirm {
+                                match key.code {
+                                    KeyCode::Char('y' | 'Y') => {
+                                        let message = queues.get(&ui.id).and_then(|queue| {
+                                            queue
+                                                .entries()
+                                                .iter()
+                                                .find(|message| message.id == expected)
+                                                .map(|message| message.text.clone())
+                                        });
+                                        if let Some(message) = message {
+                                            let focused = tree.tab().state.focused;
+                                            let attached = tree
+                                                .tab()
+                                                .state
+                                                .panes
+                                                .get(focused)
+                                                .is_some_and(|meta| meta.id == ui.id);
+                                            if attached {
+                                                if let Some(pane) = panes.get_mut(focused) {
+                                                    match send_queue_text(pane, &message).await {
+                                                        Ok(()) => {
+                                                            if let Some(queue) =
+                                                                queues.get_mut(&ui.id)
+                                                            {
+                                                                if let Some(index) = queue
+                                                                    .entries()
+                                                                    .iter()
+                                                                    .position(|entry| {
+                                                                        entry.id == expected
+                                                                    })
+                                                                {
+                                                                    queue.remove(index);
+                                                                }
+                                                            }
+                                                            let first: String =
+                                                                message.chars().take(40).collect();
+                                                            set_notice(
+                                                                &mut notice,
+                                                                format!(
+                                                                    "enviado a {}: {first}",
+                                                                    ui.label
+                                                                ),
+                                                            );
+                                                            ui.confirm = None;
+                                                        }
+                                                        Err(error) => set_notice(
+                                                            &mut notice,
+                                                            format!(
+                                                                "no se pudo enviar: {}",
+                                                                error.root_cause()
+                                                            ),
+                                                        ),
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                                        ui.confirm = None;
+                                    }
+                                    _ => {}
+                                }
+                            } else {
+                                let count = queues.get(&ui.id).map_or(0, |queue| queue.len());
+                                match key.code {
+                                    KeyCode::Esc => ui.list = false,
+                                    KeyCode::Char('j') | KeyCode::Down => {
+                                        ui.cursor = (ui.cursor + 1).min(count.saturating_sub(1));
+                                    }
+                                    KeyCode::Char('k') | KeyCode::Up => {
+                                        ui.cursor = ui.cursor.saturating_sub(1);
+                                    }
+                                    KeyCode::Char('x') => {
+                                        if let Some(queue) = queues.get_mut(&ui.id) {
+                                            if queue.remove(ui.cursor) {
+                                                ui.cursor =
+                                                    ui.cursor.min(queue.len().saturating_sub(1));
+                                            }
+                                        }
+                                    }
+                                    KeyCode::Enter => {
+                                        if let Some(queue) = queues.get(&ui.id) {
+                                            if let Some(message) = queue.entries().get(ui.cursor) {
+                                                ui.confirm = Some(message.id);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        } else {
+                            match key.code {
+                                KeyCode::Esc => close = true,
+                                KeyCode::Tab => ui.list = true,
+                                KeyCode::Enter => {
+                                    let queue = queues.entry(ui.id.clone()).or_default();
+                                    match queue.enqueue(&ui.text) {
+                                        Ok(()) => {
+                                            ui.text.clear();
+                                            ui.cursor = 0;
+                                            set_notice(&mut notice, "mensaje en cola");
+                                        }
+                                        Err(error) => set_notice(&mut notice, error.to_owned()),
+                                    }
+                                }
+                                KeyCode::Backspace => {
+                                    ui.text.pop();
+                                }
+                                KeyCode::Char(ch)
+                                    if !ch.is_control()
+                                        && ui.text.chars().count()
+                                            < crate::queue::MAX_MESSAGE_CHARS =>
+                                {
+                                    ui.text.push(ch);
+                                }
+                                _ => {}
+                            }
+                        }
+                        if close {
+                            queue_ui = None;
+                        } else {
+                            queue_ui = Some(ui);
+                        }
+                        continue;
+                    }
                     if fan_compare.is_some() && !is_detach_chord(key) {
                         let mut fan = fan_compare.take().expect("checked");
                         let mut close = false;
@@ -3892,6 +4106,35 @@ pub async fn run_mux(
                             help.open();
                             continue;
                         }
+                        MuxAction::Queue => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || rename.is_some()
+                            {
+                                continue;
+                            }
+                            let focused = tree.tab().state.focused;
+                            let Some(meta) = tree.tab().state.panes.get(focused) else {
+                                continue;
+                            };
+                            let label =
+                                fan_entry_label(&meta.id, &meta.label, infos.get(&meta.id), None);
+                            queue_ui = Some(QueueUi {
+                                id: meta.id.clone(),
+                                label,
+                                text: String::new(),
+                                list: false,
+                                cursor: 0,
+                                confirm: None,
+                            });
+                            continue;
+                        }
                         MuxAction::Compare => {
                             if picker.is_some()
                                 || help.open
@@ -4336,6 +4579,7 @@ pub async fn run_mux(
                     if help.open
                         || history_open
                         || rename.is_some()
+                        || queue_ui.is_some()
                         || pending_confirm.is_some()
                         || pending_save
                     {
@@ -4532,11 +4776,30 @@ pub async fn run_mux(
                             }
                         }
                     }
+                    if let Some(ui) = queue_ui.as_mut() {
+                        if !ui.list && ui.confirm.is_none() {
+                            for ch in text
+                                .chars()
+                                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                            {
+                                if ui.text.chars().count() >= queue::MAX_MESSAGE_CHARS {
+                                    break;
+                                }
+                                ui.text.push(ch);
+                            }
+                        }
+                        continue;
+                    }
                     if help.open
                         || history_open
                         || picker.is_some()
                         || pending_confirm.is_some()
                         || pending_save
+                        || copy.active
+                        || search.open
+                        || rename.is_some()
+                        || diff_open.is_some()
+                        || fan_compare.is_some()
                     {
                         continue;
                     }
@@ -4727,6 +4990,12 @@ pub async fn run_mux(
                         .map(|info| info.usage)
                         .unwrap_or_default();
                     let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
+                    let queued = queues.get(&meta.id).map_or(0, Queue::len);
+                    let label = if queued == 0 {
+                        label
+                    } else {
+                        format!("{label} · {queued} en cola")
+                    };
                     let prefix = pane_title(
                         &label,
                         index,
@@ -5592,6 +5861,117 @@ pub async fn run_mux(
                     }
                 }
 
+                if let Some(ui) = &queue_ui {
+                    let rect = help_rect(area, 10);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    let queue = queues.get(&ui.id);
+                    let count = queue.map_or(0, Queue::len);
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(format!(" cola: {} · {count} ", ui.label)),
+                        rect,
+                    );
+                    if ui.list {
+                        let footer_y = rect.y + rect.height - 1;
+                        let items: Vec<&crate::queue::Message> = queue
+                            .map(|queue| queue.entries().iter().collect())
+                            .unwrap_or_default();
+                        let start_y = rect.y + 1;
+                        let page = usize::from(footer_y.saturating_sub(start_y)).max(1);
+                        let start = ui.cursor.saturating_sub(page.saturating_sub(1));
+                        for (offset, message) in items.iter().skip(start).take(page).enumerate() {
+                            let index = start + offset;
+                            let text = format!(
+                                "{}. {}",
+                                index + 1,
+                                diff_overlay::fit_diff(&message.text, inner_width)
+                            );
+                            let mut style = Style::default().fg(Color::Gray);
+                            if index == ui.cursor {
+                                style = style.add_modifier(Modifier::REVERSED);
+                            }
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(&text, inner_width))
+                                    .style(style),
+                                Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+                            );
+                        }
+                        if items.is_empty() {
+                            frame.render_widget(
+                                Paragraph::new("cola vacía")
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, start_y, inner_width, 1),
+                            );
+                        }
+                        let footer = if let Some(expected) = ui.confirm {
+                            let text = items
+                                .iter()
+                                .find(|message| message.id == expected)
+                                .map(|message| message.text.as_str())
+                                .unwrap_or("");
+                            let prefix = "enviar ya: ";
+                            let suffix = "? y/N";
+                            let available = usize::from(inner_width)
+                                .saturating_sub(prefix.chars().count() + suffix.chars().count());
+                            let shown = if text.chars().count() <= available {
+                                text.to_owned()
+                            } else if available == 0 {
+                                String::new()
+                            } else {
+                                let skip = text
+                                    .chars()
+                                    .count()
+                                    .saturating_sub(available.saturating_sub(1));
+                                format!("…{}", text.chars().skip(skip).collect::<String>())
+                            };
+                            format!("{prefix}{shown}{suffix}")
+                        } else {
+                            "j/k · x borra · Enter enviar ya · Esc editor".to_owned()
+                        };
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(&footer, inner_width))
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                            );
+                        }
+                    } else {
+                        let count = ui.text.chars().count();
+                        let prefix = "Mensaje: ";
+                        let suffix = format!(" {count}/500");
+                        let available = usize::from(inner_width)
+                            .saturating_sub(prefix.chars().count() + suffix.chars().count());
+                        let shown = if count <= available {
+                            ui.text.clone()
+                        } else if available == 0 {
+                            String::new()
+                        } else {
+                            let skip = count.saturating_sub(available.saturating_sub(1));
+                            format!("…{}", ui.text.chars().skip(skip).collect::<String>())
+                        };
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(
+                                &format!("{prefix}{shown}{suffix}"),
+                                inner_width,
+                            ))
+                            .style(Style::default().fg(Color::Yellow)),
+                            Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                        );
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new("Enter encola · Tab lista · Esc cierra")
+                                    .alignment(Alignment::Center)
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
+                    }
+                }
+
                 if let Some(fan) = &fan_compare {
                     if let Some(state) = &fan.diff {
                         let label = fan
@@ -6123,6 +6503,15 @@ async fn send_bytes(pane: &mut Pane, bytes: Vec<u8>) -> Result<()> {
             "data": b64_encode(&bytes),
         }))
         .await
+}
+
+/// Send one queued line as the same two frames a typed message would use:
+/// text, then the panel's Enter sequence.
+async fn send_queue_text(pane: &mut Pane, text: &str) -> Result<()> {
+    let modes = pane.snapshot.modes;
+    send_bytes(pane, text.as_bytes().to_vec()).await?;
+    let enter = key_to_bytes(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), modes);
+    send_bytes(pane, enter).await
 }
 
 /// Reports focus to a pane only when the child requested mode 1004.

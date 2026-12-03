@@ -43,6 +43,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "h historial",
         "G diff",
         "C comparar",
+        "i cola",
         "m/M mueve",
         "</> mueve",
         ",/. reordena",

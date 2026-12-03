@@ -165,7 +165,7 @@ pub fn mux_help_lines(prefix: &str) -> Vec<String> {
         " f             perfil del panel: off / anterior".to_owned(),
         " P             prompt compuesto, con y/N".to_owned(),
         " s             guardar layout, con y/N".to_owned(),
-        " g             decisión · h historial · G diff · C comparar".to_owned(),
+        " g decisión · h historial · G diff · C comparar · i cola".to_owned(),
         "Salida".to_owned(),
         " d             desadjuntar del mux".to_owned(),
         " q · Esc       salir del mux".to_owned(),

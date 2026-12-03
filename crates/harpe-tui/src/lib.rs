@@ -24,6 +24,7 @@ pub mod notices;
 pub mod notify;
 pub mod panel_trust;
 pub mod picker;
+pub mod queue;
 pub mod rename;
 pub mod render;
 pub mod review;
