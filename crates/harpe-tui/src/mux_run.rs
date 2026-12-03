@@ -71,6 +71,7 @@ use crate::message::{self, KeyResult};
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
 use crate::notices::{notice_text, DecisionNotice, DecisionNotices};
 use crate::notify::{Mode as NotifyMode, Notifier};
+use crate::output::{self, Stats, Window};
 use crate::panel_trust::{
     assisted_notice, autonomous_notice, expired_notice, manual_notice, pass_question, Cycle,
     InputDecision, Level, PanelTrust, Payload, TextAction, Tokens, HUMAN_NOTICE, NO_TOKEN_NOTICE,
@@ -1017,6 +1018,102 @@ struct CapabilitiesUi {
     notice: Option<String>,
 }
 
+/// Lines visible at once in the output filter; independent of the terminal
+/// height so `j`/`G` stay predictable.
+const OUTPUT_PAGE: usize = 14;
+
+struct OutputUi {
+    id: Option<String>,
+    label: String,
+    window: Window,
+    filtered: String,
+    stats: Stats,
+    filtered_mode: bool,
+    scroll: usize,
+    notice: Option<String>,
+    dead: bool,
+}
+
+impl OutputUi {
+    fn line_count(&self) -> usize {
+        if self.filtered_mode {
+            self.filtered.lines().count()
+        } else {
+            self.window.lines.len()
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        if self.filtered_mode {
+            self.filtered.lines().map(str::to_owned).collect()
+        } else {
+            self.window.lines.clone()
+        }
+    }
+
+    fn clamp_scroll(&mut self) {
+        self.scroll = self
+            .scroll
+            .min(self.line_count().saturating_sub(OUTPUT_PAGE));
+    }
+}
+
+fn output_options(area: Rect) -> output::Options {
+    output::Options {
+        max_cols: usize::from(help_rect(area, 18).width.saturating_sub(2)),
+        ..output::Options::default()
+    }
+}
+
+/// Re-read the attached pane. A dead panel keeps its last frame untouched.
+fn refresh_output(
+    ui: &mut OutputUi,
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    panes: &[Pane],
+    area: Rect,
+) {
+    let Some(id) = ui.id.as_deref() else {
+        return;
+    };
+    if ui.dead {
+        return;
+    }
+    let Some(index) = tree.tab().state.panes.iter().position(|meta| meta.id == id) else {
+        ui.dead = true;
+        ui.label = output::NO_SESSION.to_owned();
+        return;
+    };
+    let Some(pane) = panes.get(index) else {
+        ui.dead = true;
+        ui.label = output::NO_SESSION.to_owned();
+        return;
+    };
+    if infos.get(id).is_none_or(|info| !info.alive) {
+        ui.dead = true;
+        ui.label = output::NO_SESSION.to_owned();
+        return;
+    }
+    ui.window = output::tail(
+        &pane.emu,
+        pane.snapshot.rows,
+        pane.snapshot.scrollback.total_lines,
+        output::MAX_WINDOW_LINES,
+        output::MAX_WINDOW_BYTES,
+    );
+    let (filtered, stats) = output::filter(&ui.window.lines.join("\n"), &output_options(area));
+    ui.filtered = filtered;
+    ui.stats = stats;
+    ui.notice = ui.window.truncated.then(|| {
+        format!(
+            "ventana: {} de {} líneas",
+            ui.window.lines.len(),
+            pane.snapshot.scrollback.total_lines + usize::from(pane.snapshot.rows)
+        )
+    });
+    ui.clamp_scroll();
+}
+
 /// Whether at least one panel still shows the review piece, including its
 /// annotations. A project `minimo` can be overridden per panel.
 fn annotations_enabled(config: Option<&ProfileConfig>) -> bool {
@@ -1917,6 +2014,7 @@ pub async fn run_mux(
     let mut broadcast_ui: Option<BroadcastUi> = None;
     let mut inbox_ui: Option<InboxUi> = None;
     let mut capabilities_ui: Option<CapabilitiesUi> = None;
+    let mut output_ui: Option<OutputUi> = None;
     let mut prev_states: HashMap<String, String> = HashMap::new();
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
@@ -2088,7 +2186,7 @@ pub async fn run_mux(
                         &id,
                         tokens.contains_key(&id),
                         ready,
-                        pending_confirm.is_some() || pending_pass.is_some(),
+                        pending_confirm.is_some() || pending_pass.is_some() || output_ui.is_some(),
                         now,
                     );
                     match action {
@@ -2196,6 +2294,87 @@ pub async fn run_mux(
                                 &mut notice,
                                 autonomous_notice(&panel_notice_label(&tree, &infos, &id)),
                             );
+                        }
+                        continue;
+                    }
+                    if output_ui.is_some() && !is_detach_chord(key) {
+                        let mut ui = output_ui.take().expect("checked");
+                        let mut close = false;
+                        let page = OUTPUT_PAGE;
+                        let last = ui.line_count().saturating_sub(page);
+                        match key.code {
+                            KeyCode::Esc | KeyCode::Char('q') => close = true,
+                            KeyCode::Char('t') => {
+                                ui.filtered_mode = !ui.filtered_mode;
+                                ui.clamp_scroll();
+                            }
+                            KeyCode::Char('y') => {
+                                if ui.id.is_none() {
+                                    ui.notice = Some("sin panel".to_owned());
+                                } else {
+                                    let text = output::copy_text(
+                                        ui.filtered_mode,
+                                        &ui.window,
+                                        &ui.filtered,
+                                    );
+                                    match copy::write_clipboard(&text).await {
+                                        Ok(()) => {
+                                            ui.notice = Some(
+                                                output::copy_notice(ui.filtered_mode).to_owned(),
+                                            )
+                                        }
+                                        Err(error) => {
+                                            ui.notice = Some(format!(
+                                                "no se pudo copiar: {}",
+                                                error.root_cause()
+                                            ))
+                                        }
+                                    }
+                                }
+                            }
+                            KeyCode::Char('w') => {
+                                match output::write_raw_log(
+                                    &profile_dir,
+                                    ui.id.as_deref(),
+                                    &ui.window,
+                                ) {
+                                    Ok(Some(path)) => {
+                                        ui.notice = Some(output::log_notice(&path, &ui.window));
+                                    }
+                                    Ok(None) => {
+                                        ui.notice = Some("sin panel".to_owned());
+                                    }
+                                    Err(error) => {
+                                        ui.notice = Some(format!("no se pudo guardar: {error}"));
+                                    }
+                                }
+                            }
+                            KeyCode::Char('r') => {
+                                if ui.dead {
+                                    ui.notice = Some(output::NO_SESSION.to_owned());
+                                } else {
+                                    let area = Rect::new(0, 0, cols, rows);
+                                    refresh_output(&mut ui, &tree, &infos, &panes, area);
+                                }
+                            }
+                            KeyCode::Char('j') | KeyCode::Down => {
+                                ui.scroll = (ui.scroll + 1).min(last);
+                            }
+                            KeyCode::Char('k') | KeyCode::Up => {
+                                ui.scroll = ui.scroll.saturating_sub(1);
+                            }
+                            KeyCode::PageUp => {
+                                ui.scroll = ui.scroll.saturating_sub(page);
+                            }
+                            KeyCode::PageDown => {
+                                ui.scroll = (ui.scroll + page).min(last);
+                            }
+                            KeyCode::Char('g') => ui.scroll = 0,
+                            KeyCode::Char('G') => ui.scroll = last,
+                            _ => {}
+                        }
+                        if !close {
+                            output_ui = Some(ui);
                         }
                         continue;
                     }
@@ -4504,6 +4683,98 @@ pub async fn run_mux(
                             }
                             continue;
                         }
+                        MuxAction::Output => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || inbox_ui.is_some()
+                                || capabilities_ui.is_some()
+                                || output_ui.is_some()
+                                || rename.is_some()
+                                || pending_confirm.is_some()
+                                || pending_pass.is_some()
+                                || pending_prompt.is_some()
+                            {
+                                continue;
+                            }
+                            let area = Rect::new(0, 0, cols, rows);
+                            let focused = tree.tab().state.focused;
+                            let Some(meta) = tree.tab().state.panes.get(focused) else {
+                                output_ui = Some(OutputUi {
+                                    id: None,
+                                    label: output::NO_SESSION.to_owned(),
+                                    window: Window::default(),
+                                    filtered: String::new(),
+                                    stats: Stats::default(),
+                                    filtered_mode: true,
+                                    scroll: 0,
+                                    notice: Some("sin panel".to_owned()),
+                                    dead: true,
+                                });
+                                continue;
+                            };
+                            let info = infos.get(&meta.id);
+                            let dead = info.is_none_or(|info| !info.alive);
+                            let label = if dead {
+                                output::NO_SESSION.to_owned()
+                            } else {
+                                panel_notice_label(&tree, &infos, &meta.id)
+                            };
+                            let Some(pane) = panes.get(focused) else {
+                                output_ui = Some(OutputUi {
+                                    id: None,
+                                    label: output::NO_SESSION.to_owned(),
+                                    window: Window::default(),
+                                    filtered: String::new(),
+                                    stats: Stats::default(),
+                                    filtered_mode: true,
+                                    scroll: 0,
+                                    notice: Some("sin panel".to_owned()),
+                                    dead: true,
+                                });
+                                continue;
+                            };
+                            let window = output::tail(
+                                &pane.emu,
+                                pane.snapshot.rows,
+                                pane.snapshot.scrollback.total_lines,
+                                output::MAX_WINDOW_LINES,
+                                output::MAX_WINDOW_BYTES,
+                            );
+                            let (filtered, stats) =
+                                output::filter(&window.lines.join("\n"), &output_options(area));
+                            let notice = if window.truncated {
+                                Some(format!(
+                                    "ventana: {} de {} líneas",
+                                    window.lines.len(),
+                                    pane.snapshot.scrollback.total_lines
+                                        + usize::from(pane.snapshot.rows)
+                                ))
+                            } else if dead {
+                                Some(output::NO_SESSION.to_owned())
+                            } else {
+                                None
+                            };
+                            let scroll = filtered.lines().count().saturating_sub(OUTPUT_PAGE);
+                            output_ui = Some(OutputUi {
+                                id: Some(meta.id.clone()),
+                                label,
+                                window,
+                                filtered,
+                                stats,
+                                filtered_mode: true,
+                                scroll,
+                                notice,
+                                dead,
+                            });
+                            continue;
+                        }
                         MuxAction::Inbox => {
                             if picker.is_some()
                                 || help.open
@@ -6620,6 +6891,73 @@ pub async fn run_mux(
                                 .alignment(Alignment::Center)
                                 .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                            );
+                        }
+                    }
+                }
+
+                if let Some(ui) = &output_ui {
+                    let rect = help_rect(area, 18);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    let footer_y = rect.y + rect.height - 1;
+                    let title_label =
+                        clip_tail(&ui.label, usize::from(rect.width.saturating_sub(13)));
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(format!(" salida · {title_label} ")),
+                        rect,
+                    );
+                    let start_y = rect.y + 1;
+                    let notice_space = u16::from(ui.notice.is_some());
+                    let view_bottom = footer_y.saturating_sub(2 + notice_space);
+                    let view_height =
+                        usize::from(view_bottom.saturating_sub(start_y)).min(OUTPUT_PAGE);
+                    let lines = ui.lines();
+                    if lines.is_empty() {
+                        let text = if ui.dead {
+                            output::NO_SESSION
+                        } else {
+                            "sin salida"
+                        };
+                        frame.render_widget(
+                            Paragraph::new(text).style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, start_y, inner_width, 1),
+                        );
+                    } else {
+                        for (offset, line) in
+                            lines.iter().skip(ui.scroll).take(view_height).enumerate()
+                        {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(line, inner_width))
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+                            );
+                        }
+                    }
+                    let stats =
+                        output::stats_line(ui.filtered_mode, &ui.stats, ui.window.lines.len());
+                    if rect.height >= 4 {
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(&stats, inner_width))
+                                .style(Style::default().fg(Color::Yellow)),
+                            Rect::new(rect.x + 1, footer_y.saturating_sub(1), inner_width, 1),
+                        );
+                        frame.render_widget(
+                            Paragraph::new(output::SECRETS)
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                        );
+                    }
+                    if let Some(notice) = &ui.notice {
+                        if rect.height >= 5 {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(notice, inner_width))
+                                    .style(Style::default().fg(Color::Yellow)),
+                                Rect::new(rect.x + 1, footer_y.saturating_sub(2), inner_width, 1),
                             );
                         }
                     }
