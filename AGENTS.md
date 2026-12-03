@@ -1733,5 +1733,26 @@ emulador. Tests: `cross_search` unitarios 6/6, `tests/cross_search` 4/4, lib
 196/4, panel cerrado con `r`, título singular y 80/118 columnas. Sin
 dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `edda711`.
 
-Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con la búsqueda entre paneles
-y publicar cuando haya remote y gh.
+Centésimo decimoctavo slice del flujo propio implementado: números de línea
+reales (`docs/decisions/0137`). `diff.rs` pasa a
+`DiffRow { kind, text, line: Option<u32> }` con una sola fuente de verdad por
+fila; el parser de `@@ -a,b +c,d @@` (y forma corta) numera `Add` con `new`,
+`Del` con `old` y `Context` con ambos, reinicia por hunk, ignora `\ No newline`,
+headers, `rename` y binarios, deja `None` en un hunk ilegible y numera untracked
+1..N. El gutter muestra una columna real a la derecha (nueva en Add/Context,
+vieja en Del), ancho por dígitos con mínimo 3 y tope 10, y hueco en Hunk/Meta;
+`fan::change_hash` sigue ignorando `line`, así que el mismo cambio en otra línea
+queda `Equal`. `Annotation`/`Slot` ganan `file_line`, la identidad sigue
+`dir+path+kind+text+occurrence`, `reanchor` actualiza índice y línea y `stale`
+conserva el último número; `line_label` alimenta lista y export
+(`1. [Add] línea 42 · «texto»`, `línea 42 (perdida)`, `línea ?`). Tras Tester,
+una `stale` no se dibuja en el gutter (sigue en `A` y en el export); una viva
+conserva `●` y su número. Sin tecla ni dependencias nuevas. Tests: `diff` 10/10,
+`diff_numbers` nuevo 6/6, `diff_view` 7/7, `annotations` 8/8,
+`diff_annotations` 6/6, lib 136/136, targets de 126 a 127 y `verify-all` 127/127.
+PTY: dos hunks 10/100, Del viejo, contexto, untracked, no-newline, binario, seis
+dígitos alineados, anotación 100/42, reanchor 100→101, stale sin marca, Del 7 y
+fan `igual`. Sin daemon, protocolo ni emulador. Verificado y commiteado en
+`8b72da5`.
+
+Siguiente paso: zoom de panel (0138).
