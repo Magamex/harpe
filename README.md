@@ -18,7 +18,7 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.1.0` (2026-12-02): ver el [CHANGELOG](CHANGELOG.md) y la
+Versión `v0.2.0` (2026-12-03), preparada y sin publicar: ver el [CHANGELOG](CHANGELOG.md) y la
 [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
