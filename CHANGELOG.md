@@ -10,8 +10,8 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas
 que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
 comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea,
-bandeja de entrada, capacidades por panel, confianza de entrada y filtro de
-salida.
+bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida
+y búsqueda entre paneles.
 
 ### Añadido
 
@@ -64,6 +64,10 @@ salida.
   duplicados `[xN]` y líneas largas), con `t` para volver al texto crudo, `y`
   para copiar el modo visible y `w` para guardar la ventana cruda en
   `.harpe/logs/<id8>.log` con backup. No filtra el PTY en vivo.
+- **Búsqueda entre paneles.** `Prefijo+X` busca en todos los paneles del tab,
+  agrupa los resultados por panel con línea y texto, reparte el tope de 200 sin
+  que un panel verboso tape a otro y `Enter` enfoca el panel y lleva su
+  scrollback a la coincidencia.
 
 ### Cambiado
 
@@ -85,7 +89,7 @@ salida.
 
 ### Calidad
 
-- Suite de **125 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **126 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
