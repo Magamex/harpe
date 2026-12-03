@@ -134,6 +134,10 @@ por panel; el tope de 200 se reparte y el cupo que sobra se redistribuye.
 `Enter` salta al panel y a la línea, `r` recalcula y `Esc` cierra sin mover
 nada. `/` sigue buscando en un solo panel. Ver `docs/decisions/0136`.
 
+`Prefijo + Z` amplía el panel enfocado a todo el cuerpo del tab, con la barra de
+tabs visible; `Z` o `Esc` vuelven al layout anterior. Los paneles ocultos no se
+redimensionan y el zoom no se guarda. Ver `docs/decisions/0138`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.

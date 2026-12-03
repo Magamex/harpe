@@ -122,6 +122,7 @@ harpe keys --view mux
 - `O` abre la salida reciente filtrada; `t` alterna cruda y `w` guarda el log
   crudo.
 - `X` busca en todos los paneles del tab; `Enter` salta al panel/línea.
+- `Z` amplía el panel enfocado; `Esc` vuelve al layout.
 - `h` abre el historial de avisos del mux.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.
