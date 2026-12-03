@@ -5,6 +5,80 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.2.0] — 2026-12-03
+
+Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas
+que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
+comparación del fan, anotaciones y cola de mensajes.
+
+### Añadido
+
+- **Notificaciones nativas.** Aviso OSC 9 cuando un panel necesita una decisión y
+  la terminal no tiene foco, con `+N` por lote, enfriamiento y `--notify` /
+  `--no-notify`; sin dependencias nuevas.
+- **Fan-out de 2 a 3 agentes.** `D` con varias ranuras, candidato congelado,
+  worktrees hermanos `-fan1..N`, preflight antes de escribir, tab `fan-<hash8>` y
+  retiro por panel; `MAX_PANELS` sube a 3 con una sola fuente.
+- **Skill de Harpe.** `harpe skills builtin` publica una skill corta y sellada
+  para que otro agente liste sesiones, cree, delegue y consulte el flujo;
+  `install` la deja en `.opencode/skills/harpe/SKILL.md` con backup, y los límites
+  3/3/2 salen del código.
+- **Diff del panel.** `Prefijo+G` abre un overlay de sólo lectura con el diff del
+  worktree del panel (o del cwd del mux en uno humano): git sin conversores,
+  topes de 6.000 líneas/512 KB y 1.500 por archivo, no rastreados con preview,
+  binarios, lista de archivos y copia de ruta.
+- **Comparación del fan.** `Prefijo+C` en un tab `fan-*` toma una foto de los
+  diffs de sus paneles, compara por ruta con un hash de las líneas añadidas o
+  borradas y marca `difiere` / `solo en fanN`; `r` refresca y el diff de cada
+  panel se abre con el mismo renderer.
+- **Anotaciones sobre el diff.** `a` anota la línea actual, `e`/`x` editan o
+  borran, `A` lista y `w` exporta un handoff a `.harpe/annotations/<id8>.md` con
+  backup. El anclaje es por texto y ocurrencia, marca las notas perdidas como
+  `stale` y no envía nada al agente.
+- **Cola de mensajes por panel.** `Prefijo+i` encola hasta 5 mensajes de 500
+  caracteres y drena uno por transición `Working → Done` del panel enfocado;
+  `Enter` en la lista hace steer inmediato con `y/N`. El indicador `· N en cola`
+  vive en el título y la cola se descarta al cerrar o morir el panel.
+
+### Cambiado
+
+- `MAX_PANELS` pasa de 2 a 3 en el cliente y el daemon, con una única constante
+  en `harpe_delegate`.
+- El overlay de diff se extrae a `diff_overlay.rs` para que `G` y `C` compartan
+  estado, teclas y render.
+- La versión del workspace pasa a `0.2.0`; no hay cambios incompatibles de
+  configuración ni de protocolo.
+
+### Corregido
+
+- Un id muerto en `harpe mux` ya no provoca pánico: sale con un mensaje y código
+  1, y la muerte externa conserva el layout según `0080`.
+- Un pegado multi-carácter con un overlay abierto ya no se filtra al panel del
+  agente: entra al editor de la cola o se ignora, nunca se reenvía.
+- Los archivos operativos de Harpe (`.harpe/`, `.harpe-delegation.md`,
+  `.harpe-annotations.md`) dejan de aparecer como ruido en el diff.
+
+### Calidad
+
+- Suite de **119 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+  `verify-all` en verde.
+- Verificación manual en Windows con PTY real para cada pieza; los casos que el
+  transporte no permite retener quedan cubiertos por tests de integración con
+  daemon real.
+- Sin dependencias nuevas, sin modelo, hooks ni configuración global; el daemon y
+  el protocolo no cambian.
+
+### Notas
+
+- `0.2.0` queda preparada, **no publicada**: no hay tag `v0.2.0`, remote ni
+  binarios. Se compila con `cargo build --release`.
+- Windows con OpenCode sigue siendo la plataforma verificada a mano; macOS y
+  Linux pasan CI, pero la verificación manual sigue pendiente.
+- El modo remoto no entra: necesita transporte, autenticación y una segunda
+  máquina para probarlo.
+- La cola de mensajes vive en memoria del mux y sólo escribe en el panel cuando
+  una persona encola o confirma el steer; `Prefijo+P` sigue siendo paste-only.
+
 ## [0.1.0] — 2026-12-02
 
 Primera versión pública. Harpe está en MVP fase 1: no es apto para producción y
