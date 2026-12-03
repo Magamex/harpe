@@ -10,7 +10,7 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas
 que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
 comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea,
-bandeja de entrada y capacidades por panel.
+bandeja de entrada, capacidades por panel y confianza de entrada.
 
 ### Añadido
 
@@ -55,6 +55,10 @@ bandeja de entrada y capacidades por panel.
   soporta el panel: modos runtime (pegado, mouse, foco, pantalla alterna) y
   convenciones verificadas sólo donde el repo las probó. Lo desconocido es `?`,
   no una promesa.
+- **Confianza de entrada.** `Prefijo+Y` cicla asistido → autónomo 15 min →
+  manual por panel delegado. `Manual` exige confirmación para teclas de control
+  aunque el panel esté desbloqueado; el pase permite teclas, cola y difusión sin
+  preguntar y expira solo. No cambia los permisos internos del agente.
 
 ### Cambiado
 
@@ -76,7 +80,7 @@ bandeja de entrada y capacidades por panel.
 
 ### Calidad
 
-- Suite de **123 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **124 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
