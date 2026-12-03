@@ -1688,5 +1688,27 @@ y panel muerto no lo hereda; la expiración real quedó en tests con reloj
 inyectado. Sin dependencias, daemon, protocolo, detector ni tokens nuevos.
 Verificado y commiteado en `628a77c`.
 
-Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con confianza de entrada y
+Centésimo decimosexto slice del flujo propio implementado: filtro de salida
+(`docs/decisions/0135`). Nuevo `output.rs` de sólo lectura sobre el scrollback
+del panel enfocado (no filtra PTY, render en vivo, emulador ni `session.list`):
+`Window`, `tail` con ventana de 2.000 líneas/256 KB (mandan los bytes), recorte
+de vacías finales, conservación de intermedias y `truncated` con aviso
+`ventana: N de M líneas`. `filter` trabaja por línea sin ANSI: colapsa blancos,
+resume runs idénticos como `[xN]`, corta líneas largas con `…` y quita espacios
+finales sólo en filtrado; `Stats` cuenta entradas/salidas, blancos, duplicados,
+recortes y bytes. `Prefijo + O` abre ` salida · <label> `: `t` alterna
+filtrada/cruda, `y` copia el modo visible, `w` guarda el crudo en
+`<profile_dir>/logs/<id8>.log` con `harpe_guard::backup`, temporal y rename, `r`
+relee, y `j/k`/`PgUp`/`PgDn`/`g/G` navegan; sin id avisa `sin panel`, un muerto
+muestra `(sin sesión)` y no hay pánico. El pie filtrado muestra
+`filtrado · 278/300 · 16 dup · 6 blancos · 1 recorte` y la advertencia fija de
+secretos; el log es siempre crudo y el backup no rota (límite conocido).
+`.harpe/logs` queda excluido de candidatos/diff por `0127`. Tests: `output`
+unitarios 8/8, `tests/output` 5/5, lib 123/123, `keys_cli` 3/3, targets de 124 a
+125 y `verify-all` 125/125. PTY: 300 líneas con duplicados/blancos/larga,
+apertura filtrada, `t`, `y`, `w` crudo con backup, ticker y `r`, panel muerto,
+80/118 columnas y guardas; el panel en vivo siguió sin filtrar. Sin
+dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `99f15aa`.
+
+Siguiente paso: actualizar el CHANGELOG de la 0.2.0 con el filtro de salida y
 publicar cuando haya remote y gh.
