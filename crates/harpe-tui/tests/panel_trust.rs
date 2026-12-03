@@ -1,13 +1,16 @@
-//! Contracts for per-panel tokens in the mux.
+//! Contracts for per-panel tokens and trust levels in the mux.
 //!
 //! Tokens are supplied once on the command line, kept only in memory, and
 //! never written to `session.list`. A delegated panel is foreign until a human
-//! confirms the first keystroke; a human session keeps the old behaviour.
+//! confirms; a human session keeps the old behaviour.
 
 use std::collections::HashMap;
 use std::process::Command;
+use std::time::Instant;
 
-use harpe_tui::panel_trust::{parse_token_bindings, InputDecision, PanelTrust, TextAction};
+use harpe_tui::panel_trust::{
+    parse_token_bindings, InputDecision, PanelTrust, Payload, TextAction,
+};
 
 fn infos(delegated: &[&str]) -> HashMap<String, harpe_server::session::SessionInfo> {
     delegated
@@ -67,48 +70,56 @@ fn malformed_token_errors_do_not_echo_the_secret() {
 
 #[test]
 fn a_human_session_needs_no_confirmation() {
-    let trust = PanelTrust::new(&infos(&[]));
+    let now = Instant::now();
+    let mut trust = PanelTrust::new(&infos(&[]));
     assert_eq!(
-        trust.decision("humano", false),
+        trust.decision("humano", false, now, Payload::Text),
         InputDecision::Allow,
         "human sessions keep the local-pipe contract"
     );
-    assert_eq!(trust.label("humano", "humano", false), "humano");
+    assert_eq!(trust.label("humano", "humano", false, now), "humano");
 }
 
 #[test]
 fn a_delegated_panel_is_confirmed_once_per_mux_session() {
+    let now = Instant::now();
     let mut trust = PanelTrust::new(&infos(&["delegado"]));
     let tokens = parse_token_bindings(&["delegado=token-secreto".to_owned()]).unwrap();
 
     assert_eq!(
-        trust.decision("delegado", tokens.contains_key("delegado")),
+        trust.decision(
+            "delegado",
+            tokens.contains_key("delegado"),
+            now,
+            Payload::Text
+        ),
         InputDecision::Confirm
     );
-    assert_eq!(
-        trust.label("delegado", "delegado", true),
-        "delegado [ajeno]"
-    );
+    assert_eq!(trust.label("delegado", "delegado", true, now), "delegado");
 
     trust.confirm("delegado");
-    assert_eq!(trust.decision("delegado", true), InputDecision::Allow);
     assert_eq!(
-        trust.label("delegado", "delegado", true),
-        "delegado [delegado]"
+        trust.decision("delegado", true, now, Payload::Text),
+        InputDecision::Allow
     );
+    assert_eq!(trust.label("delegado", "delegado", true, now), "delegado");
 }
 
 #[test]
 fn a_delegated_panel_without_a_token_is_not_attachable() {
+    let now = Instant::now();
     let mut trust = PanelTrust::new(&infos(&["delegado"]));
-    assert_eq!(trust.decision("delegado", false), InputDecision::NoToken);
     assert_eq!(
-        trust.label("delegado", "delegado", false),
+        trust.decision("delegado", false, now, Payload::Text),
+        InputDecision::NoToken
+    );
+    assert_eq!(
+        trust.label("delegado", "delegado", false, now),
         "delegado [sin token]"
     );
     trust.confirm("delegado");
     assert_eq!(
-        trust.decision("delegado", false),
+        trust.decision("delegado", false, now, Payload::Text),
         InputDecision::NoToken,
         "confirmation must not bypass a missing token"
     );
@@ -116,18 +127,22 @@ fn a_delegated_panel_without_a_token_is_not_attachable() {
 
 #[test]
 fn observing_sessions_refreshes_the_delegated_set() {
+    let now = Instant::now();
     let mut trust = PanelTrust::new(&infos(&["a"]));
     trust.confirm("a");
-    assert_eq!(trust.decision("a", true), InputDecision::Allow);
+    assert_eq!(
+        trust.decision("a", true, now, Payload::Text),
+        InputDecision::Allow
+    );
 
     trust.observe(&infos(&["b"]));
     assert_eq!(
-        trust.decision("b", true),
+        trust.decision("b", true, now, Payload::Text),
         InputDecision::Confirm,
         "a newly listed delegated panel starts foreign"
     );
     assert_eq!(
-        trust.decision("a", true),
+        trust.decision("a", true, now, Payload::Text),
         InputDecision::Allow,
         "a panel no longer listed is simply unknown, not foreign"
     );
@@ -135,7 +150,7 @@ fn observing_sessions_refreshes_the_delegated_set() {
     trust.confirm("b");
     trust.observe(&infos(&["b"]));
     assert_eq!(
-        trust.decision("b", true),
+        trust.decision("b", true, now, Payload::Text),
         InputDecision::Allow,
         "refreshing must keep confirmations for panels still present"
     );
@@ -143,36 +158,37 @@ fn observing_sessions_refreshes_the_delegated_set() {
 
 #[test]
 fn queued_text_uses_the_same_unlock_and_stays_while_blocked() {
+    let now = Instant::now();
     let mut trust = PanelTrust::new(&infos(&["delegado"]));
     let tokens = parse_token_bindings(&["delegado=token-secreto".to_owned()]).unwrap();
     assert_eq!(
-        trust.text_decision("delegado", tokens.contains_key("delegado")),
+        trust.text_decision("delegado", tokens.contains_key("delegado"), now),
         InputDecision::Confirm
     );
     assert_eq!(
-        trust.text_action("delegado", true, true, false),
+        trust.text_action("delegado", true, true, false, now),
         TextAction::Confirm
     );
     assert_eq!(
-        trust.text_action("delegado", true, true, true),
+        trust.text_action("delegado", true, true, true, now),
         TextAction::None,
         "a prompt already on screen must not repeat every poll"
     );
 
     trust.confirm("delegado");
     assert_eq!(
-        trust.text_action("delegado", true, true, false),
+        trust.text_action("delegado", true, true, false, now),
         TextAction::Send
     );
 
     trust.observe(&infos(&["delegado", "nuevo"]));
     assert_eq!(
-        trust.text_action("delegado", true, true, false),
+        trust.text_action("delegado", true, true, false, now),
         TextAction::Send,
         "a new delegation must not erase the previous unlock"
     );
     assert_eq!(
-        trust.text_action("nuevo", true, true, false),
+        trust.text_action("nuevo", true, true, false, now),
         TextAction::Confirm
     );
 }

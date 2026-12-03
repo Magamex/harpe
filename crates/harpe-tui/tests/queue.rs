@@ -368,17 +368,18 @@ fn a_delegated_queue_waits_for_confirmation_and_sends_once() {
             .map(|info| (info.id.clone(), info))
             .collect();
         let mut trust = PanelTrust::new(&infos);
+        let now = std::time::Instant::now();
         let mut queue = Queue::default();
         queue.enqueue("echo TRUST_Q").unwrap();
         assert!(queue.ready("Done"));
-        assert_eq!(trust.text_decision(&id, true), InputDecision::Confirm);
+        assert_eq!(trust.text_decision(&id, true, now), InputDecision::Confirm);
         assert_eq!(
-            trust.text_action(&id, true, queue.ready("Done"), false),
+            trust.text_action(&id, true, queue.ready("Done"), false, now),
             TextAction::Confirm
         );
         // A second poll while the prompt is up neither re-asks nor pops.
         assert_eq!(
-            trust.text_action(&id, true, queue.ready("Done"), true),
+            trust.text_action(&id, true, queue.ready("Done"), true, now),
             TextAction::None
         );
         assert_eq!(queue.len(), 1);
@@ -386,7 +387,7 @@ fn a_delegated_queue_waits_for_confirmation_and_sends_once() {
         // The same yes used by keys unlocks the panel; the next poll sends.
         trust.confirm(&id);
         assert_eq!(
-            trust.text_action(&id, true, queue.ready("Done"), false),
+            trust.text_action(&id, true, queue.ready("Done"), false, now),
             TextAction::Send
         );
         let Drain::Send(text) = decide(&mut queue, "Done", "Working", false) else {

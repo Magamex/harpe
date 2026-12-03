@@ -71,7 +71,11 @@ use crate::message::{self, KeyResult};
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
 use crate::notices::{notice_text, DecisionNotice, DecisionNotices};
 use crate::notify::{Mode as NotifyMode, Notifier};
-use crate::panel_trust::{InputDecision, PanelTrust, TextAction, Tokens};
+use crate::panel_trust::{
+    assisted_notice, autonomous_notice, expired_notice, manual_notice, pass_question, Cycle,
+    InputDecision, Level, PanelTrust, Payload, TextAction, Tokens, HUMAN_NOTICE, NO_TOKEN_NOTICE,
+    PASS_SECONDS,
+};
 use crate::picker::{
     flat_bounded, notice_first, picker_rect, picker_row_at, wrap_route, DelegateField,
     DelegateFormRequest, FanInfo, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
@@ -331,6 +335,24 @@ pub fn fan_entry_label(
     dir: Option<&Path>,
 ) -> String {
     crate::fan::entry_label(id, pane_label, info, dir)
+}
+
+/// Label used by trust notices and the pass prompt: the same one the title
+/// uses, but without the level badge. Hidden tabs are searched too.
+fn panel_notice_label(tree: &Workspaces, infos: &HashMap<String, SessionInfo>, id: &str) -> String {
+    let meta = tree
+        .workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.tabs)
+        .find_map(|tab| tab.state.panes.iter().find(|meta| meta.id == id));
+    let Some(meta) = meta else {
+        return id.chars().take(8).collect();
+    };
+    let info = infos.get(id);
+    let dir = info
+        .filter(|info| info.delegated)
+        .and_then(|info| info.worktree.as_deref());
+    fan_entry_label(id, &meta.label, info, dir)
 }
 
 /// Re-read one panel's capabilities. `r` calls this again so the modes come
@@ -667,12 +689,35 @@ impl Pruned {
 
 /// One notice for the initial prune, never calling a dead panel delegated.
 pub fn prune_notice(pruned: Pruned) -> String {
+    fn count(n: usize, one: &str, many: &str) -> String {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {many}")
+        }
+    }
     match (pruned.dead, pruned.untokened) {
-        (0, untokened) => format!("{untokened} paneles delegados sin token: omitidos"),
-        (dead, 0) => format!("{dead} paneles ya no vivos: omitidos"),
+        (0, untokened) => format!(
+            "{}: {}",
+            count(
+                untokened,
+                "panel delegado sin token",
+                "paneles delegados sin token"
+            ),
+            if untokened == 1 {
+                "omitido"
+            } else {
+                "omitidos"
+            }
+        ),
+        (dead, 0) => format!(
+            "{}: {}",
+            count(dead, "panel ya no vivo", "paneles ya no vivos"),
+            if dead == 1 { "omitido" } else { "omitidos" }
+        ),
         (dead, untokened) => format!(
-            "{} paneles omitidos ({dead} ya no vivos, {untokened} sin token)",
-            dead + untokened
+            "{} ({dead} ya no vivos, {untokened} sin token)",
+            count(dead + untokened, "panel omitido", "paneles omitidos")
         ),
     }
 }
@@ -710,13 +755,15 @@ fn prune_unattachable(
 /// Gate one user event. A delegated panel with a token asks once and drops the
 /// triggering keystroke; without a token it was pruned before attach.
 fn gate_input(
-    trust: &PanelTrust,
+    trust: &mut PanelTrust,
     id: &str,
     tokens: &Tokens,
     pending: &mut Option<String>,
     notice: &mut NoticeLog,
+    now: Instant,
+    payload: Payload<'_>,
 ) -> bool {
-    match trust.decision(id, tokens.contains_key(id)) {
+    match trust.decision(id, tokens.contains_key(id), now, payload) {
         InputDecision::Allow => true,
         InputDecision::Confirm => {
             *pending = Some(id.to_owned());
@@ -1840,6 +1887,7 @@ pub async fn run_mux(
     let prefix_label = prefix.label();
 
     let mut pending_confirm: Option<String> = None;
+    let mut pending_pass: Option<String> = None;
     let mut pending_text = false;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
@@ -2014,6 +2062,10 @@ pub async fn run_mux(
                         }
                     }
                 }
+                for id in trust.expire_due(now) {
+                    let label = panel_notice_label(&tree, &infos, &id);
+                    set_notice(&mut notice, expired_notice(&label));
+                }
                 let pane_targets: Vec<(usize, String, String)> = tree
                     .tab()
                     .state
@@ -2036,7 +2088,8 @@ pub async fn run_mux(
                         &id,
                         tokens.contains_key(&id),
                         ready,
-                        pending_confirm.is_some(),
+                        pending_confirm.is_some() || pending_pass.is_some(),
+                        now,
                     );
                     match action {
                         TextAction::Send => {
@@ -2130,6 +2183,22 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if pending_pass.is_some() && !is_detach_chord(key) {
+                        let id = pending_pass.take().expect("checked");
+                        if confirm_answer(key) == ConfirmAnswer::Yes {
+                            trust.set_level(
+                                &id,
+                                Level::Autonomous {
+                                    until: now + Duration::from_secs(PASS_SECONDS),
+                                },
+                            );
+                            set_notice(
+                                &mut notice,
+                                autonomous_notice(&panel_notice_label(&tree, &infos, &id)),
+                            );
+                        }
+                        continue;
+                    }
                     if capabilities_ui.is_some() && !is_detach_chord(key) {
                         let mut ui = capabilities_ui.take().expect("checked");
                         let mut close = false;
@@ -4309,11 +4378,13 @@ pub async fn run_mux(
                                 let id = tree.tab().state.panes[focused].id.clone();
                                 pending_text = false;
                                 if !gate_input(
-                                    &trust,
+                                    &mut trust,
                                     &id,
                                     tokens,
                                     &mut pending_confirm,
                                     &mut notice,
+                                    now,
+                                    Payload::Keys(&key),
                                 ) {
                                     continue;
                                 }
@@ -4391,6 +4462,46 @@ pub async fn run_mux(
                             search.close();
                             search_pane = None;
                             help.open();
+                            continue;
+                        }
+                        MuxAction::TrustLevel => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || inbox_ui.is_some()
+                                || capabilities_ui.is_some()
+                                || rename.is_some()
+                                || pending_confirm.is_some()
+                                || pending_pass.is_some()
+                                || pending_prompt.is_some()
+                            {
+                                continue;
+                            }
+                            let focused = tree.tab().state.focused;
+                            let Some(meta) = tree.tab().state.panes.get(focused) else {
+                                continue;
+                            };
+                            let id = meta.id.clone();
+                            let label = panel_notice_label(&tree, &infos, &id);
+                            match trust.cycle(&id, tokens.contains_key(&id), now) {
+                                Cycle::Human => set_notice(&mut notice, HUMAN_NOTICE),
+                                Cycle::NoToken => set_notice(&mut notice, NO_TOKEN_NOTICE),
+                                Cycle::ConfirmPass => pending_pass = Some(id),
+                                Cycle::Set(level) => {
+                                    trust.set_level(&id, level);
+                                    let text = match level {
+                                        Level::Manual => manual_notice(&label),
+                                        _ => assisted_notice(&label),
+                                    };
+                                    set_notice(&mut notice, text);
+                                }
+                            }
                             continue;
                         }
                         MuxAction::Inbox => {
@@ -4991,6 +5102,7 @@ pub async fn run_mux(
                         || queue_ui.is_some()
                         || broadcast_ui.is_some()
                         || pending_confirm.is_some()
+                        || pending_pass.is_some()
                         || pending_save
                     {
                         continue;
@@ -5173,7 +5285,15 @@ pub async fn run_mux(
                     }
                     let id = tree.tab().state.panes[index].id.clone();
                     pending_text = false;
-                    if !gate_input(&trust, &id, tokens, &mut pending_confirm, &mut notice) {
+                    if !gate_input(
+                        &mut trust,
+                        &id,
+                        tokens,
+                        &mut pending_confirm,
+                        &mut notice,
+                        now,
+                        Payload::Text,
+                    ) {
                         continue;
                     }
                     // The child sees coordinates relative to its own pane.
@@ -5203,6 +5323,7 @@ pub async fn run_mux(
                         || history_open
                         || picker.is_some()
                         || pending_confirm.is_some()
+                        || pending_pass.is_some()
                         || pending_save
                         || copy.active
                         || search.open
@@ -5217,7 +5338,15 @@ pub async fn run_mux(
                     if !bytes.is_empty() {
                         let id = tree.tab().state.panes[focused].id.clone();
                         pending_text = false;
-                        if !gate_input(&trust, &id, tokens, &mut pending_confirm, &mut notice) {
+                        if !gate_input(
+                            &mut trust,
+                            &id,
+                            tokens,
+                            &mut pending_confirm,
+                            &mut notice,
+                            now,
+                            Payload::Text,
+                        ) {
                             continue;
                         }
                         panes[focused]
@@ -5399,7 +5528,8 @@ pub async fn run_mux(
                         .get(&meta.id)
                         .map(|info| info.usage)
                         .unwrap_or_default();
-                    let label = trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id));
+                    let label =
+                        trust.label(&meta.label, &meta.id, tokens.contains_key(&meta.id), now);
                     let queued = queues.get(&meta.id).map_or(0, Queue::len);
                     let label = if queued == 0 {
                         label
@@ -6051,6 +6181,31 @@ pub async fn run_mux(
                             );
                         }
                     }
+                }
+
+                if let Some(id) = pending_pass.as_deref() {
+                    let rect = confirm_rect(area);
+                    let inner = rect.width.saturating_sub(2);
+                    let label = panel_notice_label(&tree, &infos, id);
+                    frame.render_widget(Clear, rect);
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Yellow))
+                            .title(" confianza "),
+                        rect,
+                    );
+                    let prefix = "¿pase de 15 min para ";
+                    let suffix = "? y/N";
+                    let label_width = usize::from(inner)
+                        .saturating_sub(prefix.chars().count() + suffix.chars().count());
+                    let short_label = diff_overlay::fit_diff(&label, label_width as u16);
+                    let question = pass_question(&short_label);
+                    frame.render_widget(
+                        Paragraph::new(diff_overlay::fit_diff(&question, inner))
+                            .style(Style::default().fg(Color::Yellow)),
+                        Rect::new(rect.x + 1, rect.y + 1, inner, 1),
+                    );
                 }
 
                 if let Some(id) = pending_confirm.as_deref() {
@@ -7454,12 +7609,12 @@ mod tests {
             dead: 1,
             untokened: 0
         })
-        .contains("ya no vivos"));
+        .contains("ya no vivo"));
         assert!(prune_notice(Pruned {
             dead: 0,
             untokened: 1
         })
-        .contains("delegados sin token"));
+        .contains("delegado sin token"));
     }
 
     #[test]
@@ -7526,24 +7681,30 @@ mod tests {
         let tokens = HashMap::from([("ajeno".to_owned(), "t".to_owned())]);
         let mut pending = None;
         let mut notice = NoticeLog::default();
+        let now = Instant::now();
+        let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
 
         assert!(!gate_input(
-            &trust,
+            &mut trust,
             "ajeno",
             &tokens,
             &mut pending,
-            &mut notice
+            &mut notice,
+            now,
+            Payload::Keys(&key),
         ));
         assert_eq!(pending.as_deref(), Some("ajeno"));
 
         trust.confirm("ajeno");
         pending = None; // the main loop consumed the `y` before confirming
         assert!(gate_input(
-            &trust,
+            &mut trust,
             "ajeno",
             &tokens,
             &mut pending,
-            &mut notice
+            &mut notice,
+            now,
+            Payload::Keys(&key),
         ));
         assert!(pending.is_none());
     }

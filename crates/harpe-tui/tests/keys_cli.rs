@@ -47,6 +47,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "B difundir",
         "I bandeja",
         "K capacidades",
+        "Y confianza",
         "m/M mueve",
         "</> mueve",
         ",/. reordena",
