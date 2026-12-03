@@ -112,6 +112,8 @@ harpe keys --view mux
   workspace siguiente o anterior.
 - `,`/`.` reordena el tab activo; `r`/`R` renombra tab o workspace; `N` crea un
   workspace nuevo con el panel enfocado.
+- `i` encola un mensaje para el panel enfocado; sale al quedar idle, o `Enter`
+  en la lista para enviarlo ya con `y/N`.
 - `h` abre el historial de avisos del mux.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.

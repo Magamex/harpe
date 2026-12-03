@@ -84,6 +84,12 @@ marca las vivas (`●`) y las perdidas (`·`); `w` deja el handoff en
 `.harpe/annotations/<id8>.md` con backup y no envía nada al agente. Ver
 `docs/decisions/0127`.
 
+`Prefijo + i` abre la cola de mensajes del panel enfocado: `Enter` encola sin
+enviar y el mensaje sale cuando el panel pasa a `Done` (uno por transición), o
+al pulsar `Enter` en la lista y confirmar `y/N` para enviarlo ya. La cola admite
+5 mensajes de hasta 500 caracteres, muestra `· N en cola` en el título y se
+descarta al cerrar el panel. Ver `docs/decisions/0128`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.
