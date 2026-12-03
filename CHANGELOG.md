@@ -11,7 +11,8 @@ Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piez
 que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
 comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea,
 bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida,
-búsqueda entre paneles, números de línea reales y zoom de panel.
+búsqueda entre paneles, números de línea reales, zoom de panel, copia de
+`path:línea`, filtro de anotaciones y edición de mensajes en cola.
 
 ### Añadido
 
@@ -75,6 +76,15 @@ búsqueda entre paneles, números de línea reales y zoom de panel.
 - **Zoom de panel.** `Prefijo+Z` amplía el panel enfocado al cuerpo del tab y
   `Esc`/`Z` vuelven al layout. Los paneles ocultos conservan su tamaño y no
   refluyen; el zoom es transitorio y no se guarda.
+- **Copiar `path:línea`.** `L` en el diff copia la ruta con la línea real y `y`
+  en la lista `A` copia la anotación seleccionada; las notas perdidas copian
+  sólo la ruta. No abre editores ni toca el panel.
+- **Filtrar anotaciones.** `A` + `/` (o `f`) filtra por archivo, nota, tipo o
+  línea; `Enter` aplica, `Esc` limpia y el segundo `Esc` cierra. `j/k`, `x` y
+  `y` siguen sobre la lista filtrada.
+- **Editar mensajes en cola.** `e` en la lista de `Prefijo+i` carga el mensaje
+  en el editor; `F2` lo reemplaza conservando id y orden y `Esc` cancela. Un
+  mensaje que ya drenó no se recrea.
 
 ### Cambiado
 
@@ -96,7 +106,7 @@ búsqueda entre paneles, números de línea reales y zoom de panel.
 
 ### Calidad
 
-- Suite de **128 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **131 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
