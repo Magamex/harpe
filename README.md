@@ -81,8 +81,9 @@ están en un solo panel. `j`/`k` elige, `Enter`/`Tab` abre el diff de ese panel,
 En el diff de `G` o `C`, `a` anota la línea enfocada, `e` reedita, `x` borra,
 `A` lista las notas y `w` exporta. La nota admite 200 caracteres y el gutter
 marca las vivas (`●`) y las perdidas (`·`); `w` deja el handoff en
-`.harpe/annotations/<id8>.md` con backup y no envía nada al agente. Ver
-`docs/decisions/0127`.
+`.harpe/annotations/<id8>.md` con backup y no envía nada al agente. En la lista
+`A`, `/` o `f` filtra por archivo, nota, tipo o línea; `Enter` aplica y `Esc`
+limpia antes de cerrar. Ver `docs/decisions/0127` y `docs/decisions/0140`.
 
 El diff numera líneas reales (la nueva en `+`/contexto, la vieja en `-`) y el
 handoff exporta esa línea; una nota cuyo texto ya no aparece sale `(perdida)` en

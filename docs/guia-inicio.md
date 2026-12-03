@@ -162,7 +162,8 @@ Después del trabajo:
   humano); `n`/`p` cambia de archivo, `y` copia la ruta y `Esc` cierra. Ahí `a`
   anota la línea, `A` lista las notas y `w` deja el handoff en
   `.harpe/annotations/`; el gutter muestra la línea real y `w` la exporta. `L`
-  copia `archivo:línea` para pegarlo en el agente o editor.
+  copia `archivo:línea` para pegarlo en el agente o editor. En `A`, `/` filtra y
+  `Esc` limpia antes de cerrar.
 - `b` sobre la fila delegada (lista de sesiones o inventario) retira el
   worktree; si el panel está vivo y el mux conserva su token, lo cierra y
   después borra.
