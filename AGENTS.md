@@ -1810,4 +1810,25 @@ limpia al cerrarlo (no persiste), y el pie de edición
 cola, pie sobre aviso y 80/118 columnas. Sin dependencias, daemon, protocolo ni
 modelo. Verificado y commiteado en `050d185`.
 
-Siguiente paso: editar un mensaje en cola (A6).
+Centésimo vigésimo segundo slice del flujo propio implementado: editar un
+mensaje en cola (`docs/decisions/0141`). `Queue::replace(id, text, supports_paste)`
+aplica las reglas de `enqueue_with` (2.000/40, controles, vacío, pegado) sin
+cambiar id, orden FIFO ni `sent_in_idle`; si falla no toca el mensaje y un id
+inexistente da `el mensaje ya no está`. `Editor::load` carga el texto con cursor
+al final y scroll a la última línea. En `Prefijo+i`, la lista gana `e`: carga el
+seleccionado y marca edición con título
+`cola: <label> · N · editando mensaje`, pie `F2 guarda · Esc cancela`; `F2`
+guarda con `replace` y vuelve a la lista con `mensaje actualizado`; `Esc`
+cancela sin cambios; si drenó, avisa `el mensaje ya no está` y no crea otro.
+`x`, `Enter`, `Tab`/`Esc` siguen igual y el pie de lista suma `e edita`. Un
+multilínea sin pegado devuelve `el panel no acepta pegado` y conserva el
+original; texto igual es no-op. Matices: el editor recorta el pegado a 2.000/40
+antes de `replace` (2.001 se guarda recortado con aviso, no se rechaza) y la cola
+sigue enviando uno por transición `Working → Done`. Tests: `queue_edit` nuevo
+4/4, `queue` 7/7, `broadcast` 5/5, `multiline` 5/5, lib 148/148, targets de 130
+a 131 y `verify-all` 131/131. PTY: editar el primero de dos con orden intacto,
+drenaje del nuevo y después el segundo, `Esc` cancela, texto igual, multilínea
+rechazada en `cmd`, 80 columnas y regresiones. Sin dependencias, daemon,
+protocolo ni PTY. Verificado y commiteado en `8cd9e48`.
+
+Siguiente paso: traspaso de contexto entre paneles (A1).
