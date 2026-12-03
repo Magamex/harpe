@@ -1790,4 +1790,24 @@ Tests: `path_line` nuevo 5/5, `diff_numbers` 6/6, `diff_annotations` 6/6,
 fan `f.txt:42` sin mover foco, `A` viva y stale, pies a 80 columnas. Sin
 dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `00462b8`.
 
-Siguiente paso: filtrar anotaciones (A3).
+Centésimo vigésimo primero slice del flujo propio implementado: filtrar
+anotaciones (`docs/decisions/0140`). `diff_annotations::filter_annotations`
+compara en minúsculas contra `path`, `note`, `kind` y `file_line`, sin `dir`, sin
+regex y conservando el orden. `DiffUi` gana `filter` y `editing_filter`: la lista
+`A` muestra sólo coincidencias, encabezado `anotaciones · N/M` (con
+` · filtro: <texto>` cuando hay consulta), `sin coincidencias` o
+`sin anotaciones`, y no dibuja el resumen del diff. En `A`, `/` o `f` entra a
+editar (`Char`/`Backspace`); `Enter` aplica y sale, `Esc` editando limpia y sale,
+`Esc` fuera cierra; `j/k` y flechas navegan fuera de edición; `x` borra el
+seleccionado filtrado y `y` copia (viva `path:línea`, stale sólo `path`). El
+cursor se reajusta al filtrar/borrar, el filtro se conserva con `A` abierto y se
+limpia al cerrarlo (no persiste), y el pie de edición
+`filtro: <texto> · Enter aplica · Esc limpia` manda sobre el aviso. Tests:
+`annotation_filter` nuevo 5/5, `annotations` 8/8, `diff_annotations` 6/6,
+`diff_numbers` 6/6, lib 145/145, `keys_cli` 3/3, targets de 129 a 130 y
+`verify-all` 130/130. PTY: 4 notas, filtro `del` (1/4), nota/línea/mayúsculas,
+`Enter`/`Esc`, sin coincidencias, `x` con cursor, `y` viva/stale, encabezado sin
+cola, pie sobre aviso y 80/118 columnas. Sin dependencias, daemon, protocolo ni
+modelo. Verificado y commiteado en `050d185`.
+
+Siguiente paso: editar un mensaje en cola (A6).
