@@ -10,8 +10,8 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas
 que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
 comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea,
-bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida
-y búsqueda entre paneles.
+bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida,
+búsqueda entre paneles, números de línea reales y zoom de panel.
 
 ### Añadido
 
@@ -68,6 +68,13 @@ y búsqueda entre paneles.
   agrupa los resultados por panel con línea y texto, reparte el tope de 200 sin
   que un panel verboso tape a otro y `Enter` enfoca el panel y lleva su
   scrollback a la coincidencia.
+- **Números de línea reales.** El diff parsea los hunks y muestra la línea real
+  del archivo (nueva para `+`/contexto, vieja para `-`), y el handoff de
+  anotaciones exporta esa línea, no la posición dentro del parche. Las notas
+  perdidas se marcan `(perdida)` sin dibujar una fila engañosa.
+- **Zoom de panel.** `Prefijo+Z` amplía el panel enfocado al cuerpo del tab y
+  `Esc`/`Z` vuelven al layout. Los paneles ocultos conservan su tamaño y no
+  refluyen; el zoom es transitorio y no se guarda.
 
 ### Cambiado
 
@@ -89,7 +96,7 @@ y búsqueda entre paneles.
 
 ### Calidad
 
-- Suite de **126 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **128 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
