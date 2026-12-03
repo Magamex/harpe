@@ -47,6 +47,7 @@ pub enum DiffKey {
     PrevFile,
     Refresh,
     Copy,
+    CopyLine,
     Close,
 }
 
@@ -63,6 +64,7 @@ pub fn map_key(code: KeyCode) -> Option<DiffKey> {
         KeyCode::Char('p') => Some(DiffKey::PrevFile),
         KeyCode::Char('r') => Some(DiffKey::Refresh),
         KeyCode::Char('y') => Some(DiffKey::Copy),
+        KeyCode::Char('L') => Some(DiffKey::CopyLine),
         KeyCode::Esc | KeyCode::Char('q') => Some(DiffKey::Close),
         _ => None,
     }
@@ -102,7 +104,7 @@ pub fn apply(state: &mut DiffState, key: DiffKey) {
                 state.line = 0;
             }
         }
-        DiffKey::Refresh | DiffKey::Copy | DiffKey::Close => {}
+        DiffKey::Refresh | DiffKey::Copy | DiffKey::CopyLine | DiffKey::Close => {}
     }
 }
 
@@ -193,8 +195,11 @@ pub fn render(
             );
         }
         if rect.height >= 3 {
+            let footer = notice
+                .map(str::to_owned)
+                .unwrap_or_else(|| "j/k · x borra · y ruta:línea · Esc vuelve".to_owned());
             frame.render_widget(
-                Paragraph::new("j/k anotación · x borra · Esc vuelve")
+                Paragraph::new(fit_diff(&footer, inner_width))
                     .alignment(Alignment::Center)
                     .style(Style::default().fg(Color::Gray)),
                 Rect::new(rect.x + 1, footer_y, inner_width, 1),
@@ -369,7 +374,7 @@ pub fn render(
         } else {
             notice.map(str::to_owned).unwrap_or_else(|| {
                 format!(
-                    "archivo {}/{} · línea {}/{} · j/k n/p g/G r y · Esc",
+                    "archivo {}/{} · línea {}/{} · j/k n/p g/G r y L ruta:línea · Esc",
                     state.file + 1,
                     total_files,
                     position,

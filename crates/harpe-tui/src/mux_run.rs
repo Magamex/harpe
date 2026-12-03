@@ -409,6 +409,28 @@ fn diff_slot(state: &DiffState) -> Option<Slot> {
     })
 }
 
+/// `path:line` for the selected diff row, or the exact notice when the row is
+/// Hunk/Meta/binary and therefore has no real number.
+pub fn diff_line_ref(state: &DiffState) -> Result<String, &'static str> {
+    let file = state
+        .view
+        .files
+        .get(state.file)
+        .ok_or("esta línea no tiene número")?;
+    let row = file
+        .lines
+        .get(state.line)
+        .ok_or("esta línea no tiene número")?;
+    if file.status == DiffStatus::Binary
+        || matches!(row.kind, DiffLine::Hunk | DiffLine::Meta)
+        || row.line.is_none()
+    {
+        return Err("esta línea no tiene número");
+    }
+    Ok(annotation_notes::line_ref(&file.path, row.line))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn annotation_key(
     code: KeyCode,
     state: &DiffState,
@@ -417,6 +439,7 @@ fn annotation_key(
     list: &mut bool,
     cursor: &mut usize,
     notice: &mut Option<String>,
+    copy: &mut Option<String>,
 ) -> bool {
     if let Some(mut current) = editor.take() {
         match code {
@@ -449,7 +472,10 @@ fn annotation_key(
     if *list {
         let items = notes.of_dir(&state.view.dir);
         match code {
-            KeyCode::Esc => *list = false,
+            KeyCode::Esc => {
+                *list = false;
+                *notice = None;
+            }
             KeyCode::Char('j') | KeyCode::Down => {
                 *cursor = (*cursor + 1).min(items.len().saturating_sub(1));
             }
@@ -472,6 +498,18 @@ fn annotation_key(
                     *notice = Some("anotación borrada".to_owned());
                 }
             }
+            KeyCode::Char('y') => {
+                if let Some(annotation) = items.get(*cursor) {
+                    *copy = Some(annotation_notes::line_ref(
+                        &annotation.path,
+                        if annotation.stale {
+                            None
+                        } else {
+                            annotation.file_line
+                        },
+                    ));
+                }
+            }
             _ => {}
         }
         return true;
@@ -480,6 +518,7 @@ fn annotation_key(
         KeyCode::Char('A') => {
             *list = true;
             *cursor = 0;
+            *notice = None;
             true
         }
         KeyCode::Char('a') => {
@@ -2870,6 +2909,7 @@ pub async fn run_mux(
                     if fan_compare.is_some() && !is_detach_chord(key) {
                         let mut fan = fan_compare.take().expect("checked");
                         let mut close = false;
+                        let mut copy: Option<String> = None;
                         if let Some(mut state) = fan.diff.take() {
                             let mut back = false;
                             let handled = annotation_key(
@@ -2880,7 +2920,22 @@ pub async fn run_mux(
                                 &mut diff_annotation_list,
                                 &mut diff_annotation_cursor,
                                 &mut fan.diff_notice,
+                                &mut copy,
                             );
+                            if let Some(text) = copy.take() {
+                                match copy::write_clipboard(&text).await {
+                                    Ok(()) => fan.diff_notice = Some(format!("copiado: {text}")),
+                                    Err(error) => {
+                                        let reason: String = error
+                                            .root_cause()
+                                            .to_string()
+                                            .chars()
+                                            .take(80)
+                                            .collect();
+                                        fan.diff_notice = Some(format!("portapapeles: {reason}"));
+                                    }
+                                }
+                            }
                             if !handled {
                                 match key.code {
                                     KeyCode::Esc | KeyCode::Tab => back = true,
@@ -2916,7 +2971,32 @@ pub async fn run_mux(
                                     _ => {
                                         if let Some(action) = diff_overlay::map_key(key.code) {
                                             diff_overlay::apply(&mut state, action);
-                                            if action == DiffKey::Copy {
+                                            if action == DiffKey::CopyLine {
+                                                match diff_line_ref(&state) {
+                                                    Ok(text) => {
+                                                        match copy::write_clipboard(&text).await {
+                                                            Ok(()) => {
+                                                                fan.diff_notice =
+                                                                    Some(format!("copiado: {text}"))
+                                                            }
+                                                            Err(error) => {
+                                                                let reason: String = error
+                                                                    .root_cause()
+                                                                    .to_string()
+                                                                    .chars()
+                                                                    .take(80)
+                                                                    .collect();
+                                                                fan.diff_notice = Some(format!(
+                                                                    "portapapeles: {reason}"
+                                                                ));
+                                                            }
+                                                        }
+                                                    }
+                                                    Err(error) => {
+                                                        fan.diff_notice = Some(error.to_owned())
+                                                    }
+                                                }
+                                            } else if action == DiffKey::Copy {
                                                 if let Some(path) = diff_export
                                                     .as_ref()
                                                     .map(|path| path.display().to_string())
@@ -3029,6 +3109,7 @@ pub async fn run_mux(
                             &mut diff_annotation_list,
                             &mut diff_annotation_cursor,
                             &mut diff_notice,
+                            &mut copy,
                         );
                         if !handled {
                             match key.code {
@@ -3076,6 +3157,10 @@ pub async fn run_mux(
                                                             .map(|file| file.path.clone())
                                                     });
                                             }
+                                            DiffKey::CopyLine => match diff_line_ref(&state) {
+                                                Ok(text) => copy = Some(text),
+                                                Err(error) => diff_notice = Some(error.to_owned()),
+                                            },
                                             DiffKey::Refresh => {
                                                 state.view = collect_diff(&state.view.dir);
                                                 diff_notes.reanchor(&state.view);

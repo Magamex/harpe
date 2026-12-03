@@ -143,6 +143,14 @@ impl Annotations {
     }
 }
 
+/// Clipboard form of one source reference: `path:line` or just `path`.
+pub fn line_ref(path: &str, line: Option<u32>) -> String {
+    match line {
+        Some(line) => format!("{path}:{line}"),
+        None => path.to_owned(),
+    }
+}
+
 fn same_slot(annotation: &Annotation, slot: &Slot) -> bool {
     annotation.dir == slot.dir
         && annotation.path == slot.path
@@ -312,6 +320,16 @@ mod tests {
             index,
             file_line: row.line,
         }
+    }
+
+    #[test]
+    fn a_line_reference_formats_path_and_real_line() {
+        assert_eq!(line_ref("src/a.rs", Some(42)), "src/a.rs:42");
+        assert_eq!(line_ref("src/a.rs", None), "src/a.rs");
+        assert_eq!(
+            line_ref(r"C:\carpeta con espacio\a.rs", Some(7)),
+            r"C:\carpeta con espacio\a.rs:7"
+        );
     }
 
     #[test]
