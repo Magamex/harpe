@@ -119,6 +119,8 @@ harpe keys --view mux
 - `K` muestra qué soporta el panel (pegado, mouse, foco, convenciones
   verificadas); `r` refresca.
 - `Y` sube un pase de 15 min o baja a manual; en manual `Ctrl+C` pide siempre.
+- `O` abre la salida reciente filtrada; `t` alterna cruda y `w` guarda el log
+  crudo.
 - `h` abre el historial de avisos del mux.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.

@@ -119,6 +119,12 @@ delegación y token. `r` refresca. No inventa: sólo OpenCode está verificado y
 reenvía; no son los permisos del agente, y un panel humano no se gatea. Ver
 `docs/decisions/0134`.
 
+`Prefijo + O` abre la salida reciente del panel enfocado: `t` alterna
+filtrada/cruda, el pie cuenta duplicados, blancos y recortes, `y` copia el modo
+visible y `w` guarda el log crudo en `.harpe/logs/<id8>.log` con backup. La
+salida puede contener secretos; el filtro no cambia el panel en vivo. Ver
+`docs/decisions/0135`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.
