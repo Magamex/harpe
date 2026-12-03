@@ -1569,5 +1569,27 @@ limpios; `verify-all` 119/119; `scripts/package.ps1 -CheckOnly` →
 `CheckOnly OK: harpe 0.2.0`; `harpe --version` → `0.2.0`. Verificado y
 commiteado en `6046c39`.
 
-Siguiente paso: publicar v0.2.0 cuando haya remote y gh; el modo remoto espera
-una segunda máquina.
+Centésimo undécimo slice del flujo propio implementado: difusión al fan
+(`docs/decisions/0130`). `Prefijo + B` sólo en un tab `fan-<hash8>` con 2 o más
+paneles y sin otro overlay; fuera avisa `difundir: este tab no es un fan` y con
+uno solo `difundir: el fan necesita 2 o más paneles`. `fan::targets` (extraído en
+`c64ff51`) enumera `FanTarget { id, label, problem }` sin git, con etiqueta
+`fanN` o `<label> <id8>` y `sin panel`/`sin token`; un panel muerto sin worktree
+cae a `fan<posición>` sin chocar. `broadcast.rs` puro (`Broadcast`, `plan`) hace
+preflight todo-o-nada: valida el texto una vez con `queue::validate`, exige 2+
+destinos y rechaza todo si hay un `problem` o una cola llena, sin tocar colas;
+los ids van en orden del tab. Overlay con destinatarios, editor 500/500 con
+recorte por la izquierda y confirmación `difundir a N paneles (…)? y/N`; `y`
+encola en todas y avisa `difundido a N paneles: …`, `n`/`Esc` conserva el texto.
+El broadcast no envía: cada cola drena con `0128`, y el drenaje se corrigió para
+recorrer todos los paneles adjuntos del tab activo (no sólo el enfocado), un
+mensaje por transición y sin doble envío. Pegado al editor sin fuga al panel;
+`P` no cambia y no hay efectos sobre foco/tab/orden. Tests: `broadcast`
+unitarios 6/6, `tests/broadcast` 5/5, `queue` 6/6, `keys_cli` 3/3, targets de
+119 a 120 y `verify-all` 120/120. PTY: `B`+`y` con una entrega por panel y foco
+intacto, `n` cancela, pegado sin fuga, panel cerrado etiquetado `fan2` que
+rechaza todo y 80/118 columnas. Sin dependencias, daemon, protocolo ni modelo.
+Verificado y commiteado en `aad1b4a`.
+
+Siguiente paso: multilínea seguro con bracketed paste (0131) y bandeja de
+entrada (0132).
