@@ -1,6 +1,7 @@
 //! End-to-end queue contracts against a real daemon: the queue decides when to
 //! send, and the attached panel receives the text plus its Enter sequence.
 
+use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -8,6 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{bail, ensure, Context, Result};
 use harpe_client::protocol::{b64_decode, b64_encode};
 use harpe_server::client::{request, Client};
+use harpe_server::session::SessionInfo;
+use harpe_tui::panel_trust::{InputDecision, PanelTrust, TextAction};
 use harpe_tui::queue::{decide, Drain, Queue, MAX_MESSAGES};
 use serde_json::{json, Value};
 use tokio::time::Instant;
@@ -286,6 +289,123 @@ fn the_queue_keeps_five_messages_in_order_and_rejects_the_sixth() {
         decide(&mut queue, "Working", "Done", false);
     }
     assert!(queue.is_empty());
+}
+
+#[test]
+fn a_delegated_queue_waits_for_confirmation_and_sends_once() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut daemon = Daemon::start().await.unwrap();
+        let mut control = Client::open_retry(&daemon.pipe, 60).await.unwrap();
+        let parent = create(&mut control, interactive()).await.unwrap();
+
+        let root = std::env::temp_dir().join(format!(
+            "harpe-queue-trust-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let repo = root.join("repo");
+        let worktree = root.join("repo-harpe-t1");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "harpe@example.test"]);
+        git(&["config", "user.name", "Harpe Test"]);
+        std::fs::write(repo.join("seed"), "x\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "seed"]);
+        git(&[
+            "worktree",
+            "add",
+            "--detach",
+            worktree.to_str().unwrap(),
+            "HEAD",
+        ]);
+        let response = control
+            .request(request(
+                "session.delegate",
+                json!({
+                    "id": parent,
+                    "worktree": worktree.to_string_lossy(),
+                    "repo": repo.to_string_lossy(),
+                    "command": delegated_command(),
+                    "prompt": "DELEG_QUEUE",
+                    "reason": "explorar",
+                    "task": "cola y confianza",
+                    "approve": true,
+                }),
+            ))
+            .await
+            .unwrap();
+        let id = response["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("delegate response: {response}"))
+            .to_owned();
+        let token = response["token"]
+            .as_str()
+            .unwrap_or_else(|| panic!("delegate response: {response}"))
+            .to_owned();
+        let mut delegated = Client::open_retry(&daemon.pipe, 60).await.unwrap();
+        attach(&mut delegated, &id, Some(&token)).await.unwrap();
+
+        let list = control
+            .request(request("session.list", json!({})))
+            .await
+            .unwrap();
+        let sessions: Vec<SessionInfo> = serde_json::from_value(list).unwrap();
+        let infos: HashMap<String, SessionInfo> = sessions
+            .into_iter()
+            .map(|info| (info.id.clone(), info))
+            .collect();
+        let mut trust = PanelTrust::new(&infos);
+        let mut queue = Queue::default();
+        queue.enqueue("echo TRUST_Q").unwrap();
+        assert!(queue.ready("Done"));
+        assert_eq!(trust.text_decision(&id, true), InputDecision::Confirm);
+        assert_eq!(
+            trust.text_action(&id, true, queue.ready("Done"), false),
+            TextAction::Confirm
+        );
+        // A second poll while the prompt is up neither re-asks nor pops.
+        assert_eq!(
+            trust.text_action(&id, true, queue.ready("Done"), true),
+            TextAction::None
+        );
+        assert_eq!(queue.len(), 1);
+
+        // The same yes used by keys unlocks the panel; the next poll sends.
+        trust.confirm(&id);
+        assert_eq!(
+            trust.text_action(&id, true, queue.ready("Done"), false),
+            TextAction::Send
+        );
+        let Drain::Send(text) = decide(&mut queue, "Done", "Working", false) else {
+            panic!("expected the queued message");
+        };
+        send_line(&mut delegated, &text).await.unwrap();
+        wait_for(&mut delegated, "TRUST_Q", Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert!(queue.is_empty());
+        assert_eq!(decide(&mut queue, "Done", "Done", false), Drain::None);
+
+        control
+            .request(request("session.close", json!({ "id": parent })))
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        daemon.stop().await.unwrap();
+    });
 }
 
 #[test]

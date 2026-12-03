@@ -71,7 +71,7 @@ use crate::message::{self, KeyResult};
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
 use crate::notices::{notice_text, DecisionNotice, DecisionNotices};
 use crate::notify::{Mode as NotifyMode, Notifier};
-use crate::panel_trust::{InputDecision, PanelTrust, Tokens};
+use crate::panel_trust::{InputDecision, PanelTrust, TextAction, Tokens};
 use crate::picker::{
     flat_bounded, notice_first, picker_rect, picker_row_at, wrap_route, DelegateField,
     DelegateFormRequest, FanInfo, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
@@ -1840,6 +1840,7 @@ pub async fn run_mux(
     let prefix_label = prefix.label();
 
     let mut pending_confirm: Option<String> = None;
+    let mut pending_text = false;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
     let mut search = SearchState::default();
@@ -2027,39 +2028,70 @@ pub async fn run_mux(
                         .get(&id)
                         .cloned()
                         .unwrap_or_else(|| state.clone());
-                    let supports_paste = panes
-                        .get(index)
-                        .is_some_and(|pane| pane.snapshot.modes.bracketed_paste);
-                    let drain = queues
-                        .get_mut(&id)
-                        .map(|queue| queue::decide(queue, &state, &prev, supports_paste));
-                    match drain {
-                        Some(Drain::Send(text)) => {
-                            if let Some(pane) = panes.get_mut(index) {
-                                let label = fan_entry_label(&id, &pane_label, infos.get(&id), None);
-                                match send_queue_text(pane, &text).await {
-                                    Ok(()) => {
-                                        let first: String = text.chars().take(40).collect();
-                                        set_notice(
-                                            &mut notice,
-                                            format!("enviado a {label}: {first}"),
-                                        );
+                    if state != prev {
+                        trust.allow_retry(&id);
+                    }
+                    let ready = queues.get(&id).is_some_and(|queue| queue.ready(&state));
+                    let action = trust.text_action(
+                        &id,
+                        tokens.contains_key(&id),
+                        ready,
+                        pending_confirm.is_some(),
+                    );
+                    match action {
+                        TextAction::Send => {
+                            let supports_paste = panes
+                                .get(index)
+                                .is_some_and(|pane| pane.snapshot.modes.bracketed_paste);
+                            let drain = queues
+                                .get_mut(&id)
+                                .map(|queue| queue::decide(queue, &state, &prev, supports_paste));
+                            match drain {
+                                Some(Drain::Send(text)) => {
+                                    if let Some(pane) = panes.get_mut(index) {
+                                        let label =
+                                            fan_entry_label(&id, &pane_label, infos.get(&id), None);
+                                        match send_queue_text(pane, &text).await {
+                                            Ok(()) => {
+                                                let first: String = text.chars().take(40).collect();
+                                                set_notice(
+                                                    &mut notice,
+                                                    format!("enviado a {label}: {first}"),
+                                                );
+                                            }
+                                            Err(error) => set_notice(
+                                                &mut notice,
+                                                format!(
+                                                    "no se pudo enviar: {}",
+                                                    error.root_cause()
+                                                ),
+                                            ),
+                                        }
                                     }
-                                    Err(error) => set_notice(
-                                        &mut notice,
-                                        format!("no se pudo enviar: {}", error.root_cause()),
-                                    ),
                                 }
+                                Some(Drain::Unsupported) => {
+                                    let label =
+                                        fan_entry_label(&id, &pane_label, infos.get(&id), None);
+                                    set_notice(
+                                        &mut notice,
+                                        format!("cola descartada: {label} dejó de aceptar pegado"),
+                                    );
+                                }
+                                _ => {}
                             }
                         }
-                        Some(Drain::Unsupported) => {
-                            let label = fan_entry_label(&id, &pane_label, infos.get(&id), None);
-                            set_notice(
-                                &mut notice,
-                                format!("cola descartada: {label} dejó de aceptar pegado"),
-                            );
+                        TextAction::Confirm => {
+                            pending_confirm = Some(id.clone());
+                            pending_text = true;
                         }
-                        _ => {}
+                        TextAction::Discard => {
+                            if let Some(queue) = queues.get_mut(&id) {
+                                queue.discard();
+                            }
+                            let label = fan_entry_label(&id, &pane_label, infos.get(&id), None);
+                            set_notice(&mut notice, format!("cola descartada: {label} sin token"));
+                        }
+                        TextAction::None => {}
                     }
                     prev_states.insert(id, state);
                 }
@@ -2196,6 +2228,7 @@ pub async fn run_mux(
                                             failure = Some(error);
                                             break;
                                         }
+                                        trust.allow_retry(id);
                                     }
                                     if let Some(error) = failure {
                                         ui.notice = Some(format!("difundir: {error}"));
@@ -2355,6 +2388,7 @@ pub async fn run_mux(
                                         let queue = queues.entry(ui.id.clone()).or_default();
                                         match queue.enqueue_with(&ui.editor.text, supports) {
                                             Ok(()) => {
+                                                trust.allow_retry(&ui.id);
                                                 ui.editor = message::Editor::new();
                                                 ui.cursor = 0;
                                                 set_notice(&mut notice, "mensaje en cola");
@@ -3008,6 +3042,8 @@ pub async fn run_mux(
                         continue;
                     }
                     if let Some(id) = pending_confirm.take() {
+                        let was_text = pending_text;
+                        pending_text = false;
                         if confirm_answer(key) == ConfirmAnswer::Yes {
                             // The same yes also unlocks a delegated panel for
                             // this mux run. `confirm` ignores human panels.
@@ -3023,12 +3059,25 @@ pub async fn run_mux(
                                 } else {
                                     set_notice(&mut notice, "panel ya no disponible");
                                 }
+                            } else if was_text {
+                                set_notice(
+                                    &mut notice,
+                                    "panel habilitado; el mensaje sale al estar idle",
+                                );
                             } else {
                                 set_notice(&mut notice, "panel ajeno habilitado");
                             }
                         } else {
                             pending_prompt = None;
-                            set_notice(&mut notice, "tecla descartada");
+                            trust.decline(&id);
+                            if was_text {
+                                set_notice(
+                                    &mut notice,
+                                    "envío cancelado; el mensaje sigue en cola",
+                                );
+                            } else {
+                                set_notice(&mut notice, "tecla descartada");
+                            }
                         }
                         continue;
                     }
@@ -4016,7 +4065,7 @@ pub async fn run_mux(
                                             .iter()
                                             .map(|(id, info)| (id.clone(), info.state.clone()))
                                             .collect();
-                                        trust = PanelTrust::new(&infos);
+                                        trust.observe(&infos);
                                         refreshed = true;
                                     }
                                 }
@@ -4045,7 +4094,7 @@ pub async fn run_mux(
                                         );
                                         states.insert(id.clone(), "Unknown".to_owned());
                                     }
-                                    trust = PanelTrust::new(&infos);
+                                    trust.observe(&infos);
                                 }
 
                                 picker = None;
@@ -4258,6 +4307,7 @@ pub async fn run_mux(
                             let focused = tree.tab().state.focused;
                             if key_reaches_pty(key, &panes[focused]) {
                                 let id = tree.tab().state.panes[focused].id.clone();
+                                pending_text = false;
                                 if !gate_input(
                                     &trust,
                                     &id,
@@ -5122,6 +5172,7 @@ pub async fn run_mux(
                         WheelAction::Forward => {}
                     }
                     let id = tree.tab().state.panes[index].id.clone();
+                    pending_text = false;
                     if !gate_input(&trust, &id, tokens, &mut pending_confirm, &mut notice) {
                         continue;
                     }
@@ -5165,6 +5216,7 @@ pub async fn run_mux(
                     let bytes = paste_to_bytes(&text, panes[focused].snapshot.modes);
                     if !bytes.is_empty() {
                         let id = tree.tab().state.panes[focused].id.clone();
+                        pending_text = false;
                         if !gate_input(&trust, &id, tokens, &mut pending_confirm, &mut notice) {
                             continue;
                         }
@@ -6004,6 +6056,11 @@ pub async fn run_mux(
                 if let Some(id) = pending_confirm.as_deref() {
                     let rect = confirm_rect(area);
                     let inner = rect.width.saturating_sub(2);
+                    let label = metas
+                        .iter()
+                        .find(|meta| meta.id == id)
+                        .map(|meta| fan_entry_label(id, &meta.label, infos.get(id), None))
+                        .unwrap_or_else(|| id.chars().take(8).collect());
                     frame.render_widget(Clear, rect);
                     frame.render_widget(
                         Block::default()
@@ -6011,16 +6068,29 @@ pub async fn run_mux(
                             .border_style(Style::default().fg(Color::Yellow))
                             .title(if pending_prompt.is_some() {
                                 " pegar prompt "
+                            } else if pending_text {
+                                " mensaje en cola "
                             } else {
                                 " panel ajeno "
                             }),
                         rect,
                     );
-                    let question = if pending_prompt.is_some() {
-                        format!("Pegar prompt en {id}? y/N · sin Enter")
+                    let prefix = if pending_prompt.is_some() {
+                        "Pegar prompt en "
+                    } else if pending_text {
+                        "Enviar el mensaje a "
                     } else {
-                        format!("Teclear en {id}? y/N · sólo esta sesión")
+                        "Teclear en "
                     };
+                    let suffix = if pending_prompt.is_some() {
+                        "? y/N · sin Enter"
+                    } else {
+                        "? y/N · sólo esta sesión"
+                    };
+                    let label_width = usize::from(inner)
+                        .saturating_sub(prefix.chars().count() + suffix.chars().count());
+                    let short_label = diff_overlay::fit_diff(&label, label_width as u16);
+                    let question = format!("{prefix}{short_label}{suffix}");
                     frame.render_widget(
                         Paragraph::new(question).style(Style::default().fg(Color::Yellow)),
                         Rect::new(rect.x + 1, rect.y + 1, inner, 1),

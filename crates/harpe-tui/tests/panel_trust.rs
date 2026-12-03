@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::process::Command;
 
-use harpe_tui::panel_trust::{parse_token_bindings, InputDecision, PanelTrust};
+use harpe_tui::panel_trust::{parse_token_bindings, InputDecision, PanelTrust, TextAction};
 
 fn infos(delegated: &[&str]) -> HashMap<String, harpe_server::session::SessionInfo> {
     delegated
@@ -138,6 +138,42 @@ fn observing_sessions_refreshes_the_delegated_set() {
         trust.decision("b", true),
         InputDecision::Allow,
         "refreshing must keep confirmations for panels still present"
+    );
+}
+
+#[test]
+fn queued_text_uses_the_same_unlock_and_stays_while_blocked() {
+    let mut trust = PanelTrust::new(&infos(&["delegado"]));
+    let tokens = parse_token_bindings(&["delegado=token-secreto".to_owned()]).unwrap();
+    assert_eq!(
+        trust.text_decision("delegado", tokens.contains_key("delegado")),
+        InputDecision::Confirm
+    );
+    assert_eq!(
+        trust.text_action("delegado", true, true, false),
+        TextAction::Confirm
+    );
+    assert_eq!(
+        trust.text_action("delegado", true, true, true),
+        TextAction::None,
+        "a prompt already on screen must not repeat every poll"
+    );
+
+    trust.confirm("delegado");
+    assert_eq!(
+        trust.text_action("delegado", true, true, false),
+        TextAction::Send
+    );
+
+    trust.observe(&infos(&["delegado", "nuevo"]));
+    assert_eq!(
+        trust.text_action("delegado", true, true, false),
+        TextAction::Send,
+        "a new delegation must not erase the previous unlock"
+    );
+    assert_eq!(
+        trust.text_action("nuevo", true, true, false),
+        TextAction::Confirm
     );
 }
 

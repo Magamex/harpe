@@ -151,6 +151,12 @@ impl Queue {
         self.entries.is_empty()
     }
 
+    /// Whether the next poll would pop a message for this state, without
+    /// removing it. Used to gate delegated text before `decide` takes it.
+    pub fn ready(&self, state: &str) -> bool {
+        state == "Done" && !self.sent_in_idle && !self.entries.is_empty()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -373,6 +379,20 @@ mod tests {
             decide(&mut queue, "Done", "Working", false),
             Drain::Send("dos".to_owned())
         );
+    }
+
+    #[test]
+    fn ready_reports_a_pop_without_removing_the_message() {
+        let mut queue = Queue::default();
+        queue.enqueue("uno").unwrap();
+        assert!(!queue.ready("Working"));
+        assert!(queue.ready("Done"));
+        assert_eq!(queue.len(), 1);
+        assert_eq!(
+            decide(&mut queue, "Done", "Working", false),
+            Drain::Send("uno".to_owned())
+        );
+        assert!(!queue.ready("Done"));
     }
 
     #[test]
