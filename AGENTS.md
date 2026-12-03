@@ -1531,5 +1531,28 @@ no se envían solas. Tests: `diff_annotations` de integración 6/6 y unitarios
 fan1/fan2, sólo lectura salvo export y 80/118 columnas. Verificado y commiteado
 en `bea4dc8`.
 
-Siguiente paso: definir la próxima pieza (modo remoto o cola/steer); publicar
-v0.1.0 queda pendiente de remote y gh.
+Centésimo noveno slice del flujo propio implementado: cola de mensajes por panel
+(`docs/decisions/0128`). Nuevo `queue.rs` puro (`Message`, `Queue`,
+`Drain`, `decide`) con topes de 5 mensajes y 500 caracteres: el sexto se rechaza,
+501 se recorta, vacío y controles se rechazan al teclear. `Prefijo + i` abre el
+overlay; `Enter` encola y no envía. Se drena un mensaje por transición
+`Working → Done` del panel enfocado (quedarse en `Done` no repite; salir resetea;
+encolar en `Done` sale al siguiente sondeo ≤250 ms); el steer explícito sólo
+desde la lista con `Enter` y `y/N`. Estado por id en memoria (`queues`), drena
+sólo el panel adjunto y se descarta al morir la sesión o al cerrar/retirar el
+panel aunque la sesión siga viva (`cola descartada: <label> (N mensajes)`). UI:
+`cola: <label> · N`, editor `Mensaje: <texto> {N}/500`, lista con `x`/`Enter`,
+confirmación `enviar ya: …? y/N`, indicador `· N en cola`, avisos
+`mensaje en cola` y `enviado a …`; textos largos se recortan por la izquierda.
+El pegado va al editor y no se filtra al panel con overlays abiertos. Envío con
+`send_bytes` más
+el Enter de `key_to_bytes`, sin `delegate_send`, sin bracketed paste y sin partir
+el texto; el delegado usa su conexión/token. `P` no cambia. Tests: `queue`
+unitarios 6/6, `tests/queue` 6/6 con daemon real, `keys_cli` 3/3, targets de 118
+a 119 y `verify-all` 119/119. PTY: editor, pegado multicarácter sin fuga, envío
+en `Done`, lista/steer corto, 500 chars con contador y 80 columnas; los casos de
+transición larga y descarte quedaron en la integración. Sin dependencias, daemon,
+protocolo, detector ni modelo. Verificado y commiteado en `b68e854`.
+
+Siguiente paso: publicar v0.1.0 (pendiente de remote y gh); el modo remoto espera
+una segunda máquina.
