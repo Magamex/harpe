@@ -73,6 +73,11 @@ si el panel es delegado y el cwd del mux si es humano. Muestra archivos, líneas
 y estado con topes (6.000 líneas o 512 KB de parche, 1.500 por archivo); `n`/`p`
 cambia de archivo, `y` copia la ruta y `Esc` cierra. Ver `docs/decisions/0125`.
 
+`Prefijo + C` compara los paneles de un tab `fan-<hash8>` con 2 o más paneles:
+una fila por panel con archivos y líneas, y debajo hasta 12 rutas que difieren o
+están en un solo panel. `j`/`k` elige, `Enter`/`Tab` abre el diff de ese panel,
+`r` refresca y `Esc`/`q` cierra; no hay merge. Ver `docs/decisions/0126`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.

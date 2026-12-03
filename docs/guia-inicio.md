@@ -137,6 +137,9 @@ confirmación `y`. Un panel delegado sólo se adjunta al mux si le pasás su tok
 una vez con `--token ID=TOKEN` (repetible); el token queda en memoria y no
 aparece en `session.list`.
 
+Si lanzaste un fan (varios comandos en `D`), `Prefijo+C` compara los worktrees:
+`fanN`, archivos y `difiere`/`solo en`, con `Enter` para el diff.
+
 Después del trabajo:
 
 - `G` abre el diff del panel (su worktree si es delegado; el cwd del mux si es
