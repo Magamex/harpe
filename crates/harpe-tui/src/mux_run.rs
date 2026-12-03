@@ -34,7 +34,9 @@ use ratatui::Terminal;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
-use crate::agents::{format_bytes, resource_level, resource_style, state_icon};
+use crate::agents::{
+    format_bytes, label as agent_label, resource_level, resource_style, state_icon,
+};
 use crate::annotations::{
     marker_with as annotation_marker_for, observe as observe_annotations, AnnotationSeverity,
     AnnotationStatus, AnnotationWatcher,
@@ -48,6 +50,9 @@ use crate::copy::{
 use crate::delegation::{project_paths, with_handoff};
 use crate::diff::collect as collect_diff;
 use crate::diff_overlay::{self, DiffKey, DiffState};
+use crate::fan::{
+    compare as compare_fans, summary as fan_summary, Cell as FanCell, FanEntry, FanRow,
+};
 use crate::fanout::{self, FAN_MAX};
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
 use crate::history::{
@@ -268,6 +273,80 @@ pub(crate) fn clip_tail(text: &str, width: usize) -> String {
     let keep = width.saturating_sub(1);
     let tail: String = flat.chars().skip(count.saturating_sub(keep)).collect();
     format!("…{tail}")
+}
+
+/// Collect one entry per panel of the active tab. Sequential by design: no
+/// polling and no git work per frame.
+fn collect_fan_entries(
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    mux_cwd: Option<&Path>,
+) -> (Vec<FanEntry>, u128) {
+    let started = Instant::now();
+    let mut entries = Vec::new();
+    for meta in &tree.tab().state.panes {
+        let info = infos.get(&meta.id);
+        let dir = match info {
+            Some(info) if info.delegated => info.worktree.clone(),
+            Some(_) => mux_cwd.map(Path::to_path_buf),
+            None => None,
+        };
+        let label = fan_entry_label(&meta.id, &meta.label, info, dir.as_deref());
+        let mut problem = None;
+        let view = if info.is_none() {
+            problem = Some("sin panel".to_owned());
+            None
+        } else if let Some(dir) = &dir {
+            if !dir.exists() {
+                problem = Some("sin worktree".to_owned());
+                None
+            } else {
+                let view = collect_diff(dir);
+                if view
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("repositorio git"))
+                {
+                    problem = Some("no es un repositorio git".to_owned());
+                }
+                Some(view)
+            }
+        } else {
+            problem = Some("sin worktree".to_owned());
+            None
+        };
+        entries.push(FanEntry {
+            label,
+            id: meta.id.clone(),
+            dir,
+            view,
+            problem,
+        });
+    }
+    (entries, started.elapsed().as_millis())
+}
+
+pub fn fan_entry_label(
+    id: &str,
+    pane_label: &str,
+    info: Option<&SessionInfo>,
+    dir: Option<&Path>,
+) -> String {
+    if let Some(name) = dir
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+    {
+        if let Some((_, suffix)) = name.rsplit_once("-fan") {
+            if !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit()) {
+                return format!("fan{suffix}");
+            }
+        }
+    }
+    let base = info
+        .map(|info| agent_label(&info.command, id))
+        .unwrap_or_else(|| pane_label.to_owned());
+    let short: String = id.chars().take(8).collect();
+    format!("{base} {short}")
 }
 
 /// Session ids owning a panel in any workspace or tab. A blocked session
@@ -639,6 +718,18 @@ struct PendingPrompt {
 struct NativeNotifications {
     notifier: Notifier,
     pending: Vec<DecisionNotice>,
+}
+
+/// The fan comparison overlay: one collected entry per panel and the optional
+/// diff of the selected one.
+struct FanCompareState {
+    entries: Vec<FanEntry>,
+    rows: Vec<FanRow>,
+    summary: String,
+    cursor: usize,
+    elapsed_ms: u128,
+    diff: Option<DiffState>,
+    diff_notice: Option<String>,
 }
 
 /// Whether at least one panel still shows the review piece, including its
@@ -1528,6 +1619,7 @@ pub async fn run_mux(
     let mut history_notice: Option<String> = None;
     let mut diff_open: Option<DiffState> = None;
     let mut diff_notice: Option<String> = None;
+    let mut fan_compare: Option<FanCompareState> = None;
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
     // crossterm can report a spurious FocusLost. Any real input means the
@@ -1664,6 +1756,96 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if fan_compare.is_some() && !is_detach_chord(key) {
+                        let mut fan = fan_compare.take().expect("checked");
+                        let mut close = false;
+                        if let Some(mut state) = fan.diff.take() {
+                            let mut back = false;
+                            match key.code {
+                                KeyCode::Esc | KeyCode::Tab => back = true,
+                                KeyCode::Char('q') => close = true,
+                                KeyCode::Char('r') => {}
+                                _ => {
+                                    if let Some(action) = diff_overlay::map_key(key.code) {
+                                        diff_overlay::apply(&mut state, action);
+                                        if action == DiffKey::Copy {
+                                            if let Some(path) = state
+                                                .view
+                                                .files
+                                                .get(state.file)
+                                                .map(|file| file.path.clone())
+                                            {
+                                                match copy::write_clipboard(&path).await {
+                                                    Ok(()) => {
+                                                        fan.diff_notice =
+                                                            Some(format!("copiado: {path}"))
+                                                    }
+                                                    Err(error) => {
+                                                        let reason: String = error
+                                                            .root_cause()
+                                                            .to_string()
+                                                            .chars()
+                                                            .take(80)
+                                                            .collect();
+                                                        fan.diff_notice =
+                                                            Some(format!("portapapeles: {reason}"));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if back {
+                                fan.diff = None;
+                                fan.diff_notice = None;
+                            } else if !close {
+                                fan.diff = Some(state);
+                            }
+                        } else {
+                            match key.code {
+                                KeyCode::Esc | KeyCode::Char('q') => close = true,
+                                KeyCode::Char('j') | KeyCode::Down => {
+                                    fan.cursor =
+                                        (fan.cursor + 1).min(fan.entries.len().saturating_sub(1));
+                                }
+                                KeyCode::Char('k') | KeyCode::Up => {
+                                    fan.cursor = fan.cursor.saturating_sub(1);
+                                }
+                                KeyCode::Enter | KeyCode::Tab => {
+                                    if let Some(entry) = fan.entries.get(fan.cursor) {
+                                        if let Some(view) = &entry.view {
+                                            fan.diff = Some(DiffState {
+                                                view: view.clone(),
+                                                file: 0,
+                                                line: 0,
+                                            });
+                                            fan.diff_notice = None;
+                                        }
+                                    }
+                                }
+                                KeyCode::Char('r') => {
+                                    let (entries, ms) =
+                                        collect_fan_entries(&tree, &infos, mux_cwd.as_deref());
+                                    fan.rows = compare_fans(&entries);
+                                    fan.summary = fan_summary(&fan.rows);
+                                    fan.entries = entries;
+                                    fan.elapsed_ms = ms;
+                                    fan.cursor =
+                                        fan.cursor.min(fan.entries.len().saturating_sub(1));
+                                    fan.diff = None;
+                                    fan.diff_notice = None;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if close {
+                            fan_compare = None;
+                        } else {
+                            fan_compare = Some(fan);
+                        }
+                        continue;
+                    }
                     if diff_open.is_some() && !is_detach_chord(key) {
                         let mut state = diff_open.take().expect("checked");
                         let mut close = false;
@@ -3429,6 +3611,37 @@ pub async fn run_mux(
                             help.open();
                             continue;
                         }
+                        MuxAction::Compare => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                            {
+                                continue;
+                            }
+                            let tab_name = tree.tab().name.clone();
+                            if !tab_name.starts_with("fan-") || tree.tab().state.panes.len() < 2 {
+                                set_notice(&mut notice, "comparar: este tab no es un fan");
+                                continue;
+                            }
+                            let (entries, elapsed_ms) =
+                                collect_fan_entries(&tree, &infos, mux_cwd.as_deref());
+                            let rows = compare_fans(&entries);
+                            let summary = fan_summary(&rows);
+                            fan_compare = Some(FanCompareState {
+                                entries,
+                                rows,
+                                summary,
+                                cursor: 0,
+                                elapsed_ms,
+                                diff: None,
+                                diff_notice: None,
+                            });
+                            continue;
+                        }
                         MuxAction::Diff => {
                             if picker.is_some()
                                 || help.open
@@ -5085,6 +5298,151 @@ pub async fn run_mux(
                                     .alignment(Alignment::Center)
                                     .style(Style::default().fg(Color::Gray)),
                                 Rect::new(rect.x + 1, rect.y + rect.height - 1, inner_width, 1),
+                            );
+                        }
+                    }
+                }
+
+                if let Some(fan) = &fan_compare {
+                    if let Some(state) = &fan.diff {
+                        let label = fan
+                            .entries
+                            .get(fan.cursor)
+                            .map(|entry| entry.label.as_str())
+                            .unwrap_or("?");
+                        let raw_prefix = format!("diff: {label} · ");
+                        let width = usize::from(help_rect(area, 20).width.saturating_sub(2));
+                        let path_width =
+                            width.saturating_sub(raw_prefix.chars().count().saturating_add(2));
+                        let path = clip_tail(&state.view.dir.display().to_string(), path_width);
+                        let title = format!(" {raw_prefix}{path} ");
+                        diff_overlay::render(
+                            frame,
+                            area,
+                            &title,
+                            state,
+                            fan.diff_notice.as_deref(),
+                        );
+                    } else {
+                        let rect = help_rect(area, 20);
+                        frame.render_widget(Clear, rect);
+                        let inner_width = rect.width.saturating_sub(2);
+                        frame.render_widget(
+                            Block::default()
+                                .borders(Borders::ALL)
+                                .border_style(Style::default().fg(Color::Cyan))
+                                .title(" comparar "),
+                            rect,
+                        );
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(
+                                &format!(
+                                    "comparar: {} paneles · {} ms",
+                                    fan.entries.len(),
+                                    fan.elapsed_ms
+                                ),
+                                inner_width,
+                            ))
+                            .style(Style::default().fg(Color::Yellow)),
+                            Rect::new(rect.x + 1, rect.y + 1, inner_width, 1),
+                        );
+                        let footer_y = rect.y + rect.height - 1;
+                        let inner_height = rect.height.saturating_sub(2);
+                        let show_summary = inner_height >= 6;
+                        if show_summary {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(&fan.summary, inner_width))
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, rect.y + 2, inner_width, 1),
+                            );
+                        }
+                        let panels_y = if show_summary { rect.y + 3 } else { rect.y + 2 };
+                        let available = usize::from(footer_y.saturating_sub(panels_y));
+                        let panels = fan.entries.len().min(available);
+                        for (index, entry) in fan.entries.iter().take(panels).enumerate() {
+                            let text = if let Some(problem) = &entry.problem {
+                                format!("{} · {problem}", entry.label)
+                            } else {
+                                let view = entry.view.as_ref();
+                                let files = view.map_or(0, |view| view.files.len());
+                                let added: usize =
+                                    view.map_or(0, |view| view.files.iter().map(|f| f.added).sum());
+                                let removed: usize = view
+                                    .map_or(0, |view| view.files.iter().map(|f| f.removed).sum());
+                                let status = if files == 0 { "sin cambios" } else { "cambió" };
+                                format!(
+                                    "{} · {files} archivos · +{added} −{removed} · {status}",
+                                    entry.label
+                                )
+                            };
+                            let mut style = Style::default().fg(Color::Gray);
+                            if index == fan.cursor {
+                                style = style.add_modifier(Modifier::REVERSED);
+                            }
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(&text, inner_width))
+                                    .style(style),
+                                Rect::new(rect.x + 1, panels_y + index as u16, inner_width, 1),
+                            );
+                        }
+                        let after_panels = panels_y + panels as u16;
+                        if footer_y > after_panels + 1 {
+                            frame.render_widget(
+                                Paragraph::new("─".repeat(usize::from(inner_width)))
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, after_panels, inner_width, 1),
+                            );
+                            let routes_y = after_panels + 1;
+                            let available = usize::from(footer_y.saturating_sub(routes_y));
+                            let mut shown = 0;
+                            for row in &fan.rows {
+                                if shown >= 12 || shown >= available {
+                                    break;
+                                }
+                                let detail = if let Some(index) =
+                                    row.cells.iter().position(|cell| *cell == FanCell::Only)
+                                {
+                                    Some(format!(
+                                        "solo en {}",
+                                        fan.entries
+                                            .get(index)
+                                            .map(|entry| entry.label.as_str())
+                                            .unwrap_or("?")
+                                    ))
+                                } else if row.cells.contains(&FanCell::Differs) {
+                                    Some("difiere".to_owned())
+                                } else {
+                                    None
+                                };
+                                let Some(detail) = detail else {
+                                    continue;
+                                };
+                                frame.render_widget(
+                                    Paragraph::new(diff_overlay::fit_diff(
+                                        &format!("{} · {detail}", row.path),
+                                        inner_width,
+                                    ))
+                                    .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, routes_y + shown as u16, inner_width, 1),
+                                );
+                                shown += 1;
+                            }
+                            if shown == 0 && available > 0 {
+                                frame.render_widget(
+                                    Paragraph::new("sin diferencias")
+                                        .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, routes_y, inner_width, 1),
+                                );
+                            }
+                        }
+                        if rect.height >= 3 {
+                            frame.render_widget(
+                                Paragraph::new(
+                                    "j/k panel · Enter/Tab diff · r refresca · Esc/q cierra",
+                                )
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, footer_y, inner_width, 1),
                             );
                         }
                     }

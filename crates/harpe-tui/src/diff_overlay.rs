@@ -281,7 +281,7 @@ pub fn render(frame: &mut Frame, area: Rect, title: &str, state: &DiffState, not
     }
 }
 
-fn fit_diff(text: &str, width: u16) -> String {
+pub(crate) fn fit_diff(text: &str, width: u16) -> String {
     let width = usize::from(width);
     if width == 0 {
         return String::new();

@@ -9,6 +9,7 @@ pub mod copy;
 pub mod delegation;
 pub mod diff;
 pub mod diff_overlay;
+pub mod fan;
 pub mod fanout;
 pub mod help;
 pub mod history;

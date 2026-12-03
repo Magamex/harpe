@@ -32,6 +32,8 @@ pub enum MuxAction {
     History,
     /// Prefix + G: read-only diff of the focused panel's directory.
     Diff,
+    /// Prefix + C: compare the fan panels in the active tab.
+    Compare,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -189,6 +191,7 @@ impl Prefix {
                 KeyCode::Char('g') => MuxAction::FocusNotice,
                 KeyCode::Char('h') => MuxAction::History,
                 KeyCode::Char('G') => MuxAction::Diff,
+                KeyCode::Char('C') => MuxAction::Compare,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,
