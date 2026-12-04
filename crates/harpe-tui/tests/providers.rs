@@ -91,32 +91,25 @@ fn the_flow_detail_shows_the_declared_provider() {
 }
 
 #[test]
-fn the_capability_overlay_shows_the_declaration_and_full_endpoint() {
+fn the_capability_overlay_shows_the_declaration_note() {
     let dir = TempDir::new("capabilities");
     dir.write(DECLARED);
     let loaded = providers::load(&dir.profile()).expect("load");
     let status = loaded.status("3f9a1c02-aaaa-bbbb");
-    let rows = capabilities::provider_rows(&status);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].capability, "proveedor");
-    assert_eq!(rows[0].source.text(), "Declaración");
-    assert!(rows[0].value.contains("vllm/coder"), "{}", rows[0].value);
-    assert!(rows[0].value.contains("lan"), "{}", rows[0].value);
-    assert_eq!(rows[1].capability, "endpoint");
-    assert_eq!(rows[1].source.text(), "Declaración");
+    let lines = capabilities::declaration_lines(&status, 62);
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("vllm/coder"), "{}", lines[0]);
+    assert!(lines[0].contains("lan"), "{}", lines[0]);
+    assert!(lines[0].ends_with("declarado"), "{}", lines[0]);
+    assert!(lines[1].starts_with("endpoint: "), "{}", lines[1]);
     assert!(
-        rows[1].value.contains("192.168.1.5:8000 (sin scheme)"),
+        lines[1].contains("192.168.1.5:8000 (sin scheme)"),
         "{}",
-        rows[1].value
+        lines[1]
     );
-
-    let lines = capabilities::render("", &rows, 62);
     for line in &lines {
         assert!(line.chars().count() <= 62, "{line}");
     }
-    assert!(lines.iter().any(|line| line.contains("Declaración")));
-    assert!(lines.iter().any(|line| line.contains("lan")));
-    assert!(lines.iter().any(|line| line.contains("(sin scheme)")));
 }
 
 #[test]

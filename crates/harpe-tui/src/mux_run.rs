@@ -373,22 +373,35 @@ fn capabilities_snapshot(
     panes: &[Pane],
     providers: &Result<Providers, String>,
     id: &str,
-) -> (String, String, Vec<CapabilityRow>, Option<String>) {
-    let mut provider = capabilities::provider_rows(&providers::status_of(providers, id));
+    width: usize,
+) -> (
+    String,
+    String,
+    Vec<CapabilityRow>,
+    Vec<String>,
+    Option<String>,
+) {
+    let declaration = capabilities::declaration_lines(&providers::status_of(providers, id), width);
     let fallback_label: String = id.chars().take(8).collect();
     let Some(index) = tree.tab().state.panes.iter().position(|meta| meta.id == id) else {
-        return (fallback_label, "sin panel".to_owned(), provider, None);
+        return (
+            fallback_label,
+            "sin panel".to_owned(),
+            Vec::new(),
+            declaration,
+            None,
+        );
     };
     let meta = &tree.tab().state.panes[index];
     let label = fan_entry_label(id, &meta.label, infos.get(id), None);
     let Some(pane) = panes.get(index) else {
-        return (label, "sin panel".to_owned(), provider, None);
+        return (label, "sin panel".to_owned(), Vec::new(), declaration, None);
     };
     let Some(info) = infos.get(id) else {
-        return (label, "sin panel".to_owned(), provider, None);
+        return (label, "sin panel".to_owned(), Vec::new(), declaration, None);
     };
     if !info.alive {
-        return (label, "sin panel".to_owned(), provider, None);
+        return (label, "sin panel".to_owned(), Vec::new(), declaration, None);
     }
     let dir = if info.delegated {
         info.worktree.as_deref()
@@ -397,17 +410,16 @@ fn capabilities_snapshot(
     };
     let label = fan_entry_label(id, &meta.label, Some(info), dir);
     let agent = capabilities::detect_agent(&info.command);
-    let mut rows = match capabilities::rows(
+    let rows = match capabilities::rows(
         Some(info),
         agent.as_deref(),
         Some(&pane.snapshot.modes),
         tokens.contains_key(id),
     ) {
         Ok(rows) => rows,
-        Err(reason) => return (label, reason.to_owned(), provider, None),
+        Err(reason) => return (label, reason.to_owned(), Vec::new(), declaration, None),
     };
-    rows.append(&mut provider);
-    (label, capabilities::header(info), rows, None)
+    (label, capabilities::header(info), rows, declaration, None)
 }
 
 fn diff_slot(state: &DiffState) -> Option<Slot> {
@@ -1213,6 +1225,7 @@ struct CapabilitiesUi {
     label: String,
     header: String,
     rows: Vec<CapabilityRow>,
+    declaration: Vec<String>,
     notice: Option<String>,
 }
 
@@ -3029,16 +3042,20 @@ pub async fn run_mux(
                             KeyCode::Esc | KeyCode::Char('q') => close = true,
                             KeyCode::Char('r') => match ui.id.as_deref() {
                                 Some(id) => {
-                                    let (label, header, rows, notice) = capabilities_snapshot(
-                                        &tree, &infos, tokens, &panes, &providers, id,
-                                    );
+                                    let width = usize::from(cols.min(64).saturating_sub(2));
+                                    let (label, header, rows, declaration, notice) =
+                                        capabilities_snapshot(
+                                            &tree, &infos, tokens, &panes, &providers, id, width,
+                                        );
                                     ui.label = label;
                                     ui.header = header;
                                     ui.rows = rows;
+                                    ui.declaration = declaration;
                                     ui.notice = notice;
                                 }
                                 None => {
                                     ui.rows.clear();
+                                    ui.declaration.clear();
                                     ui.header.clear();
                                     ui.notice = Some("sin panel".to_owned());
                                 }
@@ -5823,15 +5840,17 @@ pub async fn run_mux(
                                 .panes
                                 .get(focused)
                                 .map(|meta| meta.id.clone());
-                            let (label, header, rows, notice) = match id.as_deref() {
+                            let width = usize::from(cols.min(64).saturating_sub(2));
+                            let (label, header, rows, declaration, notice) = match id.as_deref() {
                                 None => (
                                     "sin panel".to_owned(),
                                     String::new(),
                                     Vec::new(),
+                                    Vec::new(),
                                     Some("sin panel".to_owned()),
                                 ),
                                 Some(id) => capabilities_snapshot(
-                                    &tree, &infos, tokens, &panes, &providers, id,
+                                    &tree, &infos, tokens, &panes, &providers, id, width,
                                 ),
                             };
                             capabilities_ui = Some(CapabilitiesUi {
@@ -5839,6 +5858,7 @@ pub async fn run_mux(
                                 label,
                                 header,
                                 rows,
+                                declaration,
                                 notice,
                             });
                             continue;
@@ -8448,7 +8468,7 @@ pub async fn run_mux(
                     let count = if ui.notice.is_some() {
                         1
                     } else {
-                        1 + ui.rows.len()
+                        1 + ui.declaration.len() + ui.rows.len()
                     };
                     let rect = help_rect(area, count + 1);
                     frame.render_widget(Clear, rect);
@@ -8470,16 +8490,36 @@ pub async fn run_mux(
                         );
                     } else {
                         let lines = capabilities::render(&ui.header, &ui.rows, inner_width);
-                        for (offset, line) in lines.iter().enumerate() {
-                            let style = if offset == 0 {
-                                Style::default().fg(Color::Yellow)
-                            } else {
-                                Style::default().fg(Color::Gray)
-                            };
+                        let mut y = start_y;
+                        if let Some(header) = lines.first() {
                             frame.render_widget(
-                                Paragraph::new(line.clone()).style(style),
-                                Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+                                Paragraph::new(header.clone())
+                                    .style(Style::default().fg(Color::Yellow)),
+                                Rect::new(rect.x + 1, y, inner_width, 1),
                             );
+                            y += 1;
+                        }
+                        for declaration in &ui.declaration {
+                            if y >= footer_y {
+                                break;
+                            }
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(declaration, inner_width))
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, y, inner_width, 1),
+                            );
+                            y += 1;
+                        }
+                        for line in lines.iter().skip(1) {
+                            if y >= footer_y {
+                                break;
+                            }
+                            frame.render_widget(
+                                Paragraph::new(line.clone())
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, y, inner_width, 1),
+                            );
+                            y += 1;
                         }
                     }
                     if rect.height >= 3 {
@@ -9548,31 +9588,24 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_keep_the_provider_without_a_session() {
+    fn capabilities_keep_the_declaration_without_a_session() {
         let tree = Workspaces::from_specs(vec![parse_tab_spec("repo/tab1:aaa", 1).unwrap()])
             .expect("tree");
         let providers: Result<Providers, String> = Err("json".to_owned());
-        let (label, header, rows, notice) = capabilities_snapshot(
+        let (label, header, rows, declaration, notice) = capabilities_snapshot(
             &tree,
             &HashMap::new(),
             &Tokens::new(),
             &[],
             &providers,
             "aaa",
+            62,
         );
         assert!(label.contains("aaa"), "{label}");
         assert_eq!(header, "sin panel");
         assert!(notice.is_none());
-        let provider = rows
-            .iter()
-            .find(|row| row.capability == "proveedor")
-            .expect("provider row");
-        assert_eq!(provider.source.text(), "Declaración");
-        assert!(
-            provider.value.contains("inválido: json"),
-            "{}",
-            provider.value
-        );
+        assert!(rows.is_empty());
+        assert_eq!(declaration, vec!["proveedor inválido: json".to_owned()]);
     }
 
     #[test]
