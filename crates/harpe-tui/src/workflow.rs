@@ -92,9 +92,24 @@ pub fn observe_rdd(dir: &Path, repo: &Path, plan: &FlowPlan) -> WorkflowInputs {
     }
     if let crate::review::ReviewStatus::Ready(view) = crate::review::observe(repo, dir) {
         inputs.current_candidate = Some(view.candidate.clone());
+        bind_receipt(&mut inputs, dir, &view.candidate);
         inputs.ack = harpe_review::rdd::read_ack(dir, &view.candidate).is_some();
     }
     inputs
+}
+
+/// Prefer the receipt produced for this exact candidate. The project `.harpe`
+/// can hold receipts from sibling worktrees, so the newest one is not always
+/// this panel's; without a match the newest stays and the stale/missing rules
+/// keep their meaning.
+pub fn bind_receipt(inputs: &mut WorkflowInputs, dir: &Path, candidate: &str) {
+    let Ok(list) = ReceiptStore::new(dir.join("receipts")).list() else {
+        return;
+    };
+    if let Some(receipt) = list.iter().find(|receipt| receipt.candidate == candidate) {
+        inputs.latest_receipt_verdict = Some(receipt.verdict.clone());
+        inputs.receipt_candidate = Some(receipt.candidate.clone());
+    }
 }
 
 /// Apply a plan to already-read observations, keeping the PTY state untouched.

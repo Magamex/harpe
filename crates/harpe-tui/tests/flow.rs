@@ -109,7 +109,7 @@ fn rows_for(id: &str, step: NextStep) -> Vec<flow::Row> {
     let tree = tree(id);
     let infos = HashMap::from([(id.to_owned(), info(id))]);
     let steps = HashMap::from([(id.to_owned(), step)]);
-    flow::rows(&tree, &infos, &steps, None)
+    flow::rows(&tree, &infos, &steps, &HashMap::new(), None)
 }
 
 #[test]

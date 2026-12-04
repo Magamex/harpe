@@ -4,12 +4,14 @@
 //! into a small status the dashboard can render. It never writes files, runs
 //! checks, calls a model or changes the daemon protocol.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use harpe_receipts::{candidate_paths, ChecksConfig};
 use harpe_review::{assess, plan, ReviewConfig};
+use harpe_server::session::SessionInfo;
 use serde::Serialize;
 
 /// How often a live dashboard recomputes the candidate and its rules. The
@@ -43,6 +45,50 @@ pub enum ReviewStatus {
     Error {
         message: String,
     },
+}
+
+/// Per-panel review cache. The mux polls RDD at its own tick, never in the
+/// one-second session poll; the cache keeps sibling worktrees independent.
+#[derive(Debug, Default)]
+pub struct PanelReview {
+    cache: HashMap<PathBuf, (Instant, ReviewStatus)>,
+}
+
+impl PanelReview {
+    /// A fresh status for `repo`, or a cached one younger than `REVIEW_REFRESH`.
+    /// Disabled review returns `Off` without touching git.
+    pub fn current(
+        &mut self,
+        repo: &Path,
+        dir: &Path,
+        now: Instant,
+        enabled: bool,
+    ) -> ReviewStatus {
+        if !enabled {
+            return ReviewStatus::Off;
+        }
+        if let Some((at, status)) = self.cache.get(repo) {
+            if now.saturating_duration_since(*at) < REVIEW_REFRESH {
+                return status.clone();
+            }
+        }
+        let status = observe(repo, dir);
+        self.cache.insert(repo.to_path_buf(), (now, status.clone()));
+        status
+    }
+}
+
+/// The repository whose diff belongs to this panel: its worktree, then its
+/// declared repo, then the mux working directory. A panel without a session
+/// has no repo.
+pub fn panel_repo(info: Option<&SessionInfo>, mux_cwd: &Path) -> Option<PathBuf> {
+    let info = info?;
+    Some(
+        info.worktree
+            .clone()
+            .or_else(|| info.repo.clone())
+            .unwrap_or_else(|| mux_cwd.to_path_buf()),
+    )
 }
 
 fn bound_message(text: &str) -> String {
@@ -205,5 +251,68 @@ mod tests {
         );
         assert_eq!(watcher.current(Instant::now(), false), ReviewStatus::Off);
         assert!(watcher.last.is_none());
+    }
+
+    fn info(worktree: Option<&str>, repo: Option<&str>) -> SessionInfo {
+        SessionInfo {
+            id: "panel".to_owned(),
+            command: vec!["opencode".to_owned()],
+            alive: true,
+            cols: 80,
+            rows: 24,
+            state: "Working".to_owned(),
+            needs_decision: false,
+            lines: 0,
+            bytes: 0,
+            limit_lines: 10_000,
+            pid: None,
+            usage: Default::default(),
+            delegated: worktree.is_some(),
+            worktree: worktree.map(PathBuf::from),
+            repo: repo.map(PathBuf::from),
+        }
+    }
+
+    #[test]
+    fn panel_repo_prefers_worktree_then_repo_then_mux_cwd() {
+        let cwd = Path::new("C:/mux");
+        assert_eq!(
+            panel_repo(Some(&info(Some("C:/worktree"), Some("C:/repo"))), cwd),
+            Some(PathBuf::from("C:/worktree"))
+        );
+        assert_eq!(
+            panel_repo(Some(&info(None, Some("C:/repo"))), cwd),
+            Some(PathBuf::from("C:/repo"))
+        );
+        assert_eq!(
+            panel_repo(Some(&info(None, None)), cwd),
+            Some(cwd.to_path_buf())
+        );
+        assert_eq!(panel_repo(None, cwd), None);
+    }
+
+    #[test]
+    fn the_panel_review_cache_respects_its_interval_and_skips_disabled() {
+        let dir = std::env::temp_dir();
+        let repo = PathBuf::from("harpe-review-cache-does-not-exist");
+        let mut panel = PanelReview::default();
+        let start = Instant::now();
+
+        assert_eq!(panel.current(&repo, &dir, start, false), ReviewStatus::Off);
+        assert!(panel.cache.is_empty());
+
+        let first = panel.current(&repo, &dir, start, true);
+        assert!(matches!(
+            first,
+            ReviewStatus::NoCandidates | ReviewStatus::Error { .. }
+        ));
+        assert_eq!(panel.cache.get(&repo).map(|(at, _)| *at), Some(start));
+
+        let _ = panel.current(&repo, &dir, start + Duration::from_secs(1), true);
+        assert_eq!(panel.cache.get(&repo).map(|(at, _)| *at), Some(start));
+
+        let later = start + REVIEW_REFRESH + Duration::from_secs(1);
+        let _ = panel.current(&repo, &dir, later, true);
+        assert_eq!(panel.cache.get(&repo).map(|(at, _)| *at), Some(later));
     }
 }

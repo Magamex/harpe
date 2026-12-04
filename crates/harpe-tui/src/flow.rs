@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use harpe_profile::ProfileConfig;
+use harpe_review::Level;
 use harpe_server::session::SessionInfo;
 use harpe_workflow::{derive, NextKind, NextStep, WorkflowInputs, WorkflowState};
 
@@ -19,6 +20,16 @@ pub const MAX_ROWS: usize = 6;
 /// so an 80-column terminal feeds exactly 76 cells here.
 pub const WIDE_WIDTH: usize = 76;
 
+/// RDD binding for the panel: its current candidate, freeze and ack state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRow {
+    pub candidate: String,
+    pub level: Level,
+    pub lenses: usize,
+    pub ack: bool,
+    pub frozen: bool,
+}
+
 /// One panel of the active tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -31,6 +42,8 @@ pub struct Row {
     pub profile_off: bool,
     /// One-line reason when tasks or receipts could not be read.
     pub evidence: Option<String>,
+    /// RDD candidate for this panel, when review is on and there is one.
+    pub review: Option<ReviewRow>,
 }
 
 /// Build one row per pane of the active tab, in tab order.
@@ -38,6 +51,7 @@ pub fn rows(
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
     steps: &HashMap<String, NextStep>,
+    reviews: &HashMap<String, ReviewRow>,
     config: Option<&ProfileConfig>,
 ) -> Vec<Row> {
     let fallback = ProfileConfig::default();
@@ -81,6 +95,7 @@ pub fn rows(
                 closed,
                 profile_off,
                 evidence: None,
+                review: reviews.get(&pane.id).cloned(),
             }
         })
         .collect()
@@ -239,17 +254,31 @@ pub fn detail_lines(
             agent_state
         }
     ));
+    if !inputs.review_on {
+        lines.push("candidato: — · revisión: off · acuse: no aplica".to_owned());
+    } else if let Some(review) = &row.review {
+        let hash: String = review.candidate.chars().take(8).collect();
+        if !review.frozen {
+            lines.push(format!(
+                "candidato: {hash} · sin congelar · acuse: sin congelar"
+            ));
+        } else {
+            lines.push(format!(
+                "candidato: {hash} · revisión: {} · lentes: {} · acuse: {}",
+                review.level.label(),
+                review.lenses,
+                if review.ack { "ok" } else { "pendiente" }
+            ));
+        }
+    } else {
+        lines.push("candidato: — · sin candidato · acuse: no aplica".to_owned());
+    }
     if let Some(provider) = provider {
         lines.push(provider.to_owned());
     }
     match &row.step {
         Some(step) => {
-            lines.push(format!(
-                "paso: {} ({}) · regla: {}",
-                step.label,
-                kind_token(step.kind),
-                step.rule
-            ));
+            lines.push(format!("paso: {} ({})", step.label, kind_token(step.kind)));
             let excerpted = excerpt(step);
             let mut block = excerpted.lines();
             if let Some(first) = block.next() {
@@ -374,7 +403,7 @@ mod tests {
                 true,
             ),
         );
-        let rows = rows(&tree, &infos, &steps, None);
+        let rows = rows(&tree, &infos, &steps, &HashMap::new(), None);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].id, "aaa");
         assert_eq!(rows[1].id, "bbb");
@@ -401,7 +430,7 @@ mod tests {
             false,
         );
         steps.insert("bbb".to_owned(), old.clone());
-        let rows = rows(&tree, &infos, &steps, None);
+        let rows = rows(&tree, &infos, &steps, &HashMap::new(), None);
         assert!(rows[0].no_session);
         assert!(row_text(&rows[0], 62).contains("sin sesión"));
         assert!(rows[1].closed);
@@ -425,7 +454,7 @@ mod tests {
                 true,
             ),
         );
-        let rows = rows(&tree, &infos, &steps, None);
+        let rows = rows(&tree, &infos, &steps, &HashMap::new(), None);
         assert!(!rows[0].no_session);
         assert!(rows[0].closed);
         assert!(rows[0].step.is_some());
@@ -455,7 +484,7 @@ mod tests {
             ..ProfileConfig::default()
         };
         config.panels.insert("aaa".to_owned(), PanelMode::Off);
-        let rows = rows(&tree, &infos, &steps, Some(&config));
+        let rows = rows(&tree, &infos, &steps, &HashMap::new(), Some(&config));
         assert!(rows[0].profile_off);
         assert!(rows[0].step.is_none());
         let text = row_text(&rows[0], 62);
@@ -478,7 +507,7 @@ mod tests {
                 true,
             ),
         );
-        let mut rows = rows(&tree, &infos, &steps, None);
+        let mut rows = rows(&tree, &infos, &steps, &HashMap::new(), None);
         attach_evidence(&mut rows, Some("tareas: no se pudo leer"));
         assert_eq!(rows[0].evidence.as_deref(), Some("tareas: no se pudo leer"));
         assert!(row_text(&rows[0], 62).contains("evidencia parcial"));
@@ -557,7 +586,7 @@ mod tests {
             ..ProfileConfig::default()
         };
         config.panels.insert("ddd".to_owned(), PanelMode::Off);
-        let rows = rows(&tree, &infos, &steps, Some(&config));
+        let rows = rows(&tree, &infos, &steps, &HashMap::new(), Some(&config));
 
         let texts: Vec<String> = rows.iter().map(|row| row_text(row, 60)).collect();
         assert!(texts[0].contains("sin sesión"), "{}", texts[0]);
@@ -583,7 +612,7 @@ mod tests {
                 true,
             ),
         );
-        let rows = rows(&tree, &infos, &steps, None);
+        let rows = rows(&tree, &infos, &steps, &HashMap::new(), None);
         let text = row_text(&rows[0], 60);
         assert!(text.contains('!'), "{text}");
         assert!(text.contains("necesita decisión"), "{text}");

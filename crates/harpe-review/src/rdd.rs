@@ -126,8 +126,23 @@ fn date() -> String {
     harpe_tasks::date_utc(SystemTime::now())
 }
 
-fn write_json<T: Serialize>(repo: &Path, target: &Path, value: &T) -> Result<()> {
-    harpe_guard::require_safe(repo, target, false)?;
+/// The same artifact path whatever the caller's working directory. A relative
+/// `--dir` resolves against the process cwd, which is also where the writes
+/// already landed; keeping it absolute makes the guard check that exact path.
+fn absolute_dir(dir: &Path) -> Result<PathBuf> {
+    std::path::absolute(dir).with_context(|| format!("resolver {}", dir.display()))
+}
+
+/// Artifacts are guarded against the project that owns `dir`, not against the
+/// worktree being hashed.
+fn artifact_root(dir: &Path) -> &Path {
+    dir.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(dir)
+}
+
+fn write_json<T: Serialize>(root: &Path, target: &Path, value: &T) -> Result<()> {
+    harpe_guard::require_safe(root, target, false)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
@@ -150,11 +165,14 @@ fn write_json<T: Serialize>(repo: &Path, target: &Path, value: &T) -> Result<()>
 }
 
 /// Freeze the current assessment and plan. Without `--approve` nothing is
-/// written; a clean tree has nothing to freeze.
+/// written; a clean tree has nothing to freeze. Artifacts belong to `dir` (the
+/// project `.harpe`), while `repo` only supplies the bytes to hash: a delegated
+/// worktree freezes into the project that reads it.
 pub fn freeze(dir: &Path, request: &FreezeRequest, approve: bool) -> Result<Freeze> {
     if !approve {
         bail!("se requiere --approve para congelar; no se escribió nada");
     }
+    let dir = absolute_dir(dir)?;
     if request.paths.is_empty() {
         bail!("HEAD limpio: no hay candidato que congelar");
     }
@@ -173,7 +191,11 @@ pub fn freeze(dir: &Path, request: &FreezeRequest, approve: bool) -> Result<Free
         paths: review.files,
         date: date(),
     };
-    write_json(&request.repo, &freeze_path(dir, &freeze.candidate), &freeze)?;
+    write_json(
+        artifact_root(&dir),
+        &freeze_path(&dir, &freeze.candidate),
+        &freeze,
+    )?;
     Ok(freeze)
 }
 
@@ -215,6 +237,7 @@ pub fn ack(dir: &Path, request: &AckRequest, approve: bool) -> Result<Ack> {
     if !approve {
         bail!("se requiere --approve para acusar; no se escribió nada");
     }
+    let dir = absolute_dir(dir)?;
     let candidate = candidate_hash(&request.candidate)?;
     if request.paths.is_empty() {
         bail!("HEAD limpio: no hay candidato que acusar");
@@ -223,7 +246,7 @@ pub fn ack(dir: &Path, request: &AckRequest, approve: bool) -> Result<Ack> {
     if assessment.candidate != candidate {
         bail!("el candidato cambió: congelá y revisá de nuevo");
     }
-    let freeze = read_freeze(dir, &candidate)?;
+    let freeze = read_freeze(&dir, &candidate)?;
     let note = request
         .note
         .as_deref()
@@ -246,7 +269,7 @@ pub fn ack(dir: &Path, request: &AckRequest, approve: bool) -> Result<Ack> {
         date: date(),
         human: true,
     };
-    write_json(&request.repo, &ack_path(dir, &ack.candidate), &ack)?;
+    write_json(artifact_root(&dir), &ack_path(&dir, &ack.candidate), &ack)?;
     Ok(ack)
 }
 

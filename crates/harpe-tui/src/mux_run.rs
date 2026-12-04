@@ -96,15 +96,18 @@ use crate::ratios_store;
 use crate::relay::{self, RelayInput};
 use crate::rename::{RenameForm, RenameTarget};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
-use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
+use crate::review::{
+    observe as observe_review, panel_repo, PanelReview, ReviewStatus, REVIEW_REFRESH,
+};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
 use crate::search::{highlight_rows, SearchState};
 use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
-use crate::workflow::{filter_for_plan, observe, observe_for, observe_with_status};
+use crate::workflow::{bind_receipt, filter_for_plan, observe, observe_for, observe_with_status};
 use crate::workspaces::{
     parse_tab_spec, tab_bar_width, tab_ranges, topbar_controls, topbar_hit, TabSpec, TopbarHit,
     Workspaces, CLOSE_TAB_LABEL, NEW_TAB_LABEL,
 };
+use harpe_review::rdd;
 
 const EVENT_TIMEOUT: Duration = Duration::from_millis(8);
 const STATE_POLL: Duration = Duration::from_secs(1);
@@ -1170,22 +1173,60 @@ impl FlowUi {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_flow(
     dir: &Path,
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
     steps: &HashMap<String, NextStep>,
     config: Option<&ProfileConfig>,
+    reviews: &mut PanelReview,
+    mux_cwd: &Path,
+    now: Instant,
 ) -> FlowUi {
     let (base, evidence) = observe_with_status(dir);
-    let mut rows = flow::rows(tree, infos, steps, config);
-    flow::attach_evidence(&mut rows, evidence.as_deref());
     let fallback = ProfileConfig::default();
+    let mut review_map = HashMap::new();
+    for pane in &tree.tab().state.panes {
+        let plan = config.unwrap_or(&fallback).plan(Some(pane.id.as_str()));
+        if !plan.review_required {
+            continue;
+        }
+        let Some(info) = infos.get(&pane.id) else {
+            continue;
+        };
+        if !info.alive {
+            continue;
+        }
+        let Some(repo) = panel_repo(Some(info), mux_cwd) else {
+            continue;
+        };
+        if let ReviewStatus::Ready(view) = reviews.current(&repo, dir, now, true) {
+            let candidate = view.candidate.clone();
+            review_map.insert(
+                pane.id.clone(),
+                flow::ReviewRow {
+                    ack: rdd::read_ack(dir, &candidate).is_some(),
+                    frozen: rdd::read_freeze(dir, &candidate).is_ok(),
+                    candidate,
+                    level: view.level,
+                    lenses: view.lenses,
+                },
+            );
+        }
+    }
+    let mut rows = flow::rows(tree, infos, steps, &review_map, config);
+    flow::attach_evidence(&mut rows, evidence.as_deref());
     let inputs = rows
         .iter()
         .map(|row| {
             let plan = config.unwrap_or(&fallback).plan(Some(row.id.as_str()));
-            (row.id.clone(), filter_for_plan(&base, &plan))
+            let mut filtered = filter_for_plan(&base, &plan);
+            filtered.review_on = plan.review_required;
+            if let Some(review) = &row.review {
+                bind_receipt(&mut filtered, dir, &review.candidate);
+            }
+            (row.id.clone(), filtered)
         })
         .collect();
     FlowUi {
@@ -1196,6 +1237,7 @@ fn build_flow(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refresh_flow(
     ui: &mut FlowUi,
     dir: &Path,
@@ -1203,9 +1245,12 @@ fn refresh_flow(
     infos: &HashMap<String, SessionInfo>,
     steps: &HashMap<String, NextStep>,
     config: Option<&ProfileConfig>,
+    reviews: &mut PanelReview,
+    mux_cwd: &Path,
+    now: Instant,
 ) {
     let cursor = ui.cursor;
-    *ui = build_flow(dir, tree, infos, steps, config);
+    *ui = build_flow(dir, tree, infos, steps, config, reviews, mux_cwd, now);
     ui.cursor = cursor;
     ui.clamp();
 }
@@ -1530,14 +1575,26 @@ fn trace_for(
 
 /// Derive the one valid step per panel from shared file observations, each
 /// panel's detector state and its effective profile. Nothing is executed.
-fn steps_for(
+#[allow(clippy::too_many_arguments)]
+pub fn steps_for(
     dir: &Path,
+    tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
     config: Option<&ProfileConfig>,
     previous: &HashMap<String, NextStep>,
+    reviews: &mut PanelReview,
+    mux_cwd: &Path,
+    now: Instant,
 ) -> HashMap<String, NextStep> {
     let (base, _) = observe_with_status(dir);
     let fallback = ProfileConfig::default();
+    let active: HashSet<&str> = tree
+        .tab()
+        .state
+        .panes
+        .iter()
+        .map(|pane| pane.id.as_str())
+        .collect();
     // Start from the last known steps: ids the daemon no longer lists keep the
     // step they had, so a closed pane is not mistaken for a missing session.
     let mut steps = previous.clone();
@@ -1554,6 +1611,21 @@ fn steps_for(
         }
         let mut inputs = filter_for_plan(&base, &plan);
         inputs.agent_state = info.state.clone();
+        if info.alive && active.contains(id.as_str()) && plan.review_required {
+            inputs.review_on = true;
+            if let Some(repo) = panel_repo(Some(info), mux_cwd) {
+                if let ReviewStatus::Ready(view) = reviews.current(&repo, dir, now, true) {
+                    inputs.current_candidate = Some(view.candidate.clone());
+                    bind_receipt(&mut inputs, dir, &view.candidate);
+                    inputs.ack = rdd::read_ack(dir, &view.candidate).is_some();
+                }
+            }
+        } else {
+            // Hidden tabs and dead panels do not require an ack.
+            inputs.review_on = false;
+            inputs.current_candidate = None;
+            inputs.ack = false;
+        }
         steps.insert(id.clone(), next_workflow(&inputs));
     }
     steps
@@ -1615,12 +1687,13 @@ fn picker_evidence(
 /// Compose the bounded prompt for one panel on demand. It reuses the cached,
 /// profile-filtered trace and annotation observations where possible, freezes a
 /// fresh review candidate for the text, and never writes or executes anything.
-fn pane_prompt(
+pub fn pane_prompt(
     dir: &Path,
     id: &str,
     infos: &HashMap<String, SessionInfo>,
     config: Option<&ProfileConfig>,
     trace: Option<&TraceStatus>,
+    mux_cwd: &Path,
 ) -> String {
     let fallback = ProfileConfig::default();
     let plan = config.unwrap_or(&fallback).plan(Some(id));
@@ -1635,7 +1708,7 @@ fn pane_prompt(
         Err(_) => DelegationSummary::default(),
     };
     let annotations = if plan.review_required {
-        let repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let repo = panel_repo(infos.get(id), mux_cwd).unwrap_or_else(|| PathBuf::from("."));
         let candidate = match observe_review(&repo, dir) {
             ReviewStatus::Ready(view) => Some(view.candidate.clone()),
             _ => None,
@@ -2309,11 +2382,16 @@ pub async fn run_mux(
         .map(|(id, info)| (id.clone(), info.state.clone()))
         .collect();
     let mut trust = PanelTrust::new(&infos);
+    let mut panel_reviews = PanelReview::default();
     let mut steps = steps_for(
         &profile_dir,
+        &tree,
         &infos,
         profile_config.as_ref(),
         &HashMap::new(),
+        &mut panel_reviews,
+        mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
+        Instant::now(),
     );
     let mut annotations = AnnotationWatcher::new(profile_dir.clone(), REVIEW_REFRESH);
     let mut annotation_status = annotations.current(
@@ -2655,7 +2733,16 @@ pub async fn run_mux(
                     prev_states.insert(id, state);
                 }
                 trust.observe(&infos);
-                steps = steps_for(&profile_dir, &infos, profile_config.as_ref(), &steps);
+                steps = steps_for(
+                    &profile_dir,
+                    &tree,
+                    &infos,
+                    profile_config.as_ref(),
+                    &steps,
+                    &mut panel_reviews,
+                    mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
+                    now,
+                );
                 if let Some(ui) = flow_ui.as_mut() {
                     let notice = ui.notice.take();
                     refresh_flow(
@@ -2665,6 +2752,9 @@ pub async fn run_mux(
                         &infos,
                         &steps,
                         profile_config.as_ref(),
+                        &mut panel_reviews,
+                        mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
+                        now,
                     );
                     ui.notice = notice;
                 }
@@ -3081,9 +3171,13 @@ pub async fn run_mux(
                             KeyCode::Char('r') => {
                                 steps = steps_for(
                                     &profile_dir,
+                                    &tree,
                                     &infos,
                                     profile_config.as_ref(),
                                     &steps,
+                                    &mut panel_reviews,
+                                    mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
+                                    now,
                                 );
                                 refresh_flow(
                                     &mut ui,
@@ -3092,31 +3186,53 @@ pub async fn run_mux(
                                     &infos,
                                     &steps,
                                     profile_config.as_ref(),
+                                    &mut panel_reviews,
+                                    mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
+                                    now,
                                 );
                                 ui.notice = Some("flujo actualizado".to_owned());
                             }
                             KeyCode::Char('y') => {
-                                if let Some(row) = ui.selected() {
-                                    match row.step.as_ref() {
-                                        Some(step) => {
-                                            match copy::write_clipboard(&flow::copy_block(step))
-                                                .await
-                                            {
-                                                Ok(()) => {
-                                                    ui.notice = Some(format!(
-                                                        "copiado: paso de {}",
-                                                        row.label
-                                                    ));
-                                                }
-                                                Err(error) => {
-                                                    ui.notice =
-                                                        Some(format!("no se pudo copiar: {error}"));
-                                                }
+                                let action: Option<(String, String)> =
+                                    ui.selected().and_then(|row| {
+                                        if let Some(review) = &row.review {
+                                            let hash: String =
+                                                review.candidate.chars().take(8).collect();
+                                            if !review.frozen {
+                                                return Some((
+                                                    "harpe review freeze --approve".to_owned(),
+                                                    format!("copiado: congelar {hash}"),
+                                                ));
+                                            }
+                                            if !review.ack {
+                                                return Some((
+                                                    format!(
+                                                        "harpe review ack --candidate {} --approve",
+                                                        review.candidate
+                                                    ),
+                                                    format!("copiado: acuse {hash}"),
+                                                ));
                                             }
                                         }
-                                        None => {
-                                            ui.notice = Some("sin paso que copiar".to_owned());
+                                        row.step.as_ref().map(|step| {
+                                            (
+                                                flow::copy_block(step),
+                                                format!("copiado: paso de {}", row.label),
+                                            )
+                                        })
+                                    });
+                                match action {
+                                    Some((text, notice)) => {
+                                        match copy::write_clipboard(&text).await {
+                                            Ok(()) => ui.notice = Some(notice),
+                                            Err(error) => {
+                                                ui.notice =
+                                                    Some(format!("no se pudo copiar: {error}"));
+                                            }
                                         }
+                                    }
+                                    None => {
+                                        ui.notice = Some("sin paso que copiar".to_owned());
                                     }
                                 }
                             }
@@ -5791,6 +5907,9 @@ pub async fn run_mux(
                                 &infos,
                                 &steps,
                                 profile_config.as_ref(),
+                                &mut panel_reviews,
+                                mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
+                                now,
                             ));
                             continue;
                         }
@@ -6362,6 +6481,7 @@ pub async fn run_mux(
                                 &infos,
                                 profile_config.as_ref(),
                                 pane_trace.get(&id),
+                                mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
                             );
                             let text = flatten_for_paste(&block);
                             let fallback = ProfileConfig::default();
@@ -9570,8 +9690,20 @@ mod tests {
             ("b".to_owned(), previous_step.clone()),
             ("gone".to_owned(), previous_step.clone()),
         ]);
+        let tree = Workspaces::from_specs(vec![parse_tab_spec("repo/tab1:a,b", 1).unwrap()])
+            .expect("tree");
+        let mut reviews = PanelReview::default();
 
-        let steps = steps_for(&dir, &infos, Some(&config), &previous);
+        let steps = steps_for(
+            &dir,
+            &tree,
+            &infos,
+            Some(&config),
+            &previous,
+            &mut reviews,
+            Path::new("."),
+            Instant::now(),
+        );
 
         assert!(!steps.contains_key("a"), "an off profile has no step");
         assert_eq!(

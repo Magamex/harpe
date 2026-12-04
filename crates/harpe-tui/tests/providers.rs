@@ -66,6 +66,7 @@ fn row() -> flow::Row {
         closed: false,
         profile_off: false,
         evidence: None,
+        review: None,
     }
 }
 
