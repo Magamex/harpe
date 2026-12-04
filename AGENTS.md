@@ -2022,6 +2022,24 @@ con el sondeo de un segundo (`r` fuerza), sin ejecutar ni acusar, copia acotada
 y sin prometer `I` dentro del modal. Verificado y commiteado en `120f9c6` + fixes
 `0db1735`/`7ab3a4e`.
 
-La 0.2.0 queda con 29 piezas y 141 targets. Siguiente paso: O2 (proveedor local
-visible), dentro del giro a flujos ODD/RDD; publicar sigue esperando remote +
-`gh auth`.
+Centésimo trigésimo tercer slice del flujo propio implementado: proveedor local
+declarado (`docs/decisions/0150`). `.harpe/providers.json` (`harpe-providers/v1`)
+declara `default` y `panels` con `kind`/`model`/`endpoint` opcional, sin tocar
+`profile.json`; el id completo gana sobre el id8 y dos id8 en colisión dan
+`id8 ambiguo` salvo que gane un `default` válido. Los errores son por entrada y
+nunca repiten el valor: `campo no permitido`, `parece un secreto`, `kind vacío`,
+`modelo vacío`, `endpoint inválido`; un archivo roto o un schema distinto dan
+`json`/`schema`, y nada se reescribe. La clasificación es léxica y sin red:
+`loopback`, `lan`, `remoto`, `hostname sin resolver`, `no utilizable` y `sin
+endpoint`; `lan` no significa privacidad. En `e` aparece una línea del detalle y
+en `K` una nota con el endpoint y `(sin scheme)` si falta; se sigue mostrando
+con perfil `off`, sin sesión o con la sesión cerrada. No llama al endpoint, no
+inyecta entorno, no cambia el modelo, no mide latencia ni tokens y no valida que
+el modelo exista. Tests `providers` 4/4, lib 210/210, targets de 141 a 142 y
+`verify-all` 142/142; PTY a 62/80/120 sin red y `.harpe` intacto. Límites: sin
+CLI `providers`, sin `label`, se lee una vez al arrancar el mux, los hostnames
+no se resuelven y la detección de secretos es heurística. Verificado y
+commiteado en `4905f30` + fixes `fb54c75`/`b4fbfdf`.
+
+La 0.2.0 queda con 30 piezas y 142 targets. Siguiente paso: O3 (RDD: congelar,
+revisar y acusar); publicar sigue esperando remote + gh auth.
