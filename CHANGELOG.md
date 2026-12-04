@@ -13,7 +13,8 @@ comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilín
 bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida,
 búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 `path:línea`, filtro de anotaciones, edición de mensajes en cola, paquete de
-relevo, paleta de acciones, búsqueda en la salida y bandeja con edad.
+relevo, paleta de acciones, búsqueda en la salida, bandeja con edad y
+redimensionar con mouse.
 
 ### Añadido
 
@@ -100,6 +101,10 @@ relevo, paleta de acciones, búsqueda en la salida y bandeja con edad.
 - **Bandeja con edad.** `Prefijo+I` muestra cuánto lleva esperando cada panel,
   ordena lo más viejo primero dentro de cada grupo y detalla la actividad y la
   última línea del tab activo; los tabs ocultos dicen `sin vista`.
+- **Redimensionar con mouse.** Arrastrar el borde interno de un tab reparte el
+  espacio entre los dos paneles (`even-horizontal`, `even-vertical` y el
+  principal de `main-*`), con un mínimo de una celda y resize del PTY recién al
+  soltar; los ratios se guardan con `s` en `.harpe/mux-ratios.json`.
 
 ### Cambiado
 
@@ -121,7 +126,7 @@ relevo, paleta de acciones, búsqueda en la salida y bandeja con edad.
 
 ### Calidad
 
-- Suite de **135 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **137 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
