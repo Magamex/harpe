@@ -1,9 +1,9 @@
 # Roadmap de Harpe
 
 Fecha: 2026-12-04
-Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **142 targets**;
-30 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
-`b4fbfdf`.
+Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **143 targets**;
+31 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
+`17eed10`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
 dependencias y de criterios para decidir qué sigue. Cada pieza mantiene las
@@ -22,10 +22,12 @@ mux queda congelada; sólo se corrigen errores y se cuida la calidad.
 
 El cockpit ya tiene las piezas del ciclo: `workflow`, `tasks`, `review`,
 `receipts`, `delegate`, `memory` y `guard`. O2 sumó el proveedor local
-declarado: `e` y `K` muestran qué motor y modelo se eligieron, sin llamarlos. El
-roadmap ordena lo que falta para que ese ciclo se pueda recorrer sin salir del
-mux: ver el paso, declarar y ver el proveedor local, congelar y acusar un
-recibo, y rutear el trabajo de forma proporcional.
+declarado: `e` y `K` muestran qué motor y modelo se eligieron, sin llamarlos.
+O3a sumó congelar y acusar en la CLI, con el recibo y el acuse atados al
+candidato actual; el cockpit lo espera en O3b. El roadmap ordena lo que falta
+para que ese ciclo se pueda recorrer sin salir del mux: ver el paso, declarar y
+ver el proveedor local, congelar y acusar un recibo, y rutear el trabajo de forma
+proporcional.
 
 ## Principios
 
@@ -51,8 +53,8 @@ recibo, y rutear el trabajo de forma proporcional.
 
 | Hito | Tema | Criterio para cerrarlo |
 |------|------|------------------------|
-| `0.2.0` | base actual | **Cerrada en lo funcional** (30 piezas, 142 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
-| `0.3.0` | ciclo ODD/RDD | O3: con O2 ya hecho, el ciclo congelar → revisar → acusar se recorre desde el cockpit, con archivos locales y sin git. |
+| `0.2.0` | base actual | **Cerrada en lo funcional** (31 piezas, 143 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
+| `0.3.0` | ciclo ODD/RDD | O3 completo: O3a ya hecho y O3b pendiente; el ciclo congelar → revisar → acusar se recorre desde el cockpit, con archivos locales y sin git. |
 | `0.4.0` | routing y escala | O4: el paso sugiere proveedor/modelo de forma proporcional al tamaño y al riesgo; la persona decide. La paridad de agentes entra sólo si el flujo la necesita. |
 | `1.0` | distribución | Windows como primera plataforma verificada, paquete e instalador, macOS/Linux a mano, soak, compatibilidad de protocolo y seguridad revisada. |
 
@@ -65,13 +67,14 @@ fortalecer el ciclo de estado, tarea, recibo, revisión y acuse.
 |----|-------|-------|--------|------------|--------------|
 | O1 | **Hecho.** **Flujo en el cockpit** | `Prefijo+e` abre estado, siguiente paso, regla y evidencia de todo el tab; `y` copia el bloque y una sesión cerrada conserva su último paso. | S | `workflow next` | `flow` 4/4 + PTY a 80/62/120 |
 | O2 | **Hecho.** **Proveedor local declarado** | `.harpe/providers.json` declara `kind`/`model`/`endpoint` por panel y `e`/`K` lo muestran con su clase local; no llama, no inyecta ni escribe. | M | O1 | `providers` 4/4 + PTY 62/80/120 sin red |
-| O3 | **RDD: congelar, revisar y acusar** | Congelar el candidato, registrar la revisión y dejar el acuse desde el cockpit, sin commit ni push. | M | O1, review y receipts | Tests de artefacto + PTY; backup y `git status` intactos |
+| O3 | **En curso (O3a hecho; O3b pendiente).** **RDD: congelar, revisar y acusar** | O3a: `review freeze --approve` + `review ack --approve` congela el candidato y exige acuse humano del mismo hash, con `.harpe` fuera del candidato y binding de recibo/acuse. O3b: llevar el candidato por panel/worktree a `e`. | M | O1, review y receipts | `rdd` 6/6 + PTY; backup y `git status` intactos |
 | O4 | **Routing proporcional** | El paso propone proveedor/modelo según tamaño y nivel de revisión; es una sugerencia, no una ejecución. | M | O2, O3 | Tabla pura + PTY; nunca llama a un modelo ni ejecuta el paso |
 
-**Orden sugerido:** O3 → O4. O1 quedó en `120f9c6` + fixes
+**Orden sugerido:** O3b → O4. O1 quedó en `120f9c6` + fixes
 `0db1735`/`7ab3a4e` (`docs/decisions/0149`); O2 en `4905f30` + fixes
-`fb54c75`/`b4fbfdf` (`docs/decisions/0150`). O3 no inventa un formato de recibo
-nuevo si `receipts` ya alcanza.
+`fb54c75`/`b4fbfdf` (`docs/decisions/0150`); O3a en `d81f7c8` + fix `17eed10`
+(`docs/decisions/0151`). O3b no inventa un formato de recibo nuevo si `receipts`
+ya alcanza; O4 espera a que O3 cierre.
 
 ## Fase W — Ventaja Windows (transversal, candidata)
 
@@ -167,8 +170,8 @@ dueño elija transporte, auth y una segunda máquina.
 
 1. **Publicar 0.2.0**: agregar remote, `gh auth` y crear el tag; el workflow ya
    deja el release en borrador.
-2. **O3**: confirmar el alcance de congelar/revisar/acusar y si el acuse vive en
-   `receipts` o en un archivo nuevo.
+2. **O3b**: confirmar el candidato por panel/worktree y cómo se pide el acuse en
+   `e`; el alcance CLI de O3a ya quedó fijado en `docs/decisions/0151`.
 3. **O4**: aceptar que el routing sea una sugerencia proporcional y no una
    ejecución automática; definir el insumo (tamaño, revisión o ambos).
 4. **Windows**: decidir si W1–W3 se adelantan a D2 o van después del release.
@@ -177,16 +180,18 @@ dueño elija transporte, auth y una segunda máquina.
 
 ## Próximos pasos
 
-La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6, O1 y O2 hechos,
-**30 piezas** y **142 targets**. Lo que sigue, en orden de dependencia:
+La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6, O1, O2 y O3a
+hechos, **31 piezas** y **143 targets**. Lo que sigue, en orden de dependencia:
 
-1. **O3 — RDD: congelar, revisar y acusar.** Cerrar el ciclo local sin commit ni
-   push, reutilizando `review` y `receipts`.
+1. **O3b — Candidato por panel en el cockpit.** Llevar el candidato
+   por panel/worktree a `e`, exigir el acuse donde se ve el paso y corregir
+   `compose_prompt` para delegados.
 2. **O4 — Routing proporcional.** Sugerir proveedor/modelo por tamaño y revisión;
    nunca ejecutar el paso.
 3. **D1 — Publicar 0.2.0.** En paralelo si aparecen remote y `gh auth`: tag,
    workflow, borrador, binarios/checksums y verificación manual Windows.
 4. **W1–W3 y B/C** sólo después de O3–O4 y de una decisión explícita del dueño.
 
-O1 quedó documentado en `docs/decisions/0149` y O2 en `docs/decisions/0150`; la
-paridad de mux ya no es una decisión pendiente.
+O1 quedó documentado en `docs/decisions/0149`, O2 en `docs/decisions/0150` y O3a
+en `docs/decisions/0151`; la paridad de mux ya no es una decisión pendiente y
+O3b es la pieza abierta de O3.
