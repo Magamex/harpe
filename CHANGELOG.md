@@ -14,7 +14,8 @@ bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salid
 búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 `path:línea`, filtro de anotaciones, edición de mensajes en cola, paquete de
 relevo, paleta de acciones, búsqueda en la salida, bandeja con edad,
-redimensionar con mouse y el endurecimiento del guard.
+redimensionar con mouse, el endurecimiento del guard y la compatibilidad de
+versiones.
 
 ### Añadido
 
@@ -105,6 +106,10 @@ redimensionar con mouse y el endurecimiento del guard.
   espacio entre los dos paneles (`even-horizontal`, `even-vertical` y el
   principal de `main-*`), con un mínimo de una celda y resize del PTY recién al
   soltar; los ratios se guardan con `s` en `.harpe/mux-ratios.json`.
+- **Compatibilidad de versiones.** El protocolo declara `PROTOCOL=1`, el daemon
+  responde `server.info` con versión y protocolo, el mux avisa si el daemon es
+  anterior y falla claro si es más nuevo; `harpe compat` informa binario,
+  protocolo, daemon y schemas sin escribir nada.
 
 ### Cambiado
 
@@ -132,7 +137,7 @@ redimensionar con mouse y el endurecimiento del guard.
 
 ### Calidad
 
-- Suite de **139 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **140 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
