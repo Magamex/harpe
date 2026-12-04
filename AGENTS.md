@@ -1851,4 +1851,23 @@ paquete de 891 B sin parche/scrollback, `git status` intacto, segundo `H` con
 backup, humano y sin tarea; el tope de 16 KB quedó en unitarios (300 notas). Sin
 dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `1cf5250`.
 
-Siguiente paso: paleta de acciones (A5).
+Centésimo vigésimo cuarto slice del flujo propio implementado: paleta de
+acciones (`docs/decisions/0143`). `Prefijo + :` abre una paleta buscable de
+`MuxAction` existentes, sin otro overlay y sin `Quit`/`Detach` ni la propia
+paleta; no agrega acciones. `palette.rs` registra cada acción con nombre, atajo,
+descripción y grupo (`Panel`, `Vista`, `Tabs`, `Workspaces`, `Sesión`), filtra
+por subcadena case-insensitive en nombre/descripción/atajo, sin fuzzy, muestra
+vacío en orden de grupo, tope 12 con `+N` y consulta de 64; `j`/`k` se escriben
+y la navegación es flechas/`PgUp`/`PgDn`. `Enter` cierra la paleta antes de
+despachar y encola la misma `MuxAction` vía `pending_action`, reutilizando
+guardas/avisos/confirmaciones (`C` fuera de fan, `s` con `y/N`, `Z`). UI de 64
+columnas con título `paleta`, consulta `›`, filas nombre+atajo, grupos,
+descripción, `+N`, `sin coincidencias` y pie
+`N/M · Enter ejecuta · Esc cierra`; la ayuda suma `: paleta`. Tests: `palette`
+4/4, lib 159/159, `keys_cli` 3/3, targets de 132 a 133 y `verify-all` 133/133.
+PTY: búsquedas `comp`/`bandeja`/`guardar`/`diff`/`zoom`/`confianza`/`buscar`,
+`Enter` con guardas, `N` en guardar, picker abierto, `?`, 80/118 columnas y `j`
+escribible. Sin dependencias, daemon ni protocolo. Verificado y commiteado en
+`7561c9c`.
+
+Siguiente paso: buscar dentro de la salida (A4).
