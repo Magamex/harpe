@@ -548,6 +548,16 @@ harpe guard undo --file AGENTS.md --approve       # restaura desde el backup
 
 Ver `docs/decisions/0033`.
 
+### Límites del guard
+
+El guard resuelve enlaces y junctions: una escritura que aterrizaría fuera del
+repo se rechaza aunque el nombre parezca inocente, y `.env ` con espacio final
+también. Las escrituras propias del mux (log crudo, relevo, anotaciones) pasan
+por el guard; un `--profile-dir` fuera se rechaza. No es un sandbox: protege
+escrituras accidentales, no a un proceso malicioso con los mismos permisos. El
+filtro de secretos cubre texto propio, no el diff exportado, la salida cruda del
+PTY ni los receipts. Ver `docs/decisions/0147`.
+
 ### Skills
 
 Convención verificada para OpenCode V2: `.opencode/skills/<id>/SKILL.md` con

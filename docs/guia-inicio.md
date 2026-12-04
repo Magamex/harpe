@@ -222,6 +222,9 @@ harpe tasks update <id> --advance 'probé el cambio' --pending 'falta el rollbac
 harpe tasks prompt <id>
 ```
 
+El guard rechaza rutas fuera del repo, junctions y `.env `; `tasks update` no
+guarda secretos.
+
 Instrucciones y skills por contexto:
 
 ```powershell
