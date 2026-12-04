@@ -37,7 +37,8 @@ sigue pendiente.
    de otro diff no cuenta como evidencia del actual y cae en `evidence-stale`.
 5. **`e` muestra el candidato del panel.** La línea es
    `candidato: <hash8> · revisión: <nivel> · lentes: N · acuse: <estado>` a 76
-   celdas o más si cabe. Entre 60 y 75 omite `lentes`; por debajo de 60 deja
+   celdas o más si cabe. Con 60–75 celdas de línea omite `lentes`; por debajo de
+   60 deja
    `candidato: <hash8> · acuse: <estado>`; por debajo de 36 recorta el hash con
    `…` y, como último recurso, quita el prefijo `candidato:`. `acuse` y su estado
    (`pendiente`, `ok`, `sin congelar`, `no aplica`) nunca se recortan. Los casos
