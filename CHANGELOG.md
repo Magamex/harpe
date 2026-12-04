@@ -12,7 +12,8 @@ que quedaron después de `v0.1.0`: notificaciones, fan-out, skill, diff,
 comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilínea,
 bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida,
 búsqueda entre paneles, números de línea reales, zoom de panel, copia de
-`path:línea`, filtro de anotaciones y edición de mensajes en cola.
+`path:línea`, filtro de anotaciones, edición de mensajes en cola y paquete de
+relevo.
 
 ### Añadido
 
@@ -85,6 +86,10 @@ búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 - **Editar mensajes en cola.** `e` en la lista de `Prefijo+i` carga el mensaje
   en el editor; `F2` lo reemplaza conservando id y orden y `Esc` cancela. Un
   mensaje que ya drenó no se recrea.
+- **Paquete de relevo.** `Prefijo+H` escribe `.harpe/handoffs/<id8>.md` con la
+  tarea referenciada, las anotaciones con línea real, el stat del worktree y el
+  handoff original, con backup y tope de 16 KB. No mueve worktree, git ni la
+  conversación del agente.
 
 ### Cambiado
 
@@ -106,7 +111,7 @@ búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 
 ### Calidad
 
-- Suite de **131 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **132 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
