@@ -1,9 +1,9 @@
 # Roadmap de Harpe
 
 Fecha: 2026-12-04
-Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **141 targets**;
-29 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
-`7ab3a4e`.
+Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **142 targets**;
+30 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
+`b4fbfdf`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
 dependencias y de criterios para decidir qué sigue. Cada pieza mantiene las
@@ -21,10 +21,11 @@ distribución, no la identidad. La paridad de teclas, vistas y detalles con otro
 mux queda congelada; sólo se corrigen errores y se cuida la calidad.
 
 El cockpit ya tiene las piezas del ciclo: `workflow`, `tasks`, `review`,
-`receipts`, `delegate`, `memory` y `guard`. El roadmap ordena lo que falta para
-que ese ciclo se pueda recorrer sin salir del mux: ver el paso, elegir un
-proveedor local, congelar y acusar un recibo, y rutear el trabajo de forma
-proporcional.
+`receipts`, `delegate`, `memory` y `guard`. O2 sumó el proveedor local
+declarado: `e` y `K` muestran qué motor y modelo se eligieron, sin llamarlos. El
+roadmap ordena lo que falta para que ese ciclo se pueda recorrer sin salir del
+mux: ver el paso, declarar y ver el proveedor local, congelar y acusar un
+recibo, y rutear el trabajo de forma proporcional.
 
 ## Principios
 
@@ -50,8 +51,8 @@ proporcional.
 
 | Hito | Tema | Criterio para cerrarlo |
 |------|------|------------------------|
-| `0.2.0` | base actual | **Cerrada en lo funcional** (29 piezas, 141 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
-| `0.3.0` | ciclo ODD/RDD | O2 y O3: el proveedor local y el ciclo congelar → revisar → acusar se recorren desde el cockpit, con archivos locales y sin git. |
+| `0.2.0` | base actual | **Cerrada en lo funcional** (30 piezas, 142 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
+| `0.3.0` | ciclo ODD/RDD | O3: con O2 ya hecho, el ciclo congelar → revisar → acusar se recorre desde el cockpit, con archivos locales y sin git. |
 | `0.4.0` | routing y escala | O4: el paso sugiere proveedor/modelo de forma proporcional al tamaño y al riesgo; la persona decide. La paridad de agentes entra sólo si el flujo la necesita. |
 | `1.0` | distribución | Windows como primera plataforma verificada, paquete e instalador, macOS/Linux a mano, soak, compatibilidad de protocolo y seguridad revisada. |
 
@@ -63,14 +64,14 @@ fortalecer el ciclo de estado, tarea, recibo, revisión y acuse.
 | ID | Pieza | Valor | Tamaño | Depende de | Verificación |
 |----|-------|-------|--------|------------|--------------|
 | O1 | **Hecho.** **Flujo en el cockpit** | `Prefijo+e` abre estado, siguiente paso, regla y evidencia de todo el tab; `y` copia el bloque y una sesión cerrada conserva su último paso. | S | `workflow next` | `flow` 4/4 + PTY a 80/62/120 |
-| O2 | **Proveedor local visible** | El cockpit dice qué proveedor y modelo local usaría cada paso, sin llamarlo; el LLM local deja de ser invisible. | M | O1 + decisión del dueño | Unitario de selección/etiquetas + PTY sin red; proveedor ausente se nombra |
+| O2 | **Hecho.** **Proveedor local declarado** | `.harpe/providers.json` declara `kind`/`model`/`endpoint` por panel y `e`/`K` lo muestran con su clase local; no llama, no inyecta ni escribe. | M | O1 | `providers` 4/4 + PTY 62/80/120 sin red |
 | O3 | **RDD: congelar, revisar y acusar** | Congelar el candidato, registrar la revisión y dejar el acuse desde el cockpit, sin commit ni push. | M | O1, review y receipts | Tests de artefacto + PTY; backup y `git status` intactos |
 | O4 | **Routing proporcional** | El paso propone proveedor/modelo según tamaño y nivel de revisión; es una sugerencia, no una ejecución. | M | O2, O3 | Tabla pura + PTY; nunca llama a un modelo ni ejecuta el paso |
 
-**Orden sugerido:** O2 → O3 → O4. O1 ya está verificado y commiteado en
-`120f9c6` + fixes `0db1735`/`7ab3a4e`; su decisión es `docs/decisions/0149`.
-O2 elige el proveedor local con el dueño antes de escribir código; O3 no inventa
-un formato de recibo nuevo si `receipts` ya alcanza.
+**Orden sugerido:** O3 → O4. O1 quedó en `120f9c6` + fixes
+`0db1735`/`7ab3a4e` (`docs/decisions/0149`); O2 en `4905f30` + fixes
+`fb54c75`/`b4fbfdf` (`docs/decisions/0150`). O3 no inventa un formato de recibo
+nuevo si `receipts` ya alcanza.
 
 ## Fase W — Ventaja Windows (transversal, candidata)
 
@@ -147,6 +148,8 @@ dueño elija transporte, auth y una segunda máquina.
   entran si no fortalecen el ciclo ODD/RDD.
 - **Ejecutar el paso automáticamente.** El motor propone y la persona decide; un
   `y` copia, no dispara.
+- **Llamar al endpoint declarado o inyectar su configuración.** O2 sólo declara y
+  muestra; ejecutar, medir o cambiar el modelo exige otra decisión.
 - **Modelo propio, login obligatorio, telemetría o nube.** Fuera del producto.
 - **Filtrar el flujo del PTY en vivo.** Rompería fidelidad y pantalla alterna;
   el filtro es bajo demanda (0135).
@@ -164,30 +167,26 @@ dueño elija transporte, auth y una segunda máquina.
 
 1. **Publicar 0.2.0**: agregar remote, `gh auth` y crear el tag; el workflow ya
    deja el release en borrador.
-2. **O2**: elegir qué proveedor local se muestra primero y cómo se declara sin
-   llamarlo. Sin esa decisión, O2 no empieza.
-3. **O3**: confirmar el alcance de congelar/revisar/acusar y si el acuse vive en
+2. **O3**: confirmar el alcance de congelar/revisar/acusar y si el acuse vive en
    `receipts` o en un archivo nuevo.
-4. **O4**: aceptar que el routing sea una sugerencia proporcional y no una
+3. **O4**: aceptar que el routing sea una sugerencia proporcional y no una
    ejecución automática; definir el insumo (tamaño, revisión o ambos).
-5. **Windows**: decidir si W1–W3 se adelantan a D2 o van después del release.
-6. **B/C**: hooks, GitHub, remoto y multiusuario siguen congelados hasta que una
+4. **Windows**: decidir si W1–W3 se adelantan a D2 o van después del release.
+5. **B/C**: hooks, GitHub, remoto y multiusuario siguen congelados hasta que una
    pieza O los pida.
 
 ## Próximos pasos
 
-La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6 y O1 hechos, **29
-piezas** y **141 targets**. Lo que sigue, en orden de dependencia:
+La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6, O1 y O2 hechos,
+**30 piezas** y **142 targets**. Lo que sigue, en orden de dependencia:
 
-1. **O2 — Proveedor local visible.** Decidir el proveedor y mostrar qué usaría
-   cada paso, sin llamarlo, con tests puros y PTY sin red.
-2. **O3 — RDD: congelar, revisar y acusar.** Cerrar el ciclo local sin commit ni
+1. **O3 — RDD: congelar, revisar y acusar.** Cerrar el ciclo local sin commit ni
    push, reutilizando `review` y `receipts`.
-3. **O4 — Routing proporcional.** Sugerir proveedor/modelo por tamaño y revisión;
+2. **O4 — Routing proporcional.** Sugerir proveedor/modelo por tamaño y revisión;
    nunca ejecutar el paso.
-4. **D1 — Publicar 0.2.0.** En paralelo si aparecen remote y `gh auth`: tag,
+3. **D1 — Publicar 0.2.0.** En paralelo si aparecen remote y `gh auth`: tag,
    workflow, borrador, binarios/checksums y verificación manual Windows.
-5. **W1–W3 y B/C** sólo después de O2–O3 y de una decisión explícita del dueño.
+4. **W1–W3 y B/C** sólo después de O3–O4 y de una decisión explícita del dueño.
 
-O1 quedó documentado en `docs/decisions/0149`; la paridad de mux ya no es una
-decisión pendiente.
+O1 quedó documentado en `docs/decisions/0149` y O2 en `docs/decisions/0150`; la
+paridad de mux ya no es una decisión pendiente.
