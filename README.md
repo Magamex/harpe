@@ -582,9 +582,21 @@ recibo `ok` sin tareas abiertas ni acuse da `necesita decisión` con el paso
 un recibo de otro diff no vale. `.harpe/`, `.harpe-delegation.md` y
 `.harpe-annotations.md` nunca son candidatos, ni siquiera con `--path`.
 
-O3a es CLI: `workflow state`, `next` y `handoff` usan el binding, pero el mux
-todavía no exige acuse; O3b lo llevará al cockpit. Nada commitea, pushea, corre
-checks ni llama a un modelo. Ver `docs/decisions/0151`.
+El cockpit ata el candidato a cada panel: `e` muestra
+`candidato: <hash8> · revisión: <nivel> · lentes: N · acuse: <estado>`. En ancho
+entra todo; en angosto pierde lentes y acorta el hash antes que el acuse, que
+nunca se recorta. `y` copia `harpe review freeze --approve` si falta el freeze,
+`harpe review ack --candidate <hash> --approve` si falta el acuse, o el bloque
+del paso; no ejecuta nada. `P` compone con el candidato y las anotaciones del
+worktree del panel.
+
+Los artefactos son del proyecto: freeze, acuse y recibos viven en su `.harpe`, no
+en el worktree. Para un delegado, corré `review freeze` y `review ack` desde la
+raíz del proyecto con `--repo <worktree>` (o con `--dir <proyecto>/.harpe`); el
+worktree sólo aporta los bytes. Un `.harpe` local del worktree no lo ve el mux.
+El tab activo exige acuse; uno oculto no hasta activarse. Nada commitea, pushea,
+corre checks ni llama a un modelo. Ver `docs/decisions/0151` y
+`docs/decisions/0152`.
 
 ### Instrucciones por agente
 

@@ -138,9 +138,9 @@ harpe keys --view mux
 - `:` abre la paleta; escribí el nombre (incluye `j`/`k`) y `Enter` ejecuta.
 - `h` abre el historial de avisos del mux.
 
-En RDD, `harpe review freeze --approve` congela el candidato en
-`.harpe/reviews/<hash>.json`; `harpe review ack --candidate <hash> --approve`
-deja el acuse humano. O3a no tiene atajo en el mux: el cockpit lo sumará en O3b.
+En RDD, `e` muestra candidato/nivel/lentes/acuse y `y` copia el freeze o el
+acuse; los artefactos del delegado se crean desde la raíz del proyecto con
+`--repo <worktree>`.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.
 
