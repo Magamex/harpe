@@ -1890,4 +1890,28 @@ de `O`, el filtro y el PTY en vivo no cambian. Tests: `output_search` nuevo 4/4,
 cerrado, 80/118 y sólo lectura. Sin dependencias, daemon, protocolo ni modelo.
 Verificado y commiteado en `c486aba`.
 
-Siguiente paso: bandeja con edad y última actividad (A7).
+Centésimo vigésimo sexto slice del flujo propio implementado: bandeja con edad
+(`docs/decisions/0145`). Nuevo `activity.rs` con `Activity` (`condition`,
+`output`, `last_line`, `prev`): `observe` compara
+`(state, needs_decision, bytes, lines)`, reinicia la edad de lo que cambió y poda
+ids ausentes; `clear_lines` se llama antes de repoblar cada pasada y sólo el tab
+activo aporta `note_line`, así un tab oculto no conserva texto. `format_age` usa
+cuatro
+caracteres más separador (`9s`/`59m`/`23h`/`99d`). `InboxRow` gana `age`,
+`output_age` y `last`; `collect` recibe `Activity` y `now`, mantiene la prioridad
+de motivos y dentro del grupo ordena por edad mayor primero con desempate
+estable. UI de `I`: edad en cinco columnas a la derecha (`—` si no hay), `place`
+se recorta antes que la edad, y el detalle de la seleccionada muestra edades
+primero (`actividad: hace 4s · espera: hace 3m · última: …`),
+`última: sin vista (tab no cargado)` para ocultos y `(sin salida todavía)` para
+el activo sin salida. Sin timer propio: se calcula al dibujar y `r` refresca sin
+reiniciar; sin
+persistencia, notificaciones ni filtros por edad. Tests: `activity` 7/7, `inbox`
+5/5 más 3 unitarios, `inbox_age` nuevo 3/3, lib 172/172, targets de 134 a 135 y
+`verify-all` 135/135. PTY: edades alineadas, tab oculto `sin vista`, detalle con
+edades antes del texto, orden por empate, `r` sin reiniciar, poda al cerrar y
+62/80/118 columnas. Sin dependencias, daemon, protocolo ni modelo. Verificado y
+commiteado en `b328929`.
+
+Siguiente paso: decidir A8 (resize con mouse, cambio de modelo de layout) o
+cerrar la 0.2.0.
