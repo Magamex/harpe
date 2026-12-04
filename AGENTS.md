@@ -1979,3 +1979,30 @@ sin privilegio; el toast recorta errores largos. Verificado y commiteado en
 La 0.2.0 queda con 27 piezas y 139 targets. D5 completo. Siguiente paso: D6
 (compatibilidad) o D2 (paquete Windows); publicar sigue esperando remote +
 `gh auth`.
+
+Centésimo trigésimo primero slice del flujo propio implementado: compatibilidad
+de versiones (`docs/decisions/0148`). `PROTOCOL = 1` en `harpe-client`; el daemon
+expone `server.info` (`ok`, `version`, `protocol`, `pid`, `sessions`) y `ping`
+suma `version`/`protocol`, y agrega `protocol` **sólo a respuestas objeto**:
+`session.list` sigue siendo un array para clientes viejos. Las requests con
+`v > 1` se rechazan sin ejecutar
+(`protocolo del cliente {n} > 1 soportado; actualizá el daemon de Harpe`), `v` no
+entero da `v debe ser un entero` y la
+ausencia equivale a legacy. El cliente hace handshake de 500 ms: `Compatible`,
+`DaemonNewer` (error duro en el mux) y `Legacy` (unknown method o timeout, aviso
+una vez por corrida). `harpe compat` (`--pipe`, `--dir`, `--text`) reporta en
+`harpe-compat/v1` el binario, el protocolo, el daemon
+(`none|legacy|version|newer`) y los schemas de layout/ratios
+(`missing|v1|unknown|invalid`), sin escribir; sale 0 salvo `newer` (1). Prueba
+real con el tag `v0.1.0`: CLI viejo
+contra daemon nuevo funciona e ignora `protocol`; CLI nuevo contra daemon viejo
+reporta legacy y el mux avisa y abre. Tester confirmó arrays, archivos v1/v2/roto
+y ausencia de escrituras; el daemon fake con protocolo 2 y `v` por pipe crudo
+quedan en unitarios. Tests `compat` 4/4, client 28/28, lib 190/190, targets de
+139 a 140 y `verify-all` 140/140. Sin `v2` de layout ni migración inventada;
+textos/ayuda/orden pueden cambiar, comandos y JSON documentados se consideran
+estables. Verificado y commiteado en `5831c3d`.
+
+La 0.2.0 queda con 28 piezas y 140 targets. Siguiente paso: O1 (el siguiente paso
+en el cockpit), dentro del giro a flujos ODD/RDD; publicar sigue esperando remote
++ gh auth.
