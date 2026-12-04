@@ -1870,4 +1870,24 @@ PTY: búsquedas `comp`/`bandeja`/`guardar`/`diff`/`zoom`/`confianza`/`buscar`,
 escribible. Sin dependencias, daemon ni protocolo. Verificado y commiteado en
 `7561c9c`.
 
-Siguiente paso: buscar dentro de la salida (A4).
+Centésimo vigésimo quinto slice del flujo propio implementado: buscar en la
+salida (`docs/decisions/0144`). `output::find_matches` es puro: substring
+case-insensitive sobre las líneas crudas de la `Window`, sin regex ni resultados
+para consulta vacía. En `O`, `/` entra a editar; si el modo era filtrado pasa a
+crudo con aviso `búsqueda en crudo` (el filtro no conserva el mapeo de línea),
+`Char`/`Backspace` recalculan, `Enter` editando aplica y lleva el scroll a la
+primera coincidencia y `Esc` limpia y sale. Fuera de edición, `n`/`p` recorren
+con wrap; `Enter` cierra `O`, enfoca el panel y hace
+`scroll_to_line(window.first + idx)` más snapshot; `Esc` cierra sin mover; `/`
+vuelve a editar. Sin coincidencias avisa `sin coincidencias` y no salta; un panel
+muerto muestra `(sin sesión)`. Textos: `buscar: <texto> · N coincidencia(s)`,
+`búsqueda en crudo`, pies `Enter aplica · Esc limpia` y
+`n/p coincidencia · Enter salta · / busca · Esc cierra`. `t/y/w/r/j/k/PgUp/PgDn/g/G`
+de `O`, el filtro y el PTY en vivo no cambian. Tests: `output_search` nuevo 4/4,
+`output` 5/5, lib 163/163, `keys_cli` 3/3, targets de 133 a 134 y `verify-all`
+134/134. PTY: 150 líneas con `aguja` en 10/60/120, case-insensitive, 3 matches,
+`Enter`/scroll `↕95`, `n`/`p` wrap, filtrado→crudo, sin coincidencias, panel
+cerrado, 80/118 y sólo lectura. Sin dependencias, daemon, protocolo ni modelo.
+Verificado y commiteado en `c486aba`.
+
+Siguiente paso: bandeja con edad y última actividad (A7).
