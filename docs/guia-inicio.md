@@ -121,6 +121,9 @@ harpe keys --view mux
 - `I` abre la bandeja de lo que espera (permiso, error, cola o cerrado);
   `Enter` salta al panel. Muestra cuánto lleva esperando y la última línea del
   tab activo.
+- `e` abre el flujo ODD/RDD del tab: estado, siguiente paso, regla y evidencia
+  por panel. `y` copia el bloque del paso, `r` refresca y `Esc` cierra; es de
+  sólo lectura.
 - `K` muestra qué soporta el panel (pegado, mouse, foco, convenciones
   verificadas); `r` refresca.
 - `Y` sube un pase de 15 min o baja a manual; en manual `Ctrl+C` pide siempre.

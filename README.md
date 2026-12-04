@@ -6,6 +6,14 @@ Harpe combina lo mejor de Herdr (persistencia, SSH, binario chico), Orca (worktr
 review de diffs), T3 Code (UX pulida, hilos tipo inbox) y Warp (bloques de comando
 y salida, vista de agentes), con un flujo de trabajo propio nativo de la terminal.
 
+Harpe ya no se define por paridad de mux. Su identidad es un **cockpit local y
+determinista para flujos ODD/RDD** -Organic y Receipt-Driven Development, con
+Gentle-AI como referencia-: agnóstico de agente y modelo, sin dependencia de la
+nube. Cualquier agente corre en un panel, incluido uno que use un LLM local.
+Windows-first es una ventaja de calidad y distribución, no la identidad; la
+paridad de teclas y vistas con otros mux queda congelada. Ver
+`docs/decisions/0149` y el [roadmap](docs/roadmap.md).
+
 ## Estado
 
 Fase 0 cerrada en Windows: detector con captura independiente, sonda de 10 min
@@ -497,6 +505,18 @@ añade `paso: <etiqueta>` (con `(decisión humana)` en `decidir` y `entregar`) y
 cada título del mux termina en `p:<paso>`. En `--plain` el marker desaparece
 junto con el icono del detector; un panel `off` cae a `p:continuar`. Nada se
 ejecuta ni se escribe. Ver `docs/decisions/0031` y `docs/decisions/0032`.
+
+### Flujo ODD/RDD en el mux
+
+`Prefijo+e` abre `flujo · <workspace>/<tab>`: una fila por panel del tab activo
+con el estado, `siguiente: <paso> (<tipo>)`, la regla que lo produjo y la marca
+`humana`; el detalle suma tareas abiertas, decisión pendiente, último recibo,
+agente y perfil, y recorta el bloque a tres líneas. `y` copia el bloque completo
+—encabezado `harpe-workflow-next/v1` y prompt acotado a 600 caracteres—, `r`
+refresca y `Esc` cierra. En 80 columnas o más se ve el tipo; en angosto se
+conserva la regla y `!`. Un panel `off` muestra `sin paso (perfil off)` y una
+sesión cerrada conserva su último paso. Es de sólo lectura: no ejecuta, no
+escribe y no llama a un modelo. Ver `docs/decisions/0149`.
 
 ### Instrucciones por agente
 
