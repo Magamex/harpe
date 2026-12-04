@@ -226,6 +226,49 @@ fn receipt_label(value: Option<&str>) -> &str {
     value.unwrap_or("ninguno")
 }
 
+/// RDD line for the detail pane. The ack is the field that must survive a
+/// narrow panel: first the lens count gives way, then the hash shortens with
+/// `…`. `acuse:` is never cut, so a person always reads its complete state.
+fn review_line(row: &Row, inputs: &WorkflowInputs, width: usize) -> String {
+    if !inputs.review_on {
+        return "candidato: — · revisión: off · acuse: no aplica".to_owned();
+    }
+    let Some(review) = &row.review else {
+        return "candidato: — · sin candidato · acuse: no aplica".to_owned();
+    };
+    let hash: String = review.candidate.chars().take(8).collect();
+    if !review.frozen {
+        return format!("candidato: {hash} · sin congelar · acuse: sin congelar");
+    }
+    let state = if review.ack { "ok" } else { "pendiente" };
+    let level = review.level.label();
+    let line = |hash: &str, lenses: bool| {
+        if lenses {
+            format!(
+                "candidato: {hash} · revisión: {level} · lentes: {} · acuse: {state}",
+                review.lenses
+            )
+        } else {
+            format!("candidato: {hash} · revisión: {level} · acuse: {state}")
+        }
+    };
+    let wide = line(&hash, true);
+    if width >= WIDE_WIDTH && wide.chars().count() <= width {
+        return wide;
+    }
+    let narrow = line(&hash, false);
+    if narrow.chars().count() <= width {
+        return narrow;
+    }
+    // Only the hash gives way. `fixed` is the line with no hash characters.
+    let fixed = line("", false).chars().count();
+    let room = width.saturating_sub(fixed);
+    let take = hash.chars().count().min(room.saturating_sub(1));
+    let mut short: String = hash.chars().take(take).collect();
+    short.push('…');
+    line(&short, false)
+}
+
 /// Detail lines for the selected row. `inputs` are already filtered by the
 /// row's effective plan. The excerpt is returned as separate lines so the
 /// overlay can render it without embedding newlines.
@@ -235,6 +278,7 @@ pub fn detail_lines(
     agent_state: &str,
     profile: &str,
     provider: Option<&str>,
+    width: usize,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(reason) = &row.evidence {
@@ -254,25 +298,7 @@ pub fn detail_lines(
             agent_state
         }
     ));
-    if !inputs.review_on {
-        lines.push("candidato: — · revisión: off · acuse: no aplica".to_owned());
-    } else if let Some(review) = &row.review {
-        let hash: String = review.candidate.chars().take(8).collect();
-        if !review.frozen {
-            lines.push(format!(
-                "candidato: {hash} · sin congelar · acuse: sin congelar"
-            ));
-        } else {
-            lines.push(format!(
-                "candidato: {hash} · revisión: {} · lentes: {} · acuse: {}",
-                review.level.label(),
-                review.lenses,
-                if review.ack { "ok" } else { "pendiente" }
-            ));
-        }
-    } else {
-        lines.push("candidato: — · sin candidato · acuse: no aplica".to_owned());
-    }
+    lines.push(review_line(row, inputs, width));
     if let Some(provider) = provider {
         lines.push(provider.to_owned());
     }
@@ -517,7 +543,7 @@ mod tests {
             latest_receipt_verdict: Some("fallo".to_owned()),
             ..Default::default()
         };
-        let detail = detail_lines(&rows[0], &inputs, "WaitingPermission", "riguroso", None);
+        let detail = detail_lines(&rows[0], &inputs, "WaitingPermission", "riguroso", None, 76);
         assert!(detail
             .iter()
             .any(|line| line.contains("tareas: no se pudo leer")));
@@ -620,5 +646,110 @@ mod tests {
         assert!(!text.contains("(decide)"), "{text}");
         assert!(!text.contains("humana"), "{text}");
         assert!(text.chars().count() <= 60, "{text}");
+    }
+
+    fn review_row(ack: bool, frozen: bool) -> Row {
+        let tree = tree("aaa");
+        let infos = map(vec![info("aaa", "opencode", "Working", true)]);
+        let steps = HashMap::from([(
+            "aaa".to_owned(),
+            step(
+                WorkflowState::NeedsDecision,
+                NextKind::Decide,
+                "ack-required",
+                "acusar",
+                true,
+            ),
+        )]);
+        let reviews = HashMap::from([(
+            "aaa".to_owned(),
+            ReviewRow {
+                candidate: "a".repeat(64),
+                level: Level::Medio,
+                lenses: 2,
+                ack,
+                frozen,
+            },
+        )]);
+        rows(&tree, &infos, &steps, &reviews, None).remove(0)
+    }
+
+    fn review_inputs(review_on: bool) -> WorkflowInputs {
+        WorkflowInputs {
+            open_tasks: 0,
+            current_candidate: Some("a".repeat(64)),
+            receipt_candidate: Some("a".repeat(64)),
+            latest_receipt_verdict: Some("ok".to_owned()),
+            review_on,
+            ..Default::default()
+        }
+    }
+
+    fn candidate_line(row: &Row, inputs: &WorkflowInputs, width: usize) -> String {
+        detail_lines(row, inputs, "Working", "equilibrado", None, width)
+            .into_iter()
+            .find(|line| line.starts_with("candidato: "))
+            .expect("review line")
+    }
+
+    #[test]
+    fn the_review_line_keeps_the_ack_at_sixty_sixty_two_and_seventy_six() {
+        for width in [60, 62, 76] {
+            let pending = candidate_line(&review_row(false, true), &review_inputs(true), width);
+            assert!(pending.chars().count() <= width, "{width}: {pending}");
+            assert!(pending.ends_with("acuse: pendiente"), "{width}: {pending}");
+            if width >= WIDE_WIDTH {
+                assert!(pending.contains("lentes: 2"), "{width}: {pending}");
+            } else {
+                assert!(!pending.contains("lentes"), "{width}: {pending}");
+            }
+
+            let acknowledged = candidate_line(&review_row(true, true), &review_inputs(true), width);
+            assert!(
+                acknowledged.chars().count() <= width,
+                "{width}: {acknowledged}"
+            );
+            assert!(
+                acknowledged.ends_with("acuse: ok"),
+                "{width}: {acknowledged}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_review_line_keeps_every_state_and_shortens_only_the_hash() {
+        let off = candidate_line(&review_row(false, true), &review_inputs(false), 60);
+        assert_eq!(off, "candidato: — · revisión: off · acuse: no aplica");
+
+        let unfrozen = candidate_line(&review_row(false, false), &review_inputs(true), 60);
+        assert_eq!(
+            unfrozen,
+            format!(
+                "candidato: {} · sin congelar · acuse: sin congelar",
+                "a".repeat(8)
+            )
+        );
+
+        let tree = tree("aaa");
+        let infos = map(vec![info("aaa", "opencode", "Working", true)]);
+        let steps = HashMap::from([(
+            "aaa".to_owned(),
+            step(
+                WorkflowState::Working,
+                NextKind::Continue,
+                "working",
+                "continuar",
+                false,
+            ),
+        )]);
+        let without = rows(&tree, &infos, &steps, &HashMap::new(), None).remove(0);
+        let none = candidate_line(&without, &review_inputs(true), 60);
+        assert_eq!(none, "candidato: — · sin candidato · acuse: no aplica");
+
+        // The hash gives way before the ack: `…` is enough to identify it.
+        let short = candidate_line(&review_row(false, true), &review_inputs(true), 50);
+        assert!(short.chars().count() <= 50, "{short}");
+        assert!(short.ends_with("acuse: pendiente"), "{short}");
+        assert!(short.contains('…'), "{short}");
     }
 }

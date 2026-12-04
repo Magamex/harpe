@@ -87,6 +87,7 @@ fn the_flow_detail_shows_the_declared_provider() {
         "",
         "balanced",
         Some(&line),
+        76,
     );
     assert!(detail.iter().any(|entry| entry == &line));
 }

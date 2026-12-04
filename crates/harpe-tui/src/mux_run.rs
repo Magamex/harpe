@@ -8730,6 +8730,7 @@ pub async fn run_mux(
                                 state,
                                 &plan.label(),
                                 Some(&provider_line),
+                                usize::from(inner_width),
                             ) {
                                 if next_y >= footer_y {
                                     break;

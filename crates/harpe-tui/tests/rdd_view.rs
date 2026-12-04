@@ -280,7 +280,7 @@ fn sibling_worktrees_show_and_require_their_own_candidate() {
     let row_a = rows.iter().find(|row| row.id == "a").expect("row a");
     let row_b = rows.iter().find(|row| row.id == "b").expect("row b");
 
-    let lines_a = flow::detail_lines(row_a, &after_a, "Working", "equilibrado", None);
+    let lines_a = flow::detail_lines(row_a, &after_a, "Working", "equilibrado", None, 76);
     let expected_a = format!(
         "candidato: {} · revisión: {} · lentes: {} · acuse: ok",
         hash8(&candidate_a),
@@ -292,7 +292,7 @@ fn sibling_worktrees_show_and_require_their_own_candidate() {
         .iter()
         .any(|line| line.contains(&hash8(&candidate_b))));
 
-    let lines_b = flow::detail_lines(row_b, &after_b, "Working", "equilibrado", None);
+    let lines_b = flow::detail_lines(row_b, &after_b, "Working", "equilibrado", None, 76);
     let expected_b = format!(
         "candidato: {} · revisión: {} · lentes: {} · acuse: pendiente",
         hash8(&candidate_b),
@@ -303,6 +303,20 @@ fn sibling_worktrees_show_and_require_their_own_candidate() {
     assert!(!lines_b
         .iter()
         .any(|line| line.contains(&hash8(&candidate_a))));
+
+    for (row, inputs, width, ack) in [
+        (row_a, &after_a, 62, "acuse: ok"),
+        (row_b, &after_b, 60, "acuse: pendiente"),
+    ] {
+        let narrow = flow::detail_lines(row, inputs, "Working", "equilibrado", None, width);
+        let line = narrow
+            .iter()
+            .find(|line| line.starts_with("candidato: "))
+            .expect("review line");
+        assert!(line.chars().count() <= width, "{width}: {line}");
+        assert!(line.ends_with(ack), "{width}: {line}");
+        assert!(!line.contains("lentes"), "{width}: {line}");
+    }
 }
 
 #[test]
@@ -354,7 +368,7 @@ fn a_hidden_tab_does_not_ask_for_an_ack() {
     hidden_inputs.review_on = false;
     hidden_inputs.current_candidate = None;
     hidden_inputs.ack = false;
-    let lines = flow::detail_lines(&hidden, &hidden_inputs, "Working", "equilibrado", None);
+    let lines = flow::detail_lines(&hidden, &hidden_inputs, "Working", "equilibrado", None, 76);
     assert!(
         lines
             .iter()
@@ -437,7 +451,7 @@ fn a_cli_ack_turns_the_panel_from_pending_to_ok() {
         view.lenses,
         false,
     );
-    let pending_lines = flow::detail_lines(&pending, &before, "Working", "equilibrado", None);
+    let pending_lines = flow::detail_lines(&pending, &before, "Working", "equilibrado", None, 76);
     assert!(
         pending_lines
             .iter()
@@ -463,7 +477,7 @@ fn a_cli_ack_turns_the_panel_from_pending_to_ok() {
 
     let acknowledged = row_for("a", step, &candidate, view.level, view.lenses, true);
     let acknowledged_lines =
-        flow::detail_lines(&acknowledged, &after, "Working", "equilibrado", None);
+        flow::detail_lines(&acknowledged, &after, "Working", "equilibrado", None, 76);
     assert!(
         acknowledged_lines
             .iter()
