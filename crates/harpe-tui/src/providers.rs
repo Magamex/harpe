@@ -413,6 +413,39 @@ pub fn value(status: &Status) -> String {
     }
 }
 
+/// First `K` row value: `<kind>/<model> · <class>`. The model is shortened to
+/// leave the class intact; the capability renderer supplies the source.
+pub fn provider_value(status: &Status, room: usize) -> String {
+    match status {
+        Status::Undeclared => "sin declarar".to_owned(),
+        Status::Invalid { reason } => {
+            let prefix = "inválido: ";
+            let room = room.saturating_sub(prefix.chars().count());
+            format!("{prefix}{}", clip(reason, room))
+        }
+        Status::Declared { declaration, class } => {
+            let kind = kind_label(&declaration.kind);
+            let prefix = format!("{kind}/");
+            let suffix = format!(" · {}", class.label());
+            let model_room = room.saturating_sub(prefix.chars().count() + suffix.chars().count());
+            format!("{prefix}{}{suffix}", clip(&declaration.model, model_room))
+        }
+    }
+}
+
+/// Second `K` row for a declared endpoint, or `None` when there is none.
+pub fn endpoint_value(status: &Status) -> Option<String> {
+    let Status::Declared { declaration, .. } = status else {
+        return None;
+    };
+    let endpoint = declaration.endpoint.as_deref()?;
+    Some(if has_scheme(endpoint) {
+        endpoint.to_owned()
+    } else {
+        format!("{endpoint} (sin scheme)")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -374,21 +374,21 @@ fn capabilities_snapshot(
     providers: &Result<Providers, String>,
     id: &str,
 ) -> (String, String, Vec<CapabilityRow>, Option<String>) {
-    let provider = capabilities::provider_row(&providers::status_of(providers, id));
+    let mut provider = capabilities::provider_rows(&providers::status_of(providers, id));
     let fallback_label: String = id.chars().take(8).collect();
     let Some(index) = tree.tab().state.panes.iter().position(|meta| meta.id == id) else {
-        return (fallback_label, "sin panel".to_owned(), vec![provider], None);
+        return (fallback_label, "sin panel".to_owned(), provider, None);
     };
     let meta = &tree.tab().state.panes[index];
     let label = fan_entry_label(id, &meta.label, infos.get(id), None);
     let Some(pane) = panes.get(index) else {
-        return (label, "sin panel".to_owned(), vec![provider], None);
+        return (label, "sin panel".to_owned(), provider, None);
     };
     let Some(info) = infos.get(id) else {
-        return (label, "sin panel".to_owned(), vec![provider], None);
+        return (label, "sin panel".to_owned(), provider, None);
     };
     if !info.alive {
-        return (label, "sin panel".to_owned(), vec![provider], None);
+        return (label, "sin panel".to_owned(), provider, None);
     }
     let dir = if info.delegated {
         info.worktree.as_deref()
@@ -404,9 +404,9 @@ fn capabilities_snapshot(
         tokens.contains_key(id),
     ) {
         Ok(rows) => rows,
-        Err(reason) => return (label, reason.to_owned(), vec![provider], None),
+        Err(reason) => return (label, reason.to_owned(), provider, None),
     };
-    rows.push(provider);
+    rows.append(&mut provider);
     (label, capabilities::header(info), rows, None)
 }
 

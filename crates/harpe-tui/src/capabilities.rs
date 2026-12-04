@@ -165,14 +165,26 @@ pub fn profile(agent: Option<&str>, modes: Option<&Modes>) -> Vec<Row> {
     rows
 }
 
-/// One declaration row. The value carries the endpoint in `K`; the source is
-/// always the sidecar, never `runtime` or `verificado`.
-pub fn provider_row(status: &crate::providers::Status) -> Row {
-    Row {
+/// One declaration may take two rows so the endpoint, class and source fit in
+/// the fixed `K` width. The provider row reserves 36 cells for its value; with
+/// the 9-cell capability column and `Declaración` it lands at 62 inside a
+/// 64-column overlay.
+pub const PROVIDER_VALUE_WIDTH: usize = 36;
+
+pub fn provider_rows(status: &crate::providers::Status) -> Vec<Row> {
+    let mut rows = vec![Row {
         capability: "proveedor".to_owned(),
-        value: crate::providers::value(status),
+        value: crate::providers::provider_value(status, PROVIDER_VALUE_WIDTH),
         source: Source::Declaration,
+    }];
+    if let Some(endpoint) = crate::providers::endpoint_value(status) {
+        rows.push(Row {
+            capability: "endpoint".to_owned(),
+            value: endpoint,
+            source: Source::Declaration,
+        });
     }
+    rows
 }
 
 /// `estado`, `permisos`, delegation and token, in the same order as the panel
@@ -406,6 +418,52 @@ mod tests {
         );
         assert_eq!(detect_agent(&command(&["cmd.exe", "/k"])), None);
         assert_eq!(detect_agent(&[]), None);
+    }
+
+    #[test]
+    fn provider_rows_split_the_endpoint_and_fit_the_fixed_width() {
+        use crate::providers::{Class, Declaration, Status};
+
+        let declared = Status::Declared {
+            declaration: Declaration {
+                kind: "ollama".to_owned(),
+                model: "qwen2.5-coder".to_owned(),
+                endpoint: Some("127.0.0.1:11434".to_owned()),
+            },
+            class: Class::Loopback,
+        };
+        let rows = provider_rows(&declared);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].capability, "proveedor");
+        assert_eq!(rows[1].capability, "endpoint");
+        assert!(rows[0].source == Source::Declaration);
+        assert!(rows[1].source == Source::Declaration);
+        let lines = render("", &rows, 62);
+        for line in &lines {
+            assert!(line.chars().count() <= 62, "{line}");
+        }
+        assert!(lines.iter().any(|line| line.contains("loopback")));
+        assert!(lines.iter().any(|line| line.contains("Declaración")));
+        assert!(lines.iter().any(|line| line.contains("(sin scheme)")));
+
+        let no_endpoint = Status::Declared {
+            declaration: Declaration {
+                kind: "ollama".to_owned(),
+                model: "qwen".to_owned(),
+                endpoint: None,
+            },
+            class: Class::NoEndpoint,
+        };
+        let rows = provider_rows(&no_endpoint);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].value.contains("sin endpoint"), "{}", rows[0].value);
+
+        let invalid = Status::Invalid {
+            reason: "campo no permitido".to_owned(),
+        };
+        let rows = provider_rows(&invalid);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].value.starts_with("inválido:"), "{}", rows[0].value);
     }
 
     #[test]

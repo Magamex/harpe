@@ -96,13 +96,27 @@ fn the_capability_overlay_shows_the_declaration_and_full_endpoint() {
     dir.write(DECLARED);
     let loaded = providers::load(&dir.profile()).expect("load");
     let status = loaded.status("3f9a1c02-aaaa-bbbb");
-    let row = capabilities::provider_row(&status);
-    assert_eq!(row.capability, "proveedor");
-    assert_eq!(row.source.text(), "Declaración");
-    assert!(row.value.contains("vllm/coder"), "{}", row.value);
-    assert!(row.value.contains("192.168.1.5:8000"), "{}", row.value);
-    assert!(row.value.contains("(sin scheme)"), "{}", row.value);
-    assert!(row.value.contains("lan"), "{}", row.value);
+    let rows = capabilities::provider_rows(&status);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].capability, "proveedor");
+    assert_eq!(rows[0].source.text(), "Declaración");
+    assert!(rows[0].value.contains("vllm/coder"), "{}", rows[0].value);
+    assert!(rows[0].value.contains("lan"), "{}", rows[0].value);
+    assert_eq!(rows[1].capability, "endpoint");
+    assert_eq!(rows[1].source.text(), "Declaración");
+    assert!(
+        rows[1].value.contains("192.168.1.5:8000 (sin scheme)"),
+        "{}",
+        rows[1].value
+    );
+
+    let lines = capabilities::render("", &rows, 62);
+    for line in &lines {
+        assert!(line.chars().count() <= 62, "{line}");
+    }
+    assert!(lines.iter().any(|line| line.contains("Declaración")));
+    assert!(lines.iter().any(|line| line.contains("lan")));
+    assert!(lines.iter().any(|line| line.contains("(sin scheme)")));
 }
 
 #[test]
