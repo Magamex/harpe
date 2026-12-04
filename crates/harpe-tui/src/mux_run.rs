@@ -628,6 +628,7 @@ fn annotation_key(
 }
 
 pub fn write_annotations(
+    repo: &Path,
     profile_dir: &Path,
     view: &DiffView,
     panel: &PanelRef,
@@ -635,9 +636,10 @@ pub fn write_annotations(
 ) -> Result<PathBuf, String> {
     let text = annotation_notes::export(view, panel, notes)?;
     let dir = profile_dir.join("annotations");
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let id8: String = panel.id.chars().take(8).collect();
     let target = dir.join(format!("{id8}.md"));
+    harpe_guard::require_safe(repo, &target, false).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let _ = harpe_guard::backup(&target).map_err(|error| error.to_string())?;
     let temporary = target.with_file_name(format!(".{id8}.harpe-tmp"));
     std::fs::write(&temporary, &text).map_err(|error| error.to_string())?;
@@ -2838,11 +2840,18 @@ pub async fn run_mux(
                                 }
                             }
                             KeyCode::Char('w') => {
-                                match output::write_raw_log(
-                                    &profile_dir,
-                                    ui.id.as_deref(),
-                                    &ui.window,
-                                ) {
+                                let result = mux_cwd
+                                    .as_deref()
+                                    .ok_or_else(|| "sin directorio de trabajo".to_owned())
+                                    .and_then(|repo| {
+                                        output::write_raw_log(
+                                            repo,
+                                            &profile_dir,
+                                            ui.id.as_deref(),
+                                            &ui.window,
+                                        )
+                                    });
+                                match result {
                                     Ok(Some(path)) => {
                                         ui.notice = Some(output::log_notice(&path, &ui.window));
                                     }
@@ -3255,12 +3264,20 @@ pub async fn run_mux(
                                                 id: entry.id.clone(),
                                                 dir: state.view.dir.clone(),
                                             };
-                                            match write_annotations(
-                                                &profile_dir,
-                                                &state.view,
-                                                &panel,
-                                                &diff_notes,
-                                            ) {
+                                            match mux_cwd
+                                                .as_deref()
+                                                .ok_or_else(|| {
+                                                    "sin directorio de trabajo".to_owned()
+                                                })
+                                                .and_then(|repo| {
+                                                    write_annotations(
+                                                        repo,
+                                                        &profile_dir,
+                                                        &state.view,
+                                                        &panel,
+                                                        &diff_notes,
+                                                    )
+                                                }) {
                                                 Ok(path) => {
                                                     fan.diff_notice = Some(format!(
                                                         "handoff en {}",
@@ -3435,12 +3452,18 @@ pub async fn run_mux(
                                             id,
                                             dir: state.view.dir.clone(),
                                         };
-                                        match write_annotations(
-                                            &profile_dir,
-                                            &state.view,
-                                            &panel,
-                                            &diff_notes,
-                                        ) {
+                                        match mux_cwd
+                                            .as_deref()
+                                            .ok_or_else(|| "sin directorio de trabajo".to_owned())
+                                            .and_then(|repo| {
+                                                write_annotations(
+                                                    repo,
+                                                    &profile_dir,
+                                                    &state.view,
+                                                    &panel,
+                                                    &diff_notes,
+                                                )
+                                            }) {
                                             Ok(path) => {
                                                 diff_notice =
                                                     Some(format!("handoff en {}", path.display()));
@@ -5492,9 +5515,15 @@ pub async fn run_mux(
                                 removed,
                                 annotations: &diff_notes,
                             };
-                            match relay::render(&input)
-                                .and_then(|text| relay::write(&profile_dir, &meta.id, &text))
-                            {
+                            let result = mux_cwd
+                                .as_deref()
+                                .ok_or_else(|| "sin directorio de trabajo".to_owned())
+                                .and_then(|repo| {
+                                    relay::render(&input).and_then(|text| {
+                                        relay::write(repo, &profile_dir, &meta.id, &text)
+                                    })
+                                });
+                            match result {
                                 Ok(path) => {
                                     let copied = path.display().to_string();
                                     let _ = copy::write_clipboard(&copied).await;

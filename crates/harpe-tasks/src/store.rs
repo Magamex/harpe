@@ -319,18 +319,19 @@ impl TaskStore {
         advance: Option<&str>,
         pending: Option<&str>,
     ) -> Result<TaskDoc> {
-        let mut doc = self.get(id)?;
-        if let Some(line) = advance {
-            let line = line.trim();
-            if !line.is_empty() {
-                doc.advance.push(line.to_owned());
+        let advance = advance.map(str::trim).filter(|line| !line.is_empty());
+        let pending = pending.map(str::trim).filter(|line| !line.is_empty());
+        for line in advance.into_iter().chain(pending) {
+            if harpe_memory::contains_secret(line) {
+                bail!("refusing to store a likely secret; redact the task");
             }
         }
+        let mut doc = self.get(id)?;
+        if let Some(line) = advance {
+            doc.advance.push(line.to_owned());
+        }
         if let Some(line) = pending {
-            let line = line.trim();
-            if !line.is_empty() {
-                doc.pending.push(line.to_owned());
-            }
+            doc.pending.push(line.to_owned());
         }
         self.write(&doc)?;
         Ok(doc)

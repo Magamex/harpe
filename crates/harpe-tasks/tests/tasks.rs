@@ -179,6 +179,44 @@ fn hand_edits_and_updates_are_visible_without_an_index() {
 }
 
 #[test]
+fn updates_refuse_likely_secrets_and_leave_the_document_intact() {
+    let dir = TempDir::new("update-secret");
+    let store = TaskStore::new(dir.path());
+    let mut task = request("Migrar el esquema", "Detalle.");
+    task.understanding = Understanding::Unclear;
+    let plan = store.create(&task).unwrap();
+    let id = plan.id.unwrap();
+    let path = dir.path().join(format!("{id}.md"));
+    let before = std::fs::read(&path).unwrap();
+
+    let advance = store
+        .update(&id, Some("API_KEY=abc123"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        advance.contains("refusing to store a likely secret"),
+        "{advance}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let pending = store
+        .update(&id, None, Some("API_KEY=abc123"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        pending.contains("refusing to store a likely secret"),
+        "{pending}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let updated = store
+        .update(&id, Some("probé la migración"), Some("falta rollback"))
+        .unwrap();
+    assert_eq!(updated.advance, vec!["probé la migración"]);
+    assert_eq!(updated.pending, vec!["falta rollback"]);
+}
+
+#[test]
 fn ids_are_safe_and_only_markdown_entries_are_listed() {
     let dir = TempDir::new("ids");
     let store = TaskStore::new(dir.path());

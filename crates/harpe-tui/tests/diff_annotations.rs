@@ -142,9 +142,9 @@ fn exporting_twice_keeps_a_backup_of_the_first_handoff() {
     let mut notes = Annotations::default();
     add_note(&mut notes, &view, 0, content_lines(&view)[0], "nota");
     let profile = repo.root.join("perfil");
-    let first = write_annotations(&profile, &view, &panel(&repo), &notes).unwrap();
+    let first = write_annotations(&repo.root, &profile, &view, &panel(&repo), &notes).unwrap();
     let first_text = fs::read_to_string(&first).unwrap();
-    let second = write_annotations(&profile, &view, &panel(&repo), &notes).unwrap();
+    let second = write_annotations(&repo.root, &profile, &view, &panel(&repo), &notes).unwrap();
     assert_eq!(first, second);
     let backup = PathBuf::from(format!("{}.harpe-backup", first.display()));
     assert!(backup.exists());
@@ -239,7 +239,7 @@ fn two_files_group_and_order_globally_and_no_notes_do_not_export() {
 
     let profile = repo.root.join("perfil");
     let empty = Annotations::default();
-    assert!(write_annotations(&profile, &view, &panel(&repo), &empty).is_err());
+    assert!(write_annotations(&repo.root, &profile, &view, &panel(&repo), &empty).is_err());
     assert!(!profile.join("annotations/3f9a1c02.md").exists());
 }
 
@@ -271,7 +271,7 @@ fn a_secret_note_is_rejected_and_the_previous_export_stays() {
     let line = content_lines(&view)[0];
     add_note(&mut notes, &view, 0, line, "nota buena");
     let profile = repo.root.join("perfil");
-    let target = write_annotations(&profile, &view, &panel(&repo), &notes).unwrap();
+    let target = write_annotations(&repo.root, &profile, &view, &panel(&repo), &notes).unwrap();
     let before = fs::read_to_string(&target).unwrap();
 
     let file = &view.files[0];
@@ -289,7 +289,7 @@ fn a_secret_note_is_rejected_and_the_previous_export_stays() {
         notes.put(slot, "API_KEY=abcdef123456").unwrap_err(),
         "anota: el texto parece un secreto"
     );
-    write_annotations(&profile, &view, &panel(&repo), &notes).unwrap();
+    write_annotations(&repo.root, &profile, &view, &panel(&repo), &notes).unwrap();
     let after = fs::read_to_string(&target).unwrap();
     assert!(after.contains("nota buena"));
     assert!(!after.contains("API_KEY"));

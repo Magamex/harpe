@@ -47,7 +47,7 @@ fn window(lines: &[&str]) -> Window {
 fn w_writes_the_exact_raw_window_without_filter_marks() {
     let root = temp_dir("raw");
     let window = window(&["a", "a", "a", "b", "corta   "]);
-    let path = write_raw_log(&root, Some("3f9a1c02-aaaa"), &window)
+    let path = write_raw_log(&root, &root, Some("3f9a1c02-aaaa"), &window)
         .unwrap()
         .unwrap();
     let written = fs::read_to_string(&path).unwrap();
@@ -63,11 +63,11 @@ fn w_writes_the_exact_raw_window_without_filter_marks() {
 fn a_second_w_leaves_the_first_version_as_harpe_backup() {
     let root = temp_dir("backup");
     let first = window(&["primera"]);
-    let path = write_raw_log(&root, Some("abcdef01"), &first)
+    let path = write_raw_log(&root, &root, Some("abcdef01"), &first)
         .unwrap()
         .unwrap();
     let second = window(&["segunda"]);
-    write_raw_log(&root, Some("abcdef01"), &second)
+    write_raw_log(&root, &root, Some("abcdef01"), &second)
         .unwrap()
         .unwrap();
     let backup = path.with_file_name("abcdef01.log.harpe-backup");
@@ -94,7 +94,7 @@ fn y_uses_the_whole_current_mode_and_reports_it() {
 fn no_id_does_not_write_and_a_dead_panel_keeps_the_last_frame() {
     let root = temp_dir("noid");
     let window = window(&["uno", "dos"]);
-    assert_eq!(write_raw_log(&root, None, &window).unwrap(), None);
+    assert_eq!(write_raw_log(&root, &root, None, &window).unwrap(), None);
     assert!(!root.join("logs").exists());
     assert_eq!(NO_SESSION, "(sin sesión)");
 
@@ -134,7 +134,7 @@ fn a_log_never_exceeds_the_line_or_byte_cap() {
     );
     assert!(window.lines.len() <= MAX_WINDOW_LINES);
     assert!(window.lines.len() < 1_000);
-    let path = write_raw_log(&root, Some("12345678"), &window)
+    let path = write_raw_log(&root, &root, Some("12345678"), &window)
         .unwrap()
         .unwrap();
     let bytes = fs::metadata(&path).unwrap().len() as usize;

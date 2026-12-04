@@ -515,7 +515,20 @@ fn record_audit(path: &Path, line: &Value) -> Result<()> {
     }
     let mut body = lines.join("\n");
     body.push('\n');
-    fs::write(path, body).with_context(|| format!("write {}", path.display()))
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("delegations.jsonl");
+    let temporary = path.with_file_name(format!(".{name}.harpe-tmp"));
+    if let Err(error) = fs::write(&temporary, body) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).with_context(|| format!("write {}", temporary.display()));
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).with_context(|| format!("publish {}", path.display()));
+    }
+    Ok(())
 }
 
 pub(crate) fn size_fields(params: &Value) -> Result<(u16, u16)> {
@@ -598,5 +611,70 @@ mod tests {
     fn size_fields_are_bounded() {
         let params = json!({ "cols": 100_000, "rows": 0 });
         assert_eq!(size_fields(&params).unwrap(), (u16::MAX, 0));
+    }
+
+    fn audit_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "harpe-daemon-audit-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("audit dir");
+        dir
+    }
+
+    #[cfg(windows)]
+    fn make_file_link(link: &Path, target: &Path) -> bool {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+
+    #[cfg(unix)]
+    fn make_file_link(link: &Path, target: &Path) -> bool {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+
+    #[test]
+    fn audit_append_is_capped_and_leaves_no_temporary() -> Result<()> {
+        let dir = audit_dir("cap");
+        let path = dir.join("delegations.jsonl");
+        let mut body = String::new();
+        for index in 0..delegation::MAX_AUDIT_LINES {
+            body.push_str(&format!("{{\"seed\":{index}}}\n"));
+        }
+        fs::write(&path, body)?;
+
+        record_audit(&path, &json!({ "event": "nuevo" }))?;
+
+        let text = fs::read_to_string(&path)?;
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), delegation::MAX_AUDIT_LINES);
+        assert_eq!(lines[0], "{\"seed\":1}");
+        assert!(lines.last().unwrap().contains("nuevo"));
+        assert!(!dir.join(".delegations.jsonl.harpe-tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn audit_never_writes_through_a_file_symlink() -> Result<()> {
+        let dir = audit_dir("symlink");
+        let outside = dir.join("fuera").join("audit.jsonl");
+        fs::create_dir_all(outside.parent().unwrap())?;
+        fs::write(&outside, "intacto\n")?;
+        let path = dir.join("delegations.jsonl");
+        if !make_file_link(&path, &outside) {
+            eprintln!("skip: no se pudo crear el enlace de archivo");
+            let _ = fs::remove_dir_all(&dir);
+            return Ok(());
+        }
+
+        let _ = record_audit(&path, &json!({ "event": "nuevo" }));
+
+        assert_eq!(fs::read_to_string(&outside)?, "intacto\n");
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

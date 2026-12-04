@@ -185,11 +185,12 @@ pub fn render(input: &RelayInput<'_>) -> Result<String, String> {
 
 /// Write `<profile_dir>/handoffs/<id8>.md` with one guard backup and a
 /// temporary file + rename.
-pub fn write(profile_dir: &Path, id: &str, text: &str) -> Result<PathBuf, String> {
+pub fn write(repo: &Path, profile_dir: &Path, id: &str, text: &str) -> Result<PathBuf, String> {
     let dir = profile_dir.join("handoffs");
-    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let id8: String = id.chars().take(8).collect();
     let target = dir.join(format!("{id8}.md"));
+    harpe_guard::require_safe(repo, &target, false).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let _ = harpe_guard::backup(&target).map_err(|error| error.to_string())?;
     let temporary = target.with_file_name(format!(".{id8}.harpe-relay-tmp"));
     fs::write(&temporary, text).map_err(|error| error.to_string())?;

@@ -718,7 +718,15 @@ fn audit(dir: &Path, entry: serde_json::Value) -> Result<PathBuf> {
     }
     let mut body = lines.join("\n");
     body.push('\n');
-    fs::write(&path, body).with_context(|| format!("write {}", path.display()))?;
+    let temporary = path.with_file_name(format!(".{AUDIT_FILE}.harpe-tmp"));
+    if let Err(error) = fs::write(&temporary, body) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).with_context(|| format!("write {}", temporary.display()));
+    }
+    if let Err(error) = fs::rename(&temporary, &path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).with_context(|| format!("publish {}", path.display()));
+    }
     Ok(path)
 }
 
@@ -1862,5 +1870,70 @@ mod tests {
         let short = bound(&long);
         assert!(short.chars().count() <= MAX_PROMPT_CHARS);
         assert!(short.ends_with("...(truncado)"));
+    }
+
+    fn audit_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "harpe-delegate-audit-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("audit dir");
+        dir
+    }
+
+    #[cfg(windows)]
+    fn make_file_link(link: &Path, target: &Path) -> bool {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+
+    #[cfg(unix)]
+    fn make_file_link(link: &Path, target: &Path) -> bool {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+
+    #[test]
+    fn audit_append_is_capped_and_leaves_no_temporary() -> Result<()> {
+        let dir = audit_dir("cap");
+        let path = dir.join(AUDIT_FILE);
+        let mut body = String::new();
+        for index in 0..MAX_AUDIT_LINES {
+            body.push_str(&format!("{{\"seed\":{index}}}\n"));
+        }
+        fs::write(&path, body)?;
+
+        audit(&dir, json!({ "event": "nuevo" }))?;
+
+        let text = fs::read_to_string(&path)?;
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), MAX_AUDIT_LINES);
+        assert_eq!(lines[0], "{\"seed\":1}");
+        assert!(lines.last().unwrap().contains("nuevo"));
+        assert!(!dir.join(format!(".{AUDIT_FILE}.harpe-tmp")).exists());
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn audit_never_writes_through_a_file_symlink() -> Result<()> {
+        let dir = audit_dir("symlink");
+        let outside = dir.join("fuera").join(AUDIT_FILE);
+        fs::create_dir_all(outside.parent().unwrap())?;
+        fs::write(&outside, "intacto\n")?;
+        let path = dir.join(AUDIT_FILE);
+        if !make_file_link(&path, &outside) {
+            eprintln!("skip: no se pudo crear el enlace de archivo");
+            let _ = fs::remove_dir_all(&dir);
+            return Ok(());
+        }
+
+        let _ = audit(&dir, json!({ "event": "nuevo" }));
+
+        assert_eq!(fs::read_to_string(&outside)?, "intacto\n");
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

@@ -252,6 +252,7 @@ pub fn stats_line(filtered_mode: bool, stats: &Stats, raw_lines: usize) -> Strin
 /// Write the raw window with one guard backup and a temporary file + rename.
 /// No id means no write at all.
 pub fn write_raw_log(
+    repo: &Path,
     profile_dir: &Path,
     id: Option<&str>,
     window: &Window,
@@ -260,9 +261,10 @@ pub fn write_raw_log(
         return Ok(None);
     };
     let dir = profile_dir.join("logs");
-    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let id8: String = id.chars().take(8).collect();
     let target = dir.join(format!("{id8}.log"));
+    harpe_guard::require_safe(repo, &target, false).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let _ = harpe_guard::backup(&target).map_err(|error| error.to_string())?;
     let temporary = target.with_file_name(format!(".{id8}.harpe-log-tmp"));
     fs::write(&temporary, window.lines.join("\n")).map_err(|error| error.to_string())?;

@@ -182,7 +182,7 @@ fn a_real_delegated_panel_writes_the_package_without_changing_git_status() {
         annotations: &notes,
     })
     .unwrap();
-    let path = relay::write(&repo.profile(), "3f9a1c02-aaaa", &text).unwrap();
+    let path = relay::write(&repo.root, &repo.profile(), "3f9a1c02-aaaa", &text).unwrap();
     assert_eq!(path, repo.profile().join("handoffs/3f9a1c02.md"));
     let written = fs::read_to_string(&path).unwrap();
     assert!(written.contains("tarea: T1 — documento:"));
@@ -197,9 +197,9 @@ fn a_second_write_leaves_the_first_version_as_backup() {
     let repo = Repo::new("backup");
     let notes = notes(&repo.root);
     let first = relay::render(&input(&repo.root, &notes, None, None)).unwrap();
-    let path = relay::write(&repo.profile(), "3f9a1c02", &first).unwrap();
+    let path = relay::write(&repo.root, &repo.profile(), "3f9a1c02", &first).unwrap();
     let second = first.replace("anotaciones: 1", "anotaciones: 1\nsegunda");
-    relay::write(&repo.profile(), "3f9a1c02", &second).unwrap();
+    relay::write(&repo.root, &repo.profile(), "3f9a1c02", &second).unwrap();
     let backup = path.with_file_name("3f9a1c02.md.harpe-backup");
     assert_eq!(fs::read_to_string(backup).unwrap(), first);
     assert!(fs::read_to_string(path).unwrap().contains("segunda"));
