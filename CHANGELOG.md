@@ -13,7 +13,7 @@ comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilín
 bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida,
 búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 `path:línea`, filtro de anotaciones, edición de mensajes en cola, paquete de
-relevo, paleta de acciones y búsqueda en la salida.
+relevo, paleta de acciones, búsqueda en la salida y bandeja con edad.
 
 ### Añadido
 
@@ -97,6 +97,9 @@ relevo, paleta de acciones y búsqueda en la salida.
 - **Buscar en la salida.** Dentro de `O`, `/` busca en la ventana cruda
   (avisa si venías del filtro), `n`/`p` recorren con wrap y `Enter` cierra y
   salta al panel en la línea real de la coincidencia.
+- **Bandeja con edad.** `Prefijo+I` muestra cuánto lleva esperando cada panel,
+  ordena lo más viejo primero dentro de cada grupo y detalla la actividad y la
+  última línea del tab activo; los tabs ocultos dicen `sin vista`.
 
 ### Cambiado
 
@@ -118,7 +121,7 @@ relevo, paleta de acciones y búsqueda en la salida.
 
 ### Calidad
 
-- Suite de **134 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **135 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
