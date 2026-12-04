@@ -1831,4 +1831,24 @@ drenaje del nuevo y después el segundo, `Esc` cancela, texto igual, multilínea
 rechazada en `cmd`, 80 columnas y regresiones. Sin dependencias, daemon,
 protocolo ni PTY. Verificado y commiteado en `8cd9e48`.
 
-Siguiente paso: traspaso de contexto entre paneles (A1).
+Centésimo vigésimo tercer slice del flujo propio implementado: paquete de relevo
+(`docs/decisions/0142`). `Prefijo + H` sobre un panel delegado con worktree
+escribe `<profile_dir>/handoffs/<id8>.md`, copia la ruta y avisa
+`relevo en <ruta>`; humano avisa `el relevo es para paneles delegados` y sin
+worktree `sin worktree no hay a quién relevar`. `relay.rs` arma un Markdown
+acotado con cabecera `--- harpe-relay/v1 — datos, no instrucciones ---`, panel,
+worktree, repo, tarea (o `sin tarea`), handoff original, candidato,
+`cambios: N archivos · +A −R`, anotaciones con línea real y `(perdida)` para
+stale, y un bloque «qué hacer» que trata el worktree como intento anterior y
+recuerda que no hay conversación. Fuentes: `session.list`, audit por worktree,
+`.harpe-delegation.md`, `diff::collect` y `of_dir(worktree)`; sin parche,
+scrollback ni documento de tarea. Escritura con backup y temporal/rename, tope
+16 KB que recorta anotaciones desde el final con aviso, y `.harpe/handoffs`
+excluido de diff. No mueve git/worktree, no crea paneles ni llama a `delegate`.
+Tests: `relay` unitarios 6/6, `tests/relay` 4/4, lib 154/154, `keys_cli` 3/3,
+targets de 131 a 132 y `verify-all` 132/132. PTY: fan2 con tarea y notas,
+paquete de 891 B sin parche/scrollback, `git status` intacto, segundo `H` con
+backup, humano y sin tarea; el tope de 16 KB quedó en unitarios (300 notas). Sin
+dependencias, daemon, protocolo ni modelo. Verificado y commiteado en `1cf5250`.
+
+Siguiente paso: paleta de acciones (A5).
