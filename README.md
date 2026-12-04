@@ -560,6 +560,34 @@ Harpe no llama al endpoint, no arranca agentes, no inyecta entorno, no cambia el
 modelo y no mide latencia ni tokens. Se lee una vez al arrancar el mux. Ver
 `docs/decisions/0150`.
 
+### RDD: congelar y acusar
+
+`harpe review freeze --approve` congela el candidato actual en
+`.harpe/reviews/<candidate>.json` (`harpe-review-freeze/v1`) con nivel, lentes,
+checks, archivos, rutas y fecha UTC. Sin `--approve` no escribe; con HEAD limpio
+o sólo archivos operativos falla con
+`HEAD limpio: no hay candidato que congelar`. Es content-addressed: el mismo
+candidato reescribe el mismo archivo con backup y otro diff crea otro archivo.
+
+`harpe review ack --candidate <sha> --approve` escribe
+`.harpe/reviews/<sha>.ack.json` (`harpe-review-ack/v1`) con `human: true`, nivel,
+conteos y una nota opcional de
+200 caracteres como máximo. Exige el freeze y que el hash siga siendo el
+candidato actual; un acuse copiado a otro hash se ignora. `--findings` usa
+`count,high,medium,low`; sin él, todo queda en 0.
+
+El binding ata el recibo y el acuse al candidato actual: un recibo de otro diff
+es `evidence-stale` y deja `verificando`; sin recibo es `evidence-missing`; un
+recibo `ok` sin tareas abiertas ni acuse da `necesita decisión` con el paso
+`acusar`; con acuse, `listo`. `listo` exige acuse también en el nivel pasivo, y
+un recibo de otro diff no vale. `.harpe/`, `.harpe-delegation.md` y
+`.harpe-annotations.md` nunca son
+candidatos, ni siquiera con `--path`.
+
+O3a es CLI: `workflow state`, `next` y `handoff` usan el binding, pero el mux
+todavía no exige acuse; O3b lo llevará al cockpit. Nada commitea, pushea, corre
+checks ni llama a un modelo. Ver `docs/decisions/0151`.
+
 ### Instrucciones por agente
 
 Biblioteca de `.md` en `.harpe/instructions`, cargada por contexto y con un
