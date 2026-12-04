@@ -30,6 +30,9 @@ impl TempDir {
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();
+        // The guard canonicalizes the repository, so planning tests need a
+        // real directory even when they never write there.
+        fs::create_dir_all(path.join("repo")).unwrap();
         Self { path }
     }
 

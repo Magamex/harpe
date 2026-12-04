@@ -173,8 +173,14 @@ fn key(path: &Path) -> String {
 
 /// The reason a path is denied, if any. Both separators are accepted so the
 /// same rule works in Windows and Unix paths.
+///
+/// Windows opens `".env "` and `"credentials."` as `".env"` and
+/// `"credentials"`, so every component is compared after trimming trailing
+/// spaces and dots. On Unix this deliberately over-denies names that really
+/// end that way: a guardrail should fail closed.
 pub fn sensitive_reason(path: &Path) -> Option<&'static str> {
     for component in key(path).split('/') {
+        let component = component.trim_end_matches([' ', '.']);
         for rule in DENIED_DIRS {
             if component == rule.pattern {
                 return Some(rule.reason);
@@ -221,6 +227,70 @@ fn absolute(repo: &Path, target: &Path) -> PathBuf {
     }
 }
 
+/// Windows canonical paths start with `\\?\` (or `\\?\UNC\`). Strip that
+/// presentation prefix so containment compares the path a person sees.
+#[cfg(windows)]
+fn normalize_verbatim(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    let stripped = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        return path;
+    };
+    PathBuf::from(stripped)
+}
+
+#[cfg(not(windows))]
+fn normalize_verbatim(path: PathBuf) -> PathBuf {
+    path
+}
+
+/// Resolve the closest existing ancestor with `canonicalize` and re-attach the
+/// missing tail lexically. Canonicalizing the ancestor is what makes a junction
+/// or directory symlink point at where the bytes will really be written.
+fn resolve_target(repo_real: &Path, target: &Path) -> Result<PathBuf> {
+    let base = if target.is_absolute() {
+        lexical(target)
+    } else {
+        lexical(&repo_real.join(target))
+    };
+    let mut existing = base.clone();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        // `symlink_metadata` sees a broken symlink as an entry that exists, so
+        // a link whose target is missing fails here instead of being recreated
+        // lexically inside the repo.
+        match fs::symlink_metadata(&existing) {
+            Ok(_) => {
+                let real = fs::canonicalize(&existing)
+                    .with_context(|| format!("resolve {}", existing.display()))?;
+                let mut result = normalize_verbatim(real);
+                for part in rest.iter().rev() {
+                    result.push(part);
+                }
+                return Ok(result);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("inspect {}", existing.display()));
+            }
+        }
+        let Some(name) = existing.file_name().map(|name| name.to_os_string()) else {
+            break;
+        };
+        rest.push(name);
+        if !existing.pop() {
+            break;
+        }
+    }
+    bail!(
+        "no se pudo resolver un ancestro existente de {}",
+        base.display()
+    )
+}
+
 fn contained(repo: &Path, target: &Path) -> bool {
     let repo = key(&lexical(repo)).trim_end_matches('/').to_owned();
     let target = key(&lexical(target));
@@ -245,10 +315,18 @@ pub struct TargetCheck {
 /// config; it never overrides a sensitive path.
 pub fn check_target(repo: &Path, target: &Path, allow_outside: bool) -> Result<TargetCheck> {
     let path = absolute(repo, target);
+    // Resolution is mandatory: a repository that cannot be canonicalized is a
+    // configuration error, not a reason to fall back to lexical comparison.
+    let repo_real = normalize_verbatim(
+        fs::canonicalize(repo).with_context(|| format!("resolve repo {}", repo.display()))?,
+    );
+    let resolved = resolve_target(&repo_real, target)?;
     let mut reason = sensitive_reason(target)
         .or_else(|| sensitive_reason(&path))
+        // A symlink with an innocent name can still point at `.ssh` or `.env`.
+        .or_else(|| sensitive_reason(&resolved))
         .map(str::to_owned);
-    if reason.is_none() && !allow_outside && !contained(repo, &path) {
+    if reason.is_none() && !allow_outside && !contained(&repo_real, &resolved) {
         reason = Some(
             "la ruta queda fuera del repositorio; usa --allow-outside si es deliberado".to_owned(),
         );
