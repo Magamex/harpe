@@ -283,13 +283,21 @@ where
                     let Some(message) = protocol::parse_line(&text)? else {
                         continue;
                     };
+                    match version_gate(&message) {
+                        VersionGate::Reject(response) => {
+                            send_locked(&writer, &response).await?;
+                            continue;
+                        }
+                        VersionGate::Run => {}
+                    }
                     if protocol::method(&message) == Some("shutdown") {
                         send_locked(&writer, &protocol::ok()).await?;
                         let _ = shutdown_signal.send(());
                         break;
                     }
                     match dispatch(&message, &manager) {
-                        Ok(Dispatch::Response(response)) => {
+                        Ok(Dispatch::Response(mut response)) => {
+                            add_protocol(&mut response);
                             send_locked(&writer, &response).await?
                         }
                         Ok(Dispatch::Attach(info, token, sub, snapshot, next_offset, rx)) => {
@@ -332,13 +340,60 @@ where
     Ok(())
 }
 
+/// The only decision a control request's optional `v` makes. A rejected
+/// request keeps the exact error object and never reaches `dispatch`.
+enum VersionGate {
+    Run,
+    Reject(Value),
+}
+
+fn version_gate(message: &Value) -> VersionGate {
+    let Some(version) = message.get("v") else {
+        return VersionGate::Run;
+    };
+    if let Some(value) = version.as_i64() {
+        if value > i64::from(protocol::PROTOCOL) {
+            return VersionGate::Reject(protocol::error(format!(
+                "protocolo del cliente {value} > {} soportado; actualizá el daemon de Harpe",
+                protocol::PROTOCOL
+            )));
+        }
+        return VersionGate::Run;
+    }
+    if let Some(value) = version.as_u64() {
+        // Only integers above i64::MAX get here, and those are newer.
+        return VersionGate::Reject(protocol::error(format!(
+            "protocolo del cliente {value} > {} soportado; actualizá el daemon de Harpe",
+            protocol::PROTOCOL
+        )));
+    }
+    VersionGate::Reject(protocol::error("v debe ser un entero"))
+}
+
+/// Add the protocol to object responses only. `session.list` is an array and a
+/// legacy client deserializes it directly, so it must stay untouched.
+fn add_protocol(response: &mut Value) {
+    if let Some(object) = response.as_object_mut() {
+        object.insert("protocol".to_owned(), json!(protocol::PROTOCOL));
+    }
+}
+
 fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
     let params = protocol::params(message);
     match protocol::method(message).unwrap_or("") {
         "ping" => Ok(Dispatch::Response(json!({
             "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": protocol::PROTOCOL,
             "sessions": manager.list().len(),
             "pid": std::process::id(),
+        }))),
+        "server.info" => Ok(Dispatch::Response(json!({
+            "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": protocol::PROTOCOL,
+            "pid": std::process::id(),
+            "sessions": manager.list().len(),
         }))),
         "session.list" => Ok(Dispatch::Response(serde_json::to_value(manager.list())?)),
         "session.create" => {
@@ -611,6 +666,73 @@ mod tests {
     fn size_fields_are_bounded() {
         let params = json!({ "cols": 100_000, "rows": 0 });
         assert_eq!(size_fields(&params).unwrap(), (u16::MAX, 0));
+    }
+
+    #[test]
+    fn server_info_and_ping_carry_version_and_protocol() {
+        let manager = SessionManager::default();
+        for method in ["server.info", "ping"] {
+            let Dispatch::Response(response) =
+                dispatch(&json!({ "method": method }), &manager).unwrap()
+            else {
+                panic!("expected a response");
+            };
+            assert_eq!(response["ok"], true);
+            assert_eq!(response["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(response["protocol"], 1);
+            assert_eq!(response["sessions"], 0);
+            assert!(response["pid"].as_u64().is_some());
+        }
+    }
+
+    #[test]
+    fn a_newer_client_protocol_is_refused_without_running_the_method() {
+        let manager = SessionManager::default();
+        let VersionGate::Reject(response) =
+            version_gate(&json!({ "method": "session.create", "v": 2, "params": {} }))
+        else {
+            panic!("expected a rejection");
+        };
+        assert_eq!(
+            response["error"],
+            "protocolo del cliente 2 > 1 soportado; actualizá el daemon de Harpe"
+        );
+        assert!(manager.list().is_empty());
+    }
+
+    #[test]
+    fn legacy_and_current_versions_run_and_bad_types_are_refused() {
+        assert!(matches!(
+            version_gate(&json!({ "method": "ping" })),
+            VersionGate::Run
+        ));
+        assert!(matches!(
+            version_gate(&json!({ "method": "ping", "v": 0 })),
+            VersionGate::Run
+        ));
+        assert!(matches!(
+            version_gate(&json!({ "method": "ping", "v": 1 })),
+            VersionGate::Run
+        ));
+        for bad in [json!("2"), json!(1.5), json!(null), json!(true)] {
+            let VersionGate::Reject(response) =
+                version_gate(&json!({ "method": "ping", "v": bad }))
+            else {
+                panic!("expected a rejection");
+            };
+            assert_eq!(response["error"], "v debe ser un entero");
+        }
+    }
+
+    #[test]
+    fn protocol_is_added_only_to_object_responses() {
+        let mut object = json!({ "ok": true });
+        add_protocol(&mut object);
+        assert_eq!(object["protocol"], 1);
+
+        let mut array = json!([{ "ok": true }]);
+        add_protocol(&mut array);
+        assert_eq!(array, json!([{ "ok": true }]));
     }
 
     fn audit_dir(label: &str) -> PathBuf {

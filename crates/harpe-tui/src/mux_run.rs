@@ -11,7 +11,8 @@ use crossterm::event::{
     self, Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
     MouseEventKind,
 };
-use harpe_client::pipe::{request, Client};
+use harpe_client::pipe::{request, Client, Handshake};
+use harpe_client::protocol::PROTOCOL;
 use harpe_delegate::{
     apply as apply_delegation, candidate as delegate_candidate,
     fan_targets as delegate_fan_targets, list as delegation_list, plan as plan_delegation,
@@ -2169,6 +2170,23 @@ pub async fn run_mux(
     // only carry the output stream plus input/resize frames. It also gives us
     // the size each PTY had before the mux clipped it into a pane.
     let mut control = Client::open(pipe).await?;
+    match control.handshake().await? {
+        Handshake::Compatible => {}
+        Handshake::DaemonNewer { protocol } => bail!(
+            "el daemon habla protocolo {protocol} y esta CLI entiende hasta {PROTOCOL}; actualizá la CLI o reiniciá el daemon"
+        ),
+        Handshake::Legacy { reason } => {
+            if reason == harpe_client::pipe::TIMEOUT_REASON {
+                eprintln!(
+                    "aviso: daemon anterior a 0.2.0 (sin versión); si algo falla, reinicialo con la CLI actual · no respondió a server.info"
+                );
+            } else {
+                eprintln!(
+                    "aviso: daemon anterior a 0.2.0 (sin versión); si algo falla, reinicialo con la CLI actual"
+                );
+            }
+        }
+    }
     let response = control
         .request(request("session.list", json!({})))
         .await

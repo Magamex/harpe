@@ -15,6 +15,54 @@ use tokio::net::UnixStream;
 
 use crate::protocol;
 
+/// How long the mux waits for `server.info` before treating the daemon as
+/// legacy. Short enough not to stall a normal start.
+pub const HANDSHAKE_TIMEOUT_MS: u64 = 500;
+/// Reason carried by `Handshake::Legacy` when `server.info` did not answer.
+pub const TIMEOUT_REASON: &str = "timeout";
+
+/// What a daemon answered when asked for its protocol.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handshake {
+    /// Same protocol (or an older one we still speak).
+    Compatible,
+    /// The daemon is newer than this CLI.
+    DaemonNewer { protocol: u32 },
+    /// No protocol field: a daemon older than `server.info`, or a timeout.
+    Legacy { reason: String },
+}
+
+/// Classify one `server.info` attempt. `None` means the 500 ms read expired;
+/// `Some(Err)` is a real transport error and is propagated rather than being
+/// mistaken for an old daemon.
+pub fn handshake_from(response: Option<Result<Value>>) -> Result<Handshake> {
+    let Some(response) = response else {
+        return Ok(Handshake::Legacy {
+            reason: TIMEOUT_REASON.to_owned(),
+        });
+    };
+    let value = response?;
+    if let Some(error) = value.get("error").and_then(Value::as_str) {
+        if error == "unknown method: server.info" {
+            return Ok(Handshake::Legacy {
+                reason: "unknown method: server.info".to_owned(),
+            });
+        }
+        bail!("server.info failed: {error}");
+    }
+    let Some(protocol) = value.get("protocol").and_then(Value::as_u64) else {
+        return Ok(Handshake::Legacy {
+            reason: "sin protocolo".to_owned(),
+        });
+    };
+    let protocol = u32::try_from(protocol).unwrap_or(u32::MAX);
+    if protocol > protocol::PROTOCOL {
+        Ok(Handshake::DaemonNewer { protocol })
+    } else {
+        Ok(Handshake::Compatible)
+    }
+}
+
 #[cfg(windows)]
 type PipeStream = tokio::net::windows::named_pipe::NamedPipeClient;
 #[cfg(unix)]
@@ -67,6 +115,22 @@ impl Client {
         protocol::receive(&mut self.reader, &mut buffer)
             .await?
             .context("pipe closed before a response arrived")
+    }
+
+    /// Ask the daemon for its version and protocol. Read-only.
+    pub async fn info(&mut self) -> Result<Value> {
+        self.request(request("server.info", json!({}))).await
+    }
+
+    /// One `server.info` attempt with a bounded wait. A timeout or an
+    /// `unknown method` answer is a legacy daemon; every other error is real.
+    pub async fn handshake(&mut self) -> Result<Handshake> {
+        let timed =
+            tokio::time::timeout(Duration::from_millis(HANDSHAKE_TIMEOUT_MS), self.info()).await;
+        match timed {
+            Err(_) => handshake_from(None),
+            Ok(result) => handshake_from(Some(result)),
+        }
     }
 
     pub async fn send_event(&mut self, event: Value) -> Result<()> {
@@ -234,5 +298,46 @@ mod tests {
     #[test]
     fn explicit_dimensions_win() {
         assert_eq!(resolve_size(Some(90), Some(12), (132, 43)), (90, 12));
+    }
+
+    #[test]
+    fn handshake_classifies_versions_and_legacy_daemons() {
+        let compatible = handshake_from(Some(Ok(json!({
+            "ok": true, "version": "0.2.0", "protocol": 1
+        }))))
+        .unwrap();
+        assert_eq!(compatible, Handshake::Compatible);
+
+        let older = handshake_from(Some(Ok(json!({ "protocol": 0 })))).unwrap();
+        assert_eq!(older, Handshake::Compatible);
+
+        let newer = handshake_from(Some(Ok(json!({
+            "ok": true, "version": "0.3.0", "protocol": 2
+        }))))
+        .unwrap();
+        assert_eq!(newer, Handshake::DaemonNewer { protocol: 2 });
+
+        let unknown = handshake_from(Some(Ok(json!({
+            "ok": false, "error": "unknown method: server.info"
+        }))))
+        .unwrap();
+        assert!(matches!(unknown, Handshake::Legacy { .. }));
+
+        let no_protocol = handshake_from(Some(Ok(json!({ "ok": true })))).unwrap();
+        assert!(matches!(no_protocol, Handshake::Legacy { .. }));
+
+        let timeout = handshake_from(None).unwrap();
+        assert_eq!(
+            timeout,
+            Handshake::Legacy {
+                reason: TIMEOUT_REASON.to_owned()
+            }
+        );
+
+        assert!(handshake_from(Some(Ok(json!({
+            "ok": false, "error": "boom"
+        }))))
+        .is_err());
+        assert!(handshake_from(Some(Err(anyhow::anyhow!("pipe closed")))).is_err());
     }
 }

@@ -1,5 +1,6 @@
 //! Minimal CLI for the viewer, offline replay and the local control daemon.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -204,6 +205,18 @@ enum Command {
         repo: PathBuf,
         #[command(subcommand)]
         command: GuardCommand,
+    },
+    /// Read-only report of CLI, daemon and saved-file compatibility.
+    Compat {
+        /// Control pipe of the daemon to query; never written.
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        /// Profile directory with the saved layout and ratios.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        /// One line per item instead of JSON.
+        #[arg(long)]
+        text: bool,
     },
     /// Deterministic workflow state derived from files (read-only).
     Workflow {
@@ -1566,6 +1579,20 @@ async fn cli_main() -> Result<()> {
                     Ok(())
                 }
             }
+        }
+        Command::Compat { pipe, dir, text } => {
+            let report = harpe_tui::compat::report(&pipe, &dir).await?;
+            let newer = report.daemon.state == "newer";
+            if text {
+                print!("{}", harpe_tui::compat::text(&report));
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            std::io::stdout().flush()?;
+            if newer {
+                std::process::exit(1);
+            }
+            Ok(())
         }
         Command::Guard { repo, command } => match command {
             GuardCommand::Check {

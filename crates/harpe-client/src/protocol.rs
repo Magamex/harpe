@@ -12,6 +12,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 /// Default endpoint of the daemon on Windows.
 pub const DEFAULT_PIPE: &str = r"\\.\pipe\harpe";
 
+/// Current wire protocol version. Additive response fields do not bump it; a
+/// bump means the two ends may not understand each other.
+pub const PROTOCOL: u32 = 1;
+
 /// Maps a pipe name to a socket path on Unix platforms.
 #[cfg(unix)]
 pub fn socket_path(pipe: &str) -> std::path::PathBuf {
@@ -109,6 +113,11 @@ pub fn ok() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_protocol_is_one() {
+        assert_eq!(PROTOCOL, 1);
+    }
 
     #[test]
     fn base64_roundtrip() {
