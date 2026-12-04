@@ -53,6 +53,7 @@ fn default_prints_the_three_tables_without_a_daemon() {
         "X buscar en el tab",
         "Z zoom",
         "H relevo",
+        ": paleta",
         "m/M mueve",
         "</> mueve",
         ",/. reordena",

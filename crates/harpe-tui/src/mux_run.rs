@@ -73,6 +73,7 @@ use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix}
 use crate::notices::{notice_text, DecisionNotice, DecisionNotices};
 use crate::notify::{Mode as NotifyMode, Notifier};
 use crate::output::{self, Stats, Window};
+use crate::palette::Palette;
 use crate::panel_trust::{
     assisted_notice, autonomous_notice, expired_notice, manual_notice, pass_question, Cycle,
     InputDecision, Level, PanelTrust, Payload, TextAction, Tokens, HUMAN_NOTICE, NO_TOKEN_NOTICE,
@@ -2179,6 +2180,8 @@ pub async fn run_mux(
     let mut pending_confirm: Option<String> = None;
     let mut pending_pass: Option<String> = None;
     let mut zoom: Option<String> = None;
+    let mut palette: Option<Palette> = None;
+    let mut palette_action: Option<MuxAction> = None;
     let mut pending_text = false;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
@@ -2482,6 +2485,43 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    if palette.is_some() && !is_detach_chord(key) {
+                        let mut current = palette.take().expect("checked");
+                        let mut close = false;
+                        let mut dispatch = None;
+                        match key.code {
+                            KeyCode::Esc => close = true,
+                            KeyCode::Enter => {
+                                dispatch = current.accept();
+                                close = true;
+                            }
+                            KeyCode::Down => current.move_by(1),
+                            KeyCode::Up => current.move_by(-1),
+                            KeyCode::PageDown => current.move_by(6),
+                            KeyCode::PageUp => current.move_by(-6),
+                            KeyCode::Backspace => {
+                                current.query.pop();
+                                current.clamp();
+                            }
+                            KeyCode::Char(ch)
+                                if !ch.is_control() && current.query.chars().count() < 64 =>
+                            {
+                                current.query.push(ch);
+                                current.clamp();
+                            }
+                            _ => {}
+                        }
+                        if close {
+                            palette = None;
+                        } else {
+                            palette = Some(current);
+                        }
+                        if let Some(action) = dispatch {
+                            palette_action = Some(action);
+                        } else {
+                            continue;
+                        }
+                    }
                     if pending_pass.is_some() && !is_detach_chord(key) {
                         let id = pending_pass.take().expect("checked");
                         if confirm_answer(key) == ConfirmAnswer::Yes {
@@ -4955,7 +4995,7 @@ pub async fn run_mux(
                         zoom = None;
                         continue;
                     }
-                    let action = prefix.handle(key);
+                    let action = palette_action.take().unwrap_or_else(|| prefix.handle(key));
                     match action {
                         MuxAction::PassThrough => {
                             let focused = tree.tab().state.focused;
@@ -5284,6 +5324,31 @@ pub async fn run_mux(
                                     format!("no se pudo escribir el relevo: {error}"),
                                 ),
                             }
+                            continue;
+                        }
+                        MuxAction::Palette => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || inbox_ui.is_some()
+                                || capabilities_ui.is_some()
+                                || output_ui.is_some()
+                                || cross_search_ui.is_some()
+                                || rename.is_some()
+                                || palette.is_some()
+                                || pending_confirm.is_some()
+                                || pending_pass.is_some()
+                                || pending_prompt.is_some()
+                            {
+                                continue;
+                            }
+                            palette = Some(Palette::new());
                             continue;
                         }
                         MuxAction::Inbox => {
@@ -7534,6 +7599,115 @@ pub async fn run_mux(
                                 Rect::new(rect.x + 1, footer_y.saturating_sub(1), inner_width, 1),
                             );
                         }
+                    }
+                }
+
+                if let Some(palette) = &palette {
+                    let rect = help_rect(area, 20);
+                    frame.render_widget(Clear, rect);
+                    let inner_width = rect.width.saturating_sub(2);
+                    let footer_y = rect.y + rect.height - 1;
+                    frame.render_widget(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Cyan))
+                            .title(" paleta "),
+                        rect,
+                    );
+                    let start_y = rect.y + 1;
+                    frame.render_widget(
+                        Paragraph::new(diff_overlay::fit_diff(
+                            &format!("› {}", palette.query),
+                            inner_width,
+                        ))
+                        .style(Style::default().fg(Color::Yellow)),
+                        Rect::new(rect.x + 1, start_y, inner_width, 1),
+                    );
+                    let entries = palette.visible();
+                    let total = palette.total();
+                    let mut y = start_y + 1;
+                    let mut group = None;
+                    for (index, entry) in entries.iter().enumerate() {
+                        if group != Some(entry.group) {
+                            group = Some(entry.group);
+                            if y < footer_y {
+                                frame.render_widget(
+                                    Paragraph::new(diff_overlay::fit_diff(
+                                        entry.group,
+                                        inner_width,
+                                    ))
+                                    .style(Style::default().fg(Color::DarkGray)),
+                                    Rect::new(rect.x + 1, y, inner_width, 1),
+                                );
+                                y += 1;
+                            }
+                        }
+                        if y >= footer_y {
+                            break;
+                        }
+                        let shortcut = entry.shortcut;
+                        let reserved = shortcut.chars().count() as u16 + 1;
+                        let name_width = inner_width.saturating_sub(reserved);
+                        let name = diff_overlay::fit_diff(entry.name, name_width);
+                        let padding = usize::from(inner_width)
+                            .saturating_sub(name.chars().count() + shortcut.chars().count());
+                        let mut style = Style::default().fg(Color::Gray);
+                        if index == palette.cursor {
+                            style = style.add_modifier(Modifier::REVERSED);
+                        }
+                        frame.render_widget(
+                            Paragraph::new(Line::from(vec![
+                                Span::styled(name, style),
+                                Span::raw(" ".repeat(padding)),
+                                Span::styled(
+                                    shortcut.to_owned(),
+                                    Style::default().fg(Color::DarkGray),
+                                ),
+                            ])),
+                            Rect::new(rect.x + 1, y, inner_width, 1),
+                        );
+                        y += 1;
+                    }
+                    if entries.is_empty() {
+                        frame.render_widget(
+                            Paragraph::new("sin coincidencias")
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, y, inner_width, 1),
+                        );
+                        y += 1;
+                    }
+                    if total > entries.len() && y < footer_y {
+                        frame.render_widget(
+                            Paragraph::new(format!("+{} más", total - entries.len()))
+                                .style(Style::default().fg(Color::DarkGray)),
+                            Rect::new(rect.x + 1, y, inner_width, 1),
+                        );
+                        y += 1;
+                    }
+                    let selected = entries.get(palette.cursor).map(|entry| entry.description);
+                    if let Some(description) = selected {
+                        if y < footer_y {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(description, inner_width))
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, y, inner_width, 1),
+                            );
+                        }
+                    }
+                    if rect.height >= 3 {
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(
+                                &format!(
+                                    "{}/{} · Enter ejecuta · Esc cierra",
+                                    entries.len(),
+                                    total
+                                ),
+                                inner_width,
+                            ))
+                            .alignment(Alignment::Center)
+                            .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                        );
                     }
                 }
 

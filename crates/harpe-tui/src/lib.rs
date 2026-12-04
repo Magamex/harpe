@@ -28,6 +28,7 @@ pub mod mux_run;
 pub mod notices;
 pub mod notify;
 pub mod output;
+pub mod palette;
 pub mod panel_trust;
 pub mod picker;
 pub mod queue;

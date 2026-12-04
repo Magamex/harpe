@@ -52,6 +52,8 @@ pub enum MuxAction {
     Zoom,
     /// Prefix + H: write the relay package for the focused delegated panel.
     Relay,
+    /// Prefix + : opens the action palette.
+    Palette,
     /// Prefix + /: open the bounded scrollback search bar on the focused pane.
     StartSearch,
     /// Prefix + ] / [: select the next/previous frozen match.
@@ -219,6 +221,7 @@ impl Prefix {
                 KeyCode::Char('X') => MuxAction::CrossSearch,
                 KeyCode::Char('Z') => MuxAction::Zoom,
                 KeyCode::Char('H') => MuxAction::Relay,
+                KeyCode::Char(':') => MuxAction::Palette,
                 KeyCode::Char('/') => MuxAction::StartSearch,
                 KeyCode::Char(']') => MuxAction::NextMatch,
                 KeyCode::Char('[') => MuxAction::PrevMatch,

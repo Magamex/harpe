@@ -162,7 +162,7 @@ pub fn mux_help_lines(prefix: &str) -> Vec<String> {
         " v             copia: v marca · y copia · Esc sale".to_owned(),
         " f             perfil del panel: off / anterior".to_owned(),
         " P             prompt compuesto, con y/N".to_owned(),
-        " s             guardar layout, con y/N".to_owned(),
+        " s guardar layout · : paleta".to_owned(),
         " g decisión · h historial · G diff · L ruta:línea".to_owned(),
         " C comparar · i cola · B difundir".to_owned(),
         " I bandeja · K capacidades · Y confianza".to_owned(),
