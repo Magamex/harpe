@@ -149,6 +149,10 @@ repo, handoff original, candidato, cambios y anotaciones con su línea real. No
 mueve worktree, git ni conversación; sirve para lanzar al próximo agente. Ver
 `docs/decisions/0142`.
 
+`Prefijo + :` abre la paleta de acciones: escribí el nombre, la descripción o el
+atajo (incluye `j`/`k`), movete con flechas y `Enter` ejecuta la misma acción que
+la tecla, con sus guardas. `Esc` cierra. Ver `docs/decisions/0143`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.
