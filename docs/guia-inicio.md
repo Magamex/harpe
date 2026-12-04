@@ -105,6 +105,8 @@ harpe keys --view mux
 - `?` abre la ayuda; `s` guarda el layout con confirmación `y/N`.
 - `n`/`p` o `↑`/`↓` mueven el foco; `0..9` enfoca por índice; `Espacio` cambia
   de layout.
+- Arrastrá un borde interno para redimensionar el par; `s` guarda layout y
+  ratios.
 - `t`/`T` cambia de tab; `w`/`W` de workspace.
 - `c` crea un tab, `a` agrega sesiones y `x` cierra.
 - `d` desadjunta del mux y `q` sale.

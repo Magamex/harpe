@@ -58,7 +58,8 @@ Para ver agentes en paneles simultáneos:
 Abre un panel por sesión viva (o pasá ids como argumentos). `Ctrl+B` arma el
 prefijo: `Espacio` cambia el layout (`even-horizontal`, `even-vertical`,
 `main-horizontal`, `main-vertical`, `tiled`), `n`/`p` o `↑`/`↓` mueven el foco,
-`0..9` elige panel, `d` y `q` salen. El clic selecciona panel y
+`0..9` elige panel, `d` y `q` salen. Arrastrar un borde interno redimensiona ese
+par de paneles; `tiled` y el zoom no se arrastran. El clic selecciona panel y
 `Ctrl+Shift+Q` desadjunta desde cualquier panel. Con el prefijo armado, `P`
 compone el prompt acotado del panel enfocado: el modal `pegar prompt` muestra un
 extracto acotado, líneas, bytes y el perfil del panel antes de pedir `y/N`, y
@@ -320,9 +321,11 @@ cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065`,
 
 El layout del mux ya se puede guardar y recuperar. Con el prefijo armado, `s`
 abre un modal `y/N`: `y` escribe `.harpe/mux-layout.json` con backup y reemplazo
-atómico; `n` no toca archivos. Para volver al mismo workspace, tab, foco y
-layout, arranca con `harpe mux --restore-layout`; las sesiones que ya no estén
-vivas se omiten con aviso y no se crea ninguna nueva. Ver `docs/decisions/0048`.
+atómico, y también los ratios de los paneles en `.harpe/mux-ratios.json` (un
+sidecar para no cambiar el layout); `n` no toca archivos. Para volver al mismo
+workspace, tab, foco, layout y ratios, arranca con `harpe mux --restore-layout`;
+las sesiones que ya no estén vivas se omiten con aviso y no se crea ninguna
+nueva. Ver `docs/decisions/0048` y `docs/decisions/0146`.
 
 Los paneles delegados también pueden entrar al mux. Pasa cada token devuelto
 una sola vez por `harpe server delegate` con `--token ID=TOKEN` (repetible) antes
