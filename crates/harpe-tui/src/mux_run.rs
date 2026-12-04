@@ -1191,7 +1191,7 @@ fn refresh_flow(
 
 /// Centred modal that leaves the top bar and the yellow notice row uncovered.
 fn flow_rect(area: Rect) -> Rect {
-    let width = area.width.min(64);
+    let width = area.width.min(88);
     let available = area.height.saturating_sub(2);
     let height = available.min(20);
     let x = area.x + area.width.saturating_sub(width) / 2;
@@ -1516,25 +1516,25 @@ fn steps_for(
 ) -> HashMap<String, NextStep> {
     let (base, _) = observe_with_status(dir);
     let fallback = ProfileConfig::default();
-    infos
-        .iter()
-        .filter_map(|(id, info)| {
-            let plan = config.unwrap_or(&fallback).plan(Some(id));
-            // An off profile has no step anywhere, including the title.
-            if !plan.enabled {
-                return None;
-            }
-            // A dead detector must not produce a new step: keep the last one.
-            if !info.alive {
-                if let Some(step) = previous.get(id) {
-                    return Some((id.clone(), step.clone()));
-                }
-            }
-            let mut inputs = filter_for_plan(&base, &plan);
-            inputs.agent_state = info.state.clone();
-            Some((id.clone(), next_workflow(&inputs)))
-        })
-        .collect()
+    // Start from the last known steps: ids the daemon no longer lists keep the
+    // step they had, so a closed pane is not mistaken for a missing session.
+    let mut steps = previous.clone();
+    for (id, info) in infos {
+        let plan = config.unwrap_or(&fallback).plan(Some(id));
+        // An off profile has no step anywhere, including the title.
+        if !plan.enabled {
+            steps.remove(id);
+            continue;
+        }
+        // A dead detector must not produce a new step: keep the last one.
+        if !info.alive && steps.contains_key(id) {
+            continue;
+        }
+        let mut inputs = filter_for_plan(&base, &plan);
+        inputs.agent_state = info.state.clone();
+        steps.insert(id.clone(), next_workflow(&inputs));
+    }
+    steps
 }
 
 /// Evidence carried by picker rows only. It is assembled when the picker opens
@@ -9518,7 +9518,10 @@ mod tests {
             ..ProfileConfig::default()
         };
         let previous_step = next_workflow(&WorkflowInputs::default());
-        let previous = HashMap::from([("b".to_owned(), previous_step.clone())]);
+        let previous = HashMap::from([
+            ("b".to_owned(), previous_step.clone()),
+            ("gone".to_owned(), previous_step.clone()),
+        ]);
 
         let steps = steps_for(&dir, &infos, Some(&config), &previous);
 
@@ -9528,7 +9531,33 @@ mod tests {
             Some(&previous_step),
             "a dead panel keeps it"
         );
+        assert_eq!(
+            steps.get("gone"),
+            Some(&previous_step),
+            "an id absent from infos keeps its last step"
+        );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flow_overlay_geometry_reaches_the_wide_row() {
+        let narrow = flow_rect(Rect::new(0, 0, 62, 40));
+        assert_eq!(narrow.width, 62);
+        assert_eq!(narrow.height, 20);
+        assert!(narrow.y >= 2, "the notice row stays visible");
+
+        let standard = flow_rect(Rect::new(0, 0, 80, 40));
+        assert_eq!(standard.width, 80);
+        assert_eq!(standard.width.saturating_sub(2), 78);
+        assert_eq!(standard.x, 0);
+
+        let wide = flow_rect(Rect::new(0, 0, 120, 40));
+        assert_eq!(wide.width, 88);
+        assert_eq!(wide.x, 16);
+
+        let short = flow_rect(Rect::new(0, 0, 120, 24));
+        assert_eq!(short.height, 20);
+        assert_eq!(short.y, 3);
     }
 
     #[test]

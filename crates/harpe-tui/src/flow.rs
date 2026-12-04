@@ -57,6 +57,9 @@ pub fn rows(
             } else {
                 steps.get(&pane.id).cloned()
             };
+            let has_step = steps.contains_key(&pane.id);
+            let no_session = info.is_none() && !has_step;
+            let closed = (info.is_none() && has_step) || info.is_some_and(|info| !info.alive);
             let state = step.as_ref().map_or_else(
                 || {
                     derive(&WorkflowInputs {
@@ -72,8 +75,8 @@ pub fn rows(
                 label,
                 state,
                 step,
-                no_session: info.is_none(),
-                closed: info.is_some_and(|info| !info.alive),
+                no_session,
+                closed,
                 profile_off,
                 evidence: None,
             }
@@ -110,81 +113,83 @@ fn clip(text: &str, width: usize) -> String {
     clipped
 }
 
-/// Fit the label and state before the fixed step and rule. Required markers
-/// (`!`, `humana`, `sesión cerrada`) survive: only the label/state are cut.
-fn fit_head(label: &str, state: &str, markers: &str, room: usize) -> String {
-    let marker_len = markers.chars().count();
-    let label_room = room.saturating_sub(marker_len);
-    format!(
-        "{}{markers}",
-        clip(&format!("{label}  {state}"), label_room)
-    )
+/// Fit a label before a fixed state and tail. The state is never shortened;
+/// only the panel label gives way.
+fn fit_label(label: &str, state_part: &str, tail: &str, width: usize) -> String {
+    let fixed = 2 + state_part.chars().count() + tail.chars().count();
+    let room = width.saturating_sub(fixed);
+    if room == 0 {
+        format!("{state_part}{tail}")
+    } else {
+        format!("{}  {state_part}{tail}", clip(label, room))
+    }
 }
 
-/// One row. The `regla:` column is kept whole: when the line is too long the
-/// label, state and step label shrink first.
+fn fit_plain(label: &str, tail: &str, width: usize) -> String {
+    let room = width.saturating_sub(tail.chars().count());
+    format!("{}{tail}", clip(label, room))
+}
+
+/// One row. Priority: `regla` whole > state > step label > panel label. The
+/// compact form keeps the state and shortens the step or the panel first.
 pub fn row_text(row: &Row, width: usize) -> String {
     if row.no_session {
-        return clip(&format!("{}  sin sesión", row.label), width);
+        return fit_plain(&row.label, "  sin sesión", width);
     }
     let human = row.step.as_ref().is_some_and(|step| step.human_decision);
-    let closed = if row.closed { "  sesión cerrada" } else { "" };
+    let compact = width < WIDE_WIDTH;
+    let mut state_part = if row.closed && compact {
+        // The marker replaces the frozen state so it fits at 60 cells.
+        format!("sesión cerrada{}", if human { "!" } else { "" })
+    } else {
+        format!("{}{}", row.state, if compact && human { "!" } else { "" })
+    };
+    if row.closed && !compact {
+        state_part.push_str("  sesión cerrada");
+    }
     if row.profile_off {
-        return fit_head(
-            &row.label,
-            &row.state.to_string(),
-            &format!("  sin paso (perfil off){closed}"),
-            width,
-        );
+        return fit_label(&row.label, &state_part, "  sin paso (perfil off)", width);
     }
     let Some(step) = &row.step else {
-        return fit_head(
-            &row.label,
-            &row.state.to_string(),
-            &format!("  sin paso{closed}"),
-            width,
-        );
+        return fit_label(&row.label, &state_part, "  sin paso", width);
     };
 
-    let markers = if width >= WIDE_WIDTH {
-        closed.to_owned()
-    } else {
-        format!("{}{closed}", if human { "!" } else { "" })
-    };
-    let kind_suffix = if width >= WIDE_WIDTH {
-        format!(" ({})", kind_token(step.kind))
-    } else {
+    let kind_suffix = if compact {
         String::new()
+    } else {
+        format!(" ({})", kind_token(step.kind))
     };
-
-    // Rule and evidence are never shortened by the head.
+    // Rule and evidence are never shortened by the label or the step.
     let suffix = format!(
         "  regla: {}{}{}",
         step.rule,
-        if width >= WIDE_WIDTH && human {
-            "  humana"
-        } else {
-            ""
-        },
+        if !compact && human { "  humana" } else { "" },
         if row.evidence.is_some() {
             "  evidencia parcial"
         } else {
             ""
         }
     );
-    let fixed = suffix.chars().count() + 2 + "siguiente: ".chars().count() + kind_suffix.len();
-    let remaining = width.saturating_sub(fixed);
-    // Keep a few cells for the label; shrink the step label first.
-    const HEAD_MIN: usize = 3;
-    let step_room = step
-        .label
-        .chars()
-        .count()
-        .min(remaining.saturating_sub(HEAD_MIN));
-    let head_room = remaining.saturating_sub(step_room);
-    let head = fit_head(&row.label, &row.state.to_string(), &markers, head_room);
-    let short = clip(step.label, step_room);
-    format!("{head}  siguiente: {short}{kind_suffix}{suffix}")
+    let fixed_without_label = state_part.chars().count()
+        + 2
+        + "siguiente: ".chars().count()
+        + kind_suffix.chars().count()
+        + suffix.chars().count();
+    let remaining = width.saturating_sub(fixed_without_label);
+    // The step label outranks the panel label: it is kept whole first, and the
+    // panel label only uses what is left after its two-cell separator.
+    let step_room = step.label.chars().count().min(remaining);
+    let leftover = remaining.saturating_sub(step_room);
+    let step_label = clip(step.label, step_room);
+    if leftover < 3 {
+        format!("{state_part}  siguiente: {step_label}{kind_suffix}{suffix}")
+    } else {
+        let label_room = leftover - 2;
+        format!(
+            "{}  {state_part}  siguiente: {step_label}{kind_suffix}{suffix}",
+            clip(&row.label, label_room)
+        )
+    }
 }
 
 /// First three lines of the step block, bounded for the detail pane.
@@ -358,7 +363,7 @@ mod tests {
             step(
                 WorkflowState::Ready,
                 NextKind::Deliver,
-                "evidence-ok",
+                "ready",
                 "entregar",
                 true,
             ),
@@ -370,7 +375,7 @@ mod tests {
         assert_eq!(rows[2].id, "ccc");
         assert_eq!(rows[0].state, WorkflowState::NeedsDecision);
         assert_eq!(rows[0].step.as_ref().unwrap().kind, NextKind::Decide);
-        assert_eq!(rows[2].step.as_ref().unwrap().rule, "evidence-ok");
+        assert_eq!(rows[2].step.as_ref().unwrap().rule, "ready");
         assert!(rows.iter().all(|row| !row.step.as_ref().unwrap().automatic));
         assert!(row_text(&rows[0], 118).contains("humana"));
         assert!(row_text(&rows[1], 118).contains("(continue)"));
@@ -397,6 +402,31 @@ mod tests {
         assert_eq!(rows[1].step.as_ref(), Some(&old));
         assert!(row_text(&rows[1], 62).contains("sesión cerrada"));
         assert!(row_text(&rows[1], 62).contains("regla: failed-receipt"));
+    }
+
+    #[test]
+    fn an_absent_id_with_a_saved_step_is_closed_not_missing() {
+        let tree = tree("aaa");
+        let infos = HashMap::new();
+        let mut steps = HashMap::new();
+        steps.insert(
+            "aaa".to_owned(),
+            step(
+                WorkflowState::NeedsDecision,
+                NextKind::Decide,
+                "failed_receipt",
+                "decidir",
+                true,
+            ),
+        );
+        let rows = rows(&tree, &infos, &steps, None);
+        assert!(!rows[0].no_session);
+        assert!(rows[0].closed);
+        assert!(rows[0].step.is_some());
+        let text = row_text(&rows[0], 62);
+        assert!(text.contains("sesión cerrada"), "{text}");
+        assert!(text.contains("decidir"), "{text}");
+        assert!(text.contains("regla: failed_receipt"), "{text}");
     }
 
     #[test]
@@ -478,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn every_narrow_row_fits_sixty_two_columns() {
+    fn every_narrow_row_fits_sixty_cells() {
         let tree = tree("aaa,bbb,ccc,ddd");
         let infos = map(vec![
             info("bbb", "opencode", "WaitingPermission", false),
@@ -501,7 +531,7 @@ mod tests {
             step(
                 WorkflowState::Ready,
                 NextKind::Deliver,
-                "evidence-ok",
+                "ready",
                 "entregar",
                 true,
             ),
@@ -523,12 +553,12 @@ mod tests {
         config.panels.insert("ddd".to_owned(), PanelMode::Off);
         let rows = rows(&tree, &infos, &steps, Some(&config));
 
-        let texts: Vec<String> = rows.iter().map(|row| row_text(row, 62)).collect();
+        let texts: Vec<String> = rows.iter().map(|row| row_text(row, 60)).collect();
         assert!(texts[0].contains("sin sesión"), "{}", texts[0]);
         assert!(texts[1].contains("sesión cerrada"), "{}", texts[1]);
         assert!(texts[3].contains("sin paso (perfil off)"), "{}", texts[3]);
         for text in &texts {
-            assert!(text.chars().count() <= 62, "{text}");
+            assert!(text.chars().count() <= 60, "{text}");
         }
     }
 
@@ -548,11 +578,12 @@ mod tests {
             ),
         );
         let rows = rows(&tree, &infos, &steps, None);
-        let text = row_text(&rows[0], 62);
+        let text = row_text(&rows[0], 60);
         assert!(text.contains('!'), "{text}");
+        assert!(text.contains("necesita decisión"), "{text}");
         assert!(text.contains("regla: decision-pending"), "{text}");
         assert!(!text.contains("(decide)"), "{text}");
         assert!(!text.contains("humana"), "{text}");
-        assert!(text.chars().count() <= 62, "{text}");
+        assert!(text.chars().count() <= 60, "{text}");
     }
 }
