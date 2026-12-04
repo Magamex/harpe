@@ -13,7 +13,7 @@ comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilín
 bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida,
 búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 `path:línea`, filtro de anotaciones, edición de mensajes en cola, paquete de
-relevo y paleta de acciones.
+relevo, paleta de acciones y búsqueda en la salida.
 
 ### Añadido
 
@@ -94,6 +94,9 @@ relevo y paleta de acciones.
   con su atajo; filtra por nombre, descripción o tecla y Enter ejecuta la misma
   acción que el atajo, con sus guardas. `j`/`k` se escriben en la consulta; la
   navegación es con flechas.
+- **Buscar en la salida.** Dentro de `O`, `/` busca en la ventana cruda
+  (avisa si venías del filtro), `n`/`p` recorren con wrap y `Enter` cierra y
+  salta al panel en la línea real de la coincidencia.
 
 ### Cambiado
 
@@ -115,7 +118,7 @@ relevo y paleta de acciones.
 
 ### Calidad
 
-- Suite de **133 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **134 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
