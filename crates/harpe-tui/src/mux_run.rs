@@ -90,6 +90,7 @@ use crate::picker::{
     DelegateFormRequest, FanInfo, InventoryRow, InventoryView, NewSessionField, PendingDelegate,
     PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
+use crate::providers::{self, Providers};
 use crate::queue::{self, Drain, Queue};
 use crate::ratios_store;
 use crate::relay::{self, RelayInput};
@@ -370,20 +371,24 @@ fn capabilities_snapshot(
     infos: &HashMap<String, SessionInfo>,
     tokens: &Tokens,
     panes: &[Pane],
+    providers: &Result<Providers, String>,
     id: &str,
-) -> Result<(String, String, Vec<CapabilityRow>), &'static str> {
-    let index = tree
-        .tab()
-        .state
-        .panes
-        .iter()
-        .position(|meta| meta.id == id)
-        .ok_or("sin panel")?;
+) -> (String, String, Vec<CapabilityRow>, Option<String>) {
+    let provider = capabilities::provider_row(&providers::status_of(providers, id));
+    let fallback_label: String = id.chars().take(8).collect();
+    let Some(index) = tree.tab().state.panes.iter().position(|meta| meta.id == id) else {
+        return (fallback_label, "sin panel".to_owned(), vec![provider], None);
+    };
     let meta = &tree.tab().state.panes[index];
-    let pane = panes.get(index).ok_or("sin panel")?;
-    let info = infos.get(id).ok_or("sin panel")?;
+    let label = fan_entry_label(id, &meta.label, infos.get(id), None);
+    let Some(pane) = panes.get(index) else {
+        return (label, "sin panel".to_owned(), vec![provider], None);
+    };
+    let Some(info) = infos.get(id) else {
+        return (label, "sin panel".to_owned(), vec![provider], None);
+    };
     if !info.alive {
-        return Err("sin panel");
+        return (label, "sin panel".to_owned(), vec![provider], None);
     }
     let dir = if info.delegated {
         info.worktree.as_deref()
@@ -392,13 +397,17 @@ fn capabilities_snapshot(
     };
     let label = fan_entry_label(id, &meta.label, Some(info), dir);
     let agent = capabilities::detect_agent(&info.command);
-    let rows = capabilities::rows(
+    let mut rows = match capabilities::rows(
         Some(info),
         agent.as_deref(),
         Some(&pane.snapshot.modes),
         tokens.contains_key(id),
-    )?;
-    Ok((label, capabilities::header(info), rows))
+    ) {
+        Ok(rows) => rows,
+        Err(reason) => return (label, reason.to_owned(), vec![provider], None),
+    };
+    rows.push(provider);
+    (label, capabilities::header(info), rows, None)
 }
 
 fn diff_slot(state: &DiffState) -> Option<Slot> {
@@ -2206,6 +2215,9 @@ pub async fn run_mux(
         Err(error) => (None, Some(format!("perfil.json: {}", error.root_cause()))),
     };
     let cost = CostReport::read(&profile_dir).unwrap_or_default();
+    // Declared providers are read once; an invalid file is shown in `e`/`K`,
+    // never a reason to stop the mux.
+    let providers = providers::load(&profile_dir);
     let (memory_limit, memory_max_chars) = match profile_config.as_ref() {
         Some(config) => config.plan(None).memory_budget(None, None),
         None => (10, 2_000),
@@ -3017,19 +3029,13 @@ pub async fn run_mux(
                             KeyCode::Esc | KeyCode::Char('q') => close = true,
                             KeyCode::Char('r') => match ui.id.as_deref() {
                                 Some(id) => {
-                                    match capabilities_snapshot(&tree, &infos, tokens, &panes, id) {
-                                        Ok((label, header, rows)) => {
-                                            ui.label = label;
-                                            ui.header = header;
-                                            ui.rows = rows;
-                                            ui.notice = None;
-                                        }
-                                        Err(error) => {
-                                            ui.rows.clear();
-                                            ui.header.clear();
-                                            ui.notice = Some(error.to_owned());
-                                        }
-                                    }
+                                    let (label, header, rows, notice) = capabilities_snapshot(
+                                        &tree, &infos, tokens, &panes, &providers, id,
+                                    );
+                                    ui.label = label;
+                                    ui.header = header;
+                                    ui.rows = rows;
+                                    ui.notice = notice;
                                 }
                                 None => {
                                     ui.rows.clear();
@@ -5824,17 +5830,9 @@ pub async fn run_mux(
                                     Vec::new(),
                                     Some("sin panel".to_owned()),
                                 ),
-                                Some(id) => {
-                                    match capabilities_snapshot(&tree, &infos, tokens, &panes, id) {
-                                        Ok((label, header, rows)) => (label, header, rows, None),
-                                        Err(error) => (
-                                            "sin panel".to_owned(),
-                                            String::new(),
-                                            Vec::new(),
-                                            Some(error.to_owned()),
-                                        ),
-                                    }
-                                }
+                                Some(id) => capabilities_snapshot(
+                                    &tree, &infos, tokens, &panes, &providers, id,
+                                ),
                             };
                             capabilities_ui = Some(CapabilitiesUi {
                                 id,
@@ -8562,7 +8560,17 @@ pub async fn run_mux(
                                 .map(|info| info.state.as_str())
                                 .unwrap_or("");
                             let inputs = ui.inputs.get(&row.id).cloned().unwrap_or_default();
-                            for line in flow::detail_lines(row, &inputs, state, &plan.label()) {
+                            let provider_line = providers::line(
+                                &providers::status_of(&providers, &row.id),
+                                usize::from(inner_width),
+                            );
+                            for line in flow::detail_lines(
+                                row,
+                                &inputs,
+                                state,
+                                &plan.label(),
+                                Some(&provider_line),
+                            ) {
                                 if next_y >= footer_y {
                                     break;
                                 }
@@ -9537,6 +9545,34 @@ mod tests {
             "an id absent from infos keeps its last step"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capabilities_keep_the_provider_without_a_session() {
+        let tree = Workspaces::from_specs(vec![parse_tab_spec("repo/tab1:aaa", 1).unwrap()])
+            .expect("tree");
+        let providers: Result<Providers, String> = Err("json".to_owned());
+        let (label, header, rows, notice) = capabilities_snapshot(
+            &tree,
+            &HashMap::new(),
+            &Tokens::new(),
+            &[],
+            &providers,
+            "aaa",
+        );
+        assert!(label.contains("aaa"), "{label}");
+        assert_eq!(header, "sin panel");
+        assert!(notice.is_none());
+        let provider = rows
+            .iter()
+            .find(|row| row.capability == "proveedor")
+            .expect("provider row");
+        assert_eq!(provider.source.text(), "Declaración");
+        assert!(
+            provider.value.contains("inválido: json"),
+            "{}",
+            provider.value
+        );
     }
 
     #[test]

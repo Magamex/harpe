@@ -18,6 +18,7 @@ pub enum Source {
     Command,
     Detector,
     Mux,
+    Declaration,
 }
 
 impl Source {
@@ -30,6 +31,7 @@ impl Source {
             Source::Command => "comando",
             Source::Detector => "detector",
             Source::Mux => "mux",
+            Source::Declaration => "Declaración",
         }
     }
 }
@@ -161,6 +163,16 @@ pub fn profile(agent: Option<&str>, modes: Option<&Modes>) -> Vec<Row> {
     rows.extend(runtime_rows(modes));
     rows.extend(static_rows(agent));
     rows
+}
+
+/// One declaration row. The value carries the endpoint in `K`; the source is
+/// always the sidecar, never `runtime` or `verificado`.
+pub fn provider_row(status: &crate::providers::Status) -> Row {
+    Row {
+        capability: "proveedor".to_owned(),
+        value: crate::providers::value(status),
+        source: Source::Declaration,
+    }
 }
 
 /// `estado`, `permisos`, delegation and token, in the same order as the panel

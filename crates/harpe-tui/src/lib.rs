@@ -34,6 +34,7 @@ pub mod output;
 pub mod palette;
 pub mod panel_trust;
 pub mod picker;
+pub mod providers;
 pub mod queue;
 pub mod ratios_store;
 pub mod relay;

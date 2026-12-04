@@ -219,6 +219,7 @@ pub fn detail_lines(
     inputs: &WorkflowInputs,
     agent_state: &str,
     profile: &str,
+    provider: Option<&str>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(reason) = &row.evidence {
@@ -238,6 +239,9 @@ pub fn detail_lines(
             agent_state
         }
     ));
+    if let Some(provider) = provider {
+        lines.push(provider.to_owned());
+    }
     match &row.step {
         Some(step) => {
             lines.push(format!(
@@ -484,7 +488,7 @@ mod tests {
             latest_receipt_verdict: Some("fallo".to_owned()),
             ..Default::default()
         };
-        let detail = detail_lines(&rows[0], &inputs, "WaitingPermission", "riguroso");
+        let detail = detail_lines(&rows[0], &inputs, "WaitingPermission", "riguroso", None);
         assert!(detail
             .iter()
             .any(|line| line.contains("tareas: no se pudo leer")));
