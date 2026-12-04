@@ -13,32 +13,67 @@ use harpe_workflow::{next, NextKind, WorkflowInputs};
 
 /// Read task and receipt files under `dir` (`<dir>/tasks`, `<dir>/receipts`).
 pub fn observe(dir: &Path) -> WorkflowInputs {
+    observe_with_status(dir).0
+}
+
+/// Same as `observe`, plus a one-line reason when either evidence directory
+/// could not be read. Missing directories are normal and produce `None`.
+pub fn observe_with_status(dir: &Path) -> (WorkflowInputs, Option<String>) {
     let mut inputs = WorkflowInputs::default();
+    let mut problems = Vec::new();
 
     let tasks = TaskStore::new(dir.join("tasks"));
-    if let Ok(docs) = tasks.list() {
-        for doc in docs {
-            if doc.pending.iter().any(|line| asks_decision(line)) {
-                inputs.decision_pending = true;
-            }
-            if !doc.pending.is_empty() {
-                inputs.open_tasks += 1;
+    match tasks.list() {
+        Ok(docs) => {
+            for doc in docs {
+                if doc.pending.iter().any(|line| asks_decision(line)) {
+                    inputs.decision_pending = true;
+                }
+                if !doc.pending.is_empty() {
+                    inputs.open_tasks += 1;
+                }
             }
         }
+        Err(error) => problems.push(format!("tareas: {}", error.root_cause())),
     }
 
     let receipts = ReceiptStore::new(dir.join("receipts"));
-    if let Ok(list) = receipts.list() {
-        inputs.latest_receipt_verdict = list.first().map(|receipt| receipt.verdict.clone());
+    match receipts.list() {
+        Ok(list) => {
+            inputs.latest_receipt_verdict = list.first().map(|receipt| receipt.verdict.clone());
+        }
+        Err(error) => problems.push(format!("recibos: {}", error.root_cause())),
     }
 
-    inputs
+    let evidence = (!problems.is_empty()).then(|| bounded_reason(&problems.join("; ")));
+    (inputs, evidence)
+}
+
+/// One line, at most 120 characters, safe to put in a row or a detail pane.
+fn bounded_reason(reason: &str) -> String {
+    let flat: String = reason
+        .chars()
+        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+        .collect();
+    if flat.chars().count() <= 120 {
+        flat
+    } else {
+        let mut clipped: String = flat.chars().take(119).collect();
+        clipped.push('…');
+        clipped
+    }
 }
 
 /// Read the files the effective profile actually uses. A fast or bypassed
 /// panel ignores task and receipt evidence instead of paging on it.
 pub fn observe_for(dir: &Path, plan: &FlowPlan) -> WorkflowInputs {
-    filter_for_plan(&observe(dir), plan)
+    observe_for_with_status(dir, plan).0
+}
+
+/// Same as `observe_for`, keeping the bounded evidence reason.
+pub fn observe_for_with_status(dir: &Path, plan: &FlowPlan) -> (WorkflowInputs, Option<String>) {
+    let (inputs, evidence) = observe_with_status(dir);
+    (filter_for_plan(&inputs, plan), evidence)
 }
 
 /// Apply a plan to already-read observations, keeping the PTY state untouched.
@@ -102,5 +137,33 @@ mod tests {
     fn a_missing_directory_has_no_evidence() {
         let inputs = observe(Path::new("no-existe-harpe-workflow"));
         assert_eq!(inputs, WorkflowInputs::default());
+        assert_eq!(
+            observe_with_status(Path::new("no-existe-harpe-workflow")).1,
+            None
+        );
+    }
+
+    #[test]
+    fn an_unreadable_tasks_path_is_reported_but_receipts_still_count() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("harpe-workflow-evidence-{nanos}"));
+        std::fs::create_dir_all(dir.join("receipts")).expect("receipts");
+        std::fs::write(dir.join("tasks"), "not a directory").expect("tasks file");
+        std::fs::write(
+            dir.join("receipts").join("r.json"),
+            r#"{"id":"r","date":"2026-12-04","candidate":"c","verdict":"fallo","passed":0,"failed":1,"checks":[]}"#,
+        )
+        .expect("receipt");
+
+        let (inputs, evidence) = observe_with_status(&dir);
+
+        assert_eq!(inputs.latest_receipt_verdict.as_deref(), Some("fallo"));
+        let evidence = evidence.expect("partial evidence");
+        assert!(evidence.contains("tareas:"), "{evidence}");
+        assert!(evidence.chars().count() <= 120);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

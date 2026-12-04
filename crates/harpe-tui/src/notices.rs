@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use harpe_server::session::SessionInfo;
-use harpe_workflow::NextKind;
+use harpe_workflow::{NextKind, NextStep};
 
 use crate::agents::label;
 use crate::notify::clean;
@@ -37,7 +37,7 @@ impl DecisionNotices {
     pub fn observe(
         &mut self,
         infos: &HashMap<String, SessionInfo>,
-        steps: &HashMap<String, NextKind>,
+        steps: &HashMap<String, NextStep>,
     ) -> Vec<DecisionNotice> {
         let visible: HashSet<String> = infos.keys().cloned().collect();
         self.observe_visible(infos, steps, &visible)
@@ -48,7 +48,7 @@ impl DecisionNotices {
     pub fn observe_visible(
         &mut self,
         infos: &HashMap<String, SessionInfo>,
-        steps: &HashMap<String, NextKind>,
+        steps: &HashMap<String, NextStep>,
         visible: &HashSet<String>,
     ) -> Vec<DecisionNotice> {
         let mut ids: Vec<&String> = infos
@@ -56,7 +56,10 @@ impl DecisionNotices {
             .filter(|(id, info)| {
                 info.alive
                     && visible.contains(*id)
-                    && (info.needs_decision || steps.get(*id) == Some(&NextKind::Decide))
+                    && (info.needs_decision
+                        || steps
+                            .get(*id)
+                            .is_some_and(|step| step.kind == NextKind::Decide))
             })
             .map(|(id, _)| id)
             .collect();

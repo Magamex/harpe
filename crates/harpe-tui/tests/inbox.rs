@@ -35,7 +35,7 @@ fn info(id: &str, state: &str, delegated: bool, needs_decision: bool) -> Session
 fn collect_rows(
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
-    steps: &HashMap<String, harpe_workflow::NextKind>,
+    steps: &HashMap<String, harpe_workflow::NextStep>,
     queues: &HashMap<String, Queue>,
 ) -> Vec<inbox::InboxRow> {
     inbox::collect(

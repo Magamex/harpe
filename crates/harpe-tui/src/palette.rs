@@ -212,6 +212,13 @@ static ENTRIES: &[Entry] = &[
         group: "Sesión",
         description: "Guardar el layout local con confirmación.",
     },
+    Entry {
+        action: MuxAction::Flow,
+        name: "flujo: siguiente paso",
+        shortcut: "e",
+        group: "Trabajo",
+        description: "Ver el paso válido por panel del tab.",
+    },
 ];
 
 pub fn entries() -> &'static [Entry] {

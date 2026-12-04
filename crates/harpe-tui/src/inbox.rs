@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use harpe_server::session::SessionInfo;
-use harpe_workflow::NextKind;
+use harpe_workflow::{NextKind, NextStep};
 
 use crate::activity::{format_age, Activity};
 use crate::agents::label as agent_label;
@@ -106,7 +106,7 @@ fn rank(row: &InboxRow) -> u8 {
 pub fn collect(
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
-    steps: &HashMap<String, NextKind>,
+    steps: &HashMap<String, NextStep>,
     queues: &HashMap<String, Queue>,
     activity: &Activity,
     now: Instant,
@@ -120,7 +120,9 @@ pub fn collect(
                 let queued = queues.get(&pane.id).map_or(0, Queue::len);
                 let mut reasons = Vec::new();
                 if info.is_some_and(|info| info.needs_decision)
-                    || steps.get(&pane.id) == Some(&NextKind::Decide)
+                    || steps
+                        .get(&pane.id)
+                        .is_some_and(|step| step.kind == NextKind::Decide)
                 {
                     reasons.push(Reason::Permission);
                 }
@@ -203,10 +205,24 @@ mod tests {
         }
     }
 
+    fn decide_step() -> NextStep {
+        NextStep {
+            schema: "harpe-workflow-next/v1".to_owned(),
+            state: harpe_workflow::WorkflowState::NeedsDecision,
+            rule: "decision-pending",
+            kind: NextKind::Decide,
+            label: "decidir",
+            command: "harpe agents",
+            prompt: String::new(),
+            automatic: false,
+            human_decision: true,
+        }
+    }
+
     fn collect_rows(
         tree: &Workspaces,
         infos: &HashMap<String, SessionInfo>,
-        steps: &HashMap<String, NextKind>,
+        steps: &HashMap<String, NextStep>,
         queues: &HashMap<String, Queue>,
     ) -> Vec<InboxRow> {
         collect(
@@ -239,7 +255,7 @@ mod tests {
         )]);
         infos.insert("bbb".to_owned(), info("bbb", "Working", false, false));
         let mut steps = HashMap::new();
-        steps.insert("aaa".to_owned(), NextKind::Decide);
+        steps.insert("aaa".to_owned(), decide_step());
         let mut queues: HashMap<String, Queue> = HashMap::new();
         queues
             .entry("aaa".to_owned())

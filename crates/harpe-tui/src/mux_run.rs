@@ -25,7 +25,8 @@ use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
 use harpe_tasks::TaskStore;
 use harpe_workflow::{
-    derive as derive_workflow, next as next_workflow, DelegationSummary, NextKind, WorkflowState,
+    derive as derive_workflow, next as next_workflow, DelegationSummary, NextKind, NextStep,
+    WorkflowInputs, WorkflowState,
 };
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -58,6 +59,7 @@ use crate::fan::{
     compare as compare_fans, summary as fan_summary, Cell as FanCell, FanEntry, FanRow, FanTarget,
 };
 use crate::fanout::{self, FAN_MAX};
+use crate::flow;
 use crate::help::{self, help_action, help_lines, help_rect, HelpAction, HelpState};
 use crate::history::{
     age_label, detail_lines as history_lines, visible as history_visible, NoticeEntry, NoticeLog,
@@ -97,7 +99,7 @@ use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
 use crate::search::{highlight_rows, SearchState};
 use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
-use crate::workflow::{filter_for_plan, observe, observe_for, step_for};
+use crate::workflow::{filter_for_plan, observe, observe_for, observe_with_status};
 use crate::workspaces::{
     parse_tab_spec, tab_bar_width, tab_ranges, topbar_controls, topbar_hit, TabSpec, TopbarHit,
     Workspaces, CLOSE_TAB_LABEL, NEW_TAB_LABEL,
@@ -1128,6 +1130,75 @@ struct InboxUi {
     cursor: usize,
 }
 
+/// The modal flow overlay. It reads the steps of the last poll; `r` rebuilds
+/// this snapshot from a fresh synchronous observation.
+struct FlowUi {
+    rows: Vec<flow::Row>,
+    cursor: usize,
+    inputs: HashMap<String, WorkflowInputs>,
+    notice: Option<String>,
+}
+
+impl FlowUi {
+    fn selected(&self) -> Option<&flow::Row> {
+        self.rows.get(self.cursor)
+    }
+
+    fn clamp(&mut self) {
+        self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
+    }
+}
+
+fn build_flow(
+    dir: &Path,
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    steps: &HashMap<String, NextStep>,
+    config: Option<&ProfileConfig>,
+) -> FlowUi {
+    let (base, evidence) = observe_with_status(dir);
+    let mut rows = flow::rows(tree, infos, steps, config);
+    flow::attach_evidence(&mut rows, evidence.as_deref());
+    let fallback = ProfileConfig::default();
+    let inputs = rows
+        .iter()
+        .map(|row| {
+            let plan = config.unwrap_or(&fallback).plan(Some(row.id.as_str()));
+            (row.id.clone(), filter_for_plan(&base, &plan))
+        })
+        .collect();
+    FlowUi {
+        rows,
+        cursor: 0,
+        inputs,
+        notice: None,
+    }
+}
+
+fn refresh_flow(
+    ui: &mut FlowUi,
+    dir: &Path,
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    steps: &HashMap<String, NextStep>,
+    config: Option<&ProfileConfig>,
+) {
+    let cursor = ui.cursor;
+    *ui = build_flow(dir, tree, infos, steps, config);
+    ui.cursor = cursor;
+    ui.clamp();
+}
+
+/// Centred modal that leaves the top bar and the yellow notice row uncovered.
+fn flow_rect(area: Rect) -> Rect {
+    let width = area.width.min(64);
+    let available = area.height.saturating_sub(2);
+    let height = available.min(20);
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + 2 + available.saturating_sub(height) / 2;
+    Rect::new(x, y, width, height)
+}
+
 struct CapabilitiesUi {
     id: Option<String>,
     label: String,
@@ -1441,16 +1512,27 @@ fn steps_for(
     dir: &Path,
     infos: &HashMap<String, SessionInfo>,
     config: Option<&ProfileConfig>,
-) -> HashMap<String, NextKind> {
-    let base = observe(dir);
+    previous: &HashMap<String, NextStep>,
+) -> HashMap<String, NextStep> {
+    let (base, _) = observe_with_status(dir);
     let fallback = ProfileConfig::default();
     infos
         .iter()
-        .map(|(id, info)| {
-            let mut inputs = base.clone();
-            inputs.agent_state = info.state.clone();
+        .filter_map(|(id, info)| {
             let plan = config.unwrap_or(&fallback).plan(Some(id));
-            (id.clone(), step_for(&inputs, &plan))
+            // An off profile has no step anywhere, including the title.
+            if !plan.enabled {
+                return None;
+            }
+            // A dead detector must not produce a new step: keep the last one.
+            if !info.alive {
+                if let Some(step) = previous.get(id) {
+                    return Some((id.clone(), step.clone()));
+                }
+            }
+            let mut inputs = filter_for_plan(&base, &plan);
+            inputs.agent_state = info.state.clone();
+            Some((id.clone(), next_workflow(&inputs)))
         })
         .collect()
 }
@@ -1460,7 +1542,7 @@ fn steps_for(
 /// per-second poll never pays for an extra git diff.
 #[derive(Default)]
 struct PickerFilterEvidence {
-    steps: HashMap<String, NextKind>,
+    steps: HashMap<String, NextStep>,
     workflows: HashMap<String, WorkflowState>,
     review: HashMap<String, ReviewStatus>,
     annotations: HashMap<String, AnnotationStatus>,
@@ -1472,7 +1554,7 @@ fn picker_evidence(
     dir: &Path,
     sessions: &[SessionInfo],
     config: Option<&ProfileConfig>,
-    steps: &HashMap<String, NextKind>,
+    steps: &HashMap<String, NextStep>,
     annotations: &HashMap<String, AnnotationStatus>,
     trace: &HashMap<String, TraceStatus>,
 ) -> PickerFilterEvidence {
@@ -1594,7 +1676,7 @@ fn picker_entries(
             entry.row.step = evidence
                 .steps
                 .get(&info.id)
-                .copied()
+                .map(|step| step.kind)
                 .unwrap_or(NextKind::Continue);
             entry.row.review = evidence
                 .review
@@ -1629,7 +1711,7 @@ async fn load_picker_entries(
     profile_config: Option<&ProfileConfig>,
     plain: bool,
     tokens: &Tokens,
-    steps: &HashMap<String, NextKind>,
+    steps: &HashMap<String, NextStep>,
     annotations: &HashMap<String, AnnotationStatus>,
     trace: &HashMap<String, TraceStatus>,
 ) -> Result<Vec<PickerEntry>> {
@@ -1664,7 +1746,7 @@ async fn open_picker(
     profile_config: Option<&ProfileConfig>,
     plain: bool,
     tokens: &Tokens,
-    steps: &HashMap<String, NextKind>,
+    steps: &HashMap<String, NextStep>,
     annotations: &HashMap<String, AnnotationStatus>,
     trace: &HashMap<String, TraceStatus>,
 ) -> Result<Option<Picker>> {
@@ -1699,7 +1781,7 @@ async fn open_picker_or_notice(
     profile_config: Option<&ProfileConfig>,
     plain: bool,
     tokens: &Tokens,
-    steps: &HashMap<String, NextKind>,
+    steps: &HashMap<String, NextStep>,
     annotations: &HashMap<String, AnnotationStatus>,
     trace: &HashMap<String, TraceStatus>,
 ) -> Result<()> {
@@ -2202,7 +2284,12 @@ pub async fn run_mux(
         .map(|(id, info)| (id.clone(), info.state.clone()))
         .collect();
     let mut trust = PanelTrust::new(&infos);
-    let mut steps = steps_for(&profile_dir, &infos, profile_config.as_ref());
+    let mut steps = steps_for(
+        &profile_dir,
+        &infos,
+        profile_config.as_ref(),
+        &HashMap::new(),
+    );
     let mut annotations = AnnotationWatcher::new(profile_dir.clone(), REVIEW_REFRESH);
     let mut annotation_status = annotations.current(
         Instant::now(),
@@ -2288,6 +2375,7 @@ pub async fn run_mux(
     let mut queue_ui: Option<QueueUi> = None;
     let mut broadcast_ui: Option<BroadcastUi> = None;
     let mut inbox_ui: Option<InboxUi> = None;
+    let mut flow_ui: Option<FlowUi> = None;
     let mut capabilities_ui: Option<CapabilitiesUi> = None;
     let mut output_ui: Option<OutputUi> = None;
     let mut cross_search_ui: Option<CrossSearchUi> = None;
@@ -2542,7 +2630,19 @@ pub async fn run_mux(
                     prev_states.insert(id, state);
                 }
                 trust.observe(&infos);
-                steps = steps_for(&profile_dir, &infos, profile_config.as_ref());
+                steps = steps_for(&profile_dir, &infos, profile_config.as_ref(), &steps);
+                if let Some(ui) = flow_ui.as_mut() {
+                    let notice = ui.notice.take();
+                    refresh_flow(
+                        ui,
+                        &profile_dir,
+                        &tree,
+                        &infos,
+                        &steps,
+                        profile_config.as_ref(),
+                    );
+                    ui.notice = notice;
+                }
                 annotation_status =
                     annotations.current(now, annotations_enabled(profile_config.as_ref()), None);
                 pane_annotations =
@@ -2941,6 +3041,67 @@ pub async fn run_mux(
                         }
                         if !close {
                             capabilities_ui = Some(ui);
+                        }
+                        continue;
+                    }
+                    if flow_ui.is_some() && !is_detach_chord(key) {
+                        let mut ui = flow_ui.take().expect("checked");
+                        let mut close = false;
+                        match key.code {
+                            KeyCode::Esc | KeyCode::Char('q') => close = true,
+                            KeyCode::Char('j') | KeyCode::Down => {
+                                ui.cursor = (ui.cursor + 1).min(ui.rows.len().saturating_sub(1));
+                            }
+                            KeyCode::Char('k') | KeyCode::Up => {
+                                ui.cursor = ui.cursor.saturating_sub(1);
+                            }
+                            KeyCode::Char('r') => {
+                                steps = steps_for(
+                                    &profile_dir,
+                                    &infos,
+                                    profile_config.as_ref(),
+                                    &steps,
+                                );
+                                refresh_flow(
+                                    &mut ui,
+                                    &profile_dir,
+                                    &tree,
+                                    &infos,
+                                    &steps,
+                                    profile_config.as_ref(),
+                                );
+                                ui.notice = Some("flujo actualizado".to_owned());
+                            }
+                            KeyCode::Char('y') => {
+                                if let Some(row) = ui.selected() {
+                                    match row.step.as_ref() {
+                                        Some(step) => {
+                                            match copy::write_clipboard(&flow::copy_block(step))
+                                                .await
+                                            {
+                                                Ok(()) => {
+                                                    ui.notice = Some(format!(
+                                                        "copiado: paso de {}",
+                                                        row.label
+                                                    ));
+                                                }
+                                                Err(error) => {
+                                                    ui.notice =
+                                                        Some(format!("no se pudo copiar: {error}"));
+                                                }
+                                            }
+                                        }
+                                        None => {
+                                            ui.notice = Some("sin paso que copiar".to_owned());
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        ui.clamp();
+                        if !close {
+                            flow_ui = Some(ui);
                         }
                         continue;
                     }
@@ -5582,6 +5743,34 @@ pub async fn run_mux(
                             palette = Some(Palette::new());
                             continue;
                         }
+                        MuxAction::Flow => {
+                            if picker.is_some()
+                                || help.open
+                                || copy.active
+                                || history_open
+                                || search.open
+                                || diff_open.is_some()
+                                || fan_compare.is_some()
+                                || queue_ui.is_some()
+                                || broadcast_ui.is_some()
+                                || inbox_ui.is_some()
+                                || capabilities_ui.is_some()
+                                || output_ui.is_some()
+                                || cross_search_ui.is_some()
+                                || rename.is_some()
+                                || flow_ui.is_some()
+                            {
+                                continue;
+                            }
+                            flow_ui = Some(build_flow(
+                                &profile_dir,
+                                &tree,
+                                &infos,
+                                &steps,
+                                profile_config.as_ref(),
+                            ));
+                            continue;
+                        }
                         MuxAction::Inbox => {
                             if picker.is_some()
                                 || help.open
@@ -6189,6 +6378,7 @@ pub async fn run_mux(
                         || pending_confirm.is_some()
                         || pending_pass.is_some()
                         || pending_save
+                        || flow_ui.is_some()
                     {
                         continue;
                     }
@@ -6577,6 +6767,7 @@ pub async fn run_mux(
                         || rename.is_some()
                         || diff_open.is_some()
                         || fan_compare.is_some()
+                        || flow_ui.is_some()
                     {
                         continue;
                     }
@@ -6840,7 +7031,7 @@ pub async fn run_mux(
                             annotation_severity,
                         ),
                         trace_marker(plain, pane_trace.get(&meta.id)),
-                        step_marker(plain, steps.get(&meta.id).copied()),
+                        step_marker(plain, steps.get(&meta.id).map(|step| step.kind)),
                         search_marker(&meta.id, search_pane.as_deref(), &search),
                         copy_marker_for(&meta.id, copy_pane.as_deref(), &copy),
                     );
@@ -6889,7 +7080,8 @@ pub async fn run_mux(
                 // The visible cursor is the focused pane's, at its viewport
                 // position. Never clamp it to the pane edge: that would draw a
                 // caret over text that has nothing to do with the child.
-                if picker.is_none() && pending_confirm.is_none() && !help.open {
+                if picker.is_none() && pending_confirm.is_none() && !help.open && flow_ui.is_none()
+                {
                     if let Some(rect) = rects.get(focused) {
                         let pane = &panes[focused];
                         let inner = pane_area(*rect);
@@ -8302,6 +8494,105 @@ pub async fn run_mux(
                     }
                 }
 
+                if let Some(ui) = &flow_ui {
+                    let rect = flow_rect(area);
+                    if rect.width >= 4 && rect.height >= 3 {
+                        frame.render_widget(Clear, rect);
+                        let inner_width = rect.width.saturating_sub(2);
+                        let start_y = rect.y + 1;
+                        let footer_y = rect.y + rect.height - 1;
+                        let title = format!(
+                            "flujo · {}/{}",
+                            tree.workspaces[tree.active].name,
+                            tree.tab().name
+                        );
+                        frame.render_widget(
+                            Block::default()
+                                .borders(Borders::ALL)
+                                .border_style(Style::default().fg(Color::Cyan))
+                                .title(title),
+                            rect,
+                        );
+                        let focused_id = tree
+                            .tab()
+                            .state
+                            .panes
+                            .get(tree.tab().state.focused)
+                            .map(|pane| pane.id.as_str());
+                        let shown = ui.rows.len().min(flow::MAX_ROWS);
+                        let offset = ui.cursor.saturating_sub(shown.saturating_sub(1));
+                        for (row_offset, row) in ui.rows.iter().skip(offset).take(shown).enumerate()
+                        {
+                            let marker = if Some(row.id.as_str()) == focused_id {
+                                "● "
+                            } else {
+                                "  "
+                            };
+                            let text = format!(
+                                "{marker}{}",
+                                flow::row_text(row, usize::from(inner_width).saturating_sub(2))
+                            );
+                            let mut style = Style::default().fg(Color::Gray);
+                            if offset + row_offset == ui.cursor {
+                                style = style.add_modifier(Modifier::REVERSED);
+                            }
+                            frame.render_widget(
+                                Paragraph::new(text).style(style),
+                                Rect::new(rect.x + 1, start_y + row_offset as u16, inner_width, 1),
+                            );
+                        }
+                        let mut next_y = start_y + shown as u16;
+                        let hidden = ui.rows.len().saturating_sub(shown);
+                        if hidden > 0 {
+                            frame.render_widget(
+                                Paragraph::new(format!("+{hidden}"))
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, next_y, inner_width, 1),
+                            );
+                            next_y += 1;
+                        }
+                        if let Some(row) = ui.selected() {
+                            let fallback = ProfileConfig::default();
+                            let plan = profile_config
+                                .as_ref()
+                                .unwrap_or(&fallback)
+                                .plan(Some(row.id.as_str()));
+                            let state = infos
+                                .get(&row.id)
+                                .map(|info| info.state.as_str())
+                                .unwrap_or("");
+                            let inputs = ui.inputs.get(&row.id).cloned().unwrap_or_default();
+                            for line in flow::detail_lines(row, &inputs, state, &plan.label()) {
+                                if next_y >= footer_y {
+                                    break;
+                                }
+                                frame.render_widget(
+                                    Paragraph::new(line).style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, next_y, inner_width, 1),
+                                );
+                                next_y += 1;
+                            }
+                        }
+                        if rect.height >= 2 {
+                            if let Some(notice) = &ui.notice {
+                                frame.render_widget(
+                                    Paragraph::new(notice.as_str())
+                                        .alignment(Alignment::Center)
+                                        .style(Style::default().fg(Color::Yellow)),
+                                    Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                                );
+                            } else {
+                                frame.render_widget(
+                                    Paragraph::new(flow::footer(usize::from(inner_width)))
+                                        .alignment(Alignment::Center)
+                                        .style(Style::default().fg(Color::Gray)),
+                                    Rect::new(rect.x + 1, footer_y, inner_width, 1),
+                                );
+                            }
+                        }
+                    }
+                }
+
                 if let Some(ui) = &inbox_ui {
                     let rect = help_rect(area, 14);
                     frame.render_widget(Clear, rect);
@@ -9204,6 +9495,40 @@ mod tests {
             worktree: delegated.then(|| PathBuf::from("C:/repo-harpe-t1")),
             repo: delegated.then(|| PathBuf::from("C:/repo")),
         }
+    }
+
+    #[test]
+    fn steps_skip_off_profiles_and_keep_dead_steps() {
+        let dir = std::env::temp_dir().join(format!(
+            "harpe-mux-steps-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp");
+        let mut off = session_info("a", false);
+        off.alive = true;
+        let mut dead = session_info("b", false);
+        dead.alive = false;
+        let infos = HashMap::from([("a".to_owned(), off), ("b".to_owned(), dead)]);
+        let config = ProfileConfig {
+            panels: std::collections::BTreeMap::from([("a".to_owned(), PanelMode::Off)]),
+            ..ProfileConfig::default()
+        };
+        let previous_step = next_workflow(&WorkflowInputs::default());
+        let previous = HashMap::from([("b".to_owned(), previous_step.clone())]);
+
+        let steps = steps_for(&dir, &infos, Some(&config), &previous);
+
+        assert!(!steps.contains_key("a"), "an off profile has no step");
+        assert_eq!(
+            steps.get("b"),
+            Some(&previous_step),
+            "a dead panel keeps it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

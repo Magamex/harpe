@@ -9,7 +9,21 @@ use harpe_server::session::SessionInfo;
 use harpe_tui::mux::{MuxAction, Prefix};
 use harpe_tui::notices::{notice_text, DecisionNotices, MAX_DECISION_NOTICES};
 use harpe_tui::workspaces::{parse_tab_spec, Workspaces};
-use harpe_workflow::NextKind;
+use harpe_workflow::{NextKind, NextStep, WorkflowState};
+
+fn step(kind: NextKind) -> NextStep {
+    NextStep {
+        schema: "harpe-workflow-next/v1".to_owned(),
+        state: WorkflowState::Working,
+        rule: "default",
+        kind,
+        label: kind.label(),
+        command: "",
+        prompt: String::new(),
+        automatic: false,
+        human_decision: kind.is_human(),
+    }
+}
 
 fn info(id: &str, needs_decision: bool, alive: bool) -> SessionInfo {
     SessionInfo {
@@ -74,10 +88,10 @@ fn a_file_decision_pages_without_a_detector_flag() {
     let mut notices = DecisionNotices::default();
     let infos = snapshot(vec![info("s2", false, true)]);
     let mut steps = HashMap::new();
-    steps.insert("s2".to_owned(), NextKind::Decide);
+    steps.insert("s2".to_owned(), step(NextKind::Decide));
 
     assert_eq!(notices.observe(&infos, &steps).len(), 1);
-    steps.insert("s2".to_owned(), NextKind::Continue);
+    steps.insert("s2".to_owned(), step(NextKind::Continue));
     assert!(notices.observe(&infos, &steps).is_empty());
 }
 

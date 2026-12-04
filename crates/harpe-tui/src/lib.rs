@@ -17,6 +17,7 @@ pub mod diff_annotations;
 pub mod diff_overlay;
 pub mod fan;
 pub mod fanout;
+pub mod flow;
 pub mod help;
 pub mod history;
 pub mod inbox;

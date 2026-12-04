@@ -40,6 +40,8 @@ pub enum MuxAction {
     Broadcast,
     /// Prefix + I: pending-work inbox across all workspaces and tabs.
     Inbox,
+    /// Prefix + e: valid next step per panel of the active tab.
+    Flow,
     /// Prefix + K: capabilities of the focused panel.
     Capabilities,
     /// Prefix + Y: cycle trust level of the focused delegated panel.
@@ -215,6 +217,7 @@ impl Prefix {
                 KeyCode::Char('i') => MuxAction::Queue,
                 KeyCode::Char('B') => MuxAction::Broadcast,
                 KeyCode::Char('I') => MuxAction::Inbox,
+                KeyCode::Char('e') => MuxAction::Flow,
                 KeyCode::Char('K') => MuxAction::Capabilities,
                 KeyCode::Char('Y') => MuxAction::TrustLevel,
                 KeyCode::Char('O') => MuxAction::Output,

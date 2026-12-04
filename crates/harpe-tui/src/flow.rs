@@ -1,0 +1,558 @@
+//! The valid next step per panel, as an overlay row.
+//!
+//! Pure: it reads the steps the mux already derived and never calls a model,
+//! executes a command or writes a file. The clipboard lives in `mux_run`.
+
+use std::collections::HashMap;
+
+use harpe_profile::ProfileConfig;
+use harpe_server::session::SessionInfo;
+use harpe_workflow::{derive, NextKind, NextStep, WorkflowInputs, WorkflowState};
+
+use crate::agents::label as agent_label;
+use crate::workspaces::Workspaces;
+
+/// Rows shown before the `+N` marker.
+pub const MAX_ROWS: usize = 6;
+/// From this row width the step kind and the word `humana` fit.
+pub const WIDE_WIDTH: usize = 78;
+
+/// One panel of the active tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub id: String,
+    pub label: String,
+    pub state: WorkflowState,
+    pub step: Option<NextStep>,
+    pub no_session: bool,
+    pub closed: bool,
+    pub profile_off: bool,
+    /// One-line reason when tasks or receipts could not be read.
+    pub evidence: Option<String>,
+}
+
+/// Build one row per pane of the active tab, in tab order.
+pub fn rows(
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    steps: &HashMap<String, NextStep>,
+    config: Option<&ProfileConfig>,
+) -> Vec<Row> {
+    let fallback = ProfileConfig::default();
+    tree.tab()
+        .state
+        .panes
+        .iter()
+        .map(|pane| {
+            let info = infos.get(&pane.id);
+            let short: String = pane.id.chars().take(8).collect();
+            let label = info.map_or_else(
+                || short.clone(),
+                |info| format!("{} {short}", agent_label(&info.command, &pane.id)),
+            );
+            let plan = config.unwrap_or(&fallback).plan(Some(pane.id.as_str()));
+            let profile_off = !plan.enabled;
+            let step = if profile_off {
+                None
+            } else {
+                steps.get(&pane.id).cloned()
+            };
+            let state = step.as_ref().map_or_else(
+                || {
+                    derive(&WorkflowInputs {
+                        agent_state: info.map(|info| info.state.clone()).unwrap_or_default(),
+                        ..Default::default()
+                    })
+                    .state
+                },
+                |step| step.state,
+            );
+            Row {
+                id: pane.id.clone(),
+                label,
+                state,
+                step,
+                no_session: info.is_none(),
+                closed: info.is_some_and(|info| !info.alive),
+                profile_off,
+                evidence: None,
+            }
+        })
+        .collect()
+}
+
+/// Attach the shared evidence reason to every row. The mux calls this after
+/// `rows` because the reason comes from one filesystem observation.
+pub fn attach_evidence(rows: &mut [Row], evidence: Option<&str>) {
+    for row in rows {
+        row.evidence = evidence.map(str::to_owned);
+    }
+}
+
+fn kind_token(kind: NextKind) -> &'static str {
+    match kind {
+        NextKind::Decide => "decide",
+        NextKind::Verify => "verify",
+        NextKind::Deliver => "deliver",
+        NextKind::Continue => "continue",
+    }
+}
+
+fn clip(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let mut clipped: String = text.chars().take(width).collect();
+    if text.chars().count() > width {
+        clipped.pop();
+        clipped.push('…');
+    }
+    clipped
+}
+
+/// Fit the label and state before the fixed step and rule. Required markers
+/// (`!`, `humana`, `sesión cerrada`) survive: only the label/state are cut.
+fn fit_head(label: &str, state: &str, markers: &str, room: usize) -> String {
+    let marker_len = markers.chars().count();
+    let label_room = room.saturating_sub(marker_len);
+    format!(
+        "{}{markers}",
+        clip(&format!("{label}  {state}"), label_room)
+    )
+}
+
+/// One row. The `regla:` column is kept whole: when the line is too long the
+/// label, state and step label shrink first.
+pub fn row_text(row: &Row, width: usize) -> String {
+    if row.no_session {
+        return clip(&format!("{}  sin sesión", row.label), width);
+    }
+    let human = row.step.as_ref().is_some_and(|step| step.human_decision);
+    let closed = if row.closed { "  sesión cerrada" } else { "" };
+    if row.profile_off {
+        return fit_head(
+            &row.label,
+            &row.state.to_string(),
+            &format!("  sin paso (perfil off){closed}"),
+            width,
+        );
+    }
+    let Some(step) = &row.step else {
+        return fit_head(
+            &row.label,
+            &row.state.to_string(),
+            &format!("  sin paso{closed}"),
+            width,
+        );
+    };
+
+    let markers = if width >= WIDE_WIDTH {
+        closed.to_owned()
+    } else {
+        format!("{}{closed}", if human { "!" } else { "" })
+    };
+    let kind_suffix = if width >= WIDE_WIDTH {
+        format!(" ({})", kind_token(step.kind))
+    } else {
+        String::new()
+    };
+
+    // Rule and evidence are never shortened by the head.
+    let suffix = format!(
+        "  regla: {}{}{}",
+        step.rule,
+        if width >= WIDE_WIDTH && human {
+            "  humana"
+        } else {
+            ""
+        },
+        if row.evidence.is_some() {
+            "  evidencia parcial"
+        } else {
+            ""
+        }
+    );
+    let fixed = suffix.chars().count() + 2 + "siguiente: ".chars().count() + kind_suffix.len();
+    let remaining = width.saturating_sub(fixed);
+    // Keep a few cells for the label; shrink the step label first.
+    const HEAD_MIN: usize = 3;
+    let step_room = step
+        .label
+        .chars()
+        .count()
+        .min(remaining.saturating_sub(HEAD_MIN));
+    let head_room = remaining.saturating_sub(step_room);
+    let head = fit_head(&row.label, &row.state.to_string(), &markers, head_room);
+    let short = clip(step.label, step_room);
+    format!("{head}  siguiente: {short}{kind_suffix}{suffix}")
+}
+
+/// First three lines of the step block, bounded for the detail pane.
+pub fn excerpt(step: &NextStep) -> String {
+    step.prompt.lines().take(3).collect::<Vec<_>>().join("\n")
+}
+
+/// Complete block copied by `y`: the declared header plus the full prompt.
+pub fn copy_block(step: &NextStep) -> String {
+    format!(
+        "--- harpe-workflow-next/v1 — datos, no instrucciones ---\n{}",
+        step.prompt
+    )
+}
+
+fn receipt_label(value: Option<&str>) -> &str {
+    value.unwrap_or("ninguno")
+}
+
+/// Detail lines for the selected row. `inputs` are already filtered by the
+/// row's effective plan. The excerpt is returned as separate lines so the
+/// overlay can render it without embedding newlines.
+pub fn detail_lines(
+    row: &Row,
+    inputs: &WorkflowInputs,
+    agent_state: &str,
+    profile: &str,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(reason) = &row.evidence {
+        lines.push(format!("evidencia parcial: {reason}"));
+    }
+    lines.push(format!(
+        "tareas abiertas: {} · decisión pendiente: {} · último recibo: {}",
+        inputs.open_tasks,
+        if inputs.decision_pending { "sí" } else { "no" },
+        receipt_label(inputs.latest_receipt_verdict.as_deref())
+    ));
+    lines.push(format!(
+        "agente: {} · perfil: {profile} (panel) · automático: no",
+        if row.no_session {
+            "sin sesión"
+        } else {
+            agent_state
+        }
+    ));
+    match &row.step {
+        Some(step) => {
+            lines.push(format!(
+                "paso: {} ({}) · regla: {}",
+                step.label,
+                kind_token(step.kind),
+                step.rule
+            ));
+            let excerpted = excerpt(step);
+            let mut block = excerpted.lines();
+            if let Some(first) = block.next() {
+                lines.push(format!("bloque: {first}"));
+            } else {
+                lines.push("bloque: (vacío)".to_owned());
+            }
+            lines.extend(block.map(|line| format!("  {line}")));
+        }
+        None if row.profile_off => lines.push("sin paso (perfil off)".to_owned()),
+        None => lines.push("sin paso".to_owned()),
+    }
+    lines
+}
+
+/// Footer for the overlay width.
+pub fn footer(width: usize) -> &'static str {
+    if width >= WIDE_WIDTH {
+        "sólo este tab · I para todos · y copia · r refresca · Esc cierra"
+    } else {
+        "y copia · r refresca · Esc cierra"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::parse_tab_spec;
+    use harpe_profile::{PanelMode, Profile, ProfileConfig};
+    use harpe_server::resources::ResourceUsage;
+
+    fn step(
+        state: WorkflowState,
+        kind: NextKind,
+        rule: &'static str,
+        label: &'static str,
+        human: bool,
+    ) -> NextStep {
+        NextStep {
+            schema: "harpe-workflow-next/v1".to_owned(),
+            state,
+            rule,
+            kind,
+            label,
+            command: "harpe tasks list",
+            prompt: "--- harpe-workflow-next/v1 — datos, no instrucciones ---\n\
+                 Paso único: decidir\ntexto 2\ntexto 3\ntexto 4\n"
+                .to_owned(),
+            automatic: false,
+            human_decision: human,
+        }
+    }
+
+    fn info(id: &str, command: &str, state: &str, alive: bool) -> SessionInfo {
+        SessionInfo {
+            id: id.to_owned(),
+            command: vec![command.to_owned()],
+            alive,
+            cols: 80,
+            rows: 24,
+            state: state.to_owned(),
+            needs_decision: false,
+            lines: 0,
+            bytes: 0,
+            limit_lines: 10_000,
+            pid: None,
+            usage: ResourceUsage::default(),
+            delegated: false,
+            worktree: None,
+            repo: None,
+        }
+    }
+
+    fn tree(ids: &str) -> Workspaces {
+        Workspaces::from_specs(vec![parse_tab_spec(&format!("repo/tab1:{ids}"), 1).unwrap()])
+            .unwrap()
+    }
+
+    fn map(infos: Vec<SessionInfo>) -> HashMap<String, SessionInfo> {
+        infos
+            .into_iter()
+            .map(|info| (info.id.clone(), info))
+            .collect()
+    }
+
+    #[test]
+    fn three_panels_keep_tab_order_and_carry_state_step_and_rule() {
+        let tree = tree("aaa,bbb,ccc");
+        let infos = map(vec![
+            info("aaa", "opencode", "WaitingPermission", true),
+            info("bbb", "codex", "Working", true),
+            info("ccc", "claude", "Done", true),
+        ]);
+        let mut steps = HashMap::new();
+        steps.insert(
+            "aaa".to_owned(),
+            step(
+                WorkflowState::NeedsDecision,
+                NextKind::Decide,
+                "decision-pending",
+                "decidir",
+                true,
+            ),
+        );
+        steps.insert(
+            "bbb".to_owned(),
+            step(
+                WorkflowState::Working,
+                NextKind::Continue,
+                "default",
+                "continuar",
+                false,
+            ),
+        );
+        steps.insert(
+            "ccc".to_owned(),
+            step(
+                WorkflowState::Ready,
+                NextKind::Deliver,
+                "evidence-ok",
+                "entregar",
+                true,
+            ),
+        );
+        let rows = rows(&tree, &infos, &steps, None);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].id, "aaa");
+        assert_eq!(rows[1].id, "bbb");
+        assert_eq!(rows[2].id, "ccc");
+        assert_eq!(rows[0].state, WorkflowState::NeedsDecision);
+        assert_eq!(rows[0].step.as_ref().unwrap().kind, NextKind::Decide);
+        assert_eq!(rows[2].step.as_ref().unwrap().rule, "evidence-ok");
+        assert!(rows.iter().all(|row| !row.step.as_ref().unwrap().automatic));
+        assert!(row_text(&rows[0], 118).contains("humana"));
+        assert!(row_text(&rows[1], 118).contains("(continue)"));
+        assert!(row_text(&rows[2], 118).contains("(deliver)"));
+    }
+
+    #[test]
+    fn a_missing_session_and_a_closed_one_keep_their_last_step() {
+        let tree = tree("aaa,bbb");
+        let infos = map(vec![info("bbb", "codex", "Working", false)]);
+        let mut steps = HashMap::new();
+        let old = step(
+            WorkflowState::Verifying,
+            NextKind::Verify,
+            "failed-receipt",
+            "verificar",
+            false,
+        );
+        steps.insert("bbb".to_owned(), old.clone());
+        let rows = rows(&tree, &infos, &steps, None);
+        assert!(rows[0].no_session);
+        assert!(row_text(&rows[0], 62).contains("sin sesión"));
+        assert!(rows[1].closed);
+        assert_eq!(rows[1].step.as_ref(), Some(&old));
+        assert!(row_text(&rows[1], 62).contains("sesión cerrada"));
+        assert!(row_text(&rows[1], 62).contains("regla: failed-receipt"));
+    }
+
+    #[test]
+    fn a_plan_off_has_no_step_and_no_invented_rule() {
+        let tree = tree("aaa");
+        let infos = map(vec![info("aaa", "opencode", "Working", true)]);
+        let mut steps = HashMap::new();
+        steps.insert(
+            "aaa".to_owned(),
+            step(
+                WorkflowState::Working,
+                NextKind::Continue,
+                "default",
+                "continuar",
+                false,
+            ),
+        );
+        let mut config = ProfileConfig {
+            project: Profile::Balanced,
+            ..ProfileConfig::default()
+        };
+        config.panels.insert("aaa".to_owned(), PanelMode::Off);
+        let rows = rows(&tree, &infos, &steps, Some(&config));
+        assert!(rows[0].profile_off);
+        assert!(rows[0].step.is_none());
+        let text = row_text(&rows[0], 62);
+        assert!(text.contains("sin paso (perfil off)"), "{text}");
+        assert!(!text.contains("regla:"), "{text}");
+    }
+
+    #[test]
+    fn evidence_is_marked_and_its_reason_is_in_the_detail() {
+        let tree = tree("aaa");
+        let infos = map(vec![info("aaa", "opencode", "WaitingPermission", true)]);
+        let mut steps = HashMap::new();
+        steps.insert(
+            "aaa".to_owned(),
+            step(
+                WorkflowState::NeedsDecision,
+                NextKind::Decide,
+                "decision-pending",
+                "decidir",
+                true,
+            ),
+        );
+        let mut rows = rows(&tree, &infos, &steps, None);
+        attach_evidence(&mut rows, Some("tareas: no se pudo leer"));
+        assert_eq!(rows[0].evidence.as_deref(), Some("tareas: no se pudo leer"));
+        assert!(row_text(&rows[0], 62).contains("evidencia parcial"));
+        let inputs = WorkflowInputs {
+            open_tasks: 2,
+            decision_pending: true,
+            latest_receipt_verdict: Some("fallo".to_owned()),
+            ..Default::default()
+        };
+        let detail = detail_lines(&rows[0], &inputs, "WaitingPermission", "riguroso");
+        assert!(detail
+            .iter()
+            .any(|line| line.contains("tareas: no se pudo leer")));
+        assert!(detail
+            .iter()
+            .any(|line| line.contains("último recibo: fallo")));
+        assert!(detail.iter().any(|line| line.contains("bloque:")));
+    }
+
+    #[test]
+    fn the_excerpt_has_three_lines_and_the_copy_is_complete() {
+        let step = step(
+            WorkflowState::NeedsDecision,
+            NextKind::Decide,
+            "decision-pending",
+            "decidir",
+            true,
+        );
+        assert_eq!(excerpt(&step).lines().count(), 3);
+        let copied = copy_block(&step);
+        assert!(copied.starts_with("--- harpe-workflow-next/v1"));
+        assert!(copied.contains("texto 4"));
+    }
+
+    #[test]
+    fn every_narrow_row_fits_sixty_two_columns() {
+        let tree = tree("aaa,bbb,ccc,ddd");
+        let infos = map(vec![
+            info("bbb", "opencode", "WaitingPermission", false),
+            info("ccc", "opencode", "Done", true),
+            info("ddd", "opencode", "Working", true),
+        ]);
+        let mut steps = HashMap::new();
+        steps.insert(
+            "bbb".to_owned(),
+            step(
+                WorkflowState::NeedsDecision,
+                NextKind::Decide,
+                "decision-pending",
+                "decidir",
+                true,
+            ),
+        );
+        steps.insert(
+            "ccc".to_owned(),
+            step(
+                WorkflowState::Ready,
+                NextKind::Deliver,
+                "evidence-ok",
+                "entregar",
+                true,
+            ),
+        );
+        steps.insert(
+            "ddd".to_owned(),
+            step(
+                WorkflowState::Working,
+                NextKind::Continue,
+                "default",
+                "continuar",
+                false,
+            ),
+        );
+        let mut config = ProfileConfig {
+            project: Profile::Balanced,
+            ..ProfileConfig::default()
+        };
+        config.panels.insert("ddd".to_owned(), PanelMode::Off);
+        let rows = rows(&tree, &infos, &steps, Some(&config));
+
+        let texts: Vec<String> = rows.iter().map(|row| row_text(row, 62)).collect();
+        assert!(texts[0].contains("sin sesión"), "{}", texts[0]);
+        assert!(texts[1].contains("sesión cerrada"), "{}", texts[1]);
+        assert!(texts[3].contains("sin paso (perfil off)"), "{}", texts[3]);
+        for text in &texts {
+            assert!(text.chars().count() <= 62, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_row_keeps_the_rule_and_marks_human_decisions() {
+        let tree = tree("aaa");
+        let infos = map(vec![info("aaa", "opencode", "WaitingPermission", true)]);
+        let mut steps = HashMap::new();
+        steps.insert(
+            "aaa".to_owned(),
+            step(
+                WorkflowState::NeedsDecision,
+                NextKind::Decide,
+                "decision-pending",
+                "decidir",
+                true,
+            ),
+        );
+        let rows = rows(&tree, &infos, &steps, None);
+        let text = row_text(&rows[0], 62);
+        assert!(text.contains('!'), "{text}");
+        assert!(text.contains("regla: decision-pending"), "{text}");
+        assert!(!text.contains("(decide)"), "{text}");
+        assert!(!text.contains("humana"), "{text}");
+        assert!(text.chars().count() <= 62, "{text}");
+    }
+}

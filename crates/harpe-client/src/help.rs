@@ -166,7 +166,7 @@ pub fn mux_help_lines(prefix: &str) -> Vec<String> {
         " s guardar layout · : paleta".to_owned(),
         " g decisión · h historial · G diff · L ruta:línea".to_owned(),
         " C comparar · i cola · B difundir".to_owned(),
-        " I bandeja · K capacidades · Y confianza".to_owned(),
+        " e flujo · I bandeja · K capacidades · Y confianza".to_owned(),
         " O salida · X buscar en el tab · Z zoom · H relevo".to_owned(),
         "Salida".to_owned(),
         " d desadjuntar · q · Esc salir".to_owned(),
