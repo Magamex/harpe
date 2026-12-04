@@ -2041,5 +2041,33 @@ CLI `providers`, sin `label`, se lee una vez al arrancar el mux, los hostnames
 no se resuelven y la detección de secretos es heurística. Verificado y
 commiteado en `4905f30` + fixes `fb54c75`/`b4fbfdf`.
 
-La 0.2.0 queda con 30 piezas y 142 targets. Siguiente paso: O3 (RDD: congelar,
-revisar y acusar); publicar sigue esperando remote + gh auth.
+Centésimo trigésimo cuarto slice del flujo propio implementado: RDD congelar y
+acusar (`docs/decisions/0151`). `harpe review freeze --approve` escribe
+`.harpe/reviews/<candidate>.json` (`harpe-review-freeze/v1`) con candidato,
+nivel, lentes, checks, archivos, rutas y fecha UTC; sin `--approve` no escribe y
+un HEAD limpio da `HEAD limpio: no hay candidato que congelar`. Es
+content-addressed: el mismo candidato reescribe el mismo archivo y otro diff crea
+otro. `harpe review ack --candidate <sha> --approve` escribe `<sha>.ack.json`
+(`harpe-review-ack/v1`) con `human: true`, nivel, `findings`
+(`count`/`high`/`medium`/`low`) y nota opcional de hasta 200 caracteres; exige
+el freeze y que el hash siga siendo el candidato actual, y un acuse copiado a
+otro hash se ignora. `.harpe/`, `.harpe-delegation.md` y
+`.harpe-annotations.md` nunca son candidatos, tampoco con `--path`. El binding usa
+`review_on`,
+`current_candidate`, `receipt_candidate` y `ack`: un recibo de otro diff da
+`evidence-stale` → `verificando`, sin recibo da `evidence-missing`, un recibo
+`ok` sin tareas ni acuse da `ack-required` → `necesita decisión`/`acusar`, y con
+acuse da `listo`; `listo` exige acuse también en nivel pasivo y `minimo` queda
+en `working`. O3a es CLI: el mux todavía no exige acuse
+(`current_candidate = None`)
+y O3b llevará el candidato por panel a `e`. Tests `harpe-review` 11/11 (7 de
+`rdd`), `harpe-workflow` 13/13, `rdd` 6/6, lib 211/211, targets de 142 a 143 y
+`verify-all` 143/143. PTY: A `46f945bd…` con doble freeze idéntico, HEAD limpio
+sin candidato, acuse de A → `listo`; B `9c807eb9…` → `evidence-stale`; acuse
+copiado a B ignorado; `minimo` → `working`; `.harpe` presente o ausente dan el
+mismo candidato. Límites: el acuse no es firma ni prueba de revisión, no hay
+commit/push/checks/modelo, no se acepta hash corto y O3b sigue pendiente.
+Verificado y commiteado en `d81f7c8` y `17eed10`.
+
+La 0.2.0 queda con 31 piezas y 143 targets. Siguiente paso: O3b (candidato por
+panel en el cockpit); publicar sigue esperando remote + gh auth.
