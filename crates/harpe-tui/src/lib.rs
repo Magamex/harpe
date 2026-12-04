@@ -33,6 +33,7 @@ pub mod palette;
 pub mod panel_trust;
 pub mod picker;
 pub mod queue;
+pub mod ratios_store;
 pub mod relay;
 pub mod rename;
 pub mod render;

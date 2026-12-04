@@ -249,6 +249,124 @@ pub fn compute_layout_with(
     }
 }
 
+/// Axis of an internal divider: `X` separates columns, `Y` separates rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DividerAxis {
+    X,
+    Y,
+}
+
+/// A draggable internal edge. `index` is the first slot of the pair it moves
+/// and `boundary` is the first cell of the second slot (an x or a y).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Divider {
+    pub axis: DividerAxis,
+    pub index: usize,
+    pub boundary: u16,
+}
+
+/// Two-cell hit zone around an internal divider. `tiled`, a single pane and
+/// points outside the body have no divider; the outer border is never one.
+pub fn divider_at(
+    mode: LayoutMode,
+    body: Rect,
+    count: usize,
+    point: (u16, u16),
+) -> Option<Divider> {
+    divider_at_with(mode, body, count, None, point)
+}
+
+/// Same as `divider_at`, but over the exact rects a split produces. The plain
+/// variant is enough for tests and for a tab without ratios.
+pub fn divider_at_with(
+    mode: LayoutMode,
+    body: Rect,
+    count: usize,
+    split: Option<&Split>,
+    point: (u16, u16),
+) -> Option<Divider> {
+    if count < 2 || mode == LayoutMode::Tiled {
+        return None;
+    }
+    let (x, y) = point;
+    if x < body.x || y < body.y || x >= body.right() || y >= body.bottom() {
+        return None;
+    }
+    let rects = compute_layout_with(mode, body, count, split);
+    if rects.len() != count {
+        return None;
+    }
+    match mode {
+        LayoutMode::EvenHorizontal | LayoutMode::MainHorizontal => {
+            let last = if mode == LayoutMode::MainHorizontal {
+                1
+            } else {
+                count - 1
+            };
+            for (index, rect) in rects.iter().enumerate().take(last) {
+                let boundary = rect.right();
+                if boundary > body.x
+                    && boundary < body.right()
+                    && (x == boundary || x + 1 == boundary)
+                {
+                    return Some(Divider {
+                        axis: DividerAxis::X,
+                        index,
+                        boundary,
+                    });
+                }
+            }
+        }
+        LayoutMode::EvenVertical | LayoutMode::MainVertical => {
+            let last = if mode == LayoutMode::MainVertical {
+                1
+            } else {
+                count - 1
+            };
+            for (index, rect) in rects.iter().enumerate().take(last) {
+                let boundary = rect.bottom();
+                if boundary > body.y
+                    && boundary < body.bottom()
+                    && (y == boundary || y + 1 == boundary)
+                {
+                    return Some(Divider {
+                        axis: DividerAxis::Y,
+                        index,
+                        boundary,
+                    });
+                }
+            }
+        }
+        LayoutMode::Tiled => return None,
+    }
+    None
+}
+
+/// Moves `delta` cells between `sizes[index]` and `sizes[index + 1]`, keeping
+/// both at `min` or more and the pair total unchanged. Returns whether any
+/// cell moved; a pair shorter than `2 * min` never moves.
+pub fn resize_pair(sizes: &mut [u16], index: usize, delta: i32, min: u16) -> bool {
+    let Some(&left) = sizes.get(index) else {
+        return false;
+    };
+    let Some(&right) = sizes.get(index + 1) else {
+        return false;
+    };
+    let total = u32::from(left) + u32::from(right);
+    if total < u32::from(min) * 2 {
+        return false;
+    }
+    let low = i64::from(min);
+    let high = i64::from(total) - low;
+    let target = (i64::from(left) + i64::from(delta)).clamp(low, high);
+    if target == i64::from(left) {
+        return false;
+    }
+    sizes[index] = target as u16;
+    sizes[index + 1] = (total - target as u32) as u16;
+    true
+}
+
 /// Size advertised to a live child. Narrow panes clip the viewport instead of
 /// forcing the TUI to redraw at an unreadable width.
 pub const MIN_PTY_COLS: u16 = 40;
@@ -278,9 +396,22 @@ pub fn visible_rects(
     count: usize,
     zoom: Option<usize>,
 ) -> Vec<(usize, Rect)> {
+    visible_rects_with(mode, area, count, None, zoom)
+}
+
+/// Same as `visible_rects`, but the zoomed-out layout honors the tab's split.
+/// The render, the titles and the PTY resize all derive from this list, so a
+/// missing split here would draw even geometry while the bar showed other sizes.
+pub fn visible_rects_with(
+    mode: LayoutMode,
+    area: Rect,
+    count: usize,
+    split: Option<&Split>,
+    zoom: Option<usize>,
+) -> Vec<(usize, Rect)> {
     match zoom {
         Some(index) if index < count => vec![(index, area)],
-        _ => compute_layout(mode, area, count)
+        _ => compute_layout_with(mode, area, count, split)
             .into_iter()
             .enumerate()
             .collect(),

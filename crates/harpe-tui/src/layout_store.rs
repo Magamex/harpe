@@ -156,6 +156,9 @@ pub fn retain_live(tree: &mut Workspaces, live: &HashSet<String>) -> usize {
         for tab in &mut workspace.tabs {
             let before = tab.state.panes.len();
             tab.state.panes.retain(|pane| live.contains(&pane.id));
+            if tab.state.panes.len() != before {
+                tab.state.split = None;
+            }
             removed += before.saturating_sub(tab.state.panes.len());
             tab.state.focused = tab
                 .state

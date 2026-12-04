@@ -66,7 +66,9 @@ use crate::input::{
     focus_to_bytes, is_ignored, key_to_bytes, mouse_to_bytes, paste_to_bytes, wheel_action,
     WheelAction, WHEEL_LINES,
 };
-use crate::layout::{pty_size, LayoutMode};
+use crate::layout::{
+    divider_at_with, pty_size, resize_pair, Divider, DividerAxis, LayoutMode, Split,
+};
 use crate::layout_store::{self, FILE_NAME};
 use crate::memory::{preview as memory_preview, with_memory};
 use crate::message::{self, KeyResult};
@@ -86,6 +88,7 @@ use crate::picker::{
     PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
 use crate::queue::{self, Drain, Queue};
+use crate::ratios_store;
 use crate::relay::{self, RelayInput};
 use crate::rename::{RenameForm, RenameTarget};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
@@ -933,14 +936,42 @@ fn save_panel_mode(
     Ok(config.plan(Some(id)).label())
 }
 
-/// Persist the client-side layout through the same guardrail used by profiles.
-/// The file holds session ids, names, focus and layout: no tokens or content.
-fn save_layout(dir: &Path, tree: &Workspaces) -> Result<PathBuf> {
-    let relative = layout_store::path(dir);
+/// In-progress border drag. The sizes are frozen when the threshold is crossed
+/// so repeated drag events stay anchored to the same geometry.
+struct Resize {
+    divider: Divider,
+    start: (u16, u16),
+    active: bool,
+    sizes: Option<Vec<u16>>,
+}
+
+/// Persist the client-side layout and ratios through the same guardrail used by
+/// profiles. The files hold session ids, names, focus, layout and ratios: no
+/// tokens or content. A ratios failure does not discard the layout that was
+/// already written; the notice says which half failed.
+fn save_layout(dir: &Path, tree: &Workspaces) -> Result<String> {
+    {
+        let relative = layout_store::path(dir);
+        let repo = std::env::current_dir()?;
+        let check = harpe_guard::require_safe(&repo, &relative, false)?;
+        let _backup = harpe_guard::backup(&check.path)?;
+        layout_store::write(dir, &layout_store::capture(tree))?;
+    }
+    match save_ratios(dir, tree) {
+        Ok(_) => Ok("layout guardado".to_owned()),
+        Err(error) => Ok(format!(
+            "layout guardado; ratios no: {}",
+            error.root_cause()
+        )),
+    }
+}
+
+fn save_ratios(dir: &Path, tree: &Workspaces) -> Result<PathBuf> {
+    let relative = ratios_store::path(dir);
     let repo = std::env::current_dir()?;
     let check = harpe_guard::require_safe(&repo, &relative, false)?;
     let _backup = harpe_guard::backup(&check.path)?;
-    layout_store::write(dir, &layout_store::capture(tree))
+    ratios_store::write(dir, &ratios_store::capture(tree))
 }
 
 /// Compact deterministic step for a pane title. Tmux-pure mode drops it along
@@ -2107,6 +2138,14 @@ pub async fn run_mux(
     } else {
         None
     };
+    // Ratios are a separate optional file: a broken one becomes a bounded
+    // notice, never a reason to abort the mux. They are applied after dead
+    // sessions are pruned so a tab that lost panes cannot restore stale slots.
+    let saved_ratios = if restore_layout {
+        Some(ratios_store::load(&profile_dir))
+    } else {
+        None
+    };
     let requested: Vec<String> = specs
         .iter()
         .flat_map(|spec| spec.ids.iter().cloned())
@@ -2173,6 +2212,9 @@ pub async fn run_mux(
         (pruned_panels.total(), "")
     };
     let pruned = tree.prune_empty();
+    if let Some(Ok(Some(file))) = &saved_ratios {
+        ratios_store::apply(&mut tree, file);
+    }
     if tree.is_empty() {
         // Fail as a CLI error before touching the alternate screen.
         bail!(
@@ -2197,6 +2239,8 @@ pub async fn run_mux(
     let mut pending_text = false;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
+    let mut resize: Option<Resize> = None;
+    let mut hover: Option<Divider> = None;
     let mut search = SearchState::default();
     let mut search_pane: Option<String> = None;
     let mut copy = CopyState::default();
@@ -2257,6 +2301,12 @@ pub async fn run_mux(
         set_notice(&mut notice, prune_notice(pruned_panels));
     } else if pruned > 0 {
         set_notice(&mut notice, format!("{pruned} grupos vacíos: omitidos"));
+    }
+    if let Some(Err(error)) = &saved_ratios {
+        set_notice(
+            &mut notice,
+            format!("ratios ignorados: {}", error.root_cause()),
+        );
     }
 
     // A panel already waiting when the mux attaches still needs to be seen.
@@ -2506,6 +2556,10 @@ pub async fn run_mux(
             }
             match input {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    // A lost mouse Up must never leave the divider glued to the
+                    // pointer: any key releases the pending drag and then takes
+                    // its normal course.
+                    resize = None;
                     if palette.is_some() && !is_detach_chord(key) {
                         let mut current = palette.take().expect("checked");
                         let mut close = false;
@@ -3835,8 +3889,8 @@ pub async fn run_mux(
                         pending_save = false;
                         if confirm_answer(key) == ConfirmAnswer::Yes {
                             match save_layout(&profile_dir, &tree) {
-                                Ok(_) => {
-                                    set_notice(&mut notice, "layout guardado");
+                                Ok(text) => {
+                                    set_notice(&mut notice, text);
                                 }
                                 Err(error) => set_notice(
                                     &mut notice,
@@ -6243,6 +6297,151 @@ pub async fn run_mux(
                         continue;
                     }
 
+                    // Divider hit-test. It comes after the top bar, picker and
+                    // copy mode so they keep precedence, and never fires while
+                    // a pane is zoomed: there is no internal edge to drag.
+                    let layout_now = tree.tab().state.layout;
+                    let count_now = tree.tab().state.panes.len();
+                    let zoom_now = zoom_index(&tree, &zoom);
+                    let split_now = tree.tab().state.split.clone();
+                    let point = (mouse.column, mouse.row);
+                    let hit = if zoom_now.is_none() {
+                        divider_at_with(layout_now, body, count_now, split_now.as_ref(), point)
+                    } else {
+                        None
+                    };
+                    if !matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left)) {
+                        hover = hit;
+                    }
+                    match mouse.kind {
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            if let Some(divider) = hit {
+                                resize = Some(Resize {
+                                    divider,
+                                    start: point,
+                                    active: false,
+                                    sizes: None,
+                                });
+                                hover = Some(divider);
+                                continue;
+                            }
+                            // A stale drag whose Up was lost dies on the next
+                            // click instead of swallowing it.
+                            resize = None;
+                        }
+                        MouseEventKind::Drag(MouseButton::Left) => {
+                            if let Some(state) = resize.as_mut() {
+                                let axis = match state.divider.axis {
+                                    DividerAxis::X => mouse.column,
+                                    DividerAxis::Y => mouse.row,
+                                };
+                                let start_axis = match state.divider.axis {
+                                    DividerAxis::X => state.start.0,
+                                    DividerAxis::Y => state.start.1,
+                                };
+                                let delta = i64::from(axis) - i64::from(start_axis);
+                                if !state.active && delta.unsigned_abs() > 2 {
+                                    state.active = true;
+                                    let rects = tree.tab().state.rects(body);
+                                    state.sizes = Some(match state.divider.axis {
+                                        DividerAxis::X => {
+                                            rects.iter().map(|rect| rect.width).collect()
+                                        }
+                                        DividerAxis::Y => {
+                                            rects.iter().map(|rect| rect.height).collect()
+                                        }
+                                    });
+                                }
+                                if state.active {
+                                    if let Some(mut sizes) = state.sizes.clone() {
+                                        // A pane can shrink to one cell and be
+                                        // dragged back; only zero is forbidden.
+                                        // The 40/24 minimum stays in `pty_size`.
+                                        let min = 1;
+                                        if resize_pair(
+                                            &mut sizes,
+                                            state.divider.index,
+                                            delta as i32,
+                                            min,
+                                        ) {
+                                            // Main layouts carry only the
+                                            // principal|rest pair; the stack
+                                            // side stays evenly split.
+                                            let weights = if matches!(
+                                                layout_now,
+                                                LayoutMode::MainHorizontal
+                                                    | LayoutMode::MainVertical
+                                            ) {
+                                                sizes[..2].to_vec()
+                                            } else {
+                                                sizes
+                                            };
+                                            let split = match state.divider.axis {
+                                                DividerAxis::X => Split {
+                                                    mode: layout_now,
+                                                    widths: weights,
+                                                    heights: Vec::new(),
+                                                },
+                                                DividerAxis::Y => Split {
+                                                    mode: layout_now,
+                                                    widths: Vec::new(),
+                                                    heights: weights,
+                                                },
+                                            };
+                                            tree.tab_mut().state.split = Some(split);
+                                            let current = tree.tab().state.split.clone();
+                                            hover = divider_at_with(
+                                                layout_now,
+                                                body,
+                                                count_now,
+                                                current.as_ref(),
+                                                point,
+                                            );
+                                        }
+                                    }
+                                }
+                                hover = hover.or(Some(state.divider));
+                                continue;
+                            }
+                        }
+                        MouseEventKind::Up(MouseButton::Left) => {
+                            if let Some(state) = resize.take() {
+                                if state.active {
+                                    let sizes = tree.tab().state.rects(body);
+                                    let text = match state.divider.axis {
+                                        DividerAxis::X => {
+                                            let left = sizes
+                                                .get(state.divider.index)
+                                                .map_or(0, |rect| rect.width);
+                                            let right = sizes
+                                                .get(state.divider.index + 1)
+                                                .map_or(0, |rect| rect.width);
+                                            format!("layout: {left}/{right}")
+                                        }
+                                        DividerAxis::Y => {
+                                            let top = sizes
+                                                .get(state.divider.index)
+                                                .map_or(0, |rect| rect.height);
+                                            let bottom = sizes
+                                                .get(state.divider.index + 1)
+                                                .map_or(0, |rect| rect.height);
+                                            format!("alto {top}/{bottom}")
+                                        }
+                                    };
+                                    set_notice(&mut notice, text);
+                                } else if let Some(index) =
+                                    tree.tab().state.pane_at(state.start.0, state.start.1, body)
+                                {
+                                    focus_pane(&mut panes, &mut tree, index, terminal_focused)
+                                        .await?;
+                                }
+                                hover = hit;
+                                continue;
+                            }
+                        }
+                        _ => {}
+                    }
+
                     // Hover and other mouse kinds never change focus. They are
                     // still forwarded to the focused pane so scroll works there.
                     let mut rects = tree.tab().state.rects(body);
@@ -6389,11 +6588,18 @@ pub async fn run_mux(
                 *rect = body;
             }
         }
-        let visible = crate::layout::visible_rects(layout, body, metas.len(), zoomed);
+        let visible = crate::layout::visible_rects_with(
+            layout,
+            body,
+            metas.len(),
+            tree.tab().state.split.as_ref(),
+            zoomed,
+        );
         for &(index, rect) in &visible {
             let pane = &mut panes[index];
             let inner = pane_area(rect);
-            if should_resize(infos.get(&metas[index].id).map(|info| info.alive)) {
+            if resize.is_none() && should_resize(infos.get(&metas[index].id).map(|info| info.alive))
+            {
                 let (width, height) = pty_size(rect, (cols, rows));
                 if pane.cols != width || pane.rows != height {
                     // The emulator must use the same geometry as the child:
@@ -6438,9 +6644,29 @@ pub async fn run_mux(
         if last_frame.elapsed() >= frame_interval {
             let tab_ranges = tab_ranges(&labels, tab_bar_width(area));
             let (plus, close, ws) = topbar_controls(area);
-            // The top bar only carries the workspace label; the ephemeral
-            // notice has its own row below it.
-            let right_label = tree.workspace_label();
+            // The top bar only carries the workspace label; while a divider is
+            // being dragged it shows the two sizes that are changing.
+            let right_label = if let Some(state) = resize.as_ref().filter(|state| state.active) {
+                let sizes = tree.tab().state.rects(body);
+                match state.divider.axis {
+                    DividerAxis::X => format!(
+                        "{}/{}",
+                        sizes.get(state.divider.index).map_or(0, |rect| rect.width),
+                        sizes
+                            .get(state.divider.index + 1)
+                            .map_or(0, |rect| rect.width)
+                    ),
+                    DividerAxis::Y => format!(
+                        "alto {}/{}",
+                        sizes.get(state.divider.index).map_or(0, |rect| rect.height),
+                        sizes
+                            .get(state.divider.index + 1)
+                            .map_or(0, |rect| rect.height)
+                    ),
+                }
+            } else {
+                tree.workspace_label()
+            };
             terminal.draw(|frame| {
                 let blank = " ".repeat(usize::from(area.width));
                 frame.render_widget(
@@ -6584,6 +6810,34 @@ pub async fn run_mux(
                             .border_style(border),
                         rect,
                     );
+                }
+                if let Some(divider) = hover {
+                    if body.width > 0 && body.height > 0 {
+                        let style = Style::default().bg(Color::Cyan);
+                        match divider.axis {
+                            DividerAxis::X => {
+                                if divider.boundary > body.x && divider.boundary < body.right() {
+                                    for x in [divider.boundary - 1, divider.boundary] {
+                                        frame.render_widget(
+                                            Paragraph::new(" ").style(style),
+                                            Rect::new(x, body.y, 1, body.height),
+                                        );
+                                    }
+                                }
+                            }
+                            DividerAxis::Y => {
+                                if divider.boundary > body.y && divider.boundary < body.bottom() {
+                                    for y in [divider.boundary - 1, divider.boundary] {
+                                        frame.render_widget(
+                                            Paragraph::new(" ".repeat(usize::from(body.width)))
+                                                .style(style),
+                                            Rect::new(body.x, y, body.width, 1),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 // The visible cursor is the focused pane's, at its viewport
                 // position. Never clamp it to the pane edge: that would draw a

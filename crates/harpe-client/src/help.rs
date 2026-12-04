@@ -152,6 +152,7 @@ pub fn mux_help_lines(prefix: &str) -> Vec<String> {
         "Paneles".to_owned(),
         " n · p · 0..9  panel sig/ant · índice".to_owned(),
         " Espacio       cambiar de layout".to_owned(),
+        " arrastrar borde  redimensionar (no en tiled)".to_owned(),
         "Tabs y workspaces".to_owned(),
         " t · T         tab sig/ant · m/M mueve · ,/. reordena".to_owned(),
         " w · W         workspace sig/ant · </> mueve · N nuevo".to_owned(),

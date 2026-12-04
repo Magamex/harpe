@@ -230,6 +230,7 @@ impl Workspaces {
         let meta = {
             let tab = &mut workspace.tabs[from];
             let meta = tab.state.panes.remove(tab.state.focused);
+            tab.state.split = None;
             // The source focus falls to the neighbour, as when closing a pane.
             tab.state.focused = tab
                 .state
@@ -238,6 +239,7 @@ impl Workspaces {
             meta
         };
         workspace.tabs[to].state.panes.push(meta);
+        workspace.tabs[to].state.split = None;
         let name = workspace.tabs[to].name.clone();
         if workspace.tabs[from].state.panes.is_empty() {
             workspace.tabs.remove(from);
@@ -295,6 +297,7 @@ impl Workspaces {
         let meta = {
             let tab = &mut self.workspaces[from_workspace].tabs[from_tab];
             let meta = tab.state.panes.remove(tab.state.focused);
+            tab.state.split = None;
             // The source focus falls to the neighbour, as when closing a pane.
             tab.state.focused = tab
                 .state
@@ -312,6 +315,7 @@ impl Workspaces {
                 .state
                 .panes
                 .push(meta);
+            self.workspaces[to_workspace].tabs[to_tab].state.split = None;
             return Ok(name);
         }
 
@@ -329,6 +333,7 @@ impl Workspaces {
                 .state
                 .panes
                 .push(meta);
+            self.workspaces[destination].tabs[to_tab].state.split = None;
         } else {
             let workspace = &mut self.workspaces[from_workspace];
             workspace.active = workspace.active.min(workspace.tabs.len() - 1);
@@ -336,6 +341,7 @@ impl Workspaces {
                 .state
                 .panes
                 .push(meta);
+            self.workspaces[to_workspace].tabs[to_tab].state.split = None;
         }
         Ok(name)
     }
@@ -408,6 +414,7 @@ impl Workspaces {
             let layout = tab.state.layout;
             let meta = pane.clone();
             tab.state.panes.remove(tab.state.focused);
+            tab.state.split = None;
             // The source focus falls to the neighbour, as when closing a pane.
             tab.state.focused = tab
                 .state
@@ -502,6 +509,9 @@ impl Workspaces {
             });
             added += 1;
         }
+        if added > 0 {
+            tab.state.split = None;
+        }
         added
     }
 
@@ -534,6 +544,7 @@ impl Workspaces {
                 tab.state.panes.retain(|pane| pane.id != id);
                 if tab.state.panes.len() != before {
                     removed += before - tab.state.panes.len();
+                    tab.state.split = None;
                     tab.state.focused = tab
                         .state
                         .focused
@@ -759,5 +770,87 @@ pub fn tab_at(x: u16, y: u16, area: Rect, labels: &[String]) -> Option<usize> {
     match topbar_hit(x, y, area, labels) {
         Some(TopbarHit::Tab(index)) => Some(index),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Split;
+
+    fn split(mode: LayoutMode, widths: Vec<u16>, heights: Vec<u16>) -> Option<Split> {
+        Some(Split {
+            mode,
+            widths,
+            heights,
+        })
+    }
+
+    fn tree() -> Workspaces {
+        let mut tree = Workspaces::from_specs(vec![
+            parse_tab_spec("repo/tab1:aaa,bbb", 1).expect("tab1"),
+            parse_tab_spec("repo/tab2:ccc,ddd,eee", 2).expect("tab2"),
+            parse_tab_spec("otro/tab3:fff,ggg", 3).expect("tab3"),
+        ])
+        .expect("tree");
+        tree.tab_mut().state.layout = LayoutMode::EvenHorizontal;
+        tree.tab_mut().state.split = split(LayoutMode::EvenHorizontal, vec![3, 1], Vec::new());
+        tree
+    }
+
+    #[test]
+    fn adding_ids_clears_the_split() {
+        let mut tree = tree();
+        assert_eq!(tree.add_ids_to_active_tab(vec!["hhh".to_owned()]), 1);
+        assert!(tree.tab().state.split.is_none());
+    }
+
+    #[test]
+    fn removing_a_session_clears_the_split() {
+        let mut tree = tree();
+        assert_eq!(tree.remove_session("aaa"), 1);
+        assert!(tree.tab().state.split.is_none());
+    }
+
+    #[test]
+    fn closing_and_adding_the_same_panel_does_not_revive_ratios() {
+        let mut tree = tree();
+        tree.remove_session("aaa");
+        tree.add_ids_to_active_tab(vec!["aaa".to_owned()]);
+        assert!(tree.tab().state.split.is_none());
+    }
+
+    #[test]
+    fn moving_a_panel_to_another_tab_clears_both_splits() {
+        let mut tree = tree();
+        tree.workspaces[0].tabs[1].state.layout = LayoutMode::MainHorizontal;
+        tree.workspaces[0].tabs[1].state.split =
+            split(LayoutMode::MainHorizontal, vec![2, 1], Vec::new());
+        tree.move_focused_to_tab(1).expect("move");
+        assert!(tree.workspaces[0]
+            .tabs
+            .iter()
+            .all(|tab| tab.state.split.is_none()));
+    }
+
+    #[test]
+    fn moving_a_panel_to_another_workspace_clears_both_splits() {
+        let mut tree = tree();
+        tree.workspaces[1].tabs[0].state.layout = LayoutMode::EvenVertical;
+        tree.workspaces[1].tabs[0].state.split =
+            split(LayoutMode::EvenVertical, Vec::new(), vec![1, 1]);
+        tree.move_focused_to_workspace(1).expect("move");
+        assert!(tree
+            .workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.tabs)
+            .all(|tab| tab.state.split.is_none()));
+    }
+
+    #[test]
+    fn cycling_the_layout_clears_the_split() {
+        let mut tree = tree();
+        tree.tab_mut().state.cycle_layout();
+        assert!(tree.tab().state.split.is_none());
     }
 }

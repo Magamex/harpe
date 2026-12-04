@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 
-use crate::layout::{compute_layout, LayoutMode};
+use crate::layout::{compute_layout_with, LayoutMode, Split};
 
 /// What the prefix layer decided to do with a keystroke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,6 +271,9 @@ pub struct MuxState {
     pub panes: Vec<PaneMeta>,
     pub focused: usize,
     pub layout: LayoutMode,
+    /// Per-tab ratios. Dropped whenever the pane set or the layout changes, so
+    /// a stale weight can never describe panes it was not measured against.
+    pub split: Option<Split>,
 }
 
 impl MuxState {
@@ -279,6 +282,7 @@ impl MuxState {
             panes,
             focused: 0,
             layout: LayoutMode::default(),
+            split: None,
         }
     }
 
@@ -300,10 +304,11 @@ impl MuxState {
 
     pub fn cycle_layout(&mut self) {
         self.layout = self.layout.next();
+        self.split = None;
     }
 
     pub fn rects(&self, area: Rect) -> Vec<Rect> {
-        compute_layout(self.layout, area, self.panes.len())
+        compute_layout_with(self.layout, area, self.panes.len(), self.split.as_ref())
     }
 
     /// Maps a terminal coordinate to a pane index, or `None` if it is outside
