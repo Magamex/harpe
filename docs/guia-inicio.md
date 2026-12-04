@@ -42,7 +42,8 @@ falta la ruta completa. El daemon es dueño de los PTY: crear sesiones, adjuntar
 cerrar el cliente no lo mata, y las sesiones siguen vivas. Escucha en el pipe
 local por defecto (`\\.\pipe\harpe`); `Ctrl+C` en esa terminal lo detiene.
 
-Dejá esa terminal abierta y usá otra para los pasos siguientes.
+Dejá esa terminal abierta y usá otra para los pasos siguientes. `harpe compat`
+informa binario, protocolo, daemon y schemas; no escribe.
 
 ## 3. Primera sesión y `harpe agents`
 

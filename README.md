@@ -889,6 +889,15 @@ harpe delegate list --text                        # bloque listo para pegar
 Es de sólo lectura: no crea worktrees, no lanza paneles y no escribe. Ver
 `docs/decisions/0088`.
 
+### Compatibilidad de versiones
+
+`harpe compat` informa binario, protocolo, daemon (`none`, `legacy`, `version` o
+`newer`) y los schemas de layout y ratios, sin escribir nada. `server.info` y
+`ping` exponen `version` y `protocol`, y `session.list` sigue siendo un array para
+los clientes viejos. Un daemon más nuevo que la CLI avisa y no se usa; uno
+anterior a `0.2.0` se acepta como legacy con aviso. Un `v2` de layout se rechaza
+sin reescribir: no hay migración automática. Ver `docs/decisions/0148`.
+
 ## Scripts de prueba (Windows)
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
