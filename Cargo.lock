@@ -772,6 +772,7 @@ name = "harpe-review"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "harpe-guard",
  "harpe-memory",
  "harpe-receipts",
  "harpe-tasks",

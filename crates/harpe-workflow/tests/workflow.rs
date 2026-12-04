@@ -1,7 +1,9 @@
 //! Contracts for the four workflow states and their declared transitions.
 //! The motor decides; the model is never asked what step comes next.
 
-use harpe_workflow::{derive, Condition, Transition, WorkflowInputs, WorkflowState, TRANSITIONS};
+use harpe_workflow::{
+    derive, next, Condition, Transition, WorkflowInputs, WorkflowState, TRANSITIONS,
+};
 
 fn inputs() -> WorkflowInputs {
     WorkflowInputs {
@@ -9,6 +11,10 @@ fn inputs() -> WorkflowInputs {
         open_tasks: 1,
         decision_pending: false,
         latest_receipt_verdict: None,
+        current_candidate: None,
+        receipt_candidate: None,
+        ack: false,
+        review_on: false,
     }
 }
 
@@ -99,6 +105,85 @@ fn a_receipt_without_checks_is_not_false_evidence() {
     let mut input = inputs();
     input.latest_receipt_verdict = Some("sin checks".to_owned());
     assert_eq!(derive(&input).state, WorkflowState::Working);
+}
+
+#[test]
+fn stale_and_missing_receipts_verify_and_keep_legacy_when_review_is_off() {
+    let mut input = inputs();
+    input.open_tasks = 0;
+    input.latest_receipt_verdict = Some("ok".to_owned());
+    input.current_candidate = Some("a".repeat(64));
+    input.receipt_candidate = Some("b".repeat(64));
+    input.review_on = true;
+    let decision = derive(&input);
+    assert_eq!(decision.rule, "evidence-stale");
+    assert_eq!(decision.state, WorkflowState::Verifying);
+
+    input.latest_receipt_verdict = None;
+    input.receipt_candidate = None;
+    let decision = derive(&input);
+    assert_eq!(decision.rule, "evidence-missing");
+    assert_eq!(decision.state, WorkflowState::Verifying);
+
+    input.current_candidate = None;
+    input.latest_receipt_verdict = Some("ok".to_owned());
+    input.review_on = false;
+    let decision = derive(&input);
+    assert_eq!(decision.rule, "ready");
+    assert_eq!(decision.state, WorkflowState::Ready);
+}
+
+#[test]
+fn review_on_without_a_candidate_never_says_ready() {
+    let mut input = inputs();
+    input.open_tasks = 0;
+    input.latest_receipt_verdict = Some("ok".to_owned());
+    input.review_on = true;
+    assert_eq!(derive(&input).rule, "working");
+    assert_eq!(derive(&input).state, WorkflowState::Working);
+
+    // A legacy receipt candidate must not bind without a current candidate.
+    input.receipt_candidate = Some("a".repeat(64));
+    assert_eq!(derive(&input).rule, "working");
+    assert_eq!(derive(&input).state, WorkflowState::Working);
+}
+
+#[test]
+fn a_failed_receipt_from_another_candidate_is_stale() {
+    let mut input = inputs();
+    input.open_tasks = 0;
+    input.latest_receipt_verdict = Some("fallo".to_owned());
+    input.current_candidate = Some("a".repeat(64));
+    input.receipt_candidate = Some("b".repeat(64));
+    input.review_on = true;
+    let decision = derive(&input);
+    assert_eq!(decision.rule, "evidence-stale");
+    assert_eq!(decision.state, WorkflowState::Verifying);
+}
+
+#[test]
+fn a_matching_clean_receipt_needs_a_human_ack() {
+    let candidate = "a".repeat(64);
+    let mut input = inputs();
+    input.open_tasks = 0;
+    input.latest_receipt_verdict = Some("ok".to_owned());
+    input.current_candidate = Some(candidate.clone());
+    input.receipt_candidate = Some(candidate);
+    input.review_on = true;
+
+    let decision = derive(&input);
+    assert_eq!(decision.rule, "ack-required");
+    assert_eq!(decision.state, WorkflowState::NeedsDecision);
+    let step = next(&input);
+    assert_eq!(step.label, "acusar");
+    assert_eq!(step.kind, harpe_workflow::NextKind::Decide);
+    assert!(step.human_decision);
+    assert!(step.command.contains("review ack"), "{}", step.command);
+
+    input.ack = true;
+    let decision = derive(&input);
+    assert_eq!(decision.rule, "ready");
+    assert_eq!(decision.state, WorkflowState::Ready);
 }
 
 #[test]

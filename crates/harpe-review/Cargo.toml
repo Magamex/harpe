@@ -9,6 +9,8 @@ license.workspace = true
 # Candidate freezing and bounded output already live in harpe-receipts
 # (MIT OR Apache-2.0); reusing them keeps both pieces hash-compatible.
 harpe-receipts = { path = "../harpe-receipts" }
+# Freeze/ack files go through the same repository boundary as every own write.
+harpe-guard = { path = "../harpe-guard" }
 # Secret screening and task ids already have declared contracts in these crates.
 harpe-memory = { path = "../harpe-memory" }
 harpe-tasks = { path = "../harpe-tasks" }

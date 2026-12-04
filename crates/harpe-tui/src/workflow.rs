@@ -40,7 +40,11 @@ pub fn observe_with_status(dir: &Path) -> (WorkflowInputs, Option<String>) {
     let receipts = ReceiptStore::new(dir.join("receipts"));
     match receipts.list() {
         Ok(list) => {
-            inputs.latest_receipt_verdict = list.first().map(|receipt| receipt.verdict.clone());
+            let newest = list.first();
+            inputs.latest_receipt_verdict = newest.map(|receipt| receipt.verdict.clone());
+            inputs.receipt_candidate = newest.and_then(|receipt| {
+                (!receipt.candidate.trim().is_empty()).then(|| receipt.candidate.clone())
+            });
         }
         Err(error) => problems.push(format!("recibos: {}", error.root_cause())),
     }
@@ -76,6 +80,23 @@ pub fn observe_for_with_status(dir: &Path, plan: &FlowPlan) -> (WorkflowInputs, 
     (filter_for_plan(&inputs, plan), evidence)
 }
 
+/// File observations plus the RDD binding: the current candidate the review
+/// motor sees and whether a matching human ack exists. Review off leaves both
+/// at their legacy defaults.
+pub fn observe_rdd(dir: &Path, repo: &Path, plan: &FlowPlan) -> WorkflowInputs {
+    let (inputs, _) = observe_with_status(dir);
+    let mut inputs = filter_for_plan(&inputs, plan);
+    inputs.review_on = plan.review_required;
+    if !plan.review_required {
+        return inputs;
+    }
+    if let crate::review::ReviewStatus::Ready(view) = crate::review::observe(repo, dir) {
+        inputs.current_candidate = Some(view.candidate.clone());
+        inputs.ack = harpe_review::rdd::read_ack(dir, &view.candidate).is_some();
+    }
+    inputs
+}
+
 /// Apply a plan to already-read observations, keeping the PTY state untouched.
 pub fn filter_for_plan(inputs: &WorkflowInputs, plan: &FlowPlan) -> WorkflowInputs {
     let mut filtered = inputs.clone();
@@ -85,6 +106,12 @@ pub fn filter_for_plan(inputs: &WorkflowInputs, plan: &FlowPlan) -> WorkflowInpu
     }
     if !plan.receipt_required {
         filtered.latest_receipt_verdict = None;
+    }
+    if !plan.review_required {
+        filtered.current_candidate = None;
+        filtered.receipt_candidate = None;
+        filtered.ack = false;
+        filtered.review_on = false;
     }
     filtered
 }
@@ -123,6 +150,23 @@ mod tests {
 
         let off = Profile::Balanced.plan_for(PanelMode::Off);
         assert_eq!(filter_for_plan(&inputs, &off), WorkflowInputs::default());
+    }
+
+    #[test]
+    fn an_off_review_plan_clears_the_rdd_binding() {
+        let inputs = WorkflowInputs {
+            current_candidate: Some("a".repeat(64)),
+            receipt_candidate: Some("a".repeat(64)),
+            ack: true,
+            review_on: true,
+            ..Default::default()
+        };
+        let off = Profile::Balanced.plan_for(PanelMode::Off);
+        let filtered = filter_for_plan(&inputs, &off);
+        assert!(filtered.current_candidate.is_none());
+        assert!(filtered.receipt_candidate.is_none());
+        assert!(!filtered.ack);
+        assert!(!filtered.review_on);
     }
 
     #[test]

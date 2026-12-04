@@ -41,6 +41,14 @@ pub struct WorkflowInputs {
     pub decision_pending: bool,
     /// Verdict of the newest receipt, if there is one.
     pub latest_receipt_verdict: Option<String>,
+    /// Candidate hash the review motor sees now, when review is enabled.
+    pub current_candidate: Option<String>,
+    /// Candidate hash the newest receipt was produced for.
+    pub receipt_candidate: Option<String>,
+    /// A human ack exists for `current_candidate`.
+    pub ack: bool,
+    /// The effective profile requires the RDD binding.
+    pub review_on: bool,
 }
 
 /// A named condition in the declared schema.
@@ -49,6 +57,9 @@ pub enum Condition {
     WaitingPermission,
     DecisionPending,
     FailedReceipt,
+    EvidenceStale,
+    EvidenceMissing,
+    AckRequired,
     ReadyEvidence,
     VerifyingEvidence,
     Always,
@@ -64,15 +75,29 @@ pub struct Transition {
 
 impl Transition {
     pub fn matches(&self, inputs: &WorkflowInputs) -> bool {
+        let verdict = inputs.latest_receipt_verdict.as_deref();
+        let current = inputs.current_candidate.as_deref();
+        let receipt = inputs.receipt_candidate.as_deref();
+        let review_on = inputs.review_on;
+        let bound = review_on && current.is_some() && receipt == current;
         match self.when {
             Condition::WaitingPermission => inputs.agent_state == "WaitingPermission",
             Condition::DecisionPending => inputs.decision_pending,
-            Condition::FailedReceipt => inputs.latest_receipt_verdict.as_deref() == Some("fallo"),
+            Condition::FailedReceipt => verdict == Some("fallo") && (!review_on || bound),
+            Condition::EvidenceStale => {
+                review_on && current.is_some() && verdict.is_some() && receipt != current
+            }
+            Condition::EvidenceMissing => review_on && current.is_some() && verdict.is_none(),
+            Condition::AckRequired => {
+                bound && inputs.open_tasks == 0 && verdict == Some("ok") && !inputs.ack
+            }
             Condition::ReadyEvidence => {
-                inputs.open_tasks == 0 && inputs.latest_receipt_verdict.as_deref() == Some("ok")
+                inputs.open_tasks == 0
+                    && verdict == Some("ok")
+                    && (!review_on || (bound && inputs.ack))
             }
             Condition::VerifyingEvidence => {
-                inputs.open_tasks > 0 && inputs.latest_receipt_verdict.as_deref() == Some("ok")
+                inputs.open_tasks > 0 && verdict == Some("ok") && (!review_on || bound)
             }
             Condition::Always => true,
         }
@@ -95,6 +120,21 @@ pub const TRANSITIONS: &[Transition] = &[
     Transition {
         id: "failed_receipt",
         when: Condition::FailedReceipt,
+        to: WorkflowState::NeedsDecision,
+    },
+    Transition {
+        id: "evidence-stale",
+        when: Condition::EvidenceStale,
+        to: WorkflowState::Verifying,
+    },
+    Transition {
+        id: "evidence-missing",
+        when: Condition::EvidenceMissing,
+        to: WorkflowState::Verifying,
+    },
+    Transition {
+        id: "ack-required",
+        when: Condition::AckRequired,
         to: WorkflowState::NeedsDecision,
     },
     Transition {
@@ -203,6 +243,15 @@ pub const NEXT_ACTIONS: &[NextAction] = &[
     },
 ];
 
+/// The one state that needs a named action instead of the table default:
+/// acknowledging a matching, clean receipt is a human decision called `acusar`.
+const ACK_ACTION: NextAction = NextAction {
+    state: WorkflowState::NeedsDecision,
+    kind: NextKind::Decide,
+    label: "acusar",
+    command: "harpe review ack --candidate <hash> --approve",
+};
+
 /// The single valid step, derived from files and the detector. Nothing is
 /// written, launched, committed or approved by producing this value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -292,10 +341,14 @@ fn render_prompt(action: &NextAction, inputs: &WorkflowInputs) -> String {
 /// this function cannot fail or ask a model what to do.
 pub fn next(inputs: &WorkflowInputs) -> NextStep {
     let decision = derive(inputs);
-    let action = NEXT_ACTIONS
-        .iter()
-        .find(|action| action.state == decision.state)
-        .expect("the table covers every workflow state");
+    let action = if decision.rule == "ack-required" {
+        &ACK_ACTION
+    } else {
+        NEXT_ACTIONS
+            .iter()
+            .find(|action| action.state == decision.state)
+            .expect("the table covers every workflow state")
+    };
     NextStep {
         schema: NEXT_SCHEMA.to_owned(),
         state: decision.state,

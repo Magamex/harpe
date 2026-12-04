@@ -18,6 +18,8 @@ use harpe_receipts::{bound_output, hash_paths, ChecksConfig};
 use harpe_tasks::TaskStore;
 use serde::{Deserialize, Serialize};
 
+pub mod rdd;
+
 /// Version of the hand-editable rules file.
 pub const SCHEMA: &str = "harpe-review/v1";
 /// File name inside the workflow root (`.harpe` by default).
@@ -355,7 +357,7 @@ pub fn assess(root: &Path, paths: &[String], config: &ReviewConfig) -> Result<As
 }
 
 /// A named focus for the reviewer, chosen by the fired rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lens {
     pub name: String,
     pub focus: String,

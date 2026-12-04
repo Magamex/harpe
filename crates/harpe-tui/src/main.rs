@@ -19,6 +19,7 @@ use harpe_instructions::{
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_profile::{panel_path, CostReport, PanelMode, Profile, ProfileConfig};
 use harpe_receipts::{ChecksConfig, ReceiptStore};
+use harpe_review::rdd;
 use harpe_review::ReviewConfig;
 use harpe_server::{client, daemon, protocol};
 use harpe_skills::{
@@ -45,7 +46,7 @@ use harpe_tui::panel_trust::parse_token_bindings;
 use harpe_tui::review::{observe as observe_review, ReviewStatus};
 use harpe_tui::run::{run, run_agents, run_replay, ViewOptions};
 use harpe_tui::trace::{observe as observe_trace, TraceStatus};
-use harpe_tui::workflow::observe_for;
+use harpe_tui::workflow::{observe_for, observe_rdd};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -383,6 +384,39 @@ enum ReviewCommand {
         /// Checks file; defaults to <repo>/.harpe/checks.json.
         #[arg(long)]
         checks: Option<PathBuf>,
+    },
+    /// Freeze the current candidate and plan; writes only with --approve.
+    Freeze {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        checks: Option<PathBuf>,
+        /// Explicit confirmation; without it nothing is written.
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Acknowledge a frozen candidate after a human review; --approve writes.
+    Ack {
+        #[arg(long)]
+        candidate: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Counts as `count,high,medium,low`; omitted means all zero.
+        #[arg(long)]
+        findings: Option<String>,
+        /// Bounded human note (≤200 chars); never stored in full findings.
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        approve: bool,
     },
     /// Print the bounded prompt for the next review step as plain text.
     Prompt {
@@ -1163,6 +1197,55 @@ async fn cli_main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&review)?);
                 Ok(())
             }
+            ReviewCommand::Freeze {
+                repo,
+                paths,
+                config,
+                checks,
+                approve,
+            } => {
+                let paths = harpe_receipts::candidate_paths(&repo, &paths)?;
+                let config = match config {
+                    Some(path) => ReviewConfig::read_file(&path)?,
+                    None => ReviewConfig::load(&dir)?,
+                };
+                let checks = read_checks(&repo, checks)?;
+                let request = rdd::FreezeRequest {
+                    repo,
+                    paths,
+                    config,
+                    checks,
+                };
+                let frozen = rdd::freeze(&dir, &request, approve)?;
+                println!("{}", serde_json::to_string_pretty(&frozen)?);
+                Ok(())
+            }
+            ReviewCommand::Ack {
+                candidate,
+                repo,
+                paths,
+                config,
+                findings,
+                note,
+                approve,
+            } => {
+                let paths = harpe_receipts::candidate_paths(&repo, &paths)?;
+                let config = match config {
+                    Some(path) => ReviewConfig::read_file(&path)?,
+                    None => ReviewConfig::load(&dir)?,
+                };
+                let request = rdd::AckRequest {
+                    repo,
+                    paths,
+                    config,
+                    candidate,
+                    findings: rdd::FindingsCount::parse(findings.as_deref())?,
+                    note,
+                };
+                let acknowledged = rdd::ack(&dir, &request, approve)?;
+                println!("{}", serde_json::to_string_pretty(&acknowledged)?);
+                Ok(())
+            }
             ReviewCommand::Prompt {
                 repo,
                 paths,
@@ -1621,7 +1704,7 @@ async fn cli_main() -> Result<()> {
             WorkflowCommand::State { panel, repo } => {
                 let config = ProfileConfig::load(&dir)?;
                 let plan = config.plan(panel.as_deref());
-                let inputs = observe_for(&dir, &plan);
+                let inputs = observe_rdd(&dir, &repo, &plan);
                 let decision = derive_workflow(&inputs);
                 let review = if plan.review_required {
                     observe_review(&repo, &dir)
@@ -1652,6 +1735,10 @@ async fn cli_main() -> Result<()> {
                         "open_tasks": inputs.open_tasks,
                         "decision_pending": inputs.decision_pending,
                         "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                        "current_candidate": inputs.current_candidate,
+                        "receipt_candidate": inputs.receipt_candidate,
+                        "ack": inputs.ack,
+                        "review_on": inputs.review_on,
                         "review": review,
                         "annotations": annotations,
                         "trace": trace,
@@ -1662,7 +1749,7 @@ async fn cli_main() -> Result<()> {
             WorkflowCommand::Next { panel, repo } => {
                 let config = ProfileConfig::load(&dir)?;
                 let plan = config.plan(panel.as_deref());
-                let inputs = observe_for(&dir, &plan);
+                let inputs = observe_rdd(&dir, &repo, &plan);
                 let step = next_workflow(&inputs);
                 let review = if plan.review_required {
                     observe_review(&repo, &dir)
@@ -1687,6 +1774,9 @@ async fn cli_main() -> Result<()> {
                             "open_tasks": inputs.open_tasks,
                             "decision_pending": inputs.decision_pending,
                             "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                            "current_candidate": inputs.current_candidate,
+                            "receipt_candidate": inputs.receipt_candidate,
+                            "ack": inputs.ack,
                         },
                         "review": review,
                     }))?
@@ -1696,7 +1786,7 @@ async fn cli_main() -> Result<()> {
             WorkflowCommand::Handoff { panel, repo, text } => {
                 let config = ProfileConfig::load(&dir)?;
                 let plan = config.plan(panel.as_deref());
-                let inputs = observe_for(&dir, &plan);
+                let inputs = observe_rdd(&dir, &repo, &plan);
                 let step = next_workflow(&inputs);
                 let value = delegation_summary(&delegation_value(&dir)?);
                 let report = workflow_handoff(&step, &value);
@@ -1719,6 +1809,9 @@ async fn cli_main() -> Result<()> {
                             "open_tasks": inputs.open_tasks,
                             "decision_pending": inputs.decision_pending,
                             "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                            "current_candidate": inputs.current_candidate,
+                            "receipt_candidate": inputs.receipt_candidate,
+                            "ack": inputs.ack,
                         }),
                     );
                     object.insert("review".to_owned(), serde_json::to_value(&review)?);
@@ -1765,6 +1858,9 @@ async fn cli_main() -> Result<()> {
                             "open_tasks": inputs.open_tasks,
                             "decision_pending": inputs.decision_pending,
                             "latest_receipt_verdict": inputs.latest_receipt_verdict,
+                            "current_candidate": inputs.current_candidate,
+                            "receipt_candidate": inputs.receipt_candidate,
+                            "ack": inputs.ack,
                         }),
                     );
                 }
