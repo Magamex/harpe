@@ -51,12 +51,22 @@ fn git(repo: &Path, args: &[&str]) {
 }
 
 fn seed() -> TempDir {
+    seed_with(true)
+}
+
+fn seed_without_ignore() -> TempDir {
+    seed_with(false)
+}
+
+fn seed_with(ignore_harpe: bool) -> TempDir {
     let temp = TempDir::new("seed");
     let repo = temp.repo();
     git(&repo, &["init", "-q"]);
     git(&repo, &["config", "user.email", "harpe@example.test"]);
     git(&repo, &["config", "user.name", "Harpe Test"]);
-    fs::write(repo.join(".gitignore"), ".harpe/\n").expect("gitignore");
+    if ignore_harpe {
+        fs::write(repo.join(".gitignore"), ".harpe/\n").expect("gitignore");
+    }
     fs::write(repo.join("a.txt"), "uno\n").expect("seed");
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "seed"]);
@@ -201,6 +211,27 @@ fn review_on_without_a_candidate_stays_working() {
     assert_eq!(state["rule"], "working");
     assert_eq!(state["review_on"], true);
     assert!(state["current_candidate"].is_null());
+}
+
+#[test]
+fn harpe_artifacts_never_change_the_candidate() {
+    let temp = seed_without_ignore();
+    let repo = temp.repo();
+
+    let first = run(&repo, &["review", "freeze", "--approve"]);
+    let first = json(&first)["candidate"].as_str().expect("hash").to_owned();
+    let second = run(&repo, &["review", "freeze", "--approve"]);
+    let second = json(&second)["candidate"]
+        .as_str()
+        .expect("hash")
+        .to_owned();
+    assert_eq!(first, second);
+
+    fs::write(repo.join("a.txt"), "uno\n").expect("revert");
+    let output = run(&repo, &["review", "freeze", "--approve"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("HEAD limpio"), "{stderr}");
 }
 
 #[test]

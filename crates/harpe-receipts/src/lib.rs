@@ -107,11 +107,26 @@ pub fn candidate_paths(repo: &Path, extra: &[String]) -> Result<Vec<String>> {
         }
     }
     paths.retain(|path| {
-        !path.is_empty() && ensure_relative(Path::new(path)).is_ok() && repo.join(path).is_file()
+        !path.is_empty()
+            && ensure_relative(Path::new(path)).is_ok()
+            && repo.join(path).is_file()
+            && !operational_path(path)
     });
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+/// Harpe's own files are never candidates, even when the repository forgot to
+/// ignore them. `--path` cannot opt them back in.
+fn operational_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    let mut clean = normalized.as_str();
+    while let Some(rest) = clean.strip_prefix("./") {
+        clean = rest;
+    }
+    let first = clean.split('/').next().unwrap_or("");
+    first == ".harpe" || clean == ".harpe-delegation.md" || clean == ".harpe-annotations.md"
 }
 
 fn ensure_relative(path: &Path) -> Result<()> {

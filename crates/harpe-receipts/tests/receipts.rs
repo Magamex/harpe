@@ -257,6 +257,31 @@ fn candidate_paths_keeps_only_existing_files_inside_the_repository() {
 }
 
 #[test]
+fn operational_paths_are_never_candidates() {
+    let dir = TempDir::new("operational");
+    fs::create_dir_all(dir.path().join(".harpe")).unwrap();
+    fs::write(dir.path().join(".harpe/x"), "x").unwrap();
+    fs::write(dir.path().join(".harpe-delegation.md"), "x").unwrap();
+    fs::write(dir.path().join(".harpe-annotations.md"), "x").unwrap();
+    fs::create_dir_all(dir.path().join("src/.harpe")).unwrap();
+    fs::write(dir.path().join("src/a.rs"), "a").unwrap();
+    fs::write(dir.path().join("src/.harpe/a.rs"), "a").unwrap();
+    let extra = [
+        ".harpe/x".to_owned(),
+        ".harpe-delegation.md".to_owned(),
+        ".harpe-annotations.md".to_owned(),
+        "src/a.rs".to_owned(),
+        "src/.harpe/a.rs".to_owned(),
+    ];
+
+    let found = candidate_paths(dir.path(), &extra).unwrap();
+    assert_eq!(
+        found,
+        vec!["src/.harpe/a.rs".to_owned(), "src/a.rs".to_owned()]
+    );
+}
+
+#[test]
 fn a_missing_check_command_is_an_actionable_error_before_writing() {
     let dir = TempDir::new("missing");
     let store = ReceiptStore::new(dir.path());
