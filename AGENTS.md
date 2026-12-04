@@ -2003,6 +2003,25 @@ quedan en unitarios. Tests `compat` 4/4, client 28/28, lib 190/190, targets de
 textos/ayuda/orden pueden cambiar, comandos y JSON documentados se consideran
 estables. Verificado y commiteado en `5831c3d`.
 
-La 0.2.0 queda con 28 piezas y 140 targets. Siguiente paso: O1 (el siguiente paso
-en el cockpit), dentro del giro a flujos ODD/RDD; publicar sigue esperando remote
-+ gh auth.
+Centésimo trigésimo segundo slice del flujo propio implementado: el flujo ODD en
+el cockpit (`docs/decisions/0149`). El giro de producto define a Harpe como
+cockpit local y determinista para flujos ODD/RDD, agnóstico de agente y modelo,
+con LLM locales como caso de primera clase; Windows-first queda como ventaja de
+calidad/distribución y la paridad de mux se congela. `Prefijo+e` abre
+`flujo · <workspace>/<tab>` con una fila por panel: estado,
+`siguiente: <paso> (<tipo>)`, `regla: <regla>`, `humana`/`!`; el detalle suma
+tareas abiertas, decisión pendiente, último recibo, agente, perfil y tres líneas
+del bloque. `y` copia el bloque con encabezado `harpe-workflow-next/v1` (prompt
+acotado a 600), `r` refresca y `Esc` cierra. Un perfil `off` muestra
+`sin paso (perfil off)`; una sesión cerrada conserva el último paso;
+`failed_receipt` sigue en `NeedsDecision` y la decisión pendiente gana sobre el
+recibo fallido. En PTY a 80/62/120 se vio la fila ancha y compacta, la copia de
+329 B y `.harpe` byte-idéntico. Tests `flow` 4/4, lib 201/201, targets de 140 a
+141 y `verify-all` 141/141. Límites: sólo el tab activo, seis filas, se refresca
+con el sondeo de un segundo (`r` fuerza), sin ejecutar ni acusar, copia acotada
+y sin prometer `I` dentro del modal. Verificado y commiteado en `120f9c6` + fixes
+`0db1735`/`7ab3a4e`.
+
+La 0.2.0 queda con 29 piezas y 141 targets. Siguiente paso: O2 (proveedor local
+visible), dentro del giro a flujos ODD/RDD; publicar sigue esperando remote +
+`gh auth`.
