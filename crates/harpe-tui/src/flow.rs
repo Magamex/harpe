@@ -11,6 +11,7 @@ use harpe_server::session::SessionInfo;
 use harpe_workflow::{derive, NextKind, NextStep, WorkflowInputs, WorkflowState};
 
 use crate::agents::label as agent_label;
+use crate::routing::{self, Routing};
 use crate::workspaces::Workspaces;
 
 /// Rows shown before the `+N` marker.
@@ -44,6 +45,8 @@ pub struct Row {
     pub evidence: Option<String>,
     /// RDD candidate for this panel, when review is on and there is one.
     pub review: Option<ReviewRow>,
+    /// Declared role/provider suggestion for this panel.
+    pub routing: Option<Routing>,
 }
 
 /// Build one row per pane of the active tab, in tab order.
@@ -96,6 +99,7 @@ pub fn rows(
                 profile_off,
                 evidence: None,
                 review: reviews.get(&pane.id).cloned(),
+                routing: None,
             }
         })
         .collect()
@@ -106,6 +110,13 @@ pub fn rows(
 pub fn attach_evidence(rows: &mut [Row], evidence: Option<&str>) {
     for row in rows {
         row.evidence = evidence.map(str::to_owned);
+    }
+}
+
+/// Attach the precomputed routing suggestion to the rows of the active tab.
+pub fn attach_routing(rows: &mut [Row], routing: HashMap<String, Routing>) {
+    for row in rows {
+        row.routing = routing.get(&row.id).cloned();
     }
 }
 
@@ -328,6 +339,9 @@ pub fn detail_lines(
         }
     ));
     lines.push(review_line(row, inputs, width));
+    if let Some(routing) = &row.routing {
+        lines.push(routing::line(routing, width));
+    }
     if let Some(provider) = provider {
         lines.push(provider.to_owned());
     }

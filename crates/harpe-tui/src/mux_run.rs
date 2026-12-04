@@ -99,6 +99,7 @@ use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backe
 use crate::review::{
     observe as observe_review, panel_repo, PanelReview, ReviewStatus, REVIEW_REFRESH,
 };
+use crate::routing;
 use crate::run::{enter_dashboard_terminal, install_panic_restore, TerminalGuard};
 use crate::search::{highlight_rows, SearchState};
 use crate::trace::{marker as trace_marker_for, TraceStatus, TraceWatcher};
@@ -1181,6 +1182,7 @@ fn build_flow(
     steps: &HashMap<String, NextStep>,
     config: Option<&ProfileConfig>,
     reviews: &mut PanelReview,
+    providers: &Result<Providers, String>,
     mux_cwd: &Path,
     now: Instant,
 ) -> FlowUi {
@@ -1216,6 +1218,25 @@ fn build_flow(
         }
     }
     let mut rows = flow::rows(tree, infos, steps, &review_map, config);
+    let empty = Providers::empty();
+    let loaded = providers.as_ref().unwrap_or(&empty);
+    let routings = rows
+        .iter()
+        .filter_map(|row| {
+            let plan = config.unwrap_or(&fallback).plan(Some(row.id.as_str()));
+            if !plan.enabled {
+                return None;
+            }
+            let worktree = infos.get(&row.id).and_then(|info| info.worktree.as_deref());
+            let size = match worktree {
+                Some(worktree) => routing::size_for_worktree(dir, worktree),
+                None => routing::size_from_project(dir),
+            };
+            let level = row.review.as_ref().map(|review| review.level);
+            Some((row.id.clone(), routing::plan(level, size, loaded, &row.id)))
+        })
+        .collect();
+    flow::attach_routing(&mut rows, routings);
     flow::attach_evidence(&mut rows, evidence.as_deref());
     let inputs = rows
         .iter()
@@ -1246,11 +1267,14 @@ fn refresh_flow(
     steps: &HashMap<String, NextStep>,
     config: Option<&ProfileConfig>,
     reviews: &mut PanelReview,
+    providers: &Result<Providers, String>,
     mux_cwd: &Path,
     now: Instant,
 ) {
     let cursor = ui.cursor;
-    *ui = build_flow(dir, tree, infos, steps, config, reviews, mux_cwd, now);
+    *ui = build_flow(
+        dir, tree, infos, steps, config, reviews, providers, mux_cwd, now,
+    );
     ui.cursor = cursor;
     ui.clamp();
 }
@@ -2753,6 +2777,7 @@ pub async fn run_mux(
                         &steps,
                         profile_config.as_ref(),
                         &mut panel_reviews,
+                        &providers,
                         mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
                         now,
                     );
@@ -3187,6 +3212,7 @@ pub async fn run_mux(
                                     &steps,
                                     profile_config.as_ref(),
                                     &mut panel_reviews,
+                                    &providers,
                                     mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
                                     now,
                                 );
@@ -5908,6 +5934,7 @@ pub async fn run_mux(
                                 &steps,
                                 profile_config.as_ref(),
                                 &mut panel_reviews,
+                                &providers,
                                 mux_cwd.as_deref().unwrap_or_else(|| Path::new(".")),
                                 now,
                             ));
@@ -10220,6 +10247,7 @@ mod tests {
                     files: 2,
                     bytes: 40,
                     verdict: Some("valió".to_owned()),
+                    task: None,
                     existe: Some(true),
                 },
                 harpe_delegate::ListRow {
@@ -10232,6 +10260,7 @@ mod tests {
                     files: 0,
                     bytes: 0,
                     verdict: None,
+                    task: None,
                     existe: None,
                 },
             ],

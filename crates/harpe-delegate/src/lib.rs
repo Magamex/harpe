@@ -310,6 +310,8 @@ pub struct ListRow {
     pub files: u64,
     pub bytes: u64,
     pub verdict: Option<String>,
+    /// Task id declared on the last `apply`/`launch` line of the pair.
+    pub task: Option<String>,
     /// `true` when the worktree is on disk with a `.git`, `false` when absent,
     /// `null` when the route could not be shown.
     pub existe: Option<bool>,
@@ -1570,6 +1572,7 @@ struct Listing {
     files: u64,
     bytes: u64,
     verdict: Option<String>,
+    task: Option<String>,
 }
 
 fn list_date(entry: &serde_json::Value) -> Option<String> {
@@ -1729,6 +1732,13 @@ pub fn list(dir: &Path) -> Result<Inventory> {
                 if let Some(date) = list_date(&entry) {
                     group.date = group.date.clone().max(date);
                 }
+                if let Some(task) = entry["task"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|task| !task.is_empty())
+                {
+                    group.task = Some(task.to_owned());
+                }
                 if action == "apply" {
                     group.files = group
                         .files
@@ -1793,6 +1803,7 @@ pub fn list(dir: &Path) -> Result<Inventory> {
                 files: group.files,
                 bytes: group.bytes,
                 verdict: group.verdict,
+                task: group.task,
                 existe,
             }
         })

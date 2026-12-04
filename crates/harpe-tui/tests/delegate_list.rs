@@ -74,6 +74,10 @@ fn list_prints_the_json_inventory_and_a_readable_text_block() {
     assert_eq!(value["rows"][0]["estado"], "aplicada");
     assert_eq!(value["rows"][0]["existe"], true);
     assert!(value["rows"][0].get("note").is_none());
+    assert!(
+        value["rows"][0]["task"].is_null(),
+        "an audit without task stays null"
+    );
 
     let (ok, text) = harpe(&["delegate", "--dir", dir.to_str().unwrap(), "list", "--text"]);
     assert!(ok, "{text}");
@@ -110,5 +114,28 @@ fn an_absent_audit_is_an_empty_inventory_and_creates_nothing() {
     assert!(ok, "{text}");
     assert!(text.contains("Sin delegaciones"), "{text}");
     assert!(!dir.join("delegations.jsonl").exists());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn list_exposes_the_task_declared_on_apply() {
+    let root = temp("task");
+    let dir = root.join("harpe");
+    fs::create_dir_all(&dir).unwrap();
+    let worktree = panel(&root, "repo-harpe-task");
+    let path = worktree.to_string_lossy().replace('\\', "/");
+    let candidate = "f".repeat(64);
+    fs::write(
+        dir.join("delegations.jsonl"),
+        format!(
+            "{{\"schema\":\"harpe-delegate/v1\",\"action\":\"apply\",\"date\":\"2026-12-04\",\"task\":\"t1\",\"worktree\":\"{path}\",\"candidate\":\"{candidate}\",\"approved\":true,\"reason\":\"explorar\",\"files\":1,\"bytes\":2}}\n"
+        ),
+    )
+    .unwrap();
+
+    let (ok, text) = harpe(&["delegate", "--dir", dir.to_str().unwrap(), "list"]);
+    assert!(ok, "{text}");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("inventory JSON");
+    assert_eq!(value["rows"][0]["task"], "t1");
     fs::remove_dir_all(&root).unwrap();
 }

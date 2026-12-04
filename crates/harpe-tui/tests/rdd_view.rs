@@ -192,6 +192,7 @@ fn row_for(
             ack: acknowledged,
             frozen: true,
         }),
+        routing: None,
     }
 }
 

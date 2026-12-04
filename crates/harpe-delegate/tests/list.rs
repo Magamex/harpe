@@ -195,12 +195,13 @@ fn every_row_has_its_declared_state_and_the_totals_count_them_all() {
     assert_eq!(sin_ruta_row.existe, None);
     assert!(inventory.text.contains("en curso"), "{}", inventory.text);
 
-    // Notes, tokens, tasks and prompts never cross.
+    // Notes, tokens and prompts never cross; the task id is declared data.
     let json = serde_json::to_value(&inventory).unwrap();
     let row = &json["rows"][0];
-    for field in ["note", "token", "task", "prompt", "handoff"] {
+    for field in ["note", "token", "prompt", "handoff"] {
         assert!(row.get(field).is_none(), "field {field} leaked");
     }
+    assert!(row["task"].is_null(), "no task on this audit");
 }
 
 #[test]

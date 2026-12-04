@@ -13,6 +13,8 @@ use serde_json::Value;
 
 /// Declared schema of the sidecar.
 pub const SCHEMA: &str = "harpe-providers/v1";
+/// Adds the optional `roles` map. v1 remains valid with no roles.
+pub const SCHEMA_V2: &str = "harpe-providers/v2";
 pub const FILE_NAME: &str = "providers.json";
 /// Row width from which the endpoint fits in the detail line.
 pub const WIDE_WIDTH: usize = 76;
@@ -82,6 +84,15 @@ enum EntryState {
 pub struct Providers {
     default: Option<EntryState>,
     panels: BTreeMap<String, EntryState>,
+    roles: Roles,
+}
+
+/// Optional role declarations. `reviewer` never falls back to the default: a
+/// reviewer with the worker's voice is not an independent reviewer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Roles {
+    worker: Option<EntryState>,
+    reviewer: Option<EntryState>,
 }
 
 impl Providers {
@@ -93,8 +104,40 @@ impl Providers {
     /// entry state (valid or invalid). Two id8 keys are ambiguous: a valid
     /// default wins, otherwise the panel is invalid.
     pub fn status(&self, id: &str) -> Status {
+        self.panel(id).unwrap_or_else(|| {
+            self.default
+                .as_ref()
+                .map_or(Status::Undeclared, EntryState::status)
+        })
+    }
+
+    /// Worker resolution: panel → `roles.worker` → default → `sin declarar`.
+    pub fn worker(&self, id: &str) -> Status {
+        self.panel(id)
+            .or_else(|| self.roles.worker.as_ref().map(EntryState::status))
+            .or_else(|| self.default.as_ref().map(EntryState::status))
+            .unwrap_or(Status::Undeclared)
+    }
+
+    /// Reviewer resolution: only `roles.reviewer`; no default fallback.
+    pub fn reviewer(&self) -> Status {
+        self.roles
+            .reviewer
+            .as_ref()
+            .map_or(Status::Undeclared, EntryState::status)
+    }
+
+    /// One role for routing. The worker keeps the panel precedence.
+    pub fn role(&self, role: crate::routing::Role, id: &str) -> Status {
+        match role {
+            crate::routing::Role::Worker => self.worker(id),
+            crate::routing::Role::Reviewer => self.reviewer(),
+        }
+    }
+
+    fn panel(&self, id: &str) -> Option<Status> {
         if let Some(state) = self.panels.get(id) {
-            return state.status();
+            return Some(state.status());
         }
         let id8: String = id.chars().take(8).collect::<String>().to_ascii_lowercase();
         let matches: Vec<&EntryState> = self
@@ -104,19 +147,17 @@ impl Providers {
             .map(|(_, state)| state)
             .collect();
         if matches.len() == 1 {
-            return matches[0].status();
+            return Some(matches[0].status());
         }
         if matches.len() > 1 {
-            return match self.default.as_ref() {
+            return Some(match self.default.as_ref() {
                 Some(EntryState::Declared(declaration)) => declared(declaration),
                 _ => Status::Invalid {
                     reason: "id8 ambiguo".to_owned(),
                 },
-            };
+            });
         }
-        self.default
-            .as_ref()
-            .map_or(Status::Undeclared, EntryState::status)
+        None
     }
 }
 
@@ -245,14 +286,18 @@ pub fn load(root: &Path) -> Result<Providers, String> {
     };
     let value: Value = serde_json::from_str(&raw).map_err(|_| "json".to_owned())?;
     let object = value.as_object().ok_or_else(|| "json".to_owned())?;
-    if object
-        .keys()
-        .any(|key| !matches!(key.as_str(), "schema" | "default" | "panels"))
-    {
+    let schema = object.get("schema").and_then(Value::as_str);
+    let v2 = match schema {
+        Some(SCHEMA) => false,
+        Some(SCHEMA_V2) => true,
+        _ => return Err("schema".to_owned()),
+    };
+    if object.keys().any(|key| match key.as_str() {
+        "schema" | "default" | "panels" => false,
+        "roles" => !v2,
+        _ => true,
+    }) {
         return Err("json".to_owned());
-    }
-    if object.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
-        return Err("schema".to_owned());
     }
     let default = object.get("default").map(parse_entry);
     let mut panels = BTreeMap::new();
@@ -265,7 +310,17 @@ pub fn load(root: &Path) -> Result<Providers, String> {
             panels.insert(key.clone(), parse_entry(entry));
         }
     }
-    Ok(Providers { default, panels })
+    let mut roles = Roles::default();
+    if let Some(value) = object.get("roles") {
+        let map = value.as_object().ok_or_else(|| "json".to_owned())?;
+        roles.worker = map.get("worker").map(parse_entry);
+        roles.reviewer = map.get("reviewer").map(parse_entry);
+    }
+    Ok(Providers {
+        default,
+        panels,
+        roles,
+    })
 }
 
 /// Status for a panel when the file itself may have failed to load.
@@ -499,10 +554,74 @@ mod tests {
         // The old key is no longer part of the root.
         dir.write(r#"{"schema":"harpe-providers/v1","overrides":{}}"#);
         assert_eq!(load(&dir.path), Err("json".to_owned()));
-        dir.write(r#"{"schema":"harpe-providers/v2","panels":{}}"#);
+        dir.write(r#"{"schema":"harpe-providers/v3","panels":{}}"#);
         assert_eq!(load(&dir.path), Err("schema".to_owned()));
+        // v1 does not declare `roles`; only v2 accepts it.
+        dir.write(r#"{"schema":"harpe-providers/v1","roles":{}}"#);
+        assert_eq!(load(&dir.path), Err("json".to_owned()));
         dir.write("{");
         assert_eq!(load(&dir.path), Err("json".to_owned()));
+    }
+
+    #[test]
+    fn v2_roles_resolve_worker_and_reviewer_without_a_reviewer_fallback() {
+        let dir = TempDir::new("roles");
+        dir.write(
+            r#"{
+                "schema": "harpe-providers/v2",
+                "default": {"kind":"ollama","model":"base"},
+                "panels": {"aaaaaaaa": {"kind":"lmstudio","model":"panel"}},
+                "roles": {
+                    "worker": {"kind":"llamacpp","model":"worker"},
+                    "reviewer": {"kind":"vllm","model":"reviewer","endpoint":"10.0.0.4:8000"}
+                }
+            }"#,
+        );
+        let providers = load(&dir.path).expect("v2 loads");
+        assert!(matches!(
+            providers.worker("aaaaaaaa"),
+            Status::Declared {
+                declaration: Declaration { ref model, .. },
+                ..
+            } if model == "panel"
+        ));
+        assert!(matches!(
+            providers.worker("bbbbbbbb"),
+            Status::Declared {
+                declaration: Declaration { ref model, .. },
+                ..
+            } if model == "worker"
+        ));
+        assert!(matches!(
+            providers.reviewer(),
+            Status::Declared {
+                declaration: Declaration { ref model, .. },
+                ..
+            } if model == "reviewer"
+        ));
+
+        // Without roles.reviewer the default is not used as a reviewer.
+        dir.write(r#"{"schema":"harpe-providers/v2","default":{"kind":"ollama","model":"base"}}"#);
+        let providers = load(&dir.path).expect("v2 without roles loads");
+        assert_eq!(providers.reviewer(), Status::Undeclared);
+        assert!(matches!(
+            providers.worker("anything"),
+            Status::Declared { .. }
+        ));
+
+        // An invalid role only invalidates that entry; the file still loads.
+        dir.write(
+            r#"{
+                "schema": "harpe-providers/v2",
+                "roles": {
+                    "worker": {"kind":"ollama","model":""},
+                    "reviewer": {"kind":"vllm","model":"ok"}
+                }
+            }"#,
+        );
+        let providers = load(&dir.path).expect("invalid role keeps the file");
+        assert_eq!(invalid(&providers.worker("anything")), Some("modelo vacío"));
+        assert!(matches!(providers.reviewer(), Status::Declared { .. }));
     }
 
     #[test]

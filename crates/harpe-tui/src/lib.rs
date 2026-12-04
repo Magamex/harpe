@@ -41,6 +41,7 @@ pub mod relay;
 pub mod rename;
 pub mod render;
 pub mod review;
+pub mod routing;
 pub mod run;
 pub mod search;
 pub mod session;
