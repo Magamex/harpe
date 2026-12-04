@@ -42,7 +42,7 @@ pub struct Annotation {
 
 #[derive(Clone, Default, Debug)]
 pub struct Annotations {
-    items: Vec<Annotation>,
+    pub(crate) items: Vec<Annotation>,
 }
 
 impl Annotations {
@@ -266,7 +266,7 @@ pub fn export(view: &DiffView, panel: &PanelRef, notes: &Annotations) -> Result<
     Ok(out)
 }
 
-fn kind_label(kind: DiffLine) -> &'static str {
+pub fn kind_label(kind: DiffLine) -> &'static str {
     match kind {
         DiffLine::Add => "Add",
         DiffLine::Del => "Del",

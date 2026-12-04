@@ -84,6 +84,7 @@ use crate::picker::{
     PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
 use crate::queue::{self, Drain, Queue};
+use crate::relay::{self, RelayInput};
 use crate::rename::{RenameForm, RenameTarget};
 use crate::render::{paint_frame_area_viewport, viewport_cursor, Crossterm28Backend};
 use crate::review::{observe as observe_review, ReviewStatus, REVIEW_REFRESH};
@@ -5221,6 +5222,68 @@ pub async fn run_mux(
                             };
                             let id = meta.id.clone();
                             toggle_zoom(&mut zoom, &id);
+                            continue;
+                        }
+                        MuxAction::Relay => {
+                            let focused = tree.tab().state.focused;
+                            let Some(meta) = tree.tab().state.panes.get(focused) else {
+                                set_notice(&mut notice, relay::HUMAN_NOTICE);
+                                continue;
+                            };
+                            let info = infos.get(&meta.id);
+                            let worktree = match relay::worktree_for(info) {
+                                Ok(path) => path,
+                                Err(message) => {
+                                    set_notice(&mut notice, message);
+                                    continue;
+                                }
+                            };
+                            let Some(info) = info else {
+                                continue;
+                            };
+                            let repo = info.repo.clone().unwrap_or_else(|| worktree.clone());
+                            let task = relay::task_for(&repo, &worktree);
+                            let candidate = relay::candidate_for(&repo, &worktree);
+                            let view = collect_diff(&worktree);
+                            let files = view.files.len();
+                            let added: usize = view.files.iter().map(|file| file.added).sum();
+                            let removed: usize = view.files.iter().map(|file| file.removed).sum();
+                            let handoff = worktree
+                                .join(".harpe-delegation.md")
+                                .exists()
+                                .then(|| worktree.join(".harpe-delegation.md"));
+                            let label =
+                                fan_entry_label(&meta.id, &meta.label, Some(info), Some(&worktree));
+                            let input = RelayInput {
+                                panel_label: &label,
+                                panel_id: &meta.id,
+                                worktree: &worktree,
+                                repo: &repo,
+                                task: task.as_ref().map(|(task, _)| task.as_str()),
+                                task_file: task.as_ref().map(|(_, file)| file.as_path()),
+                                handoff: handoff.as_deref(),
+                                candidate: candidate.as_deref(),
+                                files,
+                                added,
+                                removed,
+                                annotations: &diff_notes,
+                            };
+                            match relay::render(&input)
+                                .and_then(|text| relay::write(&profile_dir, &meta.id, &text))
+                            {
+                                Ok(path) => {
+                                    let copied = path.display().to_string();
+                                    let _ = copy::write_clipboard(&copied).await;
+                                    set_notice(
+                                        &mut notice,
+                                        format!("relevo en {}", path.display()),
+                                    );
+                                }
+                                Err(error) => set_notice(
+                                    &mut notice,
+                                    format!("no se pudo escribir el relevo: {error}"),
+                                ),
+                            }
                             continue;
                         }
                         MuxAction::Inbox => {
