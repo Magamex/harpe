@@ -1,8 +1,8 @@
 # Roadmap de Harpe
 
 Fecha: 2026-12-04
-Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **135 targets**;
-24 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
+Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **137 targets**;
+26 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
 `ec3aec8`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
@@ -33,7 +33,7 @@ y commits del Orquestador.
 
 | Hito | Tema | Criterio para cerrarlo |
 |------|------|------------------------|
-| `0.2.0` | base actual | **Cerrada en lo funcional** (24 piezas, 135 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
+| `0.2.0` | base actual | **Cerrada en lo funcional** (26 piezas, 137 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
 | `0.3.0` | review y contexto | El ciclo “delegar → revisar → anotar → devolver al agente” se hace sin salir del mux, con línea real y handoff. |
 | `0.4.0` | paridad de agentes | Claude Code y Codex tienen estado/convenciones verificadas y capacidades honestas; GitHub entra si hay `gh auth`. |
 | `0.5.0` | remoto | Cliente local contra servidor remoto por SSH/TLS con auth, probado en una segunda máquina. |
@@ -52,7 +52,7 @@ Todo local, sin red ni segunda máquina.
 | A5 | **Hecho.** **Paleta de acciones** | Una tecla abre un buscador de acciones del mux (`diff`, `cola`, `zoom`, `bandeja`, …) para descubrir sin memorizar el prefijo. | M | help/keys | Unitario de filtro + PTY |
 | A6 | **Hecho.** **Editar un mensaje en cola** | Corregir un mensaje encolado sin borrarlo y volver a escribirlo. | S | 0131 | Unitario de edición + PTY |
 | A7 | **Hecho.** **Bandeja con edad y última actividad** | Saber cuánto lleva esperando cada panel y qué dijo al final, sin abrir tres tabs. | M | 0132, snapshot | Unitario de cálculo + PTY |
-| A8 | **Pendiente.** **Redimensionar paneles con mouse** | Arrastrar el borde del layout para dar más espacio a un agente. | M | layout, mouse | Geometría pura + PTY |
+| A8 | **Hecho.** **Redimensionar paneles con mouse** | Arrastrar el borde del layout para dar más espacio a un agente. | M | layout, mouse | Geometría pura + PTY |
 
 **Orden sugerido:** A2 → A3 → A6 → A1 → A5 → A4 → A7 → A8. A1 es la más valiosa
 pero conviene después de A2/A3 porque se apoya en anotaciones y línea real.
@@ -123,21 +123,18 @@ C4/C5 no se planifican hasta que C1 esté verificado.
 3. **GitHub**: confirmar cuenta/scopes y si el valor justifica la dependencia.
 4. **Hooks**: aceptar o rechazar la integración con agentes; sin eso, B3/B5/B6
    quedan fuera.
-5. **A8**: hacerlo antes o después de publicar; no bloquea el release.
+5. **A8**: hecho (`0146`); ya no queda una decisión de orden pendiente.
 6. **Multiusuario/web/móvil**: decidir si son parte de la visión o quedan fuera
    de 1.0.
 
 ## Próximos pasos
 
-La 0.2.0 quedó **cerrada en lo funcional** con A1–A7 hechos y **135 targets**.
+La 0.2.0 quedó **cerrada en lo funcional** con A1–A8 hechos y **137 targets**.
 Lo que sigue, en orden de dependencia:
 
-1. **A8 — Redimensionar paneles con mouse.** Es la única pieza local pendiente,
-   pero es un cambio de modelo: ratios por tab, `compute_layout`, formato nuevo
-   en `layout_store` y compatibilidad. No es un gesto suelto.
-2. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag `v0.2.0`, workflow y
+1. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag `v0.2.0`, workflow y
    borrador; después binarios/checksums y verificación manual Windows.
-3. **B1/B2 — Claude Code y Codex.** Necesitan sesiones reales de cada agente y
+2. **B1/B2 — Claude Code y Codex.** Necesitan sesiones reales de cada agente y
    una decisión sobre hooks; B4 necesita `gh auth`; C1 una segunda máquina.
 
-A8 puede esperar a después de publicar; no bloquea el release.
+A8 quedó hecho (`0146`); no bloquea el release.
