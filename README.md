@@ -143,6 +143,12 @@ nada. `/` sigue buscando en un solo panel. Ver `docs/decisions/0136`.
 tabs visible; `Z` o `Esc` vuelven al layout anterior. Los paneles ocultos no se
 redimensionan y el zoom no se guarda. Ver `docs/decisions/0138`.
 
+`Prefijo + H` sobre un panel delegado escribe un paquete de relevo en
+`.harpe/handoffs/<id8>.md` y copia la ruta: identidad del panel, tarea, worktree,
+repo, handoff original, candidato, cambios y anotaciones con su línea real. No
+mueve worktree, git ni conversación; sirve para lanzar al próximo agente. Ver
+`docs/decisions/0142`.
+
 Un id terminado ya no tumba el mux: `harpe mux <id>` sale con un error que
 sugiere crear la sesión. Si una sesión muere por fuera, el layout se conserva y
 `r` lo refresca. Ver `docs/decisions/0122`.

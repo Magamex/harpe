@@ -124,6 +124,8 @@ harpe keys --view mux
   crudo.
 - `X` busca en todos los paneles del tab; `Enter` salta al panel/línea.
 - `Z` amplía el panel enfocado; `Esc` vuelve al layout.
+- `H` en un panel delegado deja un relevo en `.harpe/handoffs/<id8>.md` para el
+  próximo agente.
 - `h` abre el historial de avisos del mux.
 
 El prefijo se repite para enviarlo al PTY del panel enfocado.

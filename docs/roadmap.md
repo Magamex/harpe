@@ -44,7 +44,7 @@ Todo local, sin red ni segunda máquina.
 
 | ID | Pieza | Valor | Tamaño | Depende de | Verificación |
 |----|-------|-------|--------|------------|--------------|
-| A1 | **Traspaso de contexto entre paneles** | Mover una tarea de un agente a otro con el worktree, el documento de tarea, las anotaciones y el último handoff; **no** la conversación del agente. | M | diff/anotaciones, delegate, tareas | Test de artefacto + PTY: panel nuevo recibe el handoff y el worktree correcto |
+| A1 | **Paquete de relevo** | Deja un Markdown con intención, revisión y estado (worktree, tarea, anotaciones y handoff) para que el humano lance al próximo agente; **no** mueve worktree, git ni conversación. | M | diff/anotaciones, delegate, tareas | Test de artefacto + PTY: paquete acotado, backup y `git status` intacto |
 | A2 | **Ir a la línea desde el diff/anotación** | Copiar `path:line` y saltar al panel o abrir la ruta; la línea real ya existe. | S | 0137 | Unitario de ruta + PTY de copia/salto |
 | A3 | **Buscar y filtrar anotaciones** | `A` con consulta y salto a la anotación; hoy sólo lista. | S | 0127, 0137 | Unitario del filtro + PTY |
 | A4 | **Buscar dentro de la salida filtrada** | `/` en el overlay de `O`, con resaltado y sin tocar el PTY. | S | 0135 | Unitario de matching + PTY |
@@ -55,6 +55,8 @@ Todo local, sin red ni segunda máquina.
 
 **Orden sugerido:** A2 → A3 → A6 → A1 → A5 → A4 → A7 → A8. A1 es la más valiosa
 pero conviene después de A2/A3 porque se apoya en anotaciones y línea real.
+Mover el trabajo real —commits, worktree o conversación— queda como pieza aparte
+y exige un commit explícito.
 
 ## Fase B — Paridad de agentes e integraciones (0.4.0)
 
