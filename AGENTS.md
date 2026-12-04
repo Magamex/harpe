@@ -1913,6 +1913,42 @@ edades antes del texto, orden por empate, `r` sin reiniciar, poda al cerrar y
 62/80/118 columnas. Sin dependencias, daemon, protocolo ni modelo. Verificado y
 commiteado en `b328929`.
 
-La 0.2.0 queda cerrada en lo funcional (24 piezas, 135 targets). Siguiente paso:
-publicar 0.2.0 (remote + `gh auth`); A8 (resize con mouse, cambio de modelo de
-layout) queda pendiente y no bloquea el release.
+Centésimo vigésimo séptimo slice del flujo propio implementado: ratios de layout
+(`docs/decisions/0146`). `layout.rs` gana `Split { mode, widths, heights }` y
+`compute_layout_with(mode, area, count, Option<&Split>)`: reparto
+`floor(total*w/sum)` en `u64` con el resto de a una celda a los primeros slots, y
+fallback a la geometría plana si falta el split, el modo o largo no coincide, el
+eje no aplica no vacío, hay peso 0 o un slot queda en 0. `even-*` usa `count`
+pesos, `main-*` sólo 2 (principal y resto) y `tiled` no admite; `compute_layout`
+queda como envoltorio con `None`. Tests `layout_split` 9/9 y targets de 135 a
+136. Verificado y commiteado en `ed4562c`.
+
+Centésimo vigésimo octavo slice del flujo propio implementado: redimensionar con
+mouse (`docs/decisions/0146`). `Divider { axis, index, boundary }` con zona de 2
+celdas en bordes internos (nunca el exterior), `even-*` todos y `main-*` sólo
+principal|resto; `tiled`, `count < 2` y zoom no. `MuxState.split` por tab
+alimenta `rects` y se descarta al agregar/quitar/mover paneles y al cambiar de
+layout con `Espacio`. Down sobre el borde no enfoca ni reenvía; umbral >2 celdas;
+el par se mueve con clamp a 1 celda por panel (no 40/24: con 40 filas los paneles
+ya son 20/19 y ese mínimo dejaba muerto el vertical; con 62 columnas el 40 mataba
+el horizontal), y `pty_size` sigue anunciando 40×24. El PTY no se redimensiona
+durante el drag; al soltar se redimensionan sólo los paneles cuyo tamaño cambió;
+`Up` sin umbral enfoca y cualquier tecla cancela un drag pendiente. Barra `30/90`
+/ `alto 1/38`, aviso `layout: 30/90` / `alto 1/38`, ayuda
+`arrastrar borde  redimensionar (no en tiled)`; el hover pinta 2 celdas cian pero
+no se pudo verificar visualmente (sólo código/compilación). La verificación
+encontró que el render usaba `visible_rects` sin split; se agregó
+`visible_rects_with` y su contrato. Persistencia en sidecar
+`mux-ratios.json` (`harpe-mux-ratios/v1`, entradas por workspace/tab/mode con
+anchos y altos) para no romper `TabLayout` con `deny_unknown_fields`: `s`+`y`
+guarda layout y ratios con backup, `layout guardado; ratios no: <causa>` si falla
+el sidecar, `tabs: []` borra ratios viejos y la carga es tolerante
+(`ratios ignorados: <causa>`; una entrada mala se descarta). Tests:
+`layout_mouse` 14/14, `layout_split` 9/9, `zoom` 5/5, lib 186/186 y targets de
+136 a 137; PTY 120×40 con 30/90, vertical 1/38, 62 columnas 15/47,
+`main-horizontal` 80→60 sin tocar el stack, drag sin soltar estable, `Up` perdido
+cancelado por `x`, `tiled`/zoom sin arrastre y restore 21/18 con
+`mux-layout.json` intacto. Verificado y commiteado en `12d8ef5`.
+
+La 0.2.0 queda con 26 piezas y 137 targets. Siguiente paso: publicar 0.2.0
+(remote + `gh auth`); A8 está hecho.
