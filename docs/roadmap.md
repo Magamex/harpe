@@ -1,8 +1,9 @@
 # Roadmap de Harpe
 
-Fecha: 2026-12-03
-Estado base: `0.2.0` preparada, sin publicar; **128 targets**; tag público
-`v0.1.0` en `126fa8c`; HEAD `0911a4f`.
+Fecha: 2026-12-04
+Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **135 targets**;
+24 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
+`ec3aec8`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
 dependencias y de criterios para decidir qué sigue. Cada pieza mantiene las
@@ -32,7 +33,7 @@ y commits del Orquestador.
 
 | Hito | Tema | Criterio para cerrarlo |
 |------|------|------------------------|
-| `0.2.0` | base actual | Publicada con binarios/checksums y verificada a mano en Windows; el resto puede esperar. |
+| `0.2.0` | base actual | **Cerrada en lo funcional** (24 piezas, 135 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
 | `0.3.0` | review y contexto | El ciclo “delegar → revisar → anotar → devolver al agente” se hace sin salir del mux, con línea real y handoff. |
 | `0.4.0` | paridad de agentes | Claude Code y Codex tienen estado/convenciones verificadas y capacidades honestas; GitHub entra si hay `gh auth`. |
 | `0.5.0` | remoto | Cliente local contra servidor remoto por SSH/TLS con auth, probado en una segunda máquina. |
@@ -44,14 +45,14 @@ Todo local, sin red ni segunda máquina.
 
 | ID | Pieza | Valor | Tamaño | Depende de | Verificación |
 |----|-------|-------|--------|------------|--------------|
-| A1 | **Paquete de relevo** | Deja un Markdown con intención, revisión y estado (worktree, tarea, anotaciones y handoff) para que el humano lance al próximo agente; **no** mueve worktree, git ni conversación. | M | diff/anotaciones, delegate, tareas | Test de artefacto + PTY: paquete acotado, backup y `git status` intacto |
-| A2 | **Ir a la línea desde el diff/anotación** | Copiar `path:line` y saltar al panel o abrir la ruta; la línea real ya existe. | S | 0137 | Unitario de ruta + PTY de copia/salto |
-| A3 | **Buscar y filtrar anotaciones** | `A` con consulta y salto a la anotación; hoy sólo lista. | S | 0127, 0137 | Unitario del filtro + PTY |
-| A4 | **Buscar dentro de la salida filtrada** | `/` en el overlay de `O`, con resaltado y sin tocar el PTY. | S | 0135 | Unitario de matching + PTY |
-| A5 | **Paleta de acciones** | Una tecla abre un buscador de acciones del mux (`diff`, `cola`, `zoom`, `bandeja`, …) para descubrir sin memorizar el prefijo. | M | help/keys | Unitario de filtro + PTY |
-| A6 | **Editar un mensaje en cola** | Corregir un mensaje encolado sin borrarlo y volver a escribirlo. | S | 0131 | Unitario de edición + PTY |
-| A7 | **Bandeja con edad y última actividad** | Saber cuánto lleva esperando cada panel y qué dijo al final, sin abrir tres tabs. | M | 0132, snapshot | Unitario de cálculo + PTY |
-| A8 | **Redimensionar paneles con mouse** | Arrastrar el borde del layout para dar más espacio a un agente. | M | layout, mouse | Geometría pura + PTY |
+| A1 | **Hecho.** **Paquete de relevo** | Deja un Markdown con intención, revisión y estado (worktree, tarea, anotaciones y handoff) para que el humano lance al próximo agente; **no** mueve worktree, git ni conversación. | M | diff/anotaciones, delegate, tareas | Test de artefacto + PTY: paquete acotado, backup y `git status` intacto |
+| A2 | **Hecho.** **Ir a la línea desde el diff/anotación** | Copiar `path:line` y saltar al panel o abrir la ruta; la línea real ya existe. | S | 0137 | Unitario de ruta + PTY de copia/salto |
+| A3 | **Hecho.** **Buscar y filtrar anotaciones** | `A` con consulta y salto a la anotación; hoy sólo lista. | S | 0127, 0137 | Unitario del filtro + PTY |
+| A4 | **Hecho.** **Buscar dentro de la salida filtrada** | `/` en el overlay de `O`, con resaltado y sin tocar el PTY. | S | 0135 | Unitario de matching + PTY |
+| A5 | **Hecho.** **Paleta de acciones** | Una tecla abre un buscador de acciones del mux (`diff`, `cola`, `zoom`, `bandeja`, …) para descubrir sin memorizar el prefijo. | M | help/keys | Unitario de filtro + PTY |
+| A6 | **Hecho.** **Editar un mensaje en cola** | Corregir un mensaje encolado sin borrarlo y volver a escribirlo. | S | 0131 | Unitario de edición + PTY |
+| A7 | **Hecho.** **Bandeja con edad y última actividad** | Saber cuánto lleva esperando cada panel y qué dijo al final, sin abrir tres tabs. | M | 0132, snapshot | Unitario de cálculo + PTY |
+| A8 | **Pendiente.** **Redimensionar paneles con mouse** | Arrastrar el borde del layout para dar más espacio a un agente. | M | layout, mouse | Geometría pura + PTY |
 
 **Orden sugerido:** A2 → A3 → A6 → A1 → A5 → A4 → A7 → A8. A1 es la más valiosa
 pero conviene después de A2/A3 porque se apoya en anotaciones y línea real.
@@ -122,16 +123,21 @@ C4/C5 no se planifican hasta que C1 esté verificado.
 3. **GitHub**: confirmar cuenta/scopes y si el valor justifica la dependencia.
 4. **Hooks**: aceptar o rechazar la integración con agentes; sin eso, B3/B5/B6
    quedan fuera.
-5. **Prioridad**: A1 (traspaso) frente a A5 (paleta) después de A2/A3.
+5. **A8**: hacerlo antes o después de publicar; no bloquea el release.
 6. **Multiusuario/web/móvil**: decidir si son parte de la visión o quedan fuera
    de 1.0.
 
-## Próximos tres slices (propuesta)
+## Próximos pasos
 
-1. **A2 — Ir a la línea / copiar `path:line`** (chico, cierra el review con el
-   número real ya hecho).
-2. **A3 — Buscar/filtrar anotaciones** (chico, hace usable una lista que crece).
-3. **A6 — Editar un mensaje en cola** (chico, evita borrar y reescribir).
+La 0.2.0 quedó **cerrada en lo funcional** con A1–A7 hechos y **135 targets**.
+Lo que sigue, en orden de dependencia:
 
-Después: A1 (traspaso de contexto) y A5 (paleta). B1/B2 necesitan sesiones
-reales de Claude/Codex; B4 necesita `gh auth`; C1 necesita otra máquina.
+1. **A8 — Redimensionar paneles con mouse.** Es la única pieza local pendiente,
+   pero es un cambio de modelo: ratios por tab, `compute_layout`, formato nuevo
+   en `layout_store` y compatibilidad. No es un gesto suelto.
+2. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag `v0.2.0`, workflow y
+   borrador; después binarios/checksums y verificación manual Windows.
+3. **B1/B2 — Claude Code y Codex.** Necesitan sesiones reales de cada agente y
+   una decisión sobre hooks; B4 necesita `gh auth`; C1 una segunda máquina.
+
+A8 puede esperar a después de publicar; no bloquea el release.
