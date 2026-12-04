@@ -14,8 +14,10 @@ use crate::workspaces::Workspaces;
 
 /// Rows shown before the `+N` marker.
 pub const MAX_ROWS: usize = 6;
-/// From this row width the step kind and the word `humana` fit.
-pub const WIDE_WIDTH: usize = 78;
+/// From this row-text width the step kind and the word `humana` fit. The
+/// overlay subtracts borders and the focus marker before calling `row_text`,
+/// so an 80-column terminal feeds exactly 76 cells here.
+pub const WIDE_WIDTH: usize = 76;
 
 /// One panel of the active tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,9 +379,9 @@ mod tests {
         assert_eq!(rows[0].step.as_ref().unwrap().kind, NextKind::Decide);
         assert_eq!(rows[2].step.as_ref().unwrap().rule, "ready");
         assert!(rows.iter().all(|row| !row.step.as_ref().unwrap().automatic));
-        assert!(row_text(&rows[0], 118).contains("humana"));
-        assert!(row_text(&rows[1], 118).contains("(continue)"));
-        assert!(row_text(&rows[2], 118).contains("(deliver)"));
+        assert!(row_text(&rows[0], 76).contains("humana"));
+        assert!(row_text(&rows[1], 76).contains("(continue)"));
+        assert!(row_text(&rows[2], 76).contains("(deliver)"));
     }
 
     #[test]

@@ -9548,7 +9548,11 @@ mod tests {
 
         let standard = flow_rect(Rect::new(0, 0, 80, 40));
         assert_eq!(standard.width, 80);
-        assert_eq!(standard.width.saturating_sub(2), 78);
+        // Borders (2) + focus marker (2) leave the real row width at 76.
+        assert_eq!(
+            usize::from(standard.width.saturating_sub(4)),
+            flow::WIDE_WIDTH
+        );
         assert_eq!(standard.x, 0);
 
         let wide = flow_rect(Rect::new(0, 0, 120, 40));
