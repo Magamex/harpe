@@ -15,7 +15,7 @@ búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 `path:línea`, filtro de anotaciones, edición de mensajes en cola, paquete de
 relevo, paleta de acciones, búsqueda en la salida, bandeja con edad,
 redimensionar con mouse, el endurecimiento del guard, la compatibilidad de
-versiones y el flujo ODD.
+versiones, el flujo ODD y el proveedor local declarado.
 
 ### Añadido
 
@@ -109,6 +109,7 @@ versiones y el flujo ODD.
 - **Flujo ODD en el cockpit.** `Prefijo+e` abre `flujo` con una fila por panel
   del tab activo: estado, siguiente paso, regla y si es decisión humana, más la
   evidencia y el bloque del paso; `y` copia el bloque sin ejecutarlo.
+- **Proveedor local declarado.** `.harpe/providers.json` declara proveedor, modelo y endpoint; `e` y `K` lo muestran como `declarado`, con la clase `loopback`/`lan`/`remoto` y sin llamar al endpoint ni inyectar variables.
 - **Compatibilidad de versiones.** El protocolo declara `PROTOCOL=1`, el daemon
   responde `server.info` con versión y protocolo, el mux avisa si el daemon es
   anterior y falla claro si es más nuevo; `harpe compat` informa binario,
@@ -140,7 +141,7 @@ versiones y el flujo ODD.
 
 ### Calidad
 
-- Suite de **141 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **142 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con

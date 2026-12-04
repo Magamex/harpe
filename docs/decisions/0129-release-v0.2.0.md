@@ -6,7 +6,7 @@ Estado: preparado; sin tag ni publicación
 ## Contexto
 
 `v0.1.0` quedó etiquetada en `126fa8c` con la suite en 110 targets. Después de
-ese tag entraron veintinueve piezas verificadas: notificaciones OSC 9, el
+ese tag entraron treinta piezas verificadas: notificaciones OSC 9, el
 arreglo del id muerto, el fan-out de 2–3 agentes, la skill de Harpe, el diff del
 panel, la comparación del fan, las anotaciones con handoff, la cola/steer por
 panel, la difusión al fan, los mensajes multilínea, la bandeja de entrada, las
@@ -14,8 +14,8 @@ capacidades por panel, la confianza de entrada, el filtro de salida, la búsqued
 entre paneles, los números de línea reales, el zoom de panel, la copia de
 `path:línea`, el filtro de anotaciones, la edición de mensajes en cola, el paquete
 de relevo, la paleta de acciones, la búsqueda en la salida, la bandeja con edad,
-los ratios de layout, redimensionar con mouse, el endurecimiento del guard, la compatibilidad de versiones y el flujo ODD.
-La suite pasó a 141 targets y el árbol quedó limpio.
+los ratios de layout, redimensionar con mouse, el endurecimiento del guard, la compatibilidad de versiones, el flujo ODD y el proveedor local declarado.
+La suite pasó a 142 targets y el árbol quedó limpio.
 
 El dueño pidió preparar la versión siguiente sin publicar: no hay remote, `gh`
 está sin sesión y no se quieren mover tags. Faltaba decidir el número, dejar el
@@ -35,7 +35,7 @@ Cambios de esta pieza:
 
 1. `Cargo.toml` del workspace declara `0.2.0`; `Cargo.lock` queda actualizado y
    `harpe --version` responde `harpe 0.2.0`.
-2. `CHANGELOG.md` gana `## [0.2.0] — 2026-12-03` con las veintinueve piezas agrupadas
+2. `CHANGELOG.md` gana `## [0.2.0] — 2026-12-03` con las treinta piezas agrupadas
    por áreas (Añadido, Cambiado, Corregido, Calidad, Notas), sin `[Unreleased]`
    porque `package.ps1` exige que el primer encabezado sea la versión.
 3. `README.md` y `docs/guia-inicio.md` mencionan `0.2.0` y aclaran que está
@@ -56,10 +56,10 @@ Cambios de esta pieza:
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D
   warnings` y `cargo build --release` en verde.
-- `target/verify-all.ps1` → `OK targets: 141`, `Failed targets: 0`.
+- `target/verify-all.ps1` → `OK targets: 142`, `Failed targets: 0`.
 - `scripts/package.ps1 -CheckOnly` → `CheckOnly OK: harpe 0.2.0`.
 - `harpe --version` → `harpe 0.2.0`.
-- El CHANGELOG no afirma nada que el repo no sostenga: 141 targets, Windows
+- El CHANGELOG no afirma nada que el repo no sostenga: 142 targets, Windows
   verificado a mano, macOS/Linux sólo CI y `0.2.0` sin publicar.
 
 ## Verificación (Windows, 2026-12-03)
@@ -69,7 +69,7 @@ Cambios de esta pieza:
 - `powershell -File scripts/package.ps1 -CheckOnly` → `CheckOnly OK: harpe
   0.2.0`; el script compara `Cargo.toml`, el binario y el primer encabezado del
   CHANGELOG.
-- `target/verify-all.ps1` → 141/141; `fmt`, `clippy` y build release limpios.
+- `target/verify-all.ps1` → 142/142; `fmt`, `clippy` y build release limpios.
 - No se creó ningún tag: `git tag` sigue mostrando sólo `v0.1.0` en `126fa8c`.
 
 ## Consecuencias
