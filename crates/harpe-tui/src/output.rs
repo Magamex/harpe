@@ -214,6 +214,21 @@ pub fn copy_notice(filtered_mode: bool) -> &'static str {
     }
 }
 
+/// Indices of raw window lines that contain `query`, literal and
+/// case-insensitive. An empty query has no matches.
+pub fn find_matches(lines: &[String], query: &str) -> Vec<usize> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let needle = query.to_lowercase();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.to_lowercase().contains(&needle))
+        .map(|(index, _)| index)
+        .collect()
+}
+
 fn thousands(value: usize) -> String {
     crate::message::format_count(value)
 }
@@ -356,6 +371,41 @@ mod tests {
         emu.process(b"uno\r\n\r\ndos\r\n").unwrap();
         let window = tail(&emu, 5, 0, 2_000, MAX_WINDOW_BYTES);
         assert_eq!(window.lines, vec!["uno", "", "dos"]);
+    }
+
+    #[test]
+    fn search_matches_are_literal_and_case_insensitive() {
+        let lines = vec!["Hola Mundo".to_owned(), "otra cosa".to_owned()];
+        assert_eq!(find_matches(&lines, "hola"), vec![0]);
+        assert_eq!(find_matches(&lines, "MUNDO"), vec![0]);
+    }
+
+    #[test]
+    fn search_matches_are_substrings_with_raw_indices() {
+        let lines = vec![
+            "uno".to_owned(),
+            "dos error".to_owned(),
+            "tres".to_owned(),
+            "error final".to_owned(),
+        ];
+        assert_eq!(find_matches(&lines, "error"), vec![1, 3]);
+    }
+
+    #[test]
+    fn an_empty_query_has_no_matches() {
+        let lines = vec!["uno".to_owned(), "dos".to_owned()];
+        assert!(find_matches(&lines, "").is_empty());
+        assert!(find_matches(&[], "x").is_empty());
+    }
+
+    #[test]
+    fn several_lines_and_repeated_occurrences_are_listed_once_per_line() {
+        let lines = vec![
+            "aguja aguja".to_owned(),
+            "sin nada".to_owned(),
+            "otra AGUJA".to_owned(),
+        ];
+        assert_eq!(find_matches(&lines, "aguja"), vec![0, 2]);
     }
 
     #[test]

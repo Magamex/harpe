@@ -1115,6 +1115,10 @@ struct OutputUi {
     scroll: usize,
     notice: Option<String>,
     dead: bool,
+    search_query: String,
+    matches: Vec<usize>,
+    search_cursor: usize,
+    editing_search: bool,
 }
 
 impl OutputUi {
@@ -1138,6 +1142,11 @@ impl OutputUi {
         self.scroll = self
             .scroll
             .min(self.line_count().saturating_sub(OUTPUT_PAGE));
+    }
+
+    fn recompute_search(&mut self) {
+        self.matches = output::find_matches(&self.window.lines, &self.search_query);
+        self.search_cursor = self.search_cursor.min(self.matches.len().saturating_sub(1));
     }
 }
 
@@ -1305,6 +1314,7 @@ fn refresh_output(
             pane.snapshot.scrollback.total_lines + usize::from(pane.snapshot.rows)
         )
     });
+    ui.recompute_search();
     ui.clamp_scroll();
 }
 
@@ -2637,7 +2647,102 @@ pub async fn run_mux(
                         let mut close = false;
                         let page = OUTPUT_PAGE;
                         let last = ui.line_count().saturating_sub(page);
+                        if ui.editing_search {
+                            match key.code {
+                                KeyCode::Enter => {
+                                    ui.editing_search = false;
+                                    if ui.matches.is_empty() {
+                                        ui.notice = Some("sin coincidencias".to_owned());
+                                    } else {
+                                        ui.search_cursor = 0;
+                                        ui.scroll = ui.matches[0].min(last);
+                                    }
+                                }
+                                KeyCode::Esc => {
+                                    ui.editing_search = false;
+                                    ui.search_query.clear();
+                                    ui.matches.clear();
+                                    ui.search_cursor = 0;
+                                }
+                                KeyCode::Backspace => {
+                                    ui.search_query.pop();
+                                    ui.recompute_search();
+                                }
+                                KeyCode::Char(ch)
+                                    if !ch.is_control()
+                                        && !ch.is_whitespace()
+                                        && ui.search_query.chars().count() < 64 =>
+                                {
+                                    ui.search_query.push(ch);
+                                    ui.recompute_search();
+                                }
+                                _ => {}
+                            }
+                            output_ui = Some(ui);
+                            continue;
+                        }
                         match key.code {
+                            KeyCode::Char('/') => {
+                                if ui.filtered_mode {
+                                    ui.filtered_mode = false;
+                                    ui.notice = Some("búsqueda en crudo".to_owned());
+                                    ui.clamp_scroll();
+                                }
+                                ui.editing_search = true;
+                            }
+                            KeyCode::Char('n') => {
+                                if ui.matches.is_empty() {
+                                    ui.notice = Some("sin coincidencias".to_owned());
+                                } else {
+                                    ui.search_cursor = (ui.search_cursor + 1) % ui.matches.len();
+                                    ui.scroll = ui.matches[ui.search_cursor].min(last);
+                                }
+                            }
+                            KeyCode::Char('p') => {
+                                if ui.matches.is_empty() {
+                                    ui.notice = Some("sin coincidencias".to_owned());
+                                } else {
+                                    ui.search_cursor = if ui.search_cursor == 0 {
+                                        ui.matches.len() - 1
+                                    } else {
+                                        ui.search_cursor - 1
+                                    };
+                                    ui.scroll = ui.matches[ui.search_cursor].min(last);
+                                }
+                            }
+                            KeyCode::Enter => {
+                                if ui.matches.is_empty() {
+                                    ui.notice = Some("sin coincidencias".to_owned());
+                                } else {
+                                    let index = ui.matches[ui.search_cursor];
+                                    let line = ui.window.first + index as i32;
+                                    let id = ui.id.clone();
+                                    let pane_index = id.as_deref().and_then(|id| {
+                                        tree.tab().state.panes.iter().position(|meta| meta.id == id)
+                                    });
+                                    match (id.as_deref(), pane_index) {
+                                        (Some(id), Some(index))
+                                            if panes.get(index).is_some()
+                                                && infos.get(id).is_some_and(|info| info.alive) =>
+                                        {
+                                            close = true;
+                                            let _ = tree.focus_session(id);
+                                            set_focus(
+                                                &mut panes,
+                                                &mut tree.tab_mut().state,
+                                                index,
+                                                terminal_focused,
+                                            )
+                                            .await?;
+                                            panes[index].emu.scroll_to_line(line);
+                                            panes[index].snapshot = panes[index].emu.snapshot();
+                                        }
+                                        _ => {
+                                            ui.notice = Some(output::NO_SESSION.to_owned());
+                                        }
+                                    }
+                                }
+                            }
                             KeyCode::Esc | KeyCode::Char('q') => close = true,
                             KeyCode::Char('t') => {
                                 ui.filtered_mode = !ui.filtered_mode;
@@ -5162,6 +5267,10 @@ pub async fn run_mux(
                                     scroll: 0,
                                     notice: Some("sin panel".to_owned()),
                                     dead: true,
+                                    search_query: String::new(),
+                                    matches: Vec::new(),
+                                    search_cursor: 0,
+                                    editing_search: false,
                                 });
                                 continue;
                             };
@@ -5183,6 +5292,10 @@ pub async fn run_mux(
                                     scroll: 0,
                                     notice: Some("sin panel".to_owned()),
                                     dead: true,
+                                    search_query: String::new(),
+                                    matches: Vec::new(),
+                                    search_cursor: 0,
+                                    editing_search: false,
                                 });
                                 continue;
                             };
@@ -5218,6 +5331,10 @@ pub async fn run_mux(
                                 scroll,
                                 notice,
                                 dead,
+                                search_query: String::new(),
+                                matches: Vec::new(),
+                                search_cursor: 0,
+                                editing_search: false,
                             });
                             continue;
                         }
@@ -7726,10 +7843,27 @@ pub async fn run_mux(
                         rect,
                     );
                     let start_y = rect.y + 1;
+                    let show_search = ui.editing_search || !ui.search_query.is_empty();
+                    let search_space = u16::from(show_search);
                     let notice_space = u16::from(ui.notice.is_some());
-                    let view_bottom = footer_y.saturating_sub(2 + notice_space);
+                    let view_bottom = footer_y.saturating_sub(2 + search_space + notice_space);
+                    let line_start = if show_search { start_y + 1 } else { start_y };
+                    if show_search {
+                        frame.render_widget(
+                            Paragraph::new(diff_overlay::fit_diff(
+                                &format!(
+                                    "buscar: {} · {} coincidencia(s)",
+                                    ui.search_query,
+                                    ui.matches.len()
+                                ),
+                                inner_width,
+                            ))
+                            .style(Style::default().fg(Color::Yellow)),
+                            Rect::new(rect.x + 1, start_y, inner_width, 1),
+                        );
+                    }
                     let view_height =
-                        usize::from(view_bottom.saturating_sub(start_y)).min(OUTPUT_PAGE);
+                        usize::from(view_bottom.saturating_sub(line_start)).min(OUTPUT_PAGE);
                     let lines = ui.lines();
                     if lines.is_empty() {
                         let text = if ui.dead {
@@ -7739,16 +7873,24 @@ pub async fn run_mux(
                         };
                         frame.render_widget(
                             Paragraph::new(text).style(Style::default().fg(Color::Gray)),
-                            Rect::new(rect.x + 1, start_y, inner_width, 1),
+                            Rect::new(rect.x + 1, line_start, inner_width, 1),
                         );
                     } else {
                         for (offset, line) in
                             lines.iter().skip(ui.scroll).take(view_height).enumerate()
                         {
+                            let absolute = ui.scroll + offset;
+                            let current = !ui.filtered_mode
+                                && ui.matches.get(ui.search_cursor) == Some(&absolute);
+                            let style = if current {
+                                Style::default().fg(Color::Yellow)
+                            } else {
+                                Style::default().fg(Color::Gray)
+                            };
                             frame.render_widget(
                                 Paragraph::new(diff_overlay::fit_diff(line, inner_width))
-                                    .style(Style::default().fg(Color::Gray)),
-                                Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+                                    .style(style),
+                                Rect::new(rect.x + 1, line_start + offset as u16, inner_width, 1),
                             );
                         }
                     }
@@ -7767,12 +7909,30 @@ pub async fn run_mux(
                             Rect::new(rect.x + 1, footer_y, inner_width, 1),
                         );
                     }
+                    if show_search && rect.height >= 5 {
+                        let footer = if ui.editing_search {
+                            "Enter aplica · Esc limpia"
+                        } else {
+                            "n/p coincidencia · Enter salta · / busca · Esc cierra"
+                        };
+                        frame.render_widget(
+                            Paragraph::new(footer)
+                                .alignment(Alignment::Center)
+                                .style(Style::default().fg(Color::Gray)),
+                            Rect::new(rect.x + 1, footer_y.saturating_sub(2), inner_width, 1),
+                        );
+                    }
                     if let Some(notice) = &ui.notice {
                         if rect.height >= 5 {
                             frame.render_widget(
                                 Paragraph::new(diff_overlay::fit_diff(notice, inner_width))
                                     .style(Style::default().fg(Color::Yellow)),
-                                Rect::new(rect.x + 1, footer_y.saturating_sub(2), inner_width, 1),
+                                Rect::new(
+                                    rect.x + 1,
+                                    footer_y.saturating_sub(2 + search_space),
+                                    inner_width,
+                                    1,
+                                ),
                             );
                         }
                     }
