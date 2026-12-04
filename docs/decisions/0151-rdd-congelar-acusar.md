@@ -130,3 +130,5 @@ sólo O3a y no adelanta O3b.
   pero no se cifra ni se puede editar sin reescribir el acuse.
 - **`.harpe` no se puede revisar ni con `--path`.** La exclusión es deliberada;
   si una pieza futura necesita revisar esos archivos, requiere otra decisión.
+
+- **Los artefactos RDD son del proyecto.** Para un panel delegado, `review freeze` y `review ack` se corren desde la raíz del proyecto con `--repo <worktree>` (o con `--dir <proyecto>/.harpe`). El worktree sólo aporta el repo que se hashea; freeze, acuse y recibos viven en el `.harpe` del proyecto que lee el mux. Un `.harpe` local del worktree no lo ve el cockpit.
