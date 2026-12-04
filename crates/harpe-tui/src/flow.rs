@@ -264,7 +264,7 @@ pub fn detail_lines(
 /// Footer for the overlay width.
 pub fn footer(width: usize) -> &'static str {
     if width >= WIDE_WIDTH {
-        "sólo este tab · I para todos · y copia · r refresca · Esc cierra"
+        "sólo este tab · y copia · r refresca · Esc cierra"
     } else {
         "y copia · r refresca · Esc cierra"
     }
