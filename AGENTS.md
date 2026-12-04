@@ -1950,5 +1950,32 @@ el sidecar, `tabs: []` borra ratios viejos y la carga es tolerante
 cancelado por `x`, `tiled`/zoom sin arrastre y restore 21/18 con
 `mux-layout.json` intacto. Verificado y commiteado en `12d8ef5`.
 
-La 0.2.0 queda con 26 piezas y 137 targets. Siguiente paso: publicar 0.2.0
-(remote + `gh auth`); A8 está hecho.
+Centésimo vigésimo noveno slice del flujo propio implementado: el guard resuelve
+enlaces (`docs/decisions/0147`). `check_target` canonicaliza el repo y el ancestro
+existente más cercano, normaliza el prefijo `\\?\` y compara `contained` sobre las
+rutas resueltas; un repo ilegible o un enlace roto son `Err` (sin fallback
+léxico). Cada componente se compara tras quitar espacios y puntos finales, así
+`.env ` y `credentials.` se rechazan, y un enlace con nombre inocente se evalúa
+por su destino. `allow_outside` sigue saltando sólo la frontera. Tests
+`guard_links` 9/9 y targets de 137 a 138. Verificado y commiteado en `5fd6508`.
+
+Centésimo trigésimo slice del flujo propio implementado: todas las escrituras
+propias con el guard (`docs/decisions/0147`). `write_raw_log`, `relay::write` y
+`write_annotations` reciben el `repo` y pasan por `require_safe` antes de
+`create_dir_all`; un `--profile-dir` fuera del repo se rechaza al guardar y el
+flujo normal `.harpe` no cambia. El audit del daemon y el de delegate escriben con
+`.tmp` + `rename`, y `tasks update --advance/--pending` filtra con
+`contains_secret` usando `refusing to store a likely secret; redact the task`. En
+PTY, `O`+`w` guardó 49 B y su backup, `G`+`w` 241 B, `H` 522 B; un `tasks update`
+con `API_KEY=` falló con el `.md` byte-idéntico. Tests `guarded_writes` 5/5,
+`harpe-guard`/`harpe-tasks`/`harpe-delegate`/`harpe-server` verdes, targets de
+138 a 139 y `verify-all` 139/139. Límites: el filtro no cubre diff exportado,
+PTY crudo ni receipts (F6, deliberado); `backup`/`undo` pueden leer a través de un
+backup enlazado (F7, lectura); el guard no es un sandbox; `cargo audit`/licencias/
+`cargo deny` no corrieron sin red; los symlinks de archivo en Windows se saltan
+sin privilegio; el toast recorta errores largos. Verificado y commiteado en
+`c0be192`.
+
+La 0.2.0 queda con 27 piezas y 139 targets. D5 completo. Siguiente paso: D6
+(compatibilidad) o D2 (paquete Windows); publicar sigue esperando remote +
+`gh auth`.
