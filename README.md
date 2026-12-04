@@ -130,9 +130,10 @@ reenvía; no son los permisos del agente, y un panel humano no se gatea. Ver
 
 `Prefijo + O` abre la salida reciente del panel enfocado: `t` alterna
 filtrada/cruda, el pie cuenta duplicados, blancos y recortes, `y` copia el modo
-visible y `w` guarda el log crudo en `.harpe/logs/<id8>.log` con backup. La
+visible y `w` guarda el log crudo en `.harpe/logs/<id8>.log` con backup. `/`
+busca en la salida, `n`/`p` recorren y `Enter` salta al panel en esa línea. La
 salida puede contener secretos; el filtro no cambia el panel en vivo. Ver
-`docs/decisions/0135`.
+`docs/decisions/0135` y `docs/decisions/0144`.
 
 `Prefijo + X` busca en todos los paneles del tab activo y agrupa los resultados
 por panel; el tope de 200 se reparte y el cupo que sobra se redistribuye.

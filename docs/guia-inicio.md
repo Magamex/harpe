@@ -121,7 +121,7 @@ harpe keys --view mux
   verificadas); `r` refresca.
 - `Y` sube un pase de 15 min o baja a manual; en manual `Ctrl+C` pide siempre.
 - `O` abre la salida reciente filtrada; `t` alterna cruda y `w` guarda el log
-  crudo.
+  crudo. Dentro, `/` busca y `Enter` salta al panel en esa línea.
 - `X` busca en todos los paneles del tab; `Enter` salta al panel/línea.
 - `Z` amplía el panel enfocado; `Esc` vuelve al layout.
 - `H` en un panel delegado deja un relevo en `.harpe/handoffs/<id8>.md` para el
