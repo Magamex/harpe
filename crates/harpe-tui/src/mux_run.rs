@@ -34,6 +34,7 @@ use ratatui::Terminal;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
+use crate::activity::{self, Activity};
 use crate::agents::{format_bytes, resource_level, resource_style, state_icon};
 use crate::annotations::{
     marker_with as annotation_marker_for, observe as observe_annotations, AnnotationSeverity,
@@ -2192,6 +2193,7 @@ pub async fn run_mux(
     let mut zoom: Option<String> = None;
     let mut palette: Option<Palette> = None;
     let mut palette_action: Option<MuxAction> = None;
+    let mut activity = Activity::default();
     let mut pending_text = false;
     let mut pending_prompt: Option<PendingPrompt> = None;
     let mut pending_save = false;
@@ -2314,6 +2316,14 @@ pub async fn run_mux(
 
         let now = Instant::now();
         prune_zoom(&tree, &mut zoom);
+        activity.clear_lines();
+        for (index, meta) in tree.tab().state.panes.iter().enumerate() {
+            if let Some(pane) = panes.get(index) {
+                if let Some(line) = last_snapshot_line(&pane.snapshot) {
+                    activity.note_line(&meta.id, line);
+                }
+            }
+        }
         if last_state_poll.is_none_or(|when| now.duration_since(when) >= STATE_POLL) {
             let response = control
                 .request(request("session.list", json!({})))
@@ -2328,6 +2338,7 @@ pub async fn run_mux(
                     .iter()
                     .map(|(id, info)| (id.clone(), info.state.clone()))
                     .collect();
+                activity.observe(&infos, now);
                 let dead: Vec<String> = queues
                     .keys()
                     .filter(|id| infos.get(*id).is_none_or(|info| !info.alive))
@@ -2865,7 +2876,8 @@ pub async fn run_mux(
                                 ui.cursor = ui.cursor.saturating_sub(1);
                             }
                             KeyCode::Char('r') => {
-                                ui.rows = inbox::collect(&tree, &infos, &steps, &queues);
+                                ui.rows =
+                                    inbox::collect(&tree, &infos, &steps, &queues, &activity, now);
                                 let shown = ui.rows.len().min(inbox::MAX_ROWS);
                                 ui.cursor = ui.cursor.min(shown.saturating_sub(1));
                             }
@@ -4860,6 +4872,7 @@ pub async fn run_mux(
                                             .iter()
                                             .map(|(id, info)| (id.clone(), info.state.clone()))
                                             .collect();
+                                        activity.observe(&infos, now);
                                         trust.observe(&infos);
                                         refreshed = true;
                                     }
@@ -5484,7 +5497,9 @@ pub async fn run_mux(
                                 continue;
                             }
                             inbox_ui = Some(InboxUi {
-                                rows: inbox::collect(&tree, &infos, &steps, &queues),
+                                rows: inbox::collect(
+                                    &tree, &infos, &steps, &queues, &activity, now,
+                                ),
                                 cursor: 0,
                             });
                             continue;
@@ -7987,7 +8002,7 @@ pub async fn run_mux(
                 }
 
                 if let Some(ui) = &inbox_ui {
-                    let rect = help_rect(area, 13);
+                    let rect = help_rect(area, 14);
                     frame.render_widget(Clear, rect);
                     let inner_width = rect.width.saturating_sub(2);
                     let footer_y = rect.y + rect.height - 1;
@@ -8008,15 +8023,51 @@ pub async fn run_mux(
                         );
                     } else {
                         for (offset, row) in shown.iter().enumerate() {
-                            let text = row.line();
                             let mut style = Style::default().fg(Color::Gray);
                             if offset == ui.cursor {
                                 style = style.add_modifier(Modifier::REVERSED);
                             }
                             frame.render_widget(
-                                Paragraph::new(diff_overlay::fit_diff(&text, inner_width))
-                                    .style(style),
+                                Paragraph::new(inbox::row_text(row, inner_width)).style(style),
                                 Rect::new(rect.x + 1, start_y + offset as u16, inner_width, 1),
+                            );
+                        }
+                    }
+                    let detail_y = start_y + shown.len() as u16;
+                    if let Some(row) = ui.rows.get(ui.cursor) {
+                        let active_place =
+                            format!("{}/{}", tree.workspaces[tree.active].name, tree.tab().name);
+                        let last = match &row.last {
+                            Some(text) => format!("última: {}", diff_overlay::fit_diff(text, 60)),
+                            None if row.place == active_place => {
+                                "última: (sin salida todavía)".to_owned()
+                            }
+                            None => "última: sin vista (tab no cargado)".to_owned(),
+                        };
+                        let ages = match (row.output_age, row.age) {
+                            (Some(output), Some(condition)) => format!(
+                                "actividad: hace {} · espera: hace {}",
+                                activity::format_age(output).trim(),
+                                activity::format_age(condition).trim()
+                            ),
+                            (None, Some(condition)) => {
+                                format!("espera: hace {}", activity::format_age(condition).trim())
+                            }
+                            (Some(output), None) => {
+                                format!("actividad: hace {}", activity::format_age(output).trim())
+                            }
+                            (None, None) => String::new(),
+                        };
+                        let detail = if ages.is_empty() {
+                            last
+                        } else {
+                            format!("{ages} · {last}")
+                        };
+                        if detail_y < footer_y {
+                            frame.render_widget(
+                                Paragraph::new(diff_overlay::fit_diff(&detail, inner_width))
+                                    .style(Style::default().fg(Color::Gray)),
+                                Rect::new(rect.x + 1, detail_y, inner_width, 1),
                             );
                         }
                     }
@@ -8486,6 +8537,24 @@ fn pane_area(rect: Rect) -> Rect {
         rect.width.saturating_sub(2),
         rect.height.saturating_sub(2),
     )
+}
+
+/// Last non-empty rendered row of one active snapshot.
+fn last_snapshot_line(snapshot: &ScreenSnapshot) -> Option<String> {
+    for row in (0..snapshot.rows).rev() {
+        let mut text = String::new();
+        for col in 0..snapshot.cols {
+            let index = usize::from(row) * usize::from(snapshot.cols) + usize::from(col);
+            if let Some(cell) = snapshot.cells.get(index) {
+                text.push_str(&cell.text);
+            }
+        }
+        let trimmed = text.trim_end();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_owned());
+        }
+    }
+    None
 }
 
 /// Mouse coordinates as the child expects them: relative to its own pane.

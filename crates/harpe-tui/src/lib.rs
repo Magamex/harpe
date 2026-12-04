@@ -1,6 +1,7 @@
 //! Presentation layer for Harpe: input translation, rendering, viewer session
 //! and the interactive/replay loops.
 
+pub mod activity;
 pub mod agents;
 pub mod annotations;
 pub mod broadcast;

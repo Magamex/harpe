@@ -3,9 +3,11 @@
 //! depend on the active tab.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use harpe_server::resources::ResourceUsage;
 use harpe_server::session::SessionInfo;
+use harpe_tui::activity::Activity;
 use harpe_tui::inbox::{self, Reason};
 use harpe_tui::queue::Queue;
 use harpe_tui::workspaces::{parse_tab_spec, Workspaces};
@@ -28,6 +30,22 @@ fn info(id: &str, state: &str, delegated: bool, needs_decision: bool) -> Session
         worktree: delegated.then(|| std::path::PathBuf::from("C:/repo-fan1")),
         repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
     }
+}
+
+fn collect_rows(
+    tree: &Workspaces,
+    infos: &HashMap<String, SessionInfo>,
+    steps: &HashMap<String, harpe_workflow::NextKind>,
+    queues: &HashMap<String, Queue>,
+) -> Vec<inbox::InboxRow> {
+    inbox::collect(
+        tree,
+        infos,
+        steps,
+        queues,
+        &Activity::default(),
+        Instant::now(),
+    )
 }
 
 fn tree(specs: &[&str]) -> Workspaces {
@@ -67,7 +85,7 @@ fn three_tabs_and_four_panels_keep_only_pending_rows_with_their_places() {
     ]);
     let mut queues = HashMap::new();
     queued(&mut queues, "ccc", 2);
-    let rows = inbox::collect(&tree, &infos, &HashMap::new(), &queues);
+    let rows = collect_rows(&tree, &infos, &HashMap::new(), &queues);
     let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, vec!["aaa", "ddd", "ccc"]);
     let places: HashMap<&str, &str> = rows
@@ -91,7 +109,7 @@ fn twenty_rows_are_visible_as_twelve_plus_eight() {
         .iter()
         .map(|id| ((*id).clone(), info(id, "Error", false, false)))
         .collect();
-    let rows = inbox::collect(&tree, &infos, &HashMap::new(), &HashMap::new());
+    let rows = collect_rows(&tree, &infos, &HashMap::new(), &HashMap::new());
     assert_eq!(rows.len(), 20);
     let (shown, extra) = inbox::visible(&rows);
     assert_eq!(shown.len(), inbox::MAX_ROWS);
@@ -111,7 +129,7 @@ fn locate_session_finds_a_panel_and_an_invented_id_has_no_row() {
             info("inventado", "Error", false, false),
         ),
     ]);
-    let rows = inbox::collect(&tree, &infos, &HashMap::new(), &HashMap::new());
+    let rows = collect_rows(&tree, &infos, &HashMap::new(), &HashMap::new());
     assert!(rows.is_empty());
     assert_eq!(tree.locate_session("aaa"), Some((0, 0, 0)));
     assert_eq!(tree.locate_session("bbb"), Some((0, 0, 1)));
@@ -129,7 +147,7 @@ fn queued_working_waits_and_queued_done_is_ready() {
     let mut queues = HashMap::new();
     queued(&mut queues, "aaa", 1);
     queued(&mut queues, "bbb", 2);
-    let rows = inbox::collect(&tree, &infos, &HashMap::new(), &queues);
+    let rows = collect_rows(&tree, &infos, &HashMap::new(), &queues);
     let aaa = rows.iter().find(|row| row.id == "aaa").unwrap();
     assert_eq!(
         aaa.reasons,
@@ -158,7 +176,7 @@ fn an_empty_tree_has_no_rows_on_any_active_tab() {
         ("aaa".to_owned(), info("aaa", "Working", false, false)),
         ("bbb".to_owned(), info("bbb", "Done", false, false)),
     ]);
-    let rows = inbox::collect(&tree, &infos, &HashMap::new(), &HashMap::new());
+    let rows = collect_rows(&tree, &infos, &HashMap::new(), &HashMap::new());
     assert!(rows.is_empty());
     assert_eq!(inbox::EMPTY_TEXT, "nada pendiente");
 }

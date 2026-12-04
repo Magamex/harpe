@@ -4,11 +4,14 @@
 //! filtered workflow steps and the local queues. Nothing is persisted and the
 //! inbox never polls by itself or talks to the daemon.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use harpe_server::session::SessionInfo;
 use harpe_workflow::NextKind;
 
+use crate::activity::{format_age, Activity};
 use crate::agents::label as agent_label;
 use crate::queue::Queue;
 use crate::workspaces::Workspaces;
@@ -31,6 +34,9 @@ pub struct InboxRow {
     pub label: String,
     pub place: String,
     pub reasons: Vec<Reason>,
+    pub age: Option<Duration>,
+    pub output_age: Option<Duration>,
+    pub last: Option<String>,
 }
 
 /// Text of one reason. Queued work says `(espera)` until the panel is `Done`.
@@ -70,6 +76,18 @@ pub fn footer(extra: usize) -> String {
     }
 }
 
+/// One rendered row: the normal line clipped first, then a five-column age at
+/// the right. The age is never the part that gets clipped at normal widths.
+pub fn row_text(row: &InboxRow, width: u16) -> String {
+    let width = usize::from(width);
+    let age = row.age.map(format_age).unwrap_or_else(|| "   —".to_owned());
+    let age_width = 5usize;
+    let base_width = width.saturating_sub(age_width);
+    let base = crate::diff_overlay::fit_diff(&row.line(), base_width as u16);
+    let padding = base_width.saturating_sub(base.chars().count()) + 1;
+    format!("{base}{}{age}", " ".repeat(padding))
+}
+
 fn rank(row: &InboxRow) -> u8 {
     row.reasons
         .iter()
@@ -90,8 +108,10 @@ pub fn collect(
     infos: &HashMap<String, SessionInfo>,
     steps: &HashMap<String, NextKind>,
     queues: &HashMap<String, Queue>,
+    activity: &Activity,
+    now: Instant,
 ) -> Vec<InboxRow> {
-    let mut rows: Vec<(u8, usize, usize, usize, InboxRow)> = Vec::new();
+    let mut rows: Vec<(u8, Option<Duration>, usize, usize, usize, InboxRow)> = Vec::new();
     for (workspace_index, workspace) in tree.workspaces.iter().enumerate() {
         for (tab_index, tab) in workspace.tabs.iter().enumerate() {
             for (pane_index, pane) in tab.state.panes.iter().enumerate() {
@@ -128,22 +148,27 @@ pub fn collect(
                     label,
                     place: format!("{}/{}", workspace.name, tab.name),
                     reasons,
+                    age: activity.condition_age(&pane.id, now),
+                    output_age: activity.output_age(&pane.id, now),
+                    last: activity.last_line(&pane.id).map(str::to_owned),
                 };
                 let priority = rank(&row);
-                rows.push((priority, workspace_index, tab_index, pane_index, row));
+                let age = row.age;
+                rows.push((priority, age, workspace_index, tab_index, pane_index, row));
             }
         }
     }
     rows.sort_by(|left, right| {
-        (left.0, left.1, left.2, left.3, &left.4.id).cmp(&(
+        (left.0, Reverse(left.1), left.2, left.3, left.4, &left.5.id).cmp(&(
             right.0,
-            right.1,
+            Reverse(right.1),
             right.2,
             right.3,
-            &right.4.id,
+            right.4,
+            &right.5.id,
         ))
     });
-    rows.into_iter().map(|(_, _, _, _, row)| row).collect()
+    rows.into_iter().map(|(_, _, _, _, _, row)| row).collect()
 }
 
 /// First `MAX_ROWS` rows plus how many were left out.
@@ -178,6 +203,22 @@ mod tests {
         }
     }
 
+    fn collect_rows(
+        tree: &Workspaces,
+        infos: &HashMap<String, SessionInfo>,
+        steps: &HashMap<String, NextKind>,
+        queues: &HashMap<String, Queue>,
+    ) -> Vec<InboxRow> {
+        collect(
+            tree,
+            infos,
+            steps,
+            queues,
+            &Activity::default(),
+            Instant::now(),
+        )
+    }
+
     fn tree(specs: &[&str]) -> Workspaces {
         Workspaces::from_specs(
             specs
@@ -205,7 +246,7 @@ mod tests {
             .or_default()
             .enqueue("uno")
             .unwrap();
-        let rows = collect(&tree, &infos, &steps, &queues);
+        let rows = collect_rows(&tree, &infos, &steps, &queues);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "aaa");
         assert_eq!(
@@ -228,7 +269,7 @@ mod tests {
             ("aaa".to_owned(), info("aaa", "Working", false, false)),
             ("viejo".to_owned(), info("viejo", "Done", false, true)),
         ]);
-        let rows = collect(&tree, &infos, &HashMap::new(), &HashMap::new());
+        let rows = collect_rows(&tree, &infos, &HashMap::new(), &HashMap::new());
         assert!(rows.is_empty());
     }
 
@@ -239,7 +280,7 @@ mod tests {
             ("aaa".to_owned(), info("aaa", "Error", false, false)),
             ("bbb".to_owned(), info("bbb", "Working", false, false)),
         ]);
-        let rows = collect(&tree, &infos, &HashMap::new(), &HashMap::new());
+        let rows = collect_rows(&tree, &infos, &HashMap::new(), &HashMap::new());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "aaa");
         assert_eq!(rows[0].reasons, vec![Reason::Error]);
@@ -259,7 +300,7 @@ mod tests {
             .or_default()
             .enqueue("uno")
             .unwrap();
-        let rows = collect(&tree, &infos, &HashMap::new(), &queues);
+        let rows = collect_rows(&tree, &infos, &HashMap::new(), &queues);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.id != "hum"));
         let delegated = rows.iter().find(|row| row.id == "del").unwrap();
@@ -304,7 +345,7 @@ mod tests {
             .or_default()
             .enqueue("uno")
             .unwrap();
-        let rows = collect(&tree, &infos, &HashMap::new(), &queues);
+        let rows = collect_rows(&tree, &infos, &HashMap::new(), &queues);
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
         // Permission first, then error, then queues in tree order.
         assert_eq!(ids, vec!["ddd", "bbb", "aaa", "eee", "fff"]);
@@ -332,7 +373,7 @@ mod tests {
             .or_default()
             .enqueue("dos")
             .unwrap();
-        let rows = collect(&tree, &infos, &HashMap::new(), &queues);
+        let rows = collect_rows(&tree, &infos, &HashMap::new(), &queues);
         assert_eq!(rows.len(), 2);
         let aaa = rows.iter().find(|row| row.id == "aaa").unwrap();
         assert_eq!(
@@ -353,5 +394,82 @@ mod tests {
         );
         assert_eq!(bbb.summary(), "1 en cola");
         assert!(rows.iter().all(|row| row.id != "sinpanel"));
+    }
+
+    #[test]
+    fn older_rows_come_first_within_a_priority_group_and_equal_ages_are_stable() {
+        let tree = tree(&["ws/fan-1:aaa,bbb"]);
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        let mut infos = HashMap::from([
+            ("aaa".to_owned(), info("aaa", "Working", false, true)),
+            ("bbb".to_owned(), info("bbb", "Working", false, true)),
+        ]);
+        activity.observe(&infos, start);
+        let later = start + Duration::from_secs(10);
+        infos.insert("bbb".to_owned(), info("bbb", "Done", false, true));
+        activity.observe(&infos, later);
+        let rows = collect(
+            &tree,
+            &infos,
+            &HashMap::new(),
+            &HashMap::new(),
+            &activity,
+            later,
+        );
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, vec!["aaa", "bbb"]);
+        assert!(rows[0].age.unwrap() > rows[1].age.unwrap());
+
+        let equal = collect_rows(&tree, &infos, &HashMap::new(), &HashMap::new());
+        assert_eq!(equal[0].id, "aaa");
+        assert_eq!(equal[1].id, "bbb");
+    }
+
+    #[test]
+    fn only_the_active_panel_has_a_last_line() {
+        let tree = tree(&["ws/fan-1:aaa", "ws/fan-2:bbb"]);
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        let infos = HashMap::from([
+            ("aaa".to_owned(), info("aaa", "Working", false, true)),
+            ("bbb".to_owned(), info("bbb", "Working", false, true)),
+        ]);
+        activity.observe(&infos, start);
+        activity.note_line("aaa", "última activa".to_owned());
+        let rows = collect(
+            &tree,
+            &infos,
+            &HashMap::new(),
+            &HashMap::new(),
+            &activity,
+            start,
+        );
+        let aaa = rows.iter().find(|row| row.id == "aaa").unwrap();
+        let bbb = rows.iter().find(|row| row.id == "bbb").unwrap();
+        assert_eq!(aaa.last.as_deref(), Some("última activa"));
+        assert!(aaa.age.is_some());
+        assert!(bbb.last.is_none());
+        assert!(bbb.age.is_some());
+    }
+
+    #[test]
+    fn line_visible_and_footer_keep_their_shape() {
+        let tree = tree(&["ws/fan-1:aaa"]);
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        let infos = HashMap::from([("aaa".to_owned(), info("aaa", "Working", false, true))]);
+        activity.observe(&infos, start);
+        let rows = collect(
+            &tree,
+            &infos,
+            &HashMap::new(),
+            &HashMap::new(),
+            &activity,
+            start,
+        );
+        assert_eq!(rows[0].line(), "permiso · opencode aaa · ws/fan-1");
+        assert_eq!(visible(&rows).0.len(), 1);
+        assert_eq!(footer(1), "+1 más");
     }
 }
