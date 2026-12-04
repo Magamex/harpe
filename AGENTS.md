@@ -2069,5 +2069,34 @@ mismo candidato. Límites: el acuse no es firma ni prueba de revisión, no hay
 commit/push/checks/modelo, no se acepta hash corto y O3b sigue pendiente.
 Verificado y commiteado en `d81f7c8` y `17eed10`.
 
-La 0.2.0 queda con 31 piezas y 143 targets. Siguiente paso: O3b (candidato por
-panel en el cockpit); publicar sigue esperando remote + gh auth.
+Centésimo trigésimo quinto slice del flujo propio implementado: RDD en el
+cockpit (`docs/decisions/0152`). `PanelReview` cachea `ReviewStatus` por repo
+(`HashMap<PathBuf, (Instant, ReviewStatus)>`) y refresca cada 5 s; con
+`enabled=false` no toca git. `panel_repo` elige `worktree` → `repo` → cwd y sin
+sesión devuelve `None`; `steps_for` ata el candidato sólo en el tab activo
+(`review_on`, `Ready(view)`, acuse del `.harpe`) y los tabs ocultos quedan con
+`review_on=false`. Freeze, acuse y recibos viven en el `.harpe` del proyecto, no
+en el worktree: para un delegado se corre `review freeze`/`review ack` desde la
+raíz del proyecto con `--repo <worktree>` (o `--dir <proyecto>/.harpe`), el
+worktree sólo aporta los bytes y un `.harpe` local no lo ve el mux;
+`bind_receipt` usa el recibo de ese candidato y el más nuevo de otro diff queda
+`evidence-stale`. `e` muestra
+`candidato: <hash8> · revisión: <nivel> · lentes: N · acuse: <estado>`: a 76 o
+más entra completo si cabe, a 60–75 omite lentes, por debajo de 60 deja hash y
+acuse, y por debajo de 36 recorta el hash y hasta el prefijo `candidato:`, pero
+nunca `acuse`. `y` copia `review freeze --approve`,
+`review ack --candidate <hash> --approve` o el bloque del paso, con avisos
+`copiado: congelar/acuse/paso`; no ejecuta nada. `P` compone el candidato y las
+anotaciones con el worktree del panel, no con el cwd del mux. Tests `rdd_view`
+4/4, `rdd` 6/6, `flow` 4/4, lib 215/215, targets de 143 a 144 y `verify-all`
+144/144. PTY: A `8c5b5ceb…` y B `2cef51cb…` con acuses independientes; acusar A
+deja A `entregar`/`ok` y B `acusar`/`pendiente`; un tab oculto no exige; `P` en
+B muestra `candidato 2cef51` y en A `8c5b5c`; `minimo` muestra
+`revisión: off` y `no aplica`; el hash de `.harpe` no cambia al abrir, mover o
+copiar. Límites: es una foto por tick de
+hasta 5 s, los tabs ocultos no exigen acuse hasta activarse, el `.harpe` del
+worktree no se ve y el acuse sigue siendo una declaración local. Verificado y
+commiteado en `7a3da49` + `bb0a12a`/`4ca2114`/`80cf02c`.
+
+La 0.2.0 queda con 32 piezas y 144 targets. Siguiente paso: O4 (routing
+proporcional); publicar sigue esperando remote + gh auth.
