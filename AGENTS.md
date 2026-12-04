@@ -1913,5 +1913,6 @@ edades antes del texto, orden por empate, `r` sin reiniciar, poda al cerrar y
 62/80/118 columnas. Sin dependencias, daemon, protocolo ni modelo. Verificado y
 commiteado en `b328929`.
 
-Siguiente paso: decidir A8 (resize con mouse, cambio de modelo de layout) o
-cerrar la 0.2.0.
+La 0.2.0 queda cerrada en lo funcional (24 piezas, 135 targets). Siguiente paso:
+publicar 0.2.0 (remote + `gh auth`); A8 (resize con mouse, cambio de modelo de
+layout) queda pendiente y no bloquea el release.
