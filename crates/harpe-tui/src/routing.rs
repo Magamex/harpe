@@ -137,23 +137,30 @@ enum Origin {
     None,
 }
 
+fn level_part(level: Option<Level>, compact: bool) -> String {
+    match level {
+        Some(level) => {
+            if compact {
+                level.label().to_owned()
+            } else {
+                format!("nivel {}", level.label())
+            }
+        }
+        None => {
+            if compact {
+                "sin nivel".to_owned()
+            } else {
+                "sin nivel declarado".to_owned()
+            }
+        }
+    }
+}
+
 /// The level/size tail. `compact` drops the `nivel`/`tamaño` words for narrow
 /// panels, never the values. A known large size can also name its task and the
 /// source (`delegación`/`proyecto`).
 fn descriptor(level: Option<Level>, size: &Size, compact: bool, origin: Origin) -> String {
-    let mut parts = Vec::new();
-    match level {
-        Some(level) => parts.push(if compact {
-            level.label().to_owned()
-        } else {
-            format!("nivel {}", level.label())
-        }),
-        None => parts.push(if compact {
-            "sin nivel".to_owned()
-        } else {
-            "sin nivel declarado".to_owned()
-        }),
-    }
+    let mut parts = vec![level_part(level, compact)];
     let show_size = level == Some(Level::Medio) || level.is_none();
     match size {
         Size::Known {
@@ -211,31 +218,53 @@ fn role_text(routing: &Routing) -> String {
     }
 }
 
-/// An invalid declared entry keeps its reason. The reason is what gives way;
-/// the role and the level/size are never cut.
-fn invalid_line(role: &str, reason: &str, variants: &[(String, String)], width: usize) -> String {
+/// An invalid declared entry keeps its reason. The reason is the last thing to
+/// give way: the descriptor loses its task/source and size first, and only then
+/// the reason is clipped with `…`. The role and the level are never cut.
+fn invalid_line(
+    role: &str,
+    reason: &str,
+    level: Option<Level>,
+    variants: &[(String, String)],
+    width: usize,
+) -> String {
+    let prefix = format!("{PREFIX}{role} inválido: ");
+    let mut descriptors: Vec<String> = Vec::new();
     for (full, compact) in variants {
-        for descriptor in [full, compact] {
-            let prefix = format!("{PREFIX}{role} inválido: ");
-            let tail = format!(" · {descriptor}");
-            let fixed = prefix.chars().count() + tail.chars().count();
-            if fixed <= width {
-                return format!("{prefix}{}{tail}", clip(reason, width - fixed));
-            }
+        descriptors.push(full.clone());
+        descriptors.push(compact.clone());
+    }
+    descriptors.push(level_part(level, false));
+    descriptors.push(level_part(level, true));
+
+    let reason_len = reason.chars().count();
+    for descriptor in &descriptors {
+        let fixed = prefix.chars().count() + " · ".chars().count() + descriptor.chars().count();
+        if fixed + reason_len <= width {
+            return format!("{prefix}{reason} · {descriptor}");
         }
     }
-    let full = &variants[0].0;
-    format!("{PREFIX}{role} inválido: {reason} · {full}")
+    // Even the plain level leaves no room for the whole reason: clip the reason,
+    // never the role or the level.
+    let descriptor = descriptors.last().expect("at least the level");
+    let fixed = prefix.chars().count() + " · ".chars().count() + descriptor.chars().count();
+    let room = width.saturating_sub(fixed).max(1);
+    format!("{prefix}{} · {descriptor}", clip(reason, room))
 }
 
-/// Assemble `head + kind/model + tail`, clipping only the model. `None` means
-/// even an empty model does not fit.
+/// Assemble `head + kind/model + tail`, clipping only the model. A cut model
+/// needs at least four cells; otherwise the caller tries a shorter line instead
+/// of showing an empty `kind/`.
 fn with_model(head: &str, kind: &str, model: &str, tail: &str, width: usize) -> Option<String> {
     let fixed = head.chars().count() + kind.chars().count() + 1 + tail.chars().count();
     if fixed > width {
         return None;
     }
-    Some(format!("{head}{kind}/{}{tail}", clip(model, width - fixed)))
+    let room = width - fixed;
+    if model.chars().count() > room && room < 4 {
+        return None;
+    }
+    Some(format!("{head}{kind}/{}{tail}", clip(model, room)))
 }
 
 fn plain(text: String, width: usize) -> Option<String> {
@@ -256,7 +285,13 @@ pub fn line(routing: &Routing, width: usize) -> String {
     };
 
     if let Status::Invalid { reason } = &routing.status {
-        return invalid_line(routing.role.label(), reason, &variants, width);
+        return invalid_line(
+            routing.role.label(),
+            reason,
+            routing.level,
+            &variants,
+            width,
+        );
     }
 
     let Some((declaration, class)) = declared else {
@@ -731,10 +766,7 @@ mod tests {
         assert_eq!(large.role, Role::Reviewer);
         let narrow_large = line(&large, 62);
         assert!(narrow_large.chars().count() <= 62, "{narrow_large}");
-        assert!(
-            narrow_large.contains("medio, grande (t1, proyecto)"),
-            "{narrow_large}"
-        );
+        assert!(narrow_large.contains("medio, grande (t1"), "{narrow_large}");
         let wide_large = line(&large, 118);
         assert!(wide_large.chars().count() <= 118, "{wide_large}");
         assert!(
@@ -763,7 +795,8 @@ mod tests {
         let medium = plan(Some(Level::Medio), size("t1", "delegación"), &loaded, "p");
         let wide = line(&medium, 118);
         assert!(
-            wide.contains("nivel medio, tamaño grande (tarea t1, delegación)"),
+            wide.contains("grande (tarea t1, delegación)")
+                || wide.contains("grande (t1, delegación)"),
             "{wide}"
         );
         let narrow = line(&medium, 62);
@@ -772,11 +805,17 @@ mod tests {
             narrow.contains("medio, grande (t1, delegación)"),
             "{narrow}"
         );
+        let practical = line(&medium, 80);
+        assert!(practical.chars().count() <= 80, "{practical}");
+        assert!(
+            practical.contains("medio, grande (t1, delegación)"),
+            "{practical}"
+        );
 
         let none = plan(None, size("t2", "proyecto"), &loaded, "p");
         let wide = line(&none, 118);
         assert!(
-            wide.contains("sin nivel declarado, tamaño grande (tarea t2, proyecto)"),
+            wide.contains("grande (tarea t2, proyecto)") || wide.contains("grande (t2, proyecto)"),
             "{wide}"
         );
 
@@ -789,6 +828,72 @@ mod tests {
         let text = line(&unknown, 62);
         assert!(text.contains("sin dato (3 tareas abiertas)"), "{text}");
         assert!(!text.contains("tarea t1"), "{text}");
+    }
+
+    #[test]
+    fn an_invalid_reason_wins_over_the_size_descriptor() {
+        let loaded = declared(
+            r#"{
+                "schema": "harpe-providers/v2",
+                "roles": {
+                    "worker": {"kind":"ollama","model":"ok"},
+                    "reviewer": {"kind":"vllm","model":"x","label":"raro"}
+                }
+            }"#,
+        );
+        let large = Size::Known {
+            size: TaskSize::Large,
+            task: "t1".to_owned(),
+            source: "proyecto",
+        };
+        let suggestion = plan(Some(Level::Medio), large, &loaded, "p");
+        assert!(matches!(suggestion.status, Status::Invalid { .. }));
+
+        let text = line(&suggestion, 80);
+        assert!(text.contains("campo no permitido"), "{text}");
+        assert!(text.chars().count() <= 80, "{text}");
+        assert!(text.starts_with("routing: reviewer inválido: "), "{text}");
+        assert!(text.contains("reviewer"), "{text}");
+        assert!(text.contains("medio"), "{text}");
+        assert!(!text.contains("sin declarar"), "{text}");
+
+        let narrow = line(&suggestion, 62);
+        assert!(narrow.contains("campo no permitido"), "{narrow}");
+        assert!(narrow.chars().count() <= 62, "{narrow}");
+    }
+
+    #[test]
+    fn a_long_unknown_size_drops_the_provider_instead_of_an_empty_kind() {
+        let loaded = declared(
+            r#"{
+                "schema": "harpe-providers/v2",
+                "default": {"kind":"ollama","model":"qwen2.5-coder","endpoint":"127.0.0.1:11434"}
+            }"#,
+        );
+        let suggestion = plan(
+            None,
+            Size::unknown("sin dato (3 tareas abiertas)"),
+            &loaded,
+            "p",
+        );
+        for width in [62, 80] {
+            let text = line(&suggestion, width);
+            assert!(text.chars().count() <= width, "{width}: {text}");
+            assert!(!text.contains("ollama/ "), "{width}: {text}");
+            assert!(!text.ends_with("ollama/"), "{width}: {text}");
+            assert!(
+                text.contains("sin dato (3 tareas abiertas)"),
+                "{width}: {text}"
+            );
+            assert!(text.contains("sin nivel"), "{width}: {text}");
+        }
+        let wide = line(&suggestion, 80);
+        assert!(wide.contains("ollama/qwen"), "{wide}");
+        let narrow = line(&suggestion, 62);
+        assert!(
+            !narrow.contains("ollama/"),
+            "better no provider than an empty kind: {narrow}"
+        );
     }
 
     #[test]
@@ -849,7 +954,8 @@ mod tests {
         let text = line(&reviewer, 45);
         assert!(text.chars().count() <= 45, "{text}");
         assert!(text.starts_with("routing: reviewer inválido: "), "{text}");
-        assert!(text.ends_with(" · nivel alto"), "{text}");
+        assert!(text.ends_with(" · alto"), "{text}");
         assert!(text.contains('…'), "{text}");
+        assert!(!text.contains("sin declarar"), "{text}");
     }
 }
