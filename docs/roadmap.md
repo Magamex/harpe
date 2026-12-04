@@ -1,8 +1,8 @@
 # Roadmap de Harpe
 
 Fecha: 2026-12-04
-Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **137 targets**;
-26 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
+Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **139 targets**;
+27 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
 `ec3aec8`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
@@ -33,7 +33,7 @@ y commits del Orquestador.
 
 | Hito | Tema | Criterio para cerrarlo |
 |------|------|------------------------|
-| `0.2.0` | base actual | **Cerrada en lo funcional** (26 piezas, 137 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
+| `0.2.0` | base actual | **Cerrada en lo funcional** (27 piezas, 139 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
 | `0.3.0` | review y contexto | El ciclo “delegar → revisar → anotar → devolver al agente” se hace sin salir del mux, con línea real y handoff. |
 | `0.4.0` | paridad de agentes | Claude Code y Codex tienen estado/convenciones verificadas y capacidades honestas; GitHub entra si hay `gh auth`. |
 | `0.5.0` | remoto | Cliente local contra servidor remoto por SSH/TLS con auth, probado en una segunda máquina. |
@@ -97,7 +97,7 @@ C4/C5 no se planifican hasta que C1 esté verificado.
 | D2 | **Binarios e instalador** | Windows zip, macOS/Linux tar.gz, checksums, guía de instalación. | M | D1 | Paquete extraído y ejecutado |
 | D3 | **macOS/Linux a mano** | Lo que el CI no prueba: PTY, agente real, atajos, pegado. | M | máquinas | Checklist manual |
 | D4 | **Soak y rendimiento** | 6+ agentes, memoria, buffers ocultos, git concurrente. | M | build estable | 1 h sin deriva |
-| D5 | **Seguridad** | Lista de denegación de rutas, filtro de secretos, revisión de permisos, dependencias. | M | D1 | Tests + revisión |
+| D5 | **Hecho.** **Seguridad** | Lista de denegación de rutas, filtro de secretos, revisión de permisos, dependencias. | M | D1 | Tests + revisión |
 | D6 | **Compatibilidad** | Protocolo versionado, migración de layout, deprecaciones. | M | D1 | Tests de versiones |
 
 ## Lo que no está planificado (y por qué)
@@ -129,7 +129,7 @@ C4/C5 no se planifican hasta que C1 esté verificado.
 
 ## Próximos pasos
 
-La 0.2.0 quedó **cerrada en lo funcional** con A1–A8 hechos y **137 targets**.
+La 0.2.0 quedó **cerrada en lo funcional** con A1–A8 y D5 hechos y **139 targets**.
 Lo que sigue, en orden de dependencia:
 
 1. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag `v0.2.0`, workflow y
