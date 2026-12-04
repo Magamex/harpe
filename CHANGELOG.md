@@ -13,8 +13,8 @@ comparación del fan, anotaciones, cola de mensajes, difusión al fan, multilín
 bandeja de entrada, capacidades por panel, confianza de entrada, filtro de salida,
 búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 `path:línea`, filtro de anotaciones, edición de mensajes en cola, paquete de
-relevo, paleta de acciones, búsqueda en la salida, bandeja con edad y
-redimensionar con mouse.
+relevo, paleta de acciones, búsqueda en la salida, bandeja con edad,
+redimensionar con mouse y el endurecimiento del guard.
 
 ### Añadido
 
@@ -123,10 +123,16 @@ redimensionar con mouse.
   agente: entra al editor de la cola o se ignora, nunca se reenvía.
 - Los archivos operativos de Harpe (`.harpe/`, `.harpe-delegation.md`,
   `.harpe-annotations.md`) dejan de aparecer como ruido en el diff.
+- El guard resuelve junctions y symlinks antes de comparar, rechaza `.env ` con
+  espacio final y un enlace roto no cae en la comparación léxica.
+- Todas las escrituras propias (log crudo, relevo, anotaciones y audits) pasan
+  por el guard antes de crear carpetas; los audits escriben con temporal+rename.
+- `tasks update --advance/--pending` rechaza texto que parezca un secreto, igual
+  que `tasks plan`.
 
 ### Calidad
 
-- Suite de **137 targets** con `fmt`, `clippy -D warnings`, `build --release` y
+- Suite de **139 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el
   transporte no permite retener quedan cubiertos por tests de integración con
