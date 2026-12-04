@@ -59,6 +59,15 @@ impl<'de> Deserialize<'de> for LayoutMode {
     }
 }
 
+/// Optional per-tab ratio model. `widths` applies to horizontal layouts and
+/// `heights` to vertical ones; the unused axis stays empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Split {
+    pub mode: LayoutMode,
+    pub widths: Vec<u16>,
+    pub heights: Vec<u16>,
+}
+
 /// Splits `length` into `count` sizes, giving leftover cells to the first slots.
 fn split(length: u16, count: usize) -> Vec<u16> {
     if count == 0 {
@@ -97,13 +106,104 @@ fn rows(area: Rect, heights: &[u16]) -> Vec<Rect> {
         .collect()
 }
 
-/// Computes one rectangle per pane for `mode` inside `area`.
+/// Computes one rectangle per pane for `mode` inside `area`. No split ratios.
 pub fn compute_layout(mode: LayoutMode, area: Rect, count: usize) -> Vec<Rect> {
+    compute_layout_with(mode, area, count, None)
+}
+
+/// Weighted sizes for a valid split. Returns `None` for wrong slot count,
+/// zero weights or any zero result so the caller falls back unchanged.
+fn weighted(weights: &[u16], total: u16, slots: usize) -> Option<Vec<u16>> {
+    if weights.len() != slots || weights.contains(&0) {
+        return None;
+    }
+    let sum: u64 = weights.iter().map(|weight| u64::from(*weight)).sum();
+    if sum == 0 {
+        return None;
+    }
+    let total_u64 = u64::from(total);
+    let mut sizes: Vec<u16> = weights
+        .iter()
+        .map(|weight| (total_u64 * u64::from(*weight) / sum) as u16)
+        .collect();
+    let assigned: u64 = sizes.iter().map(|size| u64::from(*size)).sum();
+    let remainder = total_u64.saturating_sub(assigned) as usize;
+    for size in sizes.iter_mut().take(remainder) {
+        *size = size.saturating_add(1);
+    }
+    if sizes.contains(&0) {
+        None
+    } else {
+        Some(sizes)
+    }
+}
+
+/// Try only the ratio model. `None` means the split is not applicable or would
+/// produce a zero-sized pane, so the plain layout must win.
+fn split_layout(mode: LayoutMode, area: Rect, count: usize, model: &Split) -> Option<Vec<Rect>> {
+    if model.mode != mode || count == 1 || mode == LayoutMode::Tiled {
+        return None;
+    }
+    match mode {
+        LayoutMode::EvenHorizontal => {
+            if !model.heights.is_empty() {
+                return None;
+            }
+            let widths = weighted(&model.widths, area.width, count)?;
+            Some(columns(area, &widths))
+        }
+        LayoutMode::EvenVertical => {
+            if !model.widths.is_empty() {
+                return None;
+            }
+            let heights = weighted(&model.heights, area.height, count)?;
+            Some(rows(area, &heights))
+        }
+        LayoutMode::MainHorizontal => {
+            if !model.heights.is_empty() {
+                return None;
+            }
+            let widths = weighted(&model.widths, area.width, 2)?;
+            let main = widths[0];
+            let side_width = widths[1];
+            let mut result = vec![Rect::new(area.x, area.y, main, area.height)];
+            let side = Rect::new(area.x + main, area.y, side_width, area.height);
+            result.extend(rows(side, &split(side.height, count - 1)));
+            Some(result)
+        }
+        LayoutMode::MainVertical => {
+            if !model.widths.is_empty() {
+                return None;
+            }
+            let heights = weighted(&model.heights, area.height, 2)?;
+            let main = heights[0];
+            let side_height = heights[1];
+            let mut result = vec![Rect::new(area.x, area.y, area.width, main)];
+            let side = Rect::new(area.x, area.y + main, area.width, side_height);
+            result.extend(columns(side, &split(side.width, count - 1)));
+            Some(result)
+        }
+        LayoutMode::Tiled => None,
+    }
+}
+
+/// Computes one rectangle per pane, optionally honoring per-tab ratios.
+pub fn compute_layout_with(
+    mode: LayoutMode,
+    area: Rect,
+    count: usize,
+    ratios: Option<&Split>,
+) -> Vec<Rect> {
     if count == 0 || area.width == 0 || area.height == 0 {
         return Vec::new();
     }
     if count == 1 {
         return vec![area];
+    }
+    if let Some(model) = ratios {
+        if let Some(rects) = split_layout(mode, area, count, model) {
+            return rects;
+        }
     }
 
     match mode {
