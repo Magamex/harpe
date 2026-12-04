@@ -113,8 +113,10 @@ declaran bracketed paste (2004); sin ese modo se rechaza al encolar
 `Prefijo + I` abre la bandeja de lo pendiente en todos los tabs y workspaces:
 permiso, error, cola o cerrado con trabajo, en ese orden y una fila por panel.
 `Enter` salta al panel, `r` refresca y el tope es 12 filas con `+N más`; es de
-sólo lectura y `harpe agents` sigue siendo la vista completa. Ver
-`docs/decisions/0132`.
+sólo lectura y `harpe agents` sigue siendo la vista completa. La fila muestra a
+la derecha cuánto lleva en ese estado, y el detalle de la seleccionada agrega la
+edad de la última salida y la última línea del tab activo; un tab oculto dice
+`sin vista`. Ver `docs/decisions/0132` y `docs/decisions/0145`.
 
 `Prefijo + K` muestra las capacidades del panel enfocado: agente detectado,
 pegado, mouse, foco, pantalla alterna y cursor; instrucciones, skills y prompt

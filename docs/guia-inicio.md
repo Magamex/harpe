@@ -116,7 +116,8 @@ harpe keys --view mux
   en la lista para enviarlo ya con `y/N`. En la lista, `e` corrige un mensaje sin
   borrarlo.
 - `I` abre la bandeja de lo que espera (permiso, error, cola o cerrado);
-  `Enter` salta al panel.
+  `Enter` salta al panel. Muestra cuánto lleva esperando y la última línea del
+  tab activo.
 - `K` muestra qué soporta el panel (pegado, mouse, foco, convenciones
   verificadas); `r` refresca.
 - `Y` sube un pase de 15 min o baja a manual; en manual `Ctrl+C` pide siempre.
