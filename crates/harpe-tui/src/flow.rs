@@ -227,46 +227,75 @@ fn receipt_label(value: Option<&str>) -> &str {
 }
 
 /// RDD line for the detail pane. The ack is the field that must survive a
-/// narrow panel: first the lens count gives way, then the hash shortens with
-/// `…`. `acuse:` is never cut, so a person always reads its complete state.
+/// narrow panel: the lens count goes first, then the level, then the hash
+/// shortens with `…` and even the `candidato:` prefix. `acuse:` is never cut.
 fn review_line(row: &Row, inputs: &WorkflowInputs, width: usize) -> String {
     if !inputs.review_on {
-        return "candidato: — · revisión: off · acuse: no aplica".to_owned();
+        return if width >= 60 {
+            "candidato: — · revisión: off · acuse: no aplica".to_owned()
+        } else {
+            "revisión: off · acuse: no aplica".to_owned()
+        };
     }
     let Some(review) = &row.review else {
-        return "candidato: — · sin candidato · acuse: no aplica".to_owned();
+        return if width >= 60 {
+            "candidato: — · sin candidato · acuse: no aplica".to_owned()
+        } else {
+            "sin candidato · acuse: no aplica".to_owned()
+        };
     };
     let hash: String = review.candidate.chars().take(8).collect();
-    if !review.frozen {
-        return format!("candidato: {hash} · sin congelar · acuse: sin congelar");
-    }
     let state = if review.ack { "ok" } else { "pendiente" };
-    let level = review.level.label();
-    let line = |hash: &str, lenses: bool| {
-        if lenses {
-            format!(
-                "candidato: {hash} · revisión: {level} · lentes: {} · acuse: {state}",
-                review.lenses
-            )
-        } else {
-            format!("candidato: {hash} · revisión: {level} · acuse: {state}")
+    if !review.frozen {
+        if width >= 60 {
+            return format!("candidato: {hash} · sin congelar · acuse: sin congelar");
         }
-    };
-    let wide = line(&hash, true);
-    if width >= WIDE_WIDTH && wide.chars().count() <= width {
-        return wide;
+        return hash_ack_line(&hash, "sin congelar", width);
     }
-    let narrow = line(&hash, false);
-    if narrow.chars().count() <= width {
-        return narrow;
+    if width >= WIDE_WIDTH {
+        let wide = format!(
+            "candidato: {hash} · revisión: {} · lentes: {} · acuse: {state}",
+            review.level.label(),
+            review.lenses
+        );
+        if wide.chars().count() <= width {
+            return wide;
+        }
     }
-    // Only the hash gives way. `fixed` is the line with no hash characters.
-    let fixed = line("", false).chars().count();
-    let room = width.saturating_sub(fixed);
+    if width >= 60 {
+        let narrow = format!(
+            "candidato: {hash} · revisión: {} · acuse: {state}",
+            review.level.label()
+        );
+        if narrow.chars().count() <= width {
+            return narrow;
+        }
+    }
+    hash_ack_line(&hash, state, width)
+}
+
+/// Minimal `candidato: <hash> · acuse: <estado>`: shortens the hash with `…`
+/// and, only if needed, drops the `candidato:` prefix. The ack stays whole.
+fn hash_ack_line(hash: &str, state: &str, width: usize) -> String {
+    let full = format!("candidato: {hash} · acuse: {state}");
+    if full.chars().count() <= width {
+        return full;
+    }
+    let overhead =
+        "candidato: ".chars().count() + " · acuse: ".chars().count() + state.chars().count();
+    let room = width.saturating_sub(overhead);
     let take = hash.chars().count().min(room.saturating_sub(1));
     let mut short: String = hash.chars().take(take).collect();
     short.push('…');
-    line(&short, false)
+    let with_prefix = format!("candidato: {short} · acuse: {state}");
+    if with_prefix.chars().count() <= width {
+        return with_prefix;
+    }
+    let without_prefix = format!("{short} · acuse: {state}");
+    if without_prefix.chars().count() <= width {
+        return without_prefix;
+    }
+    format!("· acuse: {state}")
 }
 
 /// Detail lines for the selected row. `inputs` are already filtered by the
@@ -688,7 +717,7 @@ mod tests {
     fn candidate_line(row: &Row, inputs: &WorkflowInputs, width: usize) -> String {
         detail_lines(row, inputs, "Working", "equilibrado", None, width)
             .into_iter()
-            .find(|line| line.starts_with("candidato: "))
+            .find(|line| line.contains("acuse: "))
             .expect("review line")
     }
 
@@ -746,10 +775,27 @@ mod tests {
         let none = candidate_line(&without, &review_inputs(true), 60);
         assert_eq!(none, "candidato: — · sin candidato · acuse: no aplica");
 
+        // Below 60 the line drops to hash + ack; the hash is the last to go.
+        for width in [48, 50, 40] {
+            let line = candidate_line(&review_row(false, true), &review_inputs(true), width);
+            assert!(line.chars().count() <= width, "{width}: {line}");
+            assert!(line.ends_with("acuse: pendiente"), "{width}: {line}");
+            assert!(!line.contains("revisión"), "{width}: {line}");
+            assert!(line.contains(&"a".repeat(8)), "{width}: {line}");
+        }
+
+        let off_narrow = candidate_line(&review_row(false, true), &review_inputs(false), 48);
+        assert_eq!(off_narrow, "revisión: off · acuse: no aplica");
+        let none_narrow = candidate_line(&without, &review_inputs(true), 48);
+        assert_eq!(none_narrow, "sin candidato · acuse: no aplica");
+
         // The hash gives way before the ack: `…` is enough to identify it.
-        let short = candidate_line(&review_row(false, true), &review_inputs(true), 50);
-        assert!(short.chars().count() <= 50, "{short}");
+        let short = candidate_line(&review_row(false, true), &review_inputs(true), 36);
+        assert!(short.chars().count() <= 36, "{short}");
         assert!(short.ends_with("acuse: pendiente"), "{short}");
         assert!(short.contains('…'), "{short}");
+
+        let tiny = candidate_line(&review_row(false, true), &review_inputs(true), 30);
+        assert_eq!(tiny, "… · acuse: pendiente");
     }
 }
