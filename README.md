@@ -9,10 +9,11 @@ y salida, vista de agentes), con un flujo de trabajo propio nativo de la termina
 Harpe ya no se define por paridad de mux. Su identidad es un **cockpit local y
 determinista para flujos ODD/RDD** -Organic y Receipt-Driven Development, con
 Gentle-AI como referencia-: agnóstico de agente y modelo, sin dependencia de la
-nube. Cualquier agente corre en un panel, incluido uno que use un LLM local.
-Windows-first es una ventaja de calidad y distribución, no la identidad; la
-paridad de teclas y vistas con otros mux queda congelada. Ver
-`docs/decisions/0149` y el [roadmap](docs/roadmap.md).
+nube. Cualquier agente corre en un panel, incluido uno que use un LLM local; O2
+ya hace visible el proveedor declarado (`.harpe/providers.json`) en `e` y `K`,
+sin llamarlo. Windows-first es una ventaja de calidad y distribución, no la
+identidad; la paridad de teclas y vistas con otros mux queda congelada. Ver
+`docs/decisions/0149`, `docs/decisions/0150` y el [roadmap](docs/roadmap.md).
 
 ## Estado
 
@@ -517,6 +518,47 @@ refresca y `Esc` cierra. En 80 columnas o más se ve el tipo; en angosto se
 conserva la regla y `!`. Un panel `off` muestra `sin paso (perfil off)` y una
 sesión cerrada conserva su último paso. Es de sólo lectura: no ejecuta, no
 escribe y no llama a un modelo. Ver `docs/decisions/0149`.
+
+### Proveedor local declarado
+
+`.harpe/providers.json` (`schema: harpe-providers/v1`) declara el motor, el
+modelo y un endpoint opcional por panel, sin tocar `.harpe/profile.json`:
+
+```json
+{
+  "schema": "harpe-providers/v1",
+  "default": {
+    "kind": "ollama",
+    "model": "qwen2.5-coder",
+    "endpoint": "127.0.0.1:11434"
+  },
+  "panels": {
+    "3f9a1c02": {
+      "kind": "vllm",
+      "model": "coder",
+      "endpoint": "http://192.168.1.5:8000"
+    }
+  }
+}
+```
+
+Sólo se aceptan `kind`, `model` y `endpoint`; `kind` y `model` son obligatorios.
+Un campo extra (`label`, `api_key`, `token`) da `campo no permitido` y un secreto
+en un campo permitido da `parece un secreto`, por entrada y sin repetir el valor.
+El id completo gana sobre el id8 exacto; dos id8 en colisión dan `id8 ambiguo`
+salvo que haya un `default` válido, que gana. Sin archivo el estado es `sin
+declarar`; un JSON roto o un schema distinto dan `proveedor inválido: json` o
+`proveedor inválido: schema`, sin reescribir nada.
+
+`e` añade al detalle `proveedor: <kind>/<model>` con la clase y, en ancho, el
+endpoint entre paréntesis, cerrando en `declarado`; en angosto omite el
+endpoint. `K` muestra una nota con el endpoint y anota `(sin scheme)` si falta.
+Las clases se calculan sin red:
+`loopback`, `lan`, `remoto`, `hostname sin resolver`, `no utilizable` y `sin
+endpoint`; nombran la clase, no la privacidad. `declarado` no verifica nada:
+Harpe no llama al endpoint, no arranca agentes, no inyecta entorno, no cambia el
+modelo y no mide latencia ni tokens. Se lee una vez al arrancar el mux. Ver
+`docs/decisions/0150`.
 
 ### Instrucciones por agente
 

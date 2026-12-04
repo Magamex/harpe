@@ -124,6 +124,8 @@ harpe keys --view mux
 - `e` abre el flujo ODD/RDD del tab: estado, siguiente paso, regla y evidencia
   por panel. `y` copia el bloque del paso, `r` refresca y `Esc` cierra; es de
   sólo lectura.
+- `.harpe/providers.json` declara proveedor/modelo/endpoint por panel; `e` y `K`
+  lo muestran como `declarado` y no se llama al endpoint.
 - `K` muestra qué soporta el panel (pegado, mouse, foco, convenciones
   verificadas); `r` refresca.
 - `Y` sube un pase de 15 min o baja a manual; en manual `Ctrl+C` pide siempre.
