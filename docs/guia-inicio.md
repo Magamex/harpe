@@ -142,6 +142,9 @@ En RDD, `e` muestra candidato/nivel/lentes/acuse y `y` copia el freeze o el
 acuse; los artefactos del delegado se crean desde la raíz del proyecto con
 `--repo <worktree>`.
 
+En `providers.json` v2, `roles.worker`/`roles.reviewer` declaran el modelo de
+cada rol; `e` agrega `routing:` como sugerencia, no lo ejecuta.
+
 El prefijo se repite para enviarlo al PTY del panel enfocado.
 
 ## 5. Delegar en cinco minutos

@@ -598,6 +598,25 @@ El tab activo exige acuse; uno oculto no hasta activarse. Nada commitea, pushea,
 corre checks ni llama a un modelo. Ver `docs/decisions/0151` y
 `docs/decisions/0152`.
 
+### Routing proporcional
+
+`harpe-providers/v2` agrega `roles.worker` y `roles.reviewer`, cada uno con los
+mismos campos que una entrada (`kind`, `model`, `endpoint`). v1 sigue siendo
+válido; un v2 sin `roles` también. `worker` resuelve panel → `roles.worker` →
+`default`; `reviewer` usa sólo `roles.reviewer`, no hereda el default y avisa si
+su `kind`, `model` y `endpoint` coinciden con los del worker.
+
+La tabla es determinista: alto → reviewer; medio + grande → reviewer; medio +
+chica o sin dato → worker; pasivo → worker; sin nivel + grande → reviewer; sin
+nivel + chica o sin dato → worker. El tamaño sale de la tarea del audit
+(`apply`/`launch`) o de la única tarea abierta del proyecto; con varias dice
+`sin dato (N tareas abiertas)`.
+
+`e` agrega `routing: <rol> · <kind>/<model> · <nivel/tamaño>` después de RDD; en
+ancho incluye la clase y el endpoint. Es una sugerencia: no ejecuta el paso, no
+llama al modelo y no cambia `workflow next`, `y` ni `K`. Un perfil `off` no
+muestra la línea. Ver `docs/decisions/0153`.
+
 ### Instrucciones por agente
 
 Biblioteca de `.md` en `.harpe/instructions`, cargada por contexto y con un
