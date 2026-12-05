@@ -15,7 +15,7 @@ búsqueda entre paneles, números de línea reales, zoom de panel, copia de
 `path:línea`, filtro de anotaciones, edición de mensajes en cola, paquete de
 relevo, paleta de acciones, búsqueda en la salida, bandeja con edad,
 redimensionar con mouse, el endurecimiento del guard, la compatibilidad de
-versiones, el flujo ODD, el proveedor local declarado, el ciclo RDD, su vista por panel y el routing proporcional.
+versiones, el flujo ODD, el proveedor local declarado, el ciclo RDD, su vista por panel, el routing proporcional y el paquete Windows preparado.
 
 ### Añadido
 
@@ -144,6 +144,7 @@ versiones, el flujo ODD, el proveedor local declarado, el ciclo RDD, su vista po
 
 ### Calidad
 
+- Paquete Windows `harpe-v0.2.0-windows-x86_64.zip` con checksum y seis archivos, verificado localmente; sin publicar ni firmar.
 - Suite de **145 targets** con `fmt`, `clippy -D warnings`, `build --release` y
   `verify-all` en verde.
 - Verificación manual en Windows con PTY real para cada pieza; los casos que el

@@ -6,7 +6,7 @@ Estado: preparado; sin tag ni publicación
 ## Contexto
 
 `v0.1.0` quedó etiquetada en `126fa8c` con la suite en 110 targets. Después de
-ese tag entraron treinta y tres piezas verificadas: notificaciones OSC 9, el
+ese tag entraron treinta y cuatro piezas verificadas: notificaciones OSC 9, el
 arreglo del id muerto, el fan-out de 2–3 agentes, la skill de Harpe, el diff del
 panel, la comparación del fan, las anotaciones con handoff, la cola/steer por
 panel, la difusión al fan, los mensajes multilínea, la bandeja de entrada, las
@@ -14,7 +14,7 @@ capacidades por panel, la confianza de entrada, el filtro de salida, la búsqued
 entre paneles, los números de línea reales, el zoom de panel, la copia de
 `path:línea`, el filtro de anotaciones, la edición de mensajes en cola, el paquete
 de relevo, la paleta de acciones, la búsqueda en la salida, la bandeja con edad,
-los ratios de layout, redimensionar con mouse, el endurecimiento del guard, la compatibilidad de versiones, el flujo ODD, el proveedor local declarado, el ciclo RDD, su vista por panel y el routing proporcional.
+los ratios de layout, redimensionar con mouse, el endurecimiento del guard, la compatibilidad de versiones, el flujo ODD, el proveedor local declarado, el ciclo RDD, su vista por panel, el routing proporcional y el paquete Windows preparado.
 La suite pasó a 145 targets y el árbol quedó limpio.
 
 El dueño pidió preparar la versión siguiente sin publicar: no hay remote, `gh`
@@ -35,7 +35,7 @@ Cambios de esta pieza:
 
 1. `Cargo.toml` del workspace declara `0.2.0`; `Cargo.lock` queda actualizado y
    `harpe --version` responde `harpe 0.2.0`.
-2. `CHANGELOG.md` gana `## [0.2.0] — 2026-12-03` con las treinta y tres piezas agrupadas
+2. `CHANGELOG.md` gana `## [0.2.0] — 2026-12-03` con las treinta y cuatro piezas agrupadas
    por áreas (Añadido, Cambiado, Corregido, Calidad, Notas), sin `[Unreleased]`
    porque `package.ps1` exige que el primer encabezado sea la versión.
 3. `README.md` y `docs/guia-inicio.md` mencionan `0.2.0` y aclaran que está
