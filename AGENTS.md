@@ -2128,5 +2128,21 @@ routing y `K` sin filas. Límites: a 62/60 interiores el tamaño puede reducirse
 larga topa en 88; no mide calidad, tokens ni latencia, no ejecuta y no conoce un
 modelo real. Verificado y commiteado en `6e18a7e` y `bbcb0b3`.
 
-La 0.2.0 queda con 33 piezas y 145 targets. La fase ODD/RDD queda completa;
-siguiente paso: publicar (remote + gh auth) y D2 (paquete Windows).
+Centésimo trigésimo séptimo slice del flujo propio implementado: paquete Windows
+preparado (`docs/decisions/0154`). `scripts/package.ps1` completo (sin
+`-CheckOnly`) sobre el binario release `harpe 0.2.0` produjo
+`target/package/harpe-v0.2.0-windows-x86_64.zip` de **2.937.954 bytes** con
+SHA-256 `13081d0454b056e5e03e5d02640ce19fc892ecd3e3d8a7b05c22c08960cca4bd`;
+el `.sha256` de 98 bytes usa `<hash>  <archivo>`. El zip tiene la raíz
+`harpe-v0.2.0-windows-x86_64/` con seis archivos: `harpe.exe` (8.202.240
+bytes), `README.md`, `CHANGELOG.md`, `LICENSE-MIT`, `LICENSE-APACHE` y
+`docs/guia-inicio.md`. Se verificaron las seis entradas, la extracción en un
+temporal con `harpe.exe --version` → `harpe 0.2.0`, `harpe keys` y el checksum;
+la corrida terminó con `verificado: 6 archivos, --version y checksum`. No hay
+instalador, MSI, winget ni firma: SmartScreen puede avisar y el checksum protege
+integridad, no autenticidad. El paquete vive en `target/package`, no en un
+release; no se creó tag, no hay remote ni `gh auth` y sólo existe `v0.1.0`.
+D2 no agrega targets: siguen 145. Verificado localmente con HEAD `5fe4df6`.
+
+La 0.2.0 queda con 34 piezas y 145 targets. El paquete Windows está listo y
+verificado localmente; falta D1 (remote + gh auth) para publicarlo.
