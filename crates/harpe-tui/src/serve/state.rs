@@ -54,6 +54,8 @@ pub struct Flow {
     pub rule: String,
     pub next: String,
     pub ack: bool,
+    /// False when `workflow.json` stopped requiring the explicit ack.
+    pub ack_required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -125,6 +127,9 @@ pub struct State {
     pub commands: Vec<CommandView>,
     pub commands_error: Option<String>,
     pub config: Vec<super::config::Summary>,
+    /// Bounded reason when `workflow.json` was rejected; the default config is
+    /// used instead.
+    pub workflow_error: Option<String>,
     pub pending: usize,
 }
 
@@ -191,11 +196,13 @@ fn safe_label(info: &SessionInfo) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flow_for(
     info: &SessionInfo,
     dir: &Path,
     cwd: &Path,
     config: &ProfileConfig,
+    workflow: &harpe_workflow::Config,
     base: &WorkflowInputs,
     reviews: &mut PanelReview,
     now: Instant,
@@ -204,6 +211,7 @@ fn flow_for(
     let mut inputs = filter_for_plan(base, &plan);
     inputs.agent_state = info.state.clone();
     inputs.review_on = plan.review_required;
+    inputs.ack_required = workflow.gates.ack_required;
     let mut level = None;
     if plan.review_required {
         if let Some(repo) = panel_repo(Some(info), cwd) {
@@ -215,13 +223,14 @@ fn flow_for(
             }
         }
     }
-    let step = harpe_workflow::next(&inputs);
+    let step = harpe_workflow::next_with(&inputs, workflow);
     (
         Flow {
             state: step.state.to_string(),
             rule: step.rule.to_owned(),
-            next: step.label.to_owned(),
+            next: step.label.clone(),
             ack: inputs.ack,
+            ack_required: workflow.gates.ack_required,
         },
         level,
     )
@@ -386,6 +395,7 @@ pub fn build_with(
     deadline: Deadline,
 ) -> State {
     let config = ProfileConfig::load(dir).unwrap_or_default();
+    let (workflow, workflow_error) = harpe_workflow::Config::load(dir);
     let (base, _) = observe_with_status(dir);
     let providers = crate::providers::load(dir).unwrap_or_else(|_| Providers::empty());
     let truncated = sessions.len() > MAX_SESSIONS;
@@ -402,7 +412,16 @@ pub fn build_with(
     let mut partial_reason = None;
     let mut views: Vec<Session> = Vec::new();
     for info in &listed {
-        let (flow, level) = flow_for(info, dir, cwd, &config, &base, &mut caches.reviews, now);
+        let (flow, level) = flow_for(
+            info,
+            dir,
+            cwd,
+            &config,
+            &workflow,
+            &base,
+            &mut caches.reviews,
+            now,
+        );
         let worktree = info.worktree.as_deref();
         let repo = panel_repo(Some(info), cwd);
         let diff = if deadline.can_start() {
@@ -553,6 +572,7 @@ pub fn build_with(
         commands: command_views,
         commands_error,
         config: super::config::statuses(dir),
+        workflow_error: workflow_error.map(|error| bounded(&error)),
         pending,
     };
     while serde_json::to_vec(&state).map_or(0, |bytes| bytes.len()) > MAX_BYTES {

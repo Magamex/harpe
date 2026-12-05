@@ -28,9 +28,7 @@ use harpe_skills::{
     BUILTIN_ID,
 };
 use harpe_tasks::{Risk, TaskRequest, TaskStore, Understanding};
-use harpe_workflow::{
-    derive as derive_workflow, handoff as workflow_handoff, next as next_workflow, NEXT_SCHEMA,
-};
+use harpe_workflow::{handoff as workflow_handoff, Config as WorkflowConfig, NEXT_SCHEMA};
 
 use harpe_tui::annotations::{
     observe as observe_annotations, AnnotationSeverity, AnnotationStatus,
@@ -1904,9 +1902,14 @@ async fn cli_main() -> Result<()> {
         Command::Workflow { dir, command } => match command {
             WorkflowCommand::State { panel, repo } => {
                 let config = ProfileConfig::load(&dir)?;
+                let (workflow, workflow_error) = WorkflowConfig::load(&dir);
+                if let Some(error) = &workflow_error {
+                    eprintln!("aviso: workflow.json: {error}");
+                }
                 let plan = config.plan(panel.as_deref());
-                let inputs = observe_rdd(&dir, &repo, &plan);
-                let decision = derive_workflow(&inputs);
+                let mut inputs = observe_rdd(&dir, &repo, &plan);
+                inputs.ack_required = workflow.gates.ack_required;
+                let decision = harpe_workflow::derive_with(&inputs, &workflow);
                 let review = if plan.review_required {
                     observe_review(&repo, &dir)
                 } else {
@@ -1939,6 +1942,7 @@ async fn cli_main() -> Result<()> {
                         "current_candidate": inputs.current_candidate,
                         "receipt_candidate": inputs.receipt_candidate,
                         "ack": inputs.ack,
+                        "ack_required": workflow.gates.ack_required,
                         "review_on": inputs.review_on,
                         "review": review,
                         "annotations": annotations,
@@ -1949,9 +1953,14 @@ async fn cli_main() -> Result<()> {
             }
             WorkflowCommand::Next { panel, repo } => {
                 let config = ProfileConfig::load(&dir)?;
+                let (workflow, workflow_error) = WorkflowConfig::load(&dir);
+                if let Some(error) = &workflow_error {
+                    eprintln!("aviso: workflow.json: {error}");
+                }
                 let plan = config.plan(panel.as_deref());
-                let inputs = observe_rdd(&dir, &repo, &plan);
-                let step = next_workflow(&inputs);
+                let mut inputs = observe_rdd(&dir, &repo, &plan);
+                inputs.ack_required = workflow.gates.ack_required;
+                let step = harpe_workflow::next_with(&inputs, &workflow);
                 let review = if plan.review_required {
                     observe_review(&repo, &dir)
                 } else {
@@ -1978,6 +1987,7 @@ async fn cli_main() -> Result<()> {
                             "current_candidate": inputs.current_candidate,
                             "receipt_candidate": inputs.receipt_candidate,
                             "ack": inputs.ack,
+                            "ack_required": workflow.gates.ack_required,
                         },
                         "review": review,
                     }))?
@@ -1986,9 +1996,14 @@ async fn cli_main() -> Result<()> {
             }
             WorkflowCommand::Handoff { panel, repo, text } => {
                 let config = ProfileConfig::load(&dir)?;
+                let (workflow, workflow_error) = WorkflowConfig::load(&dir);
+                if let Some(error) = &workflow_error {
+                    eprintln!("aviso: workflow.json: {error}");
+                }
                 let plan = config.plan(panel.as_deref());
-                let inputs = observe_rdd(&dir, &repo, &plan);
-                let step = next_workflow(&inputs);
+                let mut inputs = observe_rdd(&dir, &repo, &plan);
+                inputs.ack_required = workflow.gates.ack_required;
+                let step = harpe_workflow::next_with(&inputs, &workflow);
                 let value = delegation_summary(&delegation_value(&dir)?);
                 let report = workflow_handoff(&step, &value);
                 if text {
@@ -2013,6 +2028,7 @@ async fn cli_main() -> Result<()> {
                             "current_candidate": inputs.current_candidate,
                             "receipt_candidate": inputs.receipt_candidate,
                             "ack": inputs.ack,
+                            "ack_required": workflow.gates.ack_required,
                         }),
                     );
                     object.insert("review".to_owned(), serde_json::to_value(&review)?);
@@ -2022,9 +2038,14 @@ async fn cli_main() -> Result<()> {
             }
             WorkflowCommand::Prompt { panel, repo, text } => {
                 let config = ProfileConfig::load(&dir)?;
+                let (workflow, workflow_error) = WorkflowConfig::load(&dir);
+                if let Some(error) = &workflow_error {
+                    eprintln!("aviso: workflow.json: {error}");
+                }
                 let plan = config.plan(panel.as_deref());
-                let inputs = observe_for(&dir, &plan);
-                let step = next_workflow(&inputs);
+                let mut inputs = observe_for(&dir, &plan);
+                inputs.ack_required = workflow.gates.ack_required;
+                let step = harpe_workflow::next_with(&inputs, &workflow);
                 let value = delegation_summary(&delegation_value(&dir)?);
                 let review = if plan.review_required {
                     observe_review(&repo, &dir)

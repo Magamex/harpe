@@ -1,6 +1,6 @@
 "use strict";
 
-const NAMES = ["profile", "providers", "review", "checks", "commands"];
+const NAMES = ["profile", "providers", "review", "checks", "commands", "workflow"];
 const allowWrite = document.body.dataset.allowWrite === "true";
 const banner = document.getElementById("banner");
 const stateEl = document.getElementById("state");
@@ -11,6 +11,7 @@ const result = document.getElementById("result");
 const saveButton = document.getElementById("save");
 const templateButton = document.getElementById("template");
 const nav = document.getElementById("sections");
+const note = document.getElementById("note");
 
 const TEMPLATES = {
   profile: { schema: "harpe-profile/v1", project: "equilibrado", panels: {} },
@@ -18,6 +19,24 @@ const TEMPLATES = {
   review: { schema: "harpe-review/v1", rules: [] },
   checks: { checks: [], findings: [] },
   commands: { schema: "harpe-commands/v1", commands: [] },
+  workflow: {
+    schema: "harpe-workflow-config/v1",
+    gates: {
+      permission: true,
+      decision_pending: true,
+      failed_receipt: true,
+      evidence_stale: true,
+      evidence_missing: true,
+      ack_required: true,
+    },
+    labels: {
+      decide: "decidir",
+      verify: "verificar",
+      deliver: "entregar",
+      continue: "continuar",
+    },
+    commands: {},
+  },
 };
 
 let current = "profile";
@@ -38,6 +57,20 @@ function setResult(text, bad) {
 function setDirty(value) {
   dirty = value;
   saveButton.disabled = !allowWrite || !dirty;
+}
+
+function updateWorkflowNote(text) {
+  let show = false;
+  if (current === "workflow" && text) {
+    try {
+      const parsed = JSON.parse(text);
+      show = Boolean(parsed && parsed.gates && parsed.gates.ack_required === false);
+    } catch (_) {
+      show = false;
+    }
+  }
+  note.hidden = !show;
+  note.textContent = show ? "RDD: acuse no exigido" : "";
 }
 
 function renderNav() {
@@ -97,6 +130,7 @@ async function select(name) {
     }
     const data = await response.json();
     content.value = data.exists ? data.content : JSON.stringify(TEMPLATES[name], null, 2) + "\n";
+    updateWorkflowNote(content.value);
     status.textContent = !data.exists ? "no existe" : data.valid ? "válido" : "inválido";
     status.classList.toggle("bad", data.exists && !data.valid);
     templateButton.disabled = data.exists;
@@ -111,6 +145,7 @@ async function select(name) {
 
 content.addEventListener("input", () => {
   if (!loading) setDirty(true);
+  updateWorkflowNote(content.value);
 });
 
 document.getElementById("validate").addEventListener("click", () => {
@@ -124,6 +159,7 @@ document.getElementById("validate").addEventListener("click", () => {
 
 templateButton.addEventListener("click", () => {
   content.value = JSON.stringify(TEMPLATES[current], null, 2) + "\n";
+  updateWorkflowNote(content.value);
   setDirty(true);
   setResult("plantilla mínima cargada; revisá y guardá");
 });

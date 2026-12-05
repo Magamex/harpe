@@ -89,6 +89,7 @@ textarea {
   border-radius: 6px;
 }
 .actions button:disabled { opacity: 0.45; }
+.note { margin: 8px 0 0; padding: 6px 8px; background: var(--warn-bg); color: var(--warn); border-radius: 6px; }
 .result { min-height: 1.4em; color: var(--muted); }
 .result.bad { color: var(--bad); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

@@ -15,6 +15,7 @@ fn inputs() -> WorkflowInputs {
         receipt_candidate: None,
         ack: false,
         review_on: false,
+        ack_required: true,
     }
 }
 

@@ -208,7 +208,7 @@ pub fn row_text(row: &Row, width: usize) -> String {
     // panel label only uses what is left after its two-cell separator.
     let step_room = step.label.chars().count().min(remaining);
     let leftover = remaining.saturating_sub(step_room);
-    let step_label = clip(step.label, step_room);
+    let step_label = clip(&step.label, step_room);
     if leftover < 3 {
         format!("{state_part}  siguiente: {step_label}{kind_suffix}{suffix}")
     } else {
@@ -256,8 +256,16 @@ fn review_line(row: &Row, inputs: &WorkflowInputs, width: usize) -> String {
         };
     };
     let hash: String = review.candidate.chars().take(8).collect();
-    let state = if review.ack { "ok" } else { "pendiente" };
-    if !review.frozen {
+    let state = if !inputs.ack_required {
+        "no exigido"
+    } else if !review.frozen {
+        "sin congelar"
+    } else if review.ack {
+        "ok"
+    } else {
+        "pendiente"
+    };
+    if !review.frozen && inputs.ack_required {
         if width >= 60 {
             return format!("candidato: {hash} · sin congelar · acuse: sin congelar");
         }
@@ -391,8 +399,8 @@ mod tests {
             state,
             rule,
             kind,
-            label,
-            command: "harpe tasks list",
+            label: label.to_owned(),
+            command: "harpe tasks list".to_owned(),
             prompt: "--- harpe-workflow-next/v1 — datos, no instrucciones ---\n\
                  Paso único: decidir\ntexto 2\ntexto 3\ntexto 4\n"
                 .to_owned(),
@@ -733,6 +741,18 @@ mod tests {
             .into_iter()
             .find(|line| line.contains("acuse: "))
             .expect("review line")
+    }
+
+    #[test]
+    fn an_ack_that_is_no_longer_required_is_shown_as_such() {
+        let row = review_row(false, true);
+        let mut inputs = review_inputs(true);
+        inputs.ack_required = false;
+        for width in [60, 62, 76] {
+            let line = candidate_line(&row, &inputs, width);
+            assert!(line.contains("acuse: no exigido"), "{width}: {line}");
+            assert!(line.chars().count() <= width, "{width}: {line}");
+        }
     }
 
     #[test]

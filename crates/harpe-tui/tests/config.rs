@@ -216,7 +216,7 @@ fn the_url_is_always_the_first_line() {
         serve
             .lines
             .iter()
-            .any(|line| line.contains("escritura habilitada: .harpe/ (5 archivos)")),
+            .any(|line| line.contains("escritura habilitada: .harpe/ (6 archivos)")),
         "{:?}",
         serve.lines
     );
@@ -428,6 +428,53 @@ fn the_config_page_requires_token_and_keeps_the_strict_csp() {
 }
 
 #[test]
+fn a_valid_workflow_put_writes_and_an_invalid_one_keeps_the_file() {
+    let serve = Serve::start("workflow", true);
+    let origin = format!("http://127.0.0.1:{}", serve.port);
+    let valid = r#"{"schema":"harpe-workflow-config/v1","gates":{"ack_required":false},"labels":{"decide":"elegir"}}"#;
+    let (status, _, body) = serve.request(
+        "PUT",
+        "/api/config/workflow",
+        Some("test-token"),
+        Some(&origin),
+        Some("application/json"),
+        Some(valid),
+    );
+    assert_eq!(status, 200, "{body}");
+    let target = serve.dir().join("workflow.json");
+    assert!(target.exists());
+    let (status, _, body) = serve.request(
+        "GET",
+        "/api/config/workflow",
+        Some("test-token"),
+        None,
+        None,
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let value: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(value["exists"], true);
+    assert_eq!(value["valid"], true);
+    assert!(value["content"]
+        .as_str()
+        .is_some_and(|text| text.contains("elegir")));
+
+    let before = fs::read(&target).unwrap();
+    let (status, _, body) = serve.request(
+        "PUT",
+        "/api/config/workflow",
+        Some("test-token"),
+        Some(&origin),
+        Some("application/json"),
+        Some(r#"{"schema":"harpe-workflow-config/v1","gates":{},"extra":true}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(!body.contains("extra"), "{body}");
+    assert!(body.contains("workflow inválido"), "{body}");
+    assert_eq!(fs::read(&target).unwrap(), before);
+}
+
+#[test]
 fn state_lists_config_metadata_but_never_content() {
     let serve = Serve::start("state", true);
     let (status, _, body) =
@@ -435,10 +482,25 @@ fn state_lists_config_metadata_but_never_content() {
     assert_eq!(status, 200);
     let value: serde_json::Value = serde_json::from_str(&body).expect("json");
     let config = value["config"].as_array().expect("config");
-    assert_eq!(config.len(), 5);
+    assert_eq!(config.len(), 6);
     for item in config {
         assert!(item.get("content").is_none(), "{item}");
         assert!(item["name"].is_string(), "{item}");
         assert!(item["exists"].is_boolean(), "{item}");
     }
+
+    fs::write(serve.dir().join("workflow.json"), "{ broken").unwrap();
+    let (status, _, body) =
+        serve.request("GET", "/api/state", Some("test-token"), None, None, None);
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert!(value["workflow_error"].is_string(), "{value}");
+    let workflow = value["config"]
+        .as_array()
+        .expect("config")
+        .iter()
+        .find(|item| item["name"] == "workflow")
+        .expect("workflow entry");
+    assert_eq!(workflow["exists"], true);
+    assert_eq!(workflow["valid"], false);
 }

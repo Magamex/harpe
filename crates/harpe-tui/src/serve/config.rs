@@ -17,7 +17,14 @@ use serde_json::Value;
 use crate::commands::Doc;
 use crate::providers::Providers;
 
-pub const ALLOWED: [&str; 5] = ["profile", "providers", "review", "checks", "commands"];
+pub const ALLOWED: [&str; 6] = [
+    "profile",
+    "providers",
+    "review",
+    "checks",
+    "commands",
+    "workflow",
+];
 pub const MAX_BODY: usize = 64 * 1024;
 const MAX_DETAIL: usize = 120;
 
@@ -88,6 +95,7 @@ fn generic_detail(name: &str) -> &'static str {
         "review" => "revisión inválida",
         "checks" => "checks inválidos",
         "commands" => "comandos inválidos",
+        "workflow" => "workflow inválido",
         _ => "JSON inválido",
     }
 }
@@ -167,6 +175,7 @@ pub fn validate_text(name: &str, raw: &str) -> Result<Option<String>, Problem> {
         "review" => ReviewConfig::parse_text(raw).map(|_| ()),
         "checks" => ChecksConfig::parse_text(raw).map(|_| ()),
         "commands" => Doc::parse_text(raw).map(|_| ()),
+        "workflow" => harpe_workflow::Config::parse_text(raw).map(|_| ()),
         _ => return Err(Problem::Domain("archivo desconocido".to_owned())),
     };
     domain.map_err(Problem::Domain)?;
@@ -318,12 +327,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_five_declared_names_are_allowed() {
+    fn only_the_six_declared_names_are_allowed() {
         for name in ALLOWED {
             assert!(allowed(name).is_some(), "{name}");
         }
-        assert!(allowed("workflow").is_none());
-        assert!(read(Path::new("."), "workflow").unwrap_err().status == 404);
+        assert!(allowed("bots").is_none());
+        assert!(read(Path::new("."), "bots").unwrap_err().status == 404);
     }
 
     #[test]
@@ -349,6 +358,13 @@ mod tests {
         assert!(validate_text(
             "commands",
             r#"{"schema":"harpe-commands/v9","commands":[]}"#
+        )
+        .is_err());
+        let workflow = r#"{"schema":"harpe-workflow-config/v1","gates":{"ack_required":false}}"#;
+        assert!(validate_text("workflow", workflow).is_ok());
+        assert!(validate_text(
+            "workflow",
+            r#"{"schema":"harpe-workflow-config/v1","labels":{"decide":"1234567890123456789012345"}}"#
         )
         .is_err());
     }

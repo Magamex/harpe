@@ -57,7 +57,7 @@ fn the_prompt_is_bounded_and_never_echoes_untrusted_text() {
     let secret = "API_KEY=abcdefghijklmnopqrstuvwxyz0123456789".repeat(30);
     let mut step = next(&WorkflowInputs::default());
     step.prompt = secret.clone();
-    step.label = "API_KEY=sensitive";
+    step.label = "API_KEY=sensitive".to_owned();
 
     let report = handoff(&step, &value());
     assert!(report.handoff.chars().count() <= MAX_HANDOFF_PROMPT_CHARS);

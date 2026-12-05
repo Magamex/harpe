@@ -31,6 +31,8 @@ let focused = null;
 let zoomed = null;
 let saveTimer = null;
 let missingNotice = "";
+let workflowNotice = "";
+let lastWorkflowNotice = "";
 let formOpen = null;
 let commandSignature = "";
 
@@ -624,6 +626,7 @@ async function loadState() {
     sessions = flatten(data);
     commands = data.commands || [];
     commandsError = data.commands_error || null;
+    workflowNotice = data.workflow_error ? `workflow.json: ${data.workflow_error}` : "";
     return true;
   } catch (_) {
     setStatus("daemon no responde");
@@ -675,7 +678,12 @@ async function poll() {
   } else if (missingNotice) {
     missingNotice = "";
     showBanner("");
+  } else if (workflowNotice) {
+    showBanner(workflowNotice);
+  } else if (lastWorkflowNotice) {
+    showBanner("");
   }
+  lastWorkflowNotice = workflowNotice;
   renderMinimized();
   refreshMobileSelect();
   refreshCommands();

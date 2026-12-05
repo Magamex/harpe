@@ -457,8 +457,8 @@ explícita y validada:
 .\target\release\harpe.exe serve --allow-write
 ```
 
-- Archivos: `profile`, `providers`, `review`, `checks` y `commands` (allowlist
-  cerrada; `workflow` y `bots` llegan en 0.5b/0.5c).
+- Archivos: `profile`, `providers`, `review`, `checks`, `commands` y `workflow`
+  (allowlist cerrada; `bots` llega en 0.5c).
 - Sin `--allow-write`, la página es de sólo lectura.
 - El servidor valida el esquema **antes** de escribir, rechaza secretos, hace
   backup y escribe de forma atómica; `Origin` y token son obligatorios en `PUT`.
@@ -466,8 +466,11 @@ explícita y validada:
   `GET /api/config/<name>`.
 - El editor es JSON con validación de sintaxis local y de esquema en el servidor;
   no hay autoguardado.
+- `workflow.json` ajusta seis gates y las etiquetas/comandos del flujo sin
+  cambiar las reglas; `ack_required:false` se muestra como `acuse: no exigido`
+  en `/config` y en `e`.
 
-Ver `docs/decisions/0160`.
+Ver `docs/decisions/0160` y `docs/decisions/0161`.
 
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:

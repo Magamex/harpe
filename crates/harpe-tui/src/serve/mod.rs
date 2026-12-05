@@ -612,7 +612,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         let _ = std::io::stdout().flush();
     }
     if options.allow_write {
-        println!("escritura habilitada: {dir_text}/ (5 archivos)");
+        println!("escritura habilitada: {dir_text}/ (6 archivos)");
         use std::io::Write;
         let _ = std::io::stdout().flush();
     }

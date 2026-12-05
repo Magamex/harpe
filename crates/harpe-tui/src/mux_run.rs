@@ -1187,6 +1187,7 @@ fn build_flow(
     now: Instant,
 ) -> FlowUi {
     let (base, evidence) = observe_with_status(dir);
+    let (workflow, workflow_error) = harpe_workflow::Config::load(dir);
     let fallback = ProfileConfig::default();
     let mut review_map = HashMap::new();
     for pane in &tree.tab().state.panes {
@@ -1244,6 +1245,7 @@ fn build_flow(
             let plan = config.unwrap_or(&fallback).plan(Some(row.id.as_str()));
             let mut filtered = filter_for_plan(&base, &plan);
             filtered.review_on = plan.review_required;
+            filtered.ack_required = workflow.gates.ack_required;
             if let Some(review) = &row.review {
                 bind_receipt(&mut filtered, dir, &review.candidate);
             }
@@ -1254,7 +1256,7 @@ fn build_flow(
         rows,
         cursor: 0,
         inputs,
-        notice: None,
+        notice: workflow_error.map(|error| format!("workflow.json: {error}")),
     }
 }
 
@@ -1611,6 +1613,7 @@ pub fn steps_for(
     now: Instant,
 ) -> HashMap<String, NextStep> {
     let (base, _) = observe_with_status(dir);
+    let (workflow, _) = harpe_workflow::Config::load(dir);
     let fallback = ProfileConfig::default();
     let active: HashSet<&str> = tree
         .tab()
@@ -1635,6 +1638,7 @@ pub fn steps_for(
         }
         let mut inputs = filter_for_plan(&base, &plan);
         inputs.agent_state = info.state.clone();
+        inputs.ack_required = workflow.gates.ack_required;
         if info.alive && active.contains(id.as_str()) && plan.review_required {
             inputs.review_on = true;
             if let Some(repo) = panel_repo(Some(info), mux_cwd) {
@@ -1650,7 +1654,7 @@ pub fn steps_for(
             inputs.current_candidate = None;
             inputs.ack = false;
         }
-        steps.insert(id.clone(), next_workflow(&inputs));
+        steps.insert(id.clone(), harpe_workflow::next_with(&inputs, &workflow));
     }
     steps
 }

@@ -2315,3 +2315,30 @@ backup por escritura). Siguiente: **0.5b**, workflow configurable (152).
 
 La 0.5a deja **40 piezas** y **151 targets**. La 0.5 sigue abierta (workflow y
 bots); D1 sigue bloqueado por remote + `gh auth`.
+
+Centésimo cuadragésimo sexto slice del flujo propio implementado: workflow
+configurable (`docs/decisions/0161`). `workflow.json`
+(`harpe-workflow-config/v1`, ≤8 KB, `deny_unknown_fields`) declara seis gates
+(`permission`, `decision_pending`, `failed_receipt`, `evidence_stale`,
+`evidence_missing`, `ack_required`), cuatro labels (≤24) y comandos opcionales
+(≤200, sólo se muestran/copian). `Config::default()` reproduce la tabla actual;
+`derive_with`/`next_with` saltean la regla con gate apagado y no tocan `ready`,
+`verifying` ni `working`; un archivo inválido usa el default y muestra el motivo.
+`ack_required:false` permite `listo` con recibo ok sin acuse y se muestra
+`acuse: no exigido` en `e` y en `/config`. Los lectores son la CLI
+`workflow state/next/handoff/prompt`, el mux (`e`) y `/api/state`, que suma
+`flow.ack_required` y `workflow_error`. `workflow` es el sexto archivo de
+`/config` (mensaje de escritura con 6) y `/workspace` muestra el error en el
+banderín. Probado con CLI real: `evidence_missing:false` + label/comando custom
+pasó a `trabajando` con `label:"seguir"` y `command:"harpe seguir"`; sin archivo
+quedó igual; un archivo inválido avisó por stderr y usó el default. En navegador
+`/config` mostró `workflow.json válido`, la nota `RDD: acuse no exigido`, guardó
+con backup y `/api/state` devolvió `ack_required:false` y `next:"seguir"`.
+`harpe-workflow` 5/5 nuevos, `config` 11, `serve` 11, `web` 12, `workspace` 4,
+`serve_ws` 7, `commands` 10, lib 266 y `verify-all` **152/152**. Límites: sin
+estados/transiciones/expresiones nuevas, el orden de reglas no cambia, el paso
+de acuse conserva su palabra/comando y los comandos no se ejecutan. Siguiente:
+**0.5c**, bots con rol (153).
+
+La 0.5b deja **41 piezas** y **152 targets**. La 0.5 sigue abierta (bots); D1
+sigue bloqueado por remote + `gh auth`.
