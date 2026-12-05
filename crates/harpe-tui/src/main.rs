@@ -95,6 +95,23 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Read-only web shell: one local page over the public session list.
+    Serve {
+        #[arg(long, default_value = protocol::DEFAULT_PIPE)]
+        pipe: String,
+        /// Root with `profile.json`, `tasks/`, `receipts/` and the layout.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        /// 0 picks an ephemeral port; the real URL is printed.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Fixed token for tests/scripts; a UUID v4 is generated otherwise.
+        #[arg(long)]
+        token: Option<String>,
+        /// Open the page in the default browser; off by default.
+        #[arg(long)]
+        open: bool,
+    },
     /// Full-screen multiplexor: one pane per session, prefix-key control.
     Mux {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
@@ -967,6 +984,22 @@ async fn cli_main() -> Result<()> {
                 &workflow_dir,
                 &repo,
             )
+            .await
+        }
+        Command::Serve {
+            pipe,
+            dir,
+            port,
+            token,
+            open,
+        } => {
+            harpe_tui::serve::run(harpe_tui::serve::ServeOptions {
+                pipe,
+                dir,
+                port,
+                token,
+                open,
+            })
             .await
         }
         Command::Mux {

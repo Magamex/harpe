@@ -50,3 +50,9 @@ serde_json = { workspace = true }
 clap = { workspace = true }
 # tokio 1.x is MIT (workspace dependency); needed to drive harpe-server's async client API.
 tokio = { workspace = true }
+# uuid 1.x is MIT OR Apache-2.0 (workspace dependency); generates the per-run token.
+uuid = { workspace = true }
+# axum 0.8 is MIT; minimal HTTP/1 stack for the read-only shell. It is also the
+# base for the future PTY WebSocket (0.4) and CDP client (0.5), so the stack is
+# not thrown away. no default features to keep the tree small.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

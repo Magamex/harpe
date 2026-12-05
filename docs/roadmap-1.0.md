@@ -1,6 +1,8 @@
 # Harpe 1.0 — propuesta de producto
 
-Fecha: 2026-12-04. Estado: **propuesta**, no decisión. Base: `9c408be`, 0.2.0 con 34 piezas y 145 targets.
+Fecha: 2026-12-04. Estado: **aprobado**; 0.3a implementado. Base: `9c408be`,
+0.2.0 con 34 piezas y 145 targets; la shell web local agrega la pieza 35 y el
+target 146.
 
 ## Punto de partida
 
@@ -90,7 +92,7 @@ La herramienta es una sola, pero se construye por pilares. La terminal es la bas
 
 | Versión | Foco | Primera pieza | Criterio de salida |
 |---|---|---|---|
-| 0.3 | **Shell web read-only** | `harpe serve` con token y dashboard de sesiones/estado/flujo/bandeja | Abre en el navegador, no escribe, sin JS framework; tests HTTP |
+| 0.3 | **Shell web read-only** | **0.3a hecho:** `harpe serve`, token, `/api/state`, página embebida (146). **0.3b:** diff resumido, bandeja y proveedor/routing (147) | Abre en el navegador, no escribe, sin JS framework; tests HTTP |
 | 0.4 | **Terminal web + comandos** | xterm.js + WebSocket al PTY; snippets e historial; editar proveedores/modelos locales | Se trabaja en un panel desde el navegador; snippets se guardan y ejecutan |
 | 0.5 | **Centro de configuración + bots** | Secciones para workflow, bots/roles y comandos; `workflow.json`/`bots.json`; ODD/RDD default | Un planner/reviewer local corre su rol; el flujo se edita desde la UI |
 | 0.6 | **Verificación web** | Perfil Chrome/Edge + CDP; consola/red/selector/screenshot; herramienta para el bot browser-tester | Un bot navega y verifica una página; la evidencia queda en el cockpit |
@@ -113,6 +115,10 @@ La herramienta es una sola, pero se construye por pilares. La terminal es la bas
 5. **Distribución**: zip portable ahora, instalador/firma en 1.0.
 6. **Orden**: terminal primero (0.4) y configuración/bots (0.5), o navegador antes (0.6). La propuesta pone la terminal y la configuración antes porque son el uso diario; el navegador necesita un bot que lo maneje.
 
-## Primer slice propuesto
+## Primer slice (hecho)
 
-`harpe serve --read-only`: servidor HTTP local con token, una página HTML embebida y un endpoint JSON con sesiones, tabs, estado de flujo, bandeja y diff resumido. Sin terminal web, sin navegador, sin escritura. Es la forma más barata de validar la shell y la decisión de dependencias antes de invertir en xterm.js/CDP.
+`harpe serve`: servidor HTTP local con token, una página HTML embebida y
+`/api/state` con sesiones, layout, estado, flujo y acuse. Sin terminal web, sin
+navegador, sin escritura. Se implementó como 0.3a con `axum` y 6 tests de
+integración; `docs/decisions/0155`. Dejó fuera el diff resumido, la bandeja
+detallada y proveedor/routing, que son **0.3b**.

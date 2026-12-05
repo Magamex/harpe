@@ -5,6 +5,26 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [No publicado]
+
+### Añadido
+
+- **Panel web local (`harpe serve`).** Primera superficie de sólo lectura,
+  servida por el binario en `127.0.0.1` con token por corrida: imprime la URL,
+  el token pasa a cookie `HttpOnly` mediante `302` y la página muestra sesiones,
+  estado, paso de workflow y acuse (`estado · panel · flujo · siguiente · ack`)
+  con polling. `/api/state` (`harpe-web/v1`) agrupa por el layout guardado sin
+  escribirlo, usa el binding de RDD por panel y devuelve `200` aunque el daemon
+  no responda. Sin terminal, navegador, diff ni escritura.
+- **`axum` 0.8** con `default-features = false` (`http1`, `tokio`) como base del
+  shell; es también la base del WebSocket al PTY (0.4) y del cliente CDP (0.5).
+
+### Cambiado
+
+- Suite de **146 targets** y **35 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0155`. La fase 0.3 sigue abierta hasta 0.3b (diff, bandeja y
+  proveedor/routing).
+
 ## [0.2.0] — 2026-12-03
 
 Segunda versión, todavía MVP fase 1 y sin binarios publicados. Reúne las piezas

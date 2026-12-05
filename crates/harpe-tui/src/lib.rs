@@ -44,6 +44,7 @@ pub mod review;
 pub mod routing;
 pub mod run;
 pub mod search;
+pub mod serve;
 pub mod session;
 pub mod trace;
 pub mod workflow;

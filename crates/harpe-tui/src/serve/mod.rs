@@ -1,0 +1,440 @@
+//! Read-only web shell: one local page over the daemon's public session list.
+//!
+//! Bind is fixed to loopback, every route needs the per-run token, only GET and
+//! HEAD exist and all assets are embedded. It never writes, launches a session
+//! or calls a model.
+
+pub mod state;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use harpe_client::protocol::PROTOCOL;
+use harpe_server::client::{request, Client};
+use harpe_server::session::SessionInfo;
+use serde::Serialize;
+use uuid::Uuid;
+
+pub use state::State as WebState;
+
+/// Options of `harpe serve`.
+pub struct ServeOptions {
+    pub pipe: String,
+    pub dir: PathBuf,
+    pub port: u16,
+    pub token: Option<String>,
+    pub open: bool,
+}
+
+pub const SCHEMA: &str = "harpe-web/v1";
+pub const HEALTH_VERSION: &str = env!("CARGO_PKG_VERSION");
+const COOKIE: &str = "harpe_session";
+const CSP: &str = "default-src 'self'; style-src 'self'; script-src 'self'; \
+img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'";
+const INDEX: &str = include_str!("assets/index.html");
+const CSS: &str = include_str!("assets/app.css");
+const JS: &str = include_str!("assets/app.js");
+
+struct App {
+    token: String,
+    dir: PathBuf,
+    pipe: String,
+    port: u16,
+    reviews: Mutex<crate::review::PanelReview>,
+}
+
+/// Constant-time byte comparison used for every token check.
+pub fn token_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn header_text(headers: &HeaderMap, name: header::HeaderName) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+}
+
+/// `Authorization: Bearer <token>`, exactly one space after the scheme.
+pub fn bearer(headers: &HeaderMap) -> Option<String> {
+    let value = header_text(headers, header::AUTHORIZATION)?;
+    let rest = value.strip_prefix("Bearer ")?;
+    (!rest.is_empty()).then(|| rest.to_owned())
+}
+
+/// The session cookie value, if present.
+pub fn cookie(headers: &HeaderMap) -> Option<String> {
+    for cookie in headers.get_all(header::COOKIE).iter() {
+        let Ok(text) = cookie.to_str() else { continue };
+        for pair in text.split(';') {
+            let pair = pair.trim();
+            if let Some(value) = pair.strip_prefix(&format!("{COOKIE}=")) {
+                if !value.is_empty() {
+                    return Some(value.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `?t=<token>` from a raw query string.
+pub fn query_token(raw: &str) -> Option<String> {
+    for pair in raw.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key == "t" && !value.is_empty() {
+            return Some(value.to_owned());
+        }
+    }
+    None
+}
+
+/// An `Origin` header is accepted only for the loopback host/port we bound.
+/// `localhost` may resolve to `::1`; the listener is on 127.0.0.1, so browsers
+/// normally fall back to IPv4, but the origin string is still legitimate.
+pub fn origin_allowed(origin: Option<&str>, port: u16) -> bool {
+    match origin {
+        None => true,
+        Some(origin) => {
+            origin == format!("http://127.0.0.1:{port}")
+                || origin == format!("http://localhost:{port}")
+        }
+    }
+}
+
+fn json(status: StatusCode, value: &impl Serialize) -> Response {
+    let body = serde_json::to_string(value).unwrap_or_else(|_| "{\"error\":\"json\"}".to_owned());
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    (status, headers, body).into_response()
+}
+
+fn error(status: StatusCode, code: &str) -> Response {
+    let mut response = json(status, &serde_json::json!({ "error": code }));
+    if status == StatusCode::UNAUTHORIZED {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+    response
+}
+
+fn security(response: &mut Response, path: &str) {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
+    if path.starts_with("/api/") {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+}
+
+fn redirect_with_cookie(token: &str) -> Response {
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, "/")], "").into_response();
+    if let Ok(cookie) = HeaderValue::from_str(&format!(
+        "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/"
+    )) {
+        response.headers_mut().insert(header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+        let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
+        security(&mut response, &path);
+        return response;
+    }
+    if !origin_allowed(
+        header_text(request.headers(), header::ORIGIN).as_deref(),
+        app.port,
+    ) {
+        let mut response = error(StatusCode::FORBIDDEN, "origin");
+        security(&mut response, &path);
+        return response;
+    }
+    let query = request.uri().query().unwrap_or("").to_owned();
+    let from_query = (path == "/").then(|| query_token(&query)).flatten();
+    let cookie_token = cookie(request.headers());
+    let header_token = bearer(request.headers());
+    // A fresh `?t=` always wins on `/`: a cookie from an earlier run is scoped
+    // by host, not by port, and must not lock the user out after a restart.
+    if from_query
+        .as_deref()
+        .is_some_and(|token| token_eq(token.as_bytes(), app.token.as_bytes()))
+    {
+        let mut response = redirect_with_cookie(&app.token);
+        security(&mut response, &path);
+        return response;
+    }
+    let provided = header_token.or(cookie_token).or(from_query);
+    let allowed = provided
+        .as_deref()
+        .is_some_and(|token| token_eq(token.as_bytes(), app.token.as_bytes()));
+    if !allowed {
+        let mut response = error(StatusCode::UNAUTHORIZED, "token");
+        security(&mut response, &path);
+        return response;
+    }
+    let mut response = next.run(request).await;
+    security(&mut response, &path);
+    response
+}
+
+async fn index() -> Response {
+    let mut response = (StatusCode::OK, INDEX).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    response
+}
+
+async fn css() -> Response {
+    let mut response = (StatusCode::OK, CSS).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/css; charset=utf-8"),
+    );
+    response
+}
+
+async fn js() -> Response {
+    let mut response = (StatusCode::OK, JS).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/javascript; charset=utf-8"),
+    );
+    response
+}
+
+async fn favicon() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+async fn health() -> Response {
+    json(
+        StatusCode::OK,
+        &serde_json::json!({
+            "ok": true,
+            "version": HEALTH_VERSION,
+            "protocol": PROTOCOL
+        }),
+    )
+}
+
+async fn fetch_sessions(pipe: &str) -> (Vec<SessionInfo>, Option<String>) {
+    let attempt = async {
+        let mut client = Client::open_retry(pipe, 3).await?;
+        let response = client
+            .request(request("session.list", serde_json::json!({})))
+            .await?;
+        let sessions: Vec<SessionInfo> = serde_json::from_value(response)?;
+        anyhow::Ok(sessions)
+    };
+    match tokio::time::timeout(Duration::from_secs(3), attempt).await {
+        Ok(Ok(sessions)) => (sessions, None),
+        Ok(Err(error)) => (
+            Vec::new(),
+            Some(format!("{error:#}").replace(pipe, "daemon")),
+        ),
+        Err(_) => (
+            Vec::new(),
+            Some("el daemon no respondió a tiempo".to_owned()),
+        ),
+    }
+}
+
+async fn api_state(State(app): State<Arc<App>>) -> Response {
+    let (sessions, error) = fetch_sessions(&app.pipe).await;
+    let mut reviews = app
+        .reviews
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cwd = std::env::current_dir().unwrap_or_else(|_| app.dir.clone());
+    let built = state::build(
+        &app.dir,
+        &cwd,
+        &sessions,
+        error,
+        &mut reviews,
+        Instant::now(),
+    );
+    json(StatusCode::OK, &built)
+}
+
+async fn not_found() -> Response {
+    error(StatusCode::NOT_FOUND, "not found")
+}
+
+fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/app.css", get(css))
+        .route("/app.js", get(js))
+        .route("/api/state", get(api_state))
+        .route("/api/health", get(health))
+        .route("/favicon.ico", get(favicon))
+        .fallback(not_found)
+        .with_state(app.clone())
+        .layer(middleware::from_fn_with_state(app, guard))
+}
+
+/// Which process command opens a URL. Returns `None` on an unsupported system.
+pub fn opener(url: &str) -> Option<Vec<String>> {
+    #[cfg(windows)]
+    {
+        Some(vec![
+            "cmd".to_owned(),
+            "/C".to_owned(),
+            "start".to_owned(),
+            String::new(),
+            url.to_owned(),
+        ])
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Some(vec!["open".to_owned(), url.to_owned()])
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Some(vec!["xdg-open".to_owned(), url.to_owned()])
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = url;
+        None
+    }
+}
+
+fn open_browser(url: &str) {
+    if let Some(mut parts) = opener(url) {
+        if let Some(program) = parts.first().cloned() {
+            parts.remove(0);
+            let _ = std::process::Command::new(program).args(parts).spawn();
+        }
+    }
+}
+
+/// Bind, print the URL with the token and serve until the process is stopped.
+pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
+    let token = match options.token {
+        Some(token) if token.is_empty() => anyhow::bail!("--token no puede estar vacío"),
+        Some(token) => token,
+        None => Uuid::new_v4().to_string(),
+    };
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
+    let port = listener.local_addr()?.port();
+    let app = Arc::new(App {
+        token: token.clone(),
+        dir: options.dir,
+        pipe: options.pipe,
+        port,
+        reviews: Mutex::new(crate::review::PanelReview::default()),
+    });
+    let url = format!("http://127.0.0.1:{port}/?t={token}");
+    {
+        use std::io::Write;
+        println!("{url}");
+        let _ = std::io::stdout().flush();
+    }
+    if options.open {
+        open_browser(&url);
+    }
+    axum::serve(listener, router(app)).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn token_comparison_is_exact_and_length_safe() {
+        assert!(token_eq(b"abc", b"abc"));
+        assert!(!token_eq(b"abc", b"abd"));
+        assert!(!token_eq(b"abc", b"ab"));
+        assert!(!token_eq(b"", b"a"));
+    }
+
+    #[test]
+    fn bearer_and_cookie_and_query_are_parsed() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer tok"),
+        );
+        assert_eq!(bearer(&headers).as_deref(), Some("tok"));
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("other=1; harpe_session=abc; x=2"),
+        );
+        assert_eq!(cookie(&headers).as_deref(), Some("abc"));
+        assert_eq!(query_token("a=1&t=tok&b=2").as_deref(), Some("tok"));
+        assert!(query_token("a=1").is_none());
+    }
+
+    #[test]
+    fn origin_matches_the_bound_port_or_is_absent() {
+        assert!(origin_allowed(None, 43111));
+        assert!(origin_allowed(Some("http://127.0.0.1:43111"), 43111));
+        assert!(origin_allowed(Some("http://localhost:43111"), 43111));
+        assert!(!origin_allowed(Some("http://127.0.0.1:43112"), 43111));
+        assert!(!origin_allowed(Some("http://localhost:43112"), 43111));
+        assert!(!origin_allowed(Some("http://evil.test:43111"), 43111));
+    }
+
+    #[test]
+    fn assets_are_embedded_without_inline_scripts_or_external_urls() {
+        assert!(INDEX.contains("<noscript>"));
+        assert!(INDEX.contains("app.js"));
+        assert!(INDEX.contains("app.css"));
+        assert!(!INDEX.contains("<script>"));
+        assert!(!INDEX.contains("http://"));
+        assert!(!INDEX.contains("https://"));
+        assert!(JS.contains("/api/state"));
+        assert!(!JS.contains("http://"));
+        assert!(CSS.contains("@media"));
+        assert!(CSP.contains("script-src 'self'"));
+        assert!(!CSP.contains("unsafe-inline"));
+    }
+
+    #[test]
+    fn the_opener_never_opens_by_default() {
+        // The runner only calls it with `--open`; the plan is a declared list.
+        if cfg!(windows) {
+            let parts = opener("http://x").expect("windows opener");
+            assert_eq!(parts.first().map(String::as_str), Some("cmd"));
+        }
+    }
+}

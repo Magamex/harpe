@@ -87,9 +87,10 @@ artefacto real, no sólo `-CheckOnly`. El resultado queda en `target/package`
   paquete no reemplaza `cargo build --release`.
 - D2 no adelanta D1: el artefacto existe localmente, pero no hay URL pública,
   tag `v0.2.0` ni release.
-- El zip incluye README, CHANGELOG y guía: su hash cambia si cambia esa
-  documentación. D1 debe ejecutar `package.ps1` **después** de congelar los docs
-  y usar el `.sha256` resultante.
+- El zip incluye README, CHANGELOG, guía **y el binario**: su hash cambia si
+  cambia esa documentación o el código. D1 debe ejecutar `package.ps1` con el
+  árbol final y publicar el `.sha256` de esa corrida; cualquier slice posterior
+  a la 0.2.0 (como 0.3a) ya deja el paquete actual desactualizado.
 - macOS/Linux quedan construidos por CI, no verificados a mano en esta máquina.
 
 ## Límites

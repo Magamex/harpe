@@ -2146,5 +2146,34 @@ D2 no agrega targets: siguen 145. Verificado localmente con HEAD `b57dd60`. El
 zip incluye README/CHANGELOG/guía, así que su hash cambia si cambia esa
 documentación: D1 debe empaquetar después de congelar los docs.
 
-La 0.2.0 queda con 34 piezas y 145 targets. El paquete Windows está listo y
-verificado localmente; falta D1 (remote + gh auth) para publicarlo.
+Centésimo trigésimo octavo slice del flujo propio implementado: shell web local
+de sólo lectura (`docs/decisions/0155`). `harpe serve [--pipe] [--dir] [--port]
+[--token] [--open]` sirve en `127.0.0.1` con puerto efímero e imprime
+`http://127.0.0.1:<puerto>/?t=<token>`; ese primer `GET` responde `302 /` y deja
+el token en una cookie `HttpOnly; SameSite=Strict`, y los scripts pueden usar
+`Authorization: Bearer`. Entra `axum 0.8` con `default-features = false`
+(`http1`, `tokio`) como primera dependencia nueva, justificada por el WebSocket
+al PTY (0.4) y el cliente CDP (0.5). `/api/state` (`harpe-web/v1`) devuelve
+sesiones (`id`, `id8`, `label` sin ruta, `alive`, `state`, `needs_decision`,
+`delegated`, `resources`) agrupadas por el layout guardado con `retain_live` en
+memoria o en `loose`, el flujo con el binding de O3 (candidato por repo con
+caché 5 s, recibo y acuse) y `pending`; topes de 50 sesiones y 128 KB con
+`truncated`, `200` aunque el daemon no responda y errores acotados. La página
+usa HTML/CSS/JS embebidos con `include_str!`, sin build, CDN ni framework,
+polling 1500 ms, tabla `estado · panel · flujo · siguiente · ack`, banda
+`daemon no responde`, tarjetas bajo 720 px y `<noscript>`. Sólo GET/HEAD, rutas
+fijas y assets embebidos; `Origin` acepta `127.0.0.1` y `localhost`, CSP sin
+`unsafe-inline`, `no-store`, `no-referrer`; no expone diff, snapshot, última
+línea, worktree, repo ni proveedor/routing, no escribe y no crea daemon. El
+primer intento tenía un error real: la cookie no está separada por puerto y un
+segundo arranque con token nuevo devolvía `401`; se corrigió haciendo que el
+`?t=` válido gane siempre y renueve la cookie. 11 unitarios y 6 tests de
+integración (daemon real, `401`/`200`, HEAD, cookie vieja, puerto liberado, repo
+intacto) dejan **146/146** con `fmt`, `clippy -D warnings` y release limpios.
+Límites: sólo `127.0.0.1`, sin TLS, sin terminal, sin navegador, sin escritura y
+sin control de tabs/sesiones; el token queda en el historial del primer GET y
+`--token` es para tests. 0.3b (147) suma diff, bandeja y proveedor/routing.
+
+La 0.3a deja **35 piezas** y **146 targets**. La fase 0.3 sigue abierta hasta
+0.3b; el plan 0.3–1.0 está en `docs/roadmap-1.0.md` y D1 sigue bloqueado por
+remote + `gh auth`.

@@ -370,6 +370,35 @@ mux. Las sesiones humanas siguen igual. Ver `docs/decisions/0029`.
 .\target\release\harpe.exe mux --token panel-1=abc --tab 'work:panel-1,humano'
 ```
 
+## Panel web local (`harpe serve`)
+
+La primera superficie web de Harpe es una página **de sólo lectura** servida por
+el propio binario, sin Node, sin build y sin CDN. Muestra las sesiones del
+daemon, su estado, el paso de workflow y el acuse del candidato; no tiene
+terminal, navegador ni escritura.
+
+```powershell
+.\target\release\harpe.exe serve
+# imprime: http://127.0.0.1:54321/?t=<token>
+```
+
+Abrí esa URL: el token pasa a una cookie `HttpOnly` y la barra queda en `/`. El
+servidor escucha sólo en `127.0.0.1`, bloquea hasta Ctrl+C y no crea daemon. Si
+el daemon no está, la página carga igual y avisa `daemon no responde`.
+
+- `--dir <ruta>` lee el perfil, el layout y el `.harpe` del proyecto (por
+  defecto `.harpe`).
+- `--port <n>` fija el puerto; `0` (por defecto) elige uno libre.
+- `--token <t>` fija el token para tests o scripts; por defecto es un UUID por
+  corrida. Vacío es error.
+- `--open` abre el navegador; por defecto sólo imprime la URL.
+- `/api/state` devuelve el JSON que consume la página (`harpe-web/v1`); sirve
+  para scripts con `Authorization: Bearer <token>`.
+
+La página muestra `estado · panel · flujo · siguiente · ack`, cuenta los paneles
+que necesitan una decisión y se adapta a móvil. No expone rutas del proyecto,
+snapshot, última línea ni diff. Ver `docs/decisions/0155`.
+
 ## Memoria de proyecto
 
 El flujo propio arranca con decisiones, convenciones y aprendizajes guardados
