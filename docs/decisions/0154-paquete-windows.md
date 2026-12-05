@@ -26,8 +26,8 @@ artefacto real, no sólo `-CheckOnly`. El resultado queda en `target/package`
 2. **Artefacto Windows local.** Se corrió completo sobre `harpe 0.2.0`:
    - `target/package/harpe-v0.2.0-windows-x86_64.zip`
    - SHA-256:
-     `13081d0454b056e5e03e5d02640ce19fc892ecd3e3d8a7b05c22c08960cca4bd`
-   - Peso: **2.937.954 bytes**.
+     `8cc8fad525dc3fdd9e5bc5295d3b6d9e52fe52bd0c853616728e3be0420ddc8b`
+   - Peso: **2.938.490 bytes**.
    - `.sha256` de 98 bytes con el formato `<hash>  <archivo>`.
 3. **Contenido exacto.** El zip tiene una raíz
    `harpe-v0.2.0-windows-x86_64/` con seis archivos: `harpe.exe` (8.202.240
@@ -67,9 +67,9 @@ artefacto real, no sólo `-CheckOnly`. El resultado queda en `target/package`
 
 - `scripts/package.ps1` completo (sin `-CheckOnly`) sobre `harpe 0.2.0`:
   `OK ...\harpe-v0.2.0-windows-x86_64.zip`, `SHA256
-  13081d0454b056e5e03e5d02640ce19fc892ecd3e3d8a7b05c22c08960cca4bd` y
+  8cc8fad525dc3fdd9e5bc5295d3b6d9e52fe52bd0c853616728e3be0420ddc8b` y
   `verificado: 6 archivos, --version y checksum`.
-- Zip de 2.937.954 bytes con las seis entradas esperadas y `harpe.exe` de
+- Zip de 2.938.490 bytes con las seis entradas esperadas y `harpe.exe` de
   8.202.240 bytes.
 - Extracción en un temporal: `harpe.exe --version` → `harpe 0.2.0`; `harpe keys`
   responde.
@@ -87,6 +87,9 @@ artefacto real, no sólo `-CheckOnly`. El resultado queda en `target/package`
   paquete no reemplaza `cargo build --release`.
 - D2 no adelanta D1: el artefacto existe localmente, pero no hay URL pública,
   tag `v0.2.0` ni release.
+- El zip incluye README, CHANGELOG y guía: su hash cambia si cambia esa
+  documentación. D1 debe ejecutar `package.ps1` **después** de congelar los docs
+  y usar el `.sha256` resultante.
 - macOS/Linux quedan construidos por CI, no verificados a mano en esta máquina.
 
 ## Límites
