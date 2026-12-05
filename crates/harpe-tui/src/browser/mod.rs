@@ -160,8 +160,10 @@ pub struct BrowserProcess {
 
 impl BrowserProcess {
     async fn launch(browser: &Browser, viewport: Viewport) -> Result<(Self, u16), String> {
-        let profile = std::env::temp_dir().join(format!("harpe-cdp-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&profile).map_err(|error| format!("perfil temporal: {error}"))?;
+        let root = profile_root();
+        fs::create_dir_all(&root).map_err(|error| format!("perfil temporal: {error}"))?;
+        let profile = root.join(format!("harpe-cdp-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&profile).map_err(|error| format!("perfil temporal: {error}"))?;
         let mut command = Command::new(&browser.path);
         command
             .arg("--headless=new")
@@ -188,7 +190,7 @@ impl BrowserProcess {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
-                let _ = fs::remove_dir_all(&profile);
+                let _ = cleanup_profile(&profile);
                 return Err(format!("no se pudo lanzar el navegador: {error}"));
             }
         };
@@ -209,13 +211,13 @@ impl BrowserProcess {
             }
             if child.try_wait().ok().flatten().is_some() {
                 BROWSER_PID.store(0, Ordering::Relaxed);
-                let _ = fs::remove_dir_all(&profile);
+                let _ = cleanup_profile(&profile);
                 return Err("el navegador terminó antes de abrir el CDP".to_owned());
             }
             if Instant::now() >= deadline {
                 kill_tree(&mut child);
                 BROWSER_PID.store(0, Ordering::Relaxed);
-                let _ = fs::remove_dir_all(&profile);
+                let _ = cleanup_profile(&profile);
                 return Err("DevToolsActivePort no apareció".to_owned());
             }
             tokio::time::sleep(PORT_POLL).await;
@@ -229,7 +231,9 @@ impl Drop for BrowserProcess {
         if let Some(mut child) = self.child.take() {
             kill_tree(&mut child);
         }
-        let _ = fs::remove_dir_all(&self.profile);
+        // Windows can keep crashpad/utility handles for a few milliseconds
+        // after the parent is waited. Retry before giving up.
+        let _ = cleanup_profile(&self.profile);
     }
 }
 
@@ -261,6 +265,66 @@ fn kill_pid(pid: u32) {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    }
+}
+
+/// A test (or a controlled run) can put profiles under its own root so it can
+/// assert they disappear. Production uses `%TEMP%`.
+fn profile_root() -> PathBuf {
+    match std::env::var_os("HARPE_PROFILE_ROOT") {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => std::env::temp_dir(),
+    }
+}
+
+const CLEANUP_DELAYS: [u64; 6] = [50, 100, 200, 400, 800, 1600];
+
+/// Remove a browser profile with retries. Windows keeps handles for a few
+/// milliseconds after the process tree is waited; read-only files are made
+/// writable in place, without a shell.
+fn cleanup_profile(path: &Path) -> Result<(), String> {
+    for delay in CLEANUP_DELAYS {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => {
+                clear_readonly(path);
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+        }
+    }
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            eprintln!(
+                "aviso: no se pudo borrar el perfil temporal: {}",
+                path.display()
+            );
+            Err(error.to_string())
+        }
+    }
+}
+
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly(path: &Path) {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if metadata.file_type().is_symlink() {
+        return;
+    }
+    let mut permissions = metadata.permissions();
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        let _ = fs::set_permissions(path, permissions);
+    }
+    if metadata.is_dir() {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                clear_readonly(&entry.path());
+            }
+        }
     }
 }
 
@@ -1170,6 +1234,22 @@ mod tests {
         assert!(is_favicon("http://127.0.0.1:1/FAVICON.ICO"));
         assert!(!is_favicon("http://127.0.0.1:1/missing.png"));
         assert!(!is_favicon("http://127.0.0.1:1/icons/favicon.ico"));
+    }
+
+    #[test]
+    fn a_readonly_profile_is_cleaned_without_a_shell() {
+        let root = std::env::temp_dir().join(format!(
+            "harpe-cleanup-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(root.join("nested")).expect("profile");
+        let file = root.join("nested").join("Cache");
+        fs::write(&file, b"x").expect("cache");
+        let mut permissions = fs::metadata(&file).expect("metadata").permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions).expect("readonly");
+        assert!(cleanup_profile(&root).is_ok());
+        assert!(!root.exists());
     }
 
     #[test]

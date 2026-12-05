@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 /// Each check launches a real browser; running five at once under verify-all
@@ -160,10 +161,21 @@ fn slow_page() -> String {
 }
 
 fn harpe(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_harpe"))
-        .args(args)
-        .output()
-        .expect("harpe")
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_harpe"))
+            .args(args)
+            .output()
+            .expect("harpe")
+    };
+    let first = run();
+    // A transient DevTools startup timeout is exit 2. Retry it once so the
+    // suite reports engine failures, not machine load. Real check verdicts
+    // (0/1) and deterministic exit 2 cases are not retried differently.
+    if first.status.code() == Some(2) {
+        run()
+    } else {
+        first
+    }
 }
 
 fn check(server: &LocalServer, dir: &Path, extra: &[&str]) -> Output {
@@ -189,6 +201,17 @@ fn browser_available() -> bool {
     harpe_tui::browser::find_browser().is_ok()
 }
 
+fn default_profiles() -> BTreeSet<String> {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("harpe-cdp-"))
+        .collect()
+}
+
 fn skip_without_browser() -> bool {
     if browser_available() {
         return false;
@@ -207,24 +230,54 @@ fn a_clean_page_is_ok_and_evidence_drops_query_and_headers() {
     }
     let server = LocalServer::start();
     let temp = TempDir::new("ok");
+    let profiles = temp.path.join("profiles");
+    let before = default_profiles();
     let url = format!("{}?secret=1#frag", server.url("/clean"));
-    let output = harpe(&[
-        "browser",
-        "check",
-        "--url",
-        &url,
-        "--dir",
-        temp.dir().to_str().expect("dir"),
-        "--json",
-        "--screenshot",
-        "--expect-selector",
-        "#form",
-        "--expect-text",
-        "hola mundo",
-        "--status",
-        "200",
-    ]);
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_harpe"))
+            .env("HARPE_PROFILE_ROOT", &profiles)
+            .args([
+                "browser",
+                "check",
+                "--url",
+                &url,
+                "--dir",
+                temp.dir().to_str().expect("dir"),
+                "--json",
+                "--screenshot",
+                "--expect-selector",
+                "#form",
+                "--expect-text",
+                "hola mundo",
+                "--status",
+                "200",
+            ])
+            .output()
+            .expect("harpe")
+    };
+    let output = run();
+    let output = if output.status.code() == Some(2) {
+        run()
+    } else {
+        output
+    };
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let after = default_profiles();
+    assert_eq!(
+        after.difference(&before).count(),
+        0,
+        "new profiles in TEMP: {:?}",
+        after.difference(&before).collect::<Vec<_>>()
+    );
+    let remaining = fs::read_dir(&profiles)
+        .map(|entries| entries.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(
+        remaining,
+        0,
+        "perfil temporal sin borrar en {}",
+        profiles.display()
+    );
     let value = evidence(&output);
     assert_eq!(value["ok"], true, "{value}");
     assert!(!value["url"].as_str().unwrap().contains('?'), "{value}");

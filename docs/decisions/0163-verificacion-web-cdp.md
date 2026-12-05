@@ -17,7 +17,9 @@ mínimo y evidencia local. No hay web, POST, cockpit ni skill todavía; eso es
 - Un navegador por check, perfil temporal `%TEMP%/harpe-cdp-<uuid>`, sin
   `--no-sandbox`, sin reuso entre checks. Se mata el árbol (`taskkill /F /T`
   en Windows) en éxito, error, Ctrl+C y timeout; el perfil se borra
-  best-effort.
+  best-effort con reintentos (50/100/200/400/800/1600 ms), limpiando el
+  atributo de solo lectura sin shell. `HARPE_PROFILE_ROOT` permite a los tests
+  usar una raíz propia y comprobar que queda vacía.
 - `DevToolsActivePort` se lee con poll de 50 ms y tope de 10 s. El page target
   sale de `GET /json/list`; el cliente WS usa ids, router de respuestas/eventos
   y timeouts (`tokio-tungstenite`, ya en el lock).
