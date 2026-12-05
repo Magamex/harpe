@@ -2,8 +2,8 @@
 
 Fecha: 2026-12-04
 Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **145 targets**;
-33 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
-`bbcb0b3`.
+34 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`; HEAD
+`5fe4df6`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
 dependencias y de criterios para decidir qué sigue. Cada pieza mantiene las
@@ -53,7 +53,7 @@ Windows.
 
 | Hito | Tema | Criterio para cerrarlo |
 |------|------|------------------------|
-| `0.2.0` | base actual | **Cerrada en lo funcional** (33 piezas, 145 targets); falta publicar con remote/`gh auth`, binarios/checksums y verificación manual en Windows. |
+| `0.2.0` | base actual | **Cerrada en lo funcional** (34 piezas, 145 targets); el paquete Windows está preparado y verificado localmente; falta publicar (remote/`gh auth`), adjuntar checksums y la verificación manual en Windows. |
 | `0.3.0` | ciclo ODD/RDD | O3 cerrado: el ciclo congelar → revisar → acusar se recorre desde el cockpit, con archivos locales y sin git. |
 | `0.4.0` | routing y escala | O4 cerrado: `e` sugiere worker/reviewer de forma proporcional al tamaño y al nivel; la persona decide y nada se ejecuta. La paridad de agentes entra sólo si el flujo la necesita. |
 | `1.0` | distribución | Windows como primera plataforma verificada, paquete e instalador, macOS/Linux a mano, soak, compatibilidad de protocolo y seguridad revisada. |
@@ -88,14 +88,14 @@ sigue siendo la fase de distribución.
 |----|-------|-------|--------|------------|--------------|
 | W1 | **ConPTY, pegado y atajos** | Matriz de terminales Windows: resize, pegado, foco, `Ctrl+Shift+Q` y arrastre, con lo que realmente funciona. | M | máquina Windows | Checklist manual grabado + PTY |
 | W2 | **Rendimiento con agentes y modelo local** | 6+ agentes y un proceso de modelo local sin deriva de memoria ni buffers. | M | build estable, O2 | 1 h de soak con métricas |
-| W3 | **Paquete e instalación Windows** | Zip, checksums, guía y actualización; la primera plataforma del release. | S | D1 | Paquete extraído y ejecutado en limpio |
+| W3 | **Instalador y actualización Windows** | Zip ya preparado en D2; faltan MSI/winget, actualización y PATH. | M | D2 | Instalación en limpio y desinstalación |
 
 ## Fase D — Distribución y calidad (transversal, 1.0)
 
 | ID | Pieza | Valor | Tamaño | Depende de | Verificación |
 |----|-------|-------|--------|------------|--------------|
 | D1 | **Publicar 0.2.0** | Remote + `gh auth`, tag `v0.2.0`, workflow, borrador de release. | S | dueño | Tag + artefactos + `--version` |
-| D2 | **Binarios e instalador** | Windows zip primero; macOS/Linux tar.gz, checksums y guía de instalación. | M | D1 | Paquete extraído y ejecutado |
+| D2 | **Preparado (local; falta publicar).** **Paquete Windows** | Zip portable `harpe-v0.2.0-windows-x86_64.zip` verificado localmente (2.937.954 B, SHA-256 `13081d04…`, 6 archivos, `--version` y checksum); sin MSI ni firma. D1 lo publica. | M | D1 | Zip extraído y `harpe.exe --version`; checksum comparado |
 | D3 | **macOS/Linux a mano** | Lo que el CI no prueba: PTY, agente real, atajos, pegado. | M | máquinas | Checklist manual |
 | D4 | **Soak y rendimiento** | 6+ agentes, memoria, buffers ocultos, git concurrente. | M | build estable | 1 h sin deriva |
 | D5 | **Hecho.** **Seguridad** | Lista de denegación de rutas, filtro de secretos, revisión de permisos, dependencias. | M | D1 | Tests + revisión |
@@ -179,15 +179,16 @@ dueño elija transporte, auth y una segunda máquina.
 ## Próximos pasos
 
 La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6 y O1–O4 hechos,
-**33 piezas** y **145 targets**. La fase ODD/RDD está completa. Lo que sigue, en
-orden de dependencia:
+**34 piezas** y **145 targets**. La fase ODD/RDD está completa y D2 queda
+preparado en local. Lo que sigue, en orden de dependencia:
 
-1. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag, workflow, borrador,
-   binarios/checksums y verificación manual Windows.
-2. **D2 y W1–W3 — Paquete Windows.** Zip, instalador, ConPTY/pegado y soak con
-   agentes y modelo local, según lo decida el dueño.
+1. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag, workflow, borrador y el zip
+   ya verificado; después checksums y verificación manual Windows.
+2. **W1–W3 — Ventaja Windows.** ConPTY/pegado, soak con agentes y modelo local,
+   instalador/actualización, según lo decida el dueño.
 3. **B/C** sólo después del release y de una decisión explícita del dueño.
 
 O1 quedó documentado en `docs/decisions/0149`, O2 en `docs/decisions/0150`, O3
-en `docs/decisions/0151` y `docs/decisions/0152`, y O4 en
-`docs/decisions/0153`; la paridad de mux ya no es una decisión pendiente.
+en `docs/decisions/0151` y `docs/decisions/0152`, O4 en
+`docs/decisions/0153` y D2 en `docs/decisions/0154`; la paridad de mux ya no es
+una decisión pendiente.
