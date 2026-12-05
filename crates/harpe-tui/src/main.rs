@@ -95,7 +95,7 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// Read-only web shell: one local page over the public session list.
+    /// Local web shell: dashboard, diff/routing and an optional PTY terminal.
     Serve {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
         pipe: String,

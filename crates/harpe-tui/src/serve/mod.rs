@@ -1,8 +1,8 @@
-//! Read-only web shell: one local page over the daemon's public session list.
+//! Local web shell: dashboard, diff/routing and an optional PTY terminal.
 //!
-//! Bind is fixed to loopback, every route needs the per-run token, only GET and
-//! HEAD exist and all assets are embedded. It never writes, launches a session
-//! or calls a model.
+//! Bind is fixed to loopback, every route needs the per-run token and all
+//! assets are embedded. The dashboard never writes; `/terminal` writes to the
+//! PTY only with `--allow-input`, and only resizes it with `--allow-resize`.
 
 pub mod diff;
 pub mod routing;
