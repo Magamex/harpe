@@ -4,6 +4,7 @@
 //! assets are embedded. The dashboard never writes; `/terminal` writes to the
 //! PTY only with `--allow-input`, and only resizes it with `--allow-resize`.
 
+pub mod bots;
 pub mod config;
 pub mod diff;
 pub mod routing;
@@ -21,7 +22,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use harpe_client::protocol::PROTOCOL;
 use harpe_server::client::{request, Client};
@@ -41,6 +42,7 @@ pub struct ServeOptions {
     pub allow_input: bool,
     pub allow_resize: bool,
     pub allow_write: bool,
+    pub allow_start: bool,
     pub panel_tokens: Vec<String>,
 }
 
@@ -67,6 +69,7 @@ pub(crate) struct App {
     pub(crate) allow_input: bool,
     pub(crate) allow_resize: bool,
     pub(crate) allow_write: bool,
+    pub(crate) allow_start: bool,
     pub(crate) panel_tokens: Vec<(String, String)>,
     pub(crate) ws: Mutex<ws::WsCounters>,
     pub(crate) caches: Mutex<crate::serve::state::Caches>,
@@ -202,8 +205,10 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     }
     let method = request.method().clone();
     let is_config_put = method == Method::PUT && path.starts_with("/api/config/");
-    if method == Method::PUT {
-        if !is_config_put {
+    let is_bot_start =
+        method == Method::POST && path.starts_with("/api/bots/") && path.ends_with("/start");
+    if method == Method::PUT || method == Method::POST {
+        if !is_config_put && !is_bot_start {
             let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
             security(&mut response, &path);
             return response;
@@ -397,7 +402,10 @@ async fn workspace_js() -> Response {
 }
 
 async fn config_page(State(app): State<Arc<App>>) -> Response {
-    asset(config::page(app.allow_write), "text/html; charset=utf-8")
+    asset(
+        config::page(app.allow_write, app.allow_start),
+        "text/html; charset=utf-8",
+    )
 }
 
 async fn config_css() -> Response {
@@ -425,6 +433,18 @@ async fn config_get(
         Ok(read) => json(StatusCode::OK, &read),
         Err(error) => config_failure(error),
     }
+}
+
+async fn bots_list(State(app): State<Arc<App>>) -> Response {
+    let repo = config::project_root(&app.dir);
+    json(StatusCode::OK, &bots::listing(&app.dir, &repo))
+}
+
+async fn bot_start(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    bots::start(&app, &id).await
 }
 
 async fn config_put(
@@ -533,6 +553,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/config.css", get(config_css))
         .route("/config.js", get(config_js))
         .route("/api/config/{name}", get(config_get).put(config_put))
+        .route("/api/bots", get(bots_list))
+        .route("/api/bots/{id}/start", post(bot_start))
         .route("/vendor/xterm.js", get(vendor_xterm_js))
         .route("/vendor/xterm.css", get(vendor_xterm_css))
         .route("/vendor/addon-fit.js", get(vendor_addon_fit))
@@ -601,6 +623,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         allow_input: options.allow_input,
         allow_resize: options.allow_resize,
         allow_write: options.allow_write,
+        allow_start: options.allow_start,
         panel_tokens: ws::parse_panel_tokens(&options.panel_tokens)?,
         ws: Mutex::new(ws::WsCounters::default()),
         caches: Mutex::new(crate::serve::state::Caches::default()),
@@ -612,7 +635,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         let _ = std::io::stdout().flush();
     }
     if options.allow_write {
-        println!("escritura habilitada: {dir_text}/ (6 archivos)");
+        println!("escritura habilitada: {dir_text}/ (7 archivos)");
         use std::io::Write;
         let _ = std::io::stdout().flush();
     }

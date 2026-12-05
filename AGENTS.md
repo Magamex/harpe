@@ -2342,3 +2342,30 @@ de acuse conserva su palabra/comando y los comandos no se ejecutan. Siguiente:
 
 La 0.5b deja **41 piezas** y **152 targets**. La 0.5 sigue abierta (bots); D1
 sigue bloqueado por remote + `gh auth`.
+
+Centésimo cuadragésimo séptimo slice del flujo propio implementado: bots con rol
+(`docs/decisions/0162`), con lo que **cierra la fase 0.5**. `bots.json`
+(`harpe-bots/v1`, ≤16 KB, ≤20 bots) declara id/nombre/rol (`planner`,
+`implementer`, `reviewer`, `tester`), comando partido con `split_command_line`
+(sin shell, 1..16 args), `cwd` relativo dentro del proyecto canonicalizado,
+`provider` opcional que debe existir como rol válido en `providers.json` y
+`memory` opcional. `--allow-start` es un flag separado: `POST
+/api/bots/<id>/start` exige token y `Origin`, crea una sesión real con
+`session.create` (120×50, memoria opcional con `with_memory` 10/4000) y devuelve
+`{id}`; sin flag es 403, bot desconocido 404, cwd inválido 400 y daemon caído
+409. `GET /api/bots` publica sólo id/nombre/rol/provider. `bots` es el séptimo
+archivo de `/config` (mensaje `(7 archivos)`) y la sección lista bots con
+`iniciar` y `abrir terminal`; un `cwd` fuera se muestra como error acotado y un
+`bots.json` inválido no rompe la página. Verificado en vivo: `GET` con un bot
+válido y otro con `cwd ..` (error `cwd fuera del proyecto`), `POST start` creó
+una sesión y `/terminal` mostró `BOT-OK`; `fuera` dio 400, `nope` 404, sin
+`Origin` 403, sin `--allow-start` 403; `/config` mostró la lista y el enlace.
+`bots` 5/5, `config` 12, `serve` 11, `web` 12, `workspace` 4, `serve_ws` 7,
+`commands` 10, lib 268 y `verify-all` **153/153**. Límites: sin worktree,
+delegate, autoarranque, conectores, agenda, modelos ni cierre desde la UI; un
+comando mal escrito arranca un proceso inútil y el error lo muestra la sesión.
+Siguiente: **0.6**, verificación web con CDP.
+
+La 0.5c deja **42 piezas** y **153 targets**. Las fases 0.3, 0.4 y 0.5 quedan
+completas; lo siguiente es 0.6 (navegador/CDP). D1 sigue bloqueado por remote +
+`gh auth`; el paquete de D2 ya no corresponde al binario.

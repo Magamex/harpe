@@ -4,6 +4,7 @@
 pub mod activity;
 pub mod agents;
 pub mod annotations;
+pub mod bots;
 pub mod broadcast;
 pub mod capabilities;
 pub mod command;

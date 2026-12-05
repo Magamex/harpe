@@ -116,9 +116,12 @@ enum Command {
         /// Allow the browser to resize the PTY; off by default.
         #[arg(long)]
         allow_resize: bool,
-        /// Allow `/config` to write the five declared files; off by default.
+        /// Allow `/config` to write the seven declared files; off by default.
         #[arg(long)]
         allow_write: bool,
+        /// Allow `/config` to start a declared bot; off by default.
+        #[arg(long)]
+        allow_start: bool,
         /// <id|id8|label>=<token>, repeatable; resolved on each attach.
         #[arg(long = "panel-token")]
         panel_tokens: Vec<String>,
@@ -1047,6 +1050,7 @@ async fn cli_main() -> Result<()> {
             allow_input,
             allow_resize,
             allow_write,
+            allow_start,
             panel_tokens,
         } => {
             harpe_tui::serve::run(harpe_tui::serve::ServeOptions {
@@ -1058,6 +1062,7 @@ async fn cli_main() -> Result<()> {
                 allow_input,
                 allow_resize,
                 allow_write,
+                allow_start,
                 panel_tokens,
             })
             .await

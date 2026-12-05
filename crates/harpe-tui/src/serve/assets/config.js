@@ -1,7 +1,8 @@
 "use strict";
 
-const NAMES = ["profile", "providers", "review", "checks", "commands", "workflow"];
+const NAMES = ["profile", "providers", "review", "checks", "commands", "workflow", "bots"];
 const allowWrite = document.body.dataset.allowWrite === "true";
+const allowStart = document.body.dataset.allowStart === "true";
 const banner = document.getElementById("banner");
 const stateEl = document.getElementById("state");
 const title = document.getElementById("title");
@@ -12,6 +13,9 @@ const saveButton = document.getElementById("save");
 const templateButton = document.getElementById("template");
 const nav = document.getElementById("sections");
 const note = document.getElementById("note");
+const botsPanel = document.getElementById("bots-panel");
+const botsList = document.getElementById("bots-list");
+const botsResult = document.getElementById("bots-result");
 
 const TEMPLATES = {
   profile: { schema: "harpe-profile/v1", project: "equilibrado", panels: {} },
@@ -37,12 +41,14 @@ const TEMPLATES = {
     },
     commands: {},
   },
+  bots: { schema: "harpe-bots/v1", bots: [] },
 };
 
 let current = "profile";
 let dirty = false;
 let statuses = {};
 let loading = false;
+const started = {};
 
 function showBanner(text) {
   banner.hidden = !text;
@@ -71,6 +77,84 @@ function updateWorkflowNote(text) {
   }
   note.hidden = !show;
   note.textContent = show ? "RDD: acuse no exigido" : "";
+}
+
+function setBotsResult(text, bad) {
+  botsResult.textContent = text || "";
+  botsResult.classList.toggle("bad", Boolean(bad));
+}
+
+function botTerminalLink(id) {
+  const link = document.createElement("a");
+  link.href = `/terminal?session=${encodeURIComponent(id)}`;
+  link.textContent = "abrir terminal";
+  return link;
+}
+
+function renderBots(bots, error) {
+  botsList.textContent = "";
+  bots.forEach((bot) => {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = `${bot.id} · ${bot.name} · ${bot.role}`;
+    item.appendChild(label);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "iniciar";
+    button.disabled = !allowStart;
+    button.setAttribute("aria-label", `iniciar bot ${bot.id}`);
+    button.addEventListener("click", () => startBot(bot.id, button));
+    item.appendChild(button);
+    if (started[bot.id]) item.appendChild(botTerminalLink(started[bot.id]));
+    botsList.appendChild(item);
+  });
+  setBotsResult(error || (bots.length ? "" : "no hay bots declarados"), Boolean(error));
+}
+
+async function loadBots() {
+  try {
+    const response = await fetch("/api/bots", { credentials: "same-origin" });
+    if (response.status === 401) {
+      renderBots([], "sin token: abrí la URL impresa");
+      return;
+    }
+    if (!response.ok) {
+      renderBots([], `no se pudo leer: ${response.status}`);
+      return;
+    }
+    const data = await response.json();
+    renderBots(data.bots || [], data.error || "");
+  } catch (_) {
+    renderBots([], "no se pudo leer /api/bots");
+  }
+}
+
+async function startBot(id, button) {
+  if (!allowStart) return;
+  button.disabled = true;
+  setBotsResult(`iniciando ${id}…`);
+  try {
+    const response = await fetch(`/api/bots/${encodeURIComponent(id)}/start`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = data.detail || data.error || `HTTP ${response.status}`;
+      setBotsResult(`no se inició: ${detail}`, true);
+      button.disabled = !allowStart;
+      return;
+    }
+    const session = data.id || "";
+    started[id] = session;
+    await loadBots();
+    setBotsResult(`bot iniciado: ${id}`);
+  } catch (_) {
+    setBotsResult("no se pudo iniciar el bot", true);
+    button.disabled = !allowStart;
+  }
 }
 
 function renderNav() {
@@ -109,6 +193,7 @@ async function refreshStatuses() {
 async function select(name) {
   if (!confirmDiscard()) return;
   current = name;
+  botsPanel.hidden = name !== "bots";
   loading = true;
   title.textContent = `${name}.json`;
   status.textContent = "";
@@ -131,6 +216,8 @@ async function select(name) {
     const data = await response.json();
     content.value = data.exists ? data.content : JSON.stringify(TEMPLATES[name], null, 2) + "\n";
     updateWorkflowNote(content.value);
+    botsPanel.hidden = current !== "bots";
+    if (current === "bots") loadBots();
     status.textContent = !data.exists ? "no existe" : data.valid ? "válido" : "inválido";
     status.classList.toggle("bad", data.exists && !data.valid);
     templateButton.disabled = data.exists;
@@ -193,6 +280,7 @@ saveButton.addEventListener("click", async () => {
     setDirty(false);
     templateButton.disabled = false;
     await refreshStatuses();
+    if (current === "bots") await loadBots();
   } catch (_) {
     setResult("no se pudo guardar", true);
     setDirty(true);

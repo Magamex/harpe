@@ -216,7 +216,7 @@ fn the_url_is_always_the_first_line() {
         serve
             .lines
             .iter()
-            .any(|line| line.contains("escritura habilitada: .harpe/ (6 archivos)")),
+            .any(|line| line.contains("escritura habilitada: .harpe/ (7 archivos)")),
         "{:?}",
         serve.lines
     );
@@ -419,6 +419,7 @@ fn the_config_page_requires_token_and_keeps_the_strict_csp() {
     assert_eq!(status, 200);
     assert!(body.contains("/config.js"), "{body}");
     assert!(body.contains("data-allow-write=\"false\""), "{body}");
+    assert!(body.contains("data-allow-start=\"false\""), "{body}");
     assert!(!head.contains("unsafe-inline"), "{head}");
     let (status, _, body) =
         serve.request("GET", "/config.js", Some("test-token"), None, None, None);
@@ -475,6 +476,47 @@ fn a_valid_workflow_put_writes_and_an_invalid_one_keeps_the_file() {
 }
 
 #[test]
+fn a_valid_bots_put_writes_and_an_invalid_one_keeps_the_file() {
+    let serve = Serve::start("bots", true);
+    let origin = format!("http://127.0.0.1:{}", serve.port);
+    let valid = r#"{"schema":"harpe-bots/v1","bots":[{"id":"reviewer","name":"Reviewer","role":"reviewer","command":"opencode"}]}"#;
+    let (status, _, body) = serve.request(
+        "PUT",
+        "/api/config/bots",
+        Some("test-token"),
+        Some(&origin),
+        Some("application/json"),
+        Some(valid),
+    );
+    assert_eq!(status, 200, "{body}");
+    let target = serve.dir().join("bots.json");
+    assert!(target.exists());
+    let before = fs::read(&target).unwrap();
+    let (status, _, body) = serve.request(
+        "PUT",
+        "/api/config/bots",
+        Some("test-token"),
+        Some(&origin),
+        Some("application/json"),
+        Some(r#"{"schema":"harpe-bots/v1","bots":[],"extra":true}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(!body.contains("extra"), "{body}");
+    assert!(body.contains("bots inválidos"), "{body}");
+    assert_eq!(fs::read(&target).unwrap(), before);
+    let (status, _, _) = serve.request(
+        "PUT",
+        "/api/config/bots",
+        Some("test-token"),
+        Some(&origin),
+        Some("application/json"),
+        Some(valid),
+    );
+    assert_eq!(status, 200);
+    assert!(serve.dir().join("bots.json.harpe-backup").exists());
+}
+
+#[test]
 fn state_lists_config_metadata_but_never_content() {
     let serve = Serve::start("state", true);
     let (status, _, body) =
@@ -482,7 +524,7 @@ fn state_lists_config_metadata_but_never_content() {
     assert_eq!(status, 200);
     let value: serde_json::Value = serde_json::from_str(&body).expect("json");
     let config = value["config"].as_array().expect("config");
-    assert_eq!(config.len(), 6);
+    assert_eq!(config.len(), 7);
     for item in config {
         assert!(item.get("content").is_none(), "{item}");
         assert!(item["name"].is_string(), "{item}");

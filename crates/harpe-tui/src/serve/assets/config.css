@@ -60,7 +60,7 @@ nav button[aria-current="true"] { border-color: var(--accent); }
 nav small { display: block; color: var(--muted); font-size: 0.72rem; }
 nav small.bad { color: var(--bad); }
 
-.editor { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 10px 12px; }
+.editor { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 10px 12px; overflow: auto; }
 .head { display: flex; gap: 12px; align-items: baseline; }
 h1 { margin: 0 0 8px; font-size: 1.1rem; }
 .status { color: var(--muted); font-size: 0.82rem; }
@@ -91,6 +91,13 @@ textarea {
 .actions button:disabled { opacity: 0.45; }
 .note { margin: 8px 0 0; padding: 6px 8px; background: var(--warn-bg); color: var(--warn); border-radius: 6px; }
 .result { min-height: 1.4em; color: var(--muted); }
+.bots { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.bots h2 { margin: 0 0 6px; font-size: 0.95rem; }
+.bots ul { list-style: none; margin: 0; padding: 0; }
+.bots li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+.bots li a { color: var(--accent); }
+.bots button { padding: 3px 8px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+.bots button:disabled { opacity: 0.45; }
 .result.bad { color: var(--bad); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 

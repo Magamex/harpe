@@ -6,7 +6,7 @@
   <title>harpe · configuración</title>
   <link rel="stylesheet" href="/config.css">
 </head>
-<body data-allow-write="__ALLOW_WRITE__">
+<body data-allow-write="__ALLOW_WRITE__" data-allow-start="__ALLOW_START__">
   <header class="top">
     <strong>configuración</strong>
     <span id="state" aria-live="polite"></span>
@@ -30,6 +30,11 @@
       </div>
       <p id="note" class="note" hidden></p>
       <p id="result" class="result" aria-live="polite"></p>
+      <section id="bots-panel" class="bots" hidden aria-label="bots declarados">
+        <h2>bots declarados</h2>
+        <ul id="bots-list"></ul>
+        <p id="bots-result" class="result" aria-live="polite"></p>
+      </section>
     </main>
   </div>
   <noscript>necesita JavaScript; los archivos están en <code>.harpe/</code> y el estado en <a href="/api/state">/api/state</a></noscript>

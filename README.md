@@ -457,8 +457,8 @@ explícita y validada:
 .\target\release\harpe.exe serve --allow-write
 ```
 
-- Archivos: `profile`, `providers`, `review`, `checks`, `commands` y `workflow`
-  (allowlist cerrada; `bots` llega en 0.5c).
+- Archivos: `profile`, `providers`, `review`, `checks`, `commands`, `workflow` y
+  `bots` (allowlist cerrada).
 - Sin `--allow-write`, la página es de sólo lectura.
 - El servidor valida el esquema **antes** de escribir, rechaza secretos, hace
   backup y escribe de forma atómica; `Origin` y token son obligatorios en `PUT`.
@@ -469,8 +469,11 @@ explícita y validada:
 - `workflow.json` ajusta seis gates y las etiquetas/comandos del flujo sin
   cambiar las reglas; `ack_required:false` se muestra como `acuse: no exigido`
   en `/config` y en `e`.
+- `bots.json` declara bots (id, nombre, rol, comando, cwd, provider y memoria);
+  con `--allow-start`, `/config` los lista y `iniciar` crea una sesión real que
+  se abre en `/terminal`. Sin shell, sin worktree y sin autoarranque.
 
-Ver `docs/decisions/0160` y `docs/decisions/0161`.
+Ver `docs/decisions/0160`, `docs/decisions/0161` y `docs/decisions/0162`.
 
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:

@@ -127,6 +127,17 @@ impl Providers {
             .map_or(Status::Undeclared, EntryState::status)
     }
 
+    /// Whether a declared role exists and is usable. Bots use this instead of
+    /// resolving a panel, so an invalid entry is not accepted as a provider.
+    pub fn has_role(&self, role: &str) -> bool {
+        let entry = match role {
+            "worker" => self.roles.worker.as_ref(),
+            "reviewer" => self.roles.reviewer.as_ref(),
+            _ => None,
+        };
+        matches!(entry.map(EntryState::status), Some(Status::Declared { .. }))
+    }
+
     /// One role for routing. The worker keeps the panel precedence.
     pub fn role(&self, role: crate::routing::Role, id: &str) -> Status {
         match role {

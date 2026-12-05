@@ -50,20 +50,26 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   conexiones (2 por sesión) y en móvil las capas se apilan como hojas. El
   cliente WS se comparte con `/terminal`.
 - **Configuración web (`/config`).** Edición de `profile`, `providers`, `review`,
-  `checks`, `commands` y `workflow` con `--allow-write`: allowlist cerrada,
-  validación por dominio antes del disco, secretos rechazados, `Origin`+token,
-  guard, backup y escritura atómica. `/api/state` publica sólo metadatos y el
-  contenido se lee por `GET /api/config/<name>`.
+  `checks`, `commands`, `workflow` y `bots` con `--allow-write`: allowlist
+  cerrada, validación por dominio antes del disco, secretos rechazados,
+  `Origin`+token, guard, backup y escritura atómica. `/api/state` publica sólo
+  metadatos y el contenido se lee por `GET /api/config/<name>`.
 - **Workflow configurable.** `workflow.json` (`harpe-workflow-config/v1`) ajusta
   seis gates y las etiquetas/comandos del flujo determinista, sin estados ni
   transiciones nuevas. Sin archivo el comportamiento es idéntico; un archivo
   inválido usa el default y muestra el motivo. `ack_required:false` permite
   `listo` sin acuse y se muestra como `acuse: no exigido`.
+- **Bots con rol.** `bots.json` (`harpe-bots/v1`) declara hasta 20 bots con id,
+  nombre, rol, comando, `cwd` dentro del proyecto, provider y memoria. Con
+  `--allow-start`, `/config` los lista y `iniciar` crea una sesión real en el
+  daemon (sin shell ni worktree) que se abre en `/terminal`. `GET /api/bots`
+  sólo publica metadatos.
 
 ### Cambiado
 
-- Suite de **152 targets** y **41 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0161`. La 0.5 sigue abierta: bots (0.5c).
+- Suite de **153 targets** y **42 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0162`. La fase 0.5 queda completa: configuración, workflow y
+  bots.
 
 ## [0.2.0] — 2026-12-03
 

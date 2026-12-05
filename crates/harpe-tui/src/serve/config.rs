@@ -17,13 +17,14 @@ use serde_json::Value;
 use crate::commands::Doc;
 use crate::providers::Providers;
 
-pub const ALLOWED: [&str; 6] = [
+pub const ALLOWED: [&str; 7] = [
     "profile",
     "providers",
     "review",
     "checks",
     "commands",
     "workflow",
+    "bots",
 ];
 pub const MAX_BODY: usize = 64 * 1024;
 const MAX_DETAIL: usize = 120;
@@ -96,6 +97,7 @@ fn generic_detail(name: &str) -> &'static str {
         "checks" => "checks inválidos",
         "commands" => "comandos inválidos",
         "workflow" => "workflow inválido",
+        "bots" => "bots inválidos",
         _ => "JSON inválido",
     }
 }
@@ -176,6 +178,7 @@ pub fn validate_text(name: &str, raw: &str) -> Result<Option<String>, Problem> {
         "checks" => ChecksConfig::parse_text(raw).map(|_| ()),
         "commands" => Doc::parse_text(raw).map(|_| ()),
         "workflow" => harpe_workflow::Config::parse_text(raw).map(|_| ()),
+        "bots" => crate::bots::BotsConfig::parse_text(raw).map(|_| ()),
         _ => return Err(Problem::Domain("archivo desconocido".to_owned())),
     };
     domain.map_err(Problem::Domain)?;
@@ -300,11 +303,15 @@ pub const PAGE: &str = include_str!("assets/config.html");
 pub const CSS: &str = include_str!("assets/config.css");
 pub const JS: &str = include_str!("assets/config.js");
 
-/// Page with the flag baked into a data attribute (no inline script).
-pub fn page(allow_write: bool) -> String {
+/// Page with the flags baked into data attributes (no inline script).
+pub fn page(allow_write: bool, allow_start: bool) -> String {
     PAGE.replace(
         "__ALLOW_WRITE__",
         if allow_write { "true" } else { "false" },
+    )
+    .replace(
+        "__ALLOW_START__",
+        if allow_start { "true" } else { "false" },
     )
 }
 
@@ -327,12 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_six_declared_names_are_allowed() {
+    fn only_the_seven_declared_names_are_allowed() {
         for name in ALLOWED {
             assert!(allowed(name).is_some(), "{name}");
         }
-        assert!(allowed("bots").is_none());
-        assert!(read(Path::new("."), "bots").unwrap_err().status == 404);
+        assert!(allowed("workflows").is_none());
+        assert!(read(Path::new("."), "workflows").unwrap_err().status == 404);
     }
 
     #[test]
@@ -365,6 +372,13 @@ mod tests {
         assert!(validate_text(
             "workflow",
             r#"{"schema":"harpe-workflow-config/v1","labels":{"decide":"1234567890123456789012345"}}"#
+        )
+        .is_err());
+        let bots = r#"{"schema":"harpe-bots/v1","bots":[{"id":"reviewer","name":"Reviewer","role":"reviewer","command":"opencode"}]}"#;
+        assert!(validate_text("bots", bots).is_ok());
+        assert!(validate_text(
+            "bots",
+            r#"{"schema":"harpe-bots/v1","bots":[{"id":"Reviewer","name":"X","role":"reviewer","command":"opencode"}]}"#
         )
         .is_err());
     }
