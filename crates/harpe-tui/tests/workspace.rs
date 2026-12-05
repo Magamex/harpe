@@ -130,9 +130,19 @@ fn workspace_requires_the_token_and_serves_the_strict_csp() {
     assert!(body.contains("/workspace.js"), "{body}");
     assert!(body.contains("/terminal-core.js"), "{body}");
     assert!(body.contains("<noscript>"), "{body}");
-    assert!(head.contains("content-security-policy"), "{head}");
-    assert!(!head.contains("unsafe-inline"), "{head}");
+    assert!(head.contains("style-src 'self' 'unsafe-inline'"), "{head}");
+    assert!(
+        !head.contains("script-src 'self' 'unsafe-inline'"),
+        "{head}"
+    );
+    assert!(!head.contains("unsafe-eval"), "{head}");
     assert!(head.contains("referrer-policy: no-referrer"), "{head}");
+    for path in ["/", "/terminal"] {
+        let (status, strict, _) = serve.get(path, Some("test-token"));
+        assert_eq!(status, 200, "{path}");
+        assert!(!strict.contains("unsafe-inline"), "{path}: {strict}");
+        assert!(!strict.contains("unsafe-eval"), "{path}: {strict}");
+    }
 }
 
 #[test]

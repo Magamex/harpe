@@ -47,6 +47,12 @@ pub const HEALTH_VERSION: &str = env!("CARGO_PKG_VERSION");
 const COOKIE: &str = "harpe_session";
 const CSP: &str = "default-src 'self'; style-src 'self'; script-src 'self'; \
 img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'";
+/// Only the `/workspace` HTML needs inline style attributes: the layer geometry
+/// is written by CSSOM in some engines and would otherwise be blocked. Scripts
+/// stay `'self'`; every other route keeps the strict policy.
+const CSP_WORKSPACE: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
+script-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; \
+form-action 'none'";
 const INDEX: &str = include_str!("assets/index.html");
 const CSS: &str = include_str!("assets/app.css");
 const JS: &str = include_str!("assets/app.js");
@@ -163,7 +169,11 @@ fn security(response: &mut Response, path: &str) {
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CSP),
+        HeaderValue::from_static(if path == "/workspace" {
+            CSP_WORKSPACE
+        } else {
+            CSP
+        }),
     );
     if path.starts_with("/api/") {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

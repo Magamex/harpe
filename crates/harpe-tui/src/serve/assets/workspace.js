@@ -2,7 +2,9 @@
 
 // Floating layers over a base terminal. Geometry is fractions of the canvas;
 // only localStorage persists (schema harpe-web-layout/v1). No file writes, no
-// eval, no external URLs. Drag/resize are verified by hand, not by Rust tests.
+// eval, no external URLs. The page has its own CSP with `style-src 'self'
+// 'unsafe-inline'` because some engines block CSSOM geometry; scripts stay
+// 'self'. Drag/resize are verified by hand, not by Rust tests.
 const STORAGE_KEY = "harpe.workspace.v1";
 const SCHEMA = "harpe-web-layout/v1";
 const MAX_LAYERS = 6;

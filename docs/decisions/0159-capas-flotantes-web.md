@@ -62,7 +62,15 @@ segunda verdad de workspaces: `/workspace` es una disposición del navegador.
    conexión, snapshot/reset, backoff y frames; lo usan `/terminal` y
    `/workspace`. No hay dos copias de la reconexión y `/terminal` conserva su
    comportamiento.
-7. **Móvil (≤720 px).** Las capas dejan de flotar: se ve una hoja a la vez con un
+7. **CSP de `/workspace`.** Es la única ruta con
+   `style-src 'self' 'unsafe-inline'`: la geometría de las capas se aplica con
+   `element.style` y algunos motores la bloquean con `style-src 'self'`.
+   `script-src` sigue `'self'` sin `unsafe-*`, `img-src`/`connect-src` no cambian
+   y el HTML lo genera nuestro JS con `textContent`; `/`, `/terminal` y todos los
+   assets conservan la CSP estricta. Es una excepción de una ruta, no del
+   producto.
+
+8. **Móvil (≤720 px).** Las capas dejan de flotar: se ve una hoja a la vez con un
    selector `capas`, sin drag/resize; la base queda de fondo. Es más honesto que
    ventanas flotantes de 100 px.
 
@@ -70,9 +78,11 @@ segunda verdad de workspaces: `/workspace` es una disposición del navegador.
 
 - `fmt`, `clippy -D warnings` y `build --release` limpios; `node --check` de los
   tres JS.
-- 4 tests de `workspace` (token, CSP estricta, assets sin externos ni `eval`,
-  schema, topes 8/2), 7 de `serve_ws` (incluye la 3.ª conexión a una sesión),
-  `serve` 11/11, `web` 12/12, `commands` 10/10, lib 258/258.
+- 4 tests de `workspace` (token, `/workspace` con
+  `style-src 'self' 'unsafe-inline'` y `/` y `/terminal` estrictas, assets sin
+  externos ni `eval`, schema, topes 8/2), 7 de `serve_ws` (incluye la 3.ª
+  conexión a una sesión), `serve` 11/11, `web` 12/12, `commands` 10/10, lib
+  258/258.
 - `target/verify-all.ps1`: **150/150**.
 - En el navegador de Orca, con `cmd.exe` reales: base con `?session=`, dos capas
   con terminales, drag y guardado, minimizar/restaurar, zoom/`Esc`, recarga con

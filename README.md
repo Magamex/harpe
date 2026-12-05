@@ -408,7 +408,9 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 Cada fila del panel tiene un enlace `abrir terminal`. La página `/terminal`
 usa xterm.js vendorizado, se conecta por WebSocket al PTY, reconecta con
 snapshot, y muestra `sólo lectura` cuando corresponde. La CSP sigue estricta:
-no hay scripts ni estilos inline ni recursos externos.
+no hay scripts inline ni recursos externos. `/workspace` es la única excepción
+en estilos: permite `style-src 'unsafe-inline'` porque la geometría de las capas
+se aplica dinámicamente; los scripts siguen en `'self'`.
 
 `/workspace` suma una terminal base y hasta 6 capas flotantes (mover, redimensionar, apilar, minimizar, zoom con `Esc`). La disposición vive sólo en `localStorage["harpe.workspace.v1"]`; el servidor no escribe archivos. Los límites de WebSocket son **8 conexiones totales y 2 por sesión**: al superarlos la capa queda en `sin conexión` con `límite de conexiones (8)` y `reintentar`. Sin `--allow-resize` el PTY conserva su tamaño aunque xterm se ajuste localmente.
 
