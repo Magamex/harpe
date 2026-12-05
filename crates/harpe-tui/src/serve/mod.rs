@@ -4,6 +4,8 @@
 //! HEAD exist and all assets are embedded. It never writes, launches a session
 //! or calls a model.
 
+pub mod diff;
+pub mod routing;
 pub mod state;
 
 use std::path::PathBuf;
@@ -47,7 +49,7 @@ struct App {
     dir: PathBuf,
     pipe: String,
     port: u16,
-    reviews: Mutex<crate::review::PanelReview>,
+    caches: Mutex<crate::serve::state::Caches>,
 }
 
 /// Constant-time byte comparison used for every token check.
@@ -276,8 +278,8 @@ async fn fetch_sessions(pipe: &str) -> (Vec<SessionInfo>, Option<String>) {
 
 async fn api_state(State(app): State<Arc<App>>) -> Response {
     let (sessions, error) = fetch_sessions(&app.pipe).await;
-    let mut reviews = app
-        .reviews
+    let mut caches = app
+        .caches
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let cwd = std::env::current_dir().unwrap_or_else(|_| app.dir.clone());
@@ -286,7 +288,7 @@ async fn api_state(State(app): State<Arc<App>>) -> Response {
         &cwd,
         &sessions,
         error,
-        &mut reviews,
+        &mut caches,
         Instant::now(),
     );
     json(StatusCode::OK, &built)
@@ -359,7 +361,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         dir: options.dir,
         pipe: options.pipe,
         port,
-        reviews: Mutex::new(crate::review::PanelReview::default()),
+        caches: Mutex::new(crate::serve::state::Caches::default()),
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");
     {

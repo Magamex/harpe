@@ -10,10 +10,15 @@
   <header>
     <h1>harpe</h1>
     <p id="summary" class="summary">cargando…</p>
+    <p class="summary">Pendientes (<span id="pending-count" aria-live="polite">0</span>)</p>
   </header>
   <div id="daemon" class="band" hidden>daemon no responde</div>
-  <noscript>necesita JavaScript para actualizarse; el JSON está en /api/state</noscript>
-  <main id="panels" aria-live="polite"></main>
+  <section id="inbox" class="inbox" hidden>
+    <h2>Pendientes · bandeja del server (sin colas)</h2>
+    <ul id="inbox-list"></ul>
+  </section>
+  <noscript>necesita JavaScript para actualizarse; el JSON está en <a href="/api/state">/api/state</a></noscript>
+  <main id="panels"></main>
   <footer>
     <span id="generated"></span>
     <span>sólo lectura · sin terminal</span>

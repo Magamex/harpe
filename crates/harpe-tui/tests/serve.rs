@@ -42,6 +42,7 @@ struct Harness {
     dir: TempDir,
     daemon: Option<Child>,
     serve: Option<Child>,
+    pipe: String,
     port: u16,
 }
 
@@ -65,6 +66,7 @@ impl Harness {
         wait_for_pipe(&pipe);
 
         let mut serve = harpe()
+            .current_dir(&dir.path)
             .args([
                 "serve",
                 "--pipe",
@@ -101,8 +103,33 @@ impl Harness {
             dir,
             daemon: Some(daemon),
             serve: Some(serve),
+            pipe,
             port,
         }
+    }
+
+    fn open_session(&self) {
+        #[cfg(windows)]
+        let command = vec![
+            "cmd.exe".to_owned(),
+            "/c".to_owned(),
+            "ping".to_owned(),
+            "-n".to_owned(),
+            "20".to_owned(),
+            "127.0.0.1".to_owned(),
+        ];
+        #[cfg(not(windows))]
+        let command = vec!["sleep".to_owned(), "20".to_owned()];
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        runtime
+            .block_on(harpe_server::client::new(
+                &self.pipe,
+                &command,
+                None,
+                None,
+                Some(&self.dir.path),
+            ))
+            .expect("new session");
     }
 
     fn request(
@@ -169,6 +196,19 @@ impl Drop for Harness {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+fn git_in(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn wait_for_pipe(pipe: &str) {
@@ -283,13 +323,37 @@ fn without_a_token_the_shell_is_unauthorized() {
 #[test]
 fn the_project_is_not_modified_by_reading() {
     let mut harness = Harness::start("readonly");
-    // The seed layout is part of the project state this slice must not touch.
+    git_in(&harness.dir.path, &["init", "-q"]);
+    git_in(&harness.dir.path, &["add", "-A"]);
+    git_in(
+        &harness.dir.path,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "seed",
+        ],
+    );
+    fs::write(harness.dir.path.join("memo.txt"), "cambio\n").expect("edit");
+
     let before = digest(&harness.dir.path);
-    let (status, _) = harness.get("/api/state", Some("test-token"));
+    let (status, body) = harness.get("/api/state", Some("test-token"));
     assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert!(value["loose"].is_array());
     let (status, _) = harness.get("/", Some("test-token"));
     assert_eq!(status, 200);
-    assert_eq!(digest(&harness.dir.path), before, "reading wrote files");
+    assert_eq!(
+        digest(&harness.dir.path),
+        before,
+        "reading wrote files (including .git/index)"
+    );
     harness.stop();
 }
 
@@ -363,4 +427,122 @@ fn closing_serve_releases_the_port() {
         assert!(Instant::now() < deadline, "port {port} still bound");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+#[test]
+fn security_headers_and_no_store_are_present() {
+    let mut harness = Harness::start("headers");
+    let (_, html_head, _) = harness.request("GET", "/", &[("Authorization", "Bearer test-token")]);
+    assert!(html_head.contains("content-security-policy"), "{html_head}");
+    assert!(
+        html_head.contains("referrer-policy: no-referrer"),
+        "{html_head}"
+    );
+    assert!(
+        html_head.contains("x-content-type-options: nosniff"),
+        "{html_head}"
+    );
+    let (_, api_head, _) = harness.request(
+        "GET",
+        "/api/state",
+        &[("Authorization", "Bearer test-token")],
+    );
+    assert!(api_head.contains("cache-control: no-store"), "{api_head}");
+    harness.stop();
+}
+
+#[test]
+fn assets_are_embedded_and_self_contained() {
+    let mut harness = Harness::start("assets");
+    let (status, _, js) =
+        harness.request("GET", "/app.js", &[("Authorization", "Bearer test-token")]);
+    assert_eq!(status, 200);
+    let js = String::from_utf8_lossy(&js);
+    assert!(js.contains("/api/state"), "{js}");
+    assert!(!js.contains("http://"), "{js}");
+    let (status, _, css) =
+        harness.request("GET", "/app.css", &[("Authorization", "Bearer test-token")]);
+    assert_eq!(status, 200);
+    assert!(String::from_utf8_lossy(&css).contains("@media"));
+    harness.stop();
+}
+
+#[test]
+fn state_carries_the_new_sections_even_without_sessions() {
+    let mut harness = Harness::start("sections");
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert!(value["inbox"].is_array(), "{value}");
+    assert!(value["partial"].is_boolean(), "{value}");
+    assert!(value["partial_reason"].is_null() || value["partial_reason"].is_string());
+    harness.stop();
+}
+
+#[test]
+fn health_names_the_wire_protocol() {
+    let mut harness = Harness::start("health");
+    let (status, body) = harness.get("/api/health", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["protocol"], 1);
+    assert!(value["version"].as_str().unwrap_or("").starts_with("0."));
+    harness.stop();
+}
+
+#[test]
+fn a_real_session_carries_diff_routing_and_inbox() {
+    let mut harness = Harness::start("live");
+    git_in(&harness.dir.path, &["init", "-q"]);
+    git_in(&harness.dir.path, &["add", "-A"]);
+    git_in(
+        &harness.dir.path,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "seed",
+        ],
+    );
+    fs::write(harness.dir.path.join("memo.txt"), "cambio\n").expect("edit");
+    harness.open_session();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut found = None;
+    while Instant::now() < deadline {
+        let (status, body) = harness.get("/api/state", Some("test-token"));
+        if status == 200 {
+            let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+            let mut all: Vec<serde_json::Value> =
+                value["loose"].as_array().cloned().unwrap_or_default();
+            if let Some(workspaces) = value["workspaces"].as_array() {
+                for workspace in workspaces {
+                    for tab in workspace["tabs"].as_array().into_iter().flatten() {
+                        all.extend(tab["sessions"].as_array().cloned().unwrap_or_default());
+                    }
+                }
+            }
+            if let Some(session) = all.into_iter().find(|session| session["diff"].is_object()) {
+                found = Some((value, session));
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (value, session) = found.expect("a listed session");
+    assert_eq!(session["diff"]["available"], true, "{session}");
+    assert!(
+        session["diff"]["files"].as_u64().unwrap_or(0) >= 1,
+        "{session}"
+    );
+    assert!(session["routing"].is_object(), "{session}");
+    assert!(value["inbox"].is_array(), "{value}");
+    harness.stop();
 }

@@ -2177,3 +2177,31 @@ sin control de tabs/sesiones; el token queda en el historial del primer GET y
 La 0.3a deja **35 piezas** y **146 targets**. La fase 0.3 sigue abierta hasta
 0.3b; el plan 0.3–1.0 está en `docs/roadmap-1.0.md` y D1 sigue bloqueado por
 remote + `gh auth`.
+
+Centésimo trigésimo noveno slice del flujo propio implementado: diff, bandeja y
+routing en la web (`docs/decisions/0156`), con lo que la fase **0.3 queda
+completa**. `serve/diff.rs` resume `git status --porcelain` y
+`git diff HEAD --numstat` en `files/added/removed/untracked/binary/truncated`
+con topes de 200 archivos y 5.000 no rastreados; corre con
+`--no-optional-locks` y `GIT_OPTIONAL_LOCKS=0` para no refrescar el índice, y un
+repo sin commits suma worktree e índice en vez de fallar. `serve/routing.rs`
+reusa `routing::plan` y no manda el endpoint. La bandeja lista
+`permiso`/`error`/`cerrado` (sólo delegados) con `age_ms` desde que el servidor
+vio la condición (`null` la primera vez, `sin edad` en la página), sin colas ni
+última línea, que son estado del mux. Las cachés de review, diff, tamaño y
+edades viven en el `App`, así que el polling de 1,5 s no vuelve a correr git;
+TTL 5 s y 16 entradas. Deadline de 900 ms con `partial`/`partial_reason`
+(`tiempo`/`tope`) y recorte de routing y después diff desde la cola; tope de 50
+sesiones y 128 KB. La página suma columnas de diff y routing, bloque de
+pendientes con `aria-live` sólo en el contador, tarjetas bajo 720 px y
+`noscript` con enlace al JSON. 12 unitarios de `web`, 11 de `serve` (GET real con
+sesión viva) y el hash del proyecto y `.git/index` sin cambios tras varias
+rondas: **147/147** con `fmt`, `clippy -D warnings` y release limpios. Límites: un
+git ya lanzado no se interrumpe y el request puede pasar de 900 ms marcándose
+`parcial (tiempo)`; las sesiones cerradas no acumulan edad; sin terminal,
+navegador, escritura ni control de sesiones. Siguiente: **0.4**, terminal web y
+comandos guardados.
+
+La fase 0.3 queda completa con **36 piezas** y **147 targets**. El plan 0.3–1.0
+está en `docs/roadmap-1.0.md`; D1 sigue bloqueado por remote + `gh auth` y el
+paquete de D2 ya no corresponde al binario actual.

@@ -15,15 +15,28 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   estado, paso de workflow y acuse (`estado · panel · flujo · siguiente · ack`)
   con polling. `/api/state` (`harpe-web/v1`) agrupa por el layout guardado sin
   escribirlo, usa el binding de RDD por panel y devuelve `200` aunque el daemon
-  no responda. Sin terminal, navegador, diff ni escritura.
+  no responda. Sin terminal, navegador ni escritura.
 - **`axum` 0.8** con `default-features = false` (`http1`, `tokio`) como base del
   shell; es también la base del WebSocket al PTY (0.4) y del cliente CDP (0.5).
 
+- **Diff resumido en el panel web.** `git status --porcelain` +
+  `git diff HEAD --numstat` con `--no-optional-locks` (no refresca el índice),
+  topes de 200 archivos y 5.000 no rastreados, y `available:false` sólo cuando
+  git falta, no es un repo o falla. Sin parches, previews ni rutas.
+- **Bandeja del servidor.** `permiso`, `error` y `cerrado` (sólo delegados) con
+  `age_ms` desde la primera observación del servidor (`sin edad` la primera
+  vez). Sin colas ni última línea: eso es estado del mux y no se inventa.
+- **Routing en la web.** Rol, nivel, tamaño y proveedor declarado reusando la
+  tabla de `e`, con `same_model`; el endpoint no se expone.
+- **Caché compartida entre requests** (5 s, 16 entradas) para diff, tamaños,
+  review y edades: el polling de 1,5 s no vuelve a correr git. Deadline de
+  900 ms con `partial` y recorte determinista.
+
 ### Cambiado
 
-- Suite de **146 targets** y **35 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0155`. La fase 0.3 sigue abierta hasta 0.3b (diff, bandeja y
-  proveedor/routing).
+- Suite de **147 targets** y **36 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0156`. La fase 0.3 queda completa: sesiones, flujo, acuse,
+  diff, bandeja y routing en la web, todo de sólo lectura.
 
 ## [0.2.0] — 2026-12-03
 

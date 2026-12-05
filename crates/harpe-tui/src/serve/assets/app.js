@@ -1,11 +1,13 @@
 "use strict";
 
 const POLL_MS = 1500;
+const COLUMNS = ["estado", "panel", "flujo", "siguiente", "diff", "routing", "acuse"];
 
-function cell(row, label, text) {
+function cell(row, label, text, title) {
   const td = document.createElement("td");
   td.dataset.label = label;
   td.textContent = text;
+  if (title) td.title = title;
   row.appendChild(td);
   return td;
 }
@@ -20,13 +22,41 @@ function stateCell(row, session) {
   td.prepend(dot);
 }
 
+function diffText(diff) {
+  if (!diff) return { text: "—", title: "" };
+  if (!diff.available) {
+    return { text: "sin lectura", title: diff.error || "sin lectura" };
+  }
+  if (diff.files === 0 && diff.untracked === 0) {
+    return { text: "sin diff", title: "" };
+  }
+  const files = diff.files + " archivo" + (diff.files === 1 ? "" : "s");
+  let text = `+${diff.added} −${diff.removed} · ${files}`;
+  if (diff.untracked > 0) text += ` · ${diff.untracked} suelto(s)`;
+  if (diff.truncated) text += " · recortado";
+  return { text, title: "" };
+}
+
+function routingText(routing) {
+  if (!routing) return "—";
+  if (!routing.provider) return `${routing.role} · sin proveedor`;
+  return `${routing.role} · ${routing.provider.kind}/${routing.provider.model}`;
+}
+
 function sessionRow(session) {
   const row = document.createElement("tr");
   stateCell(row, session);
   cell(row, "panel", session.label || session.id8 || session.id);
   cell(row, "flujo", session.flow ? session.flow.state : "—");
   cell(row, "siguiente", session.flow ? session.flow.next : "—");
-  const ack = cell(row, "ack", session.flow ? (session.flow.ack ? "ok" : "pendiente") : "no aplica");
+  const diff = diffText(session.diff);
+  cell(row, "diff", diff.text, diff.title);
+  cell(row, "routing", routingText(session.routing));
+  const ack = cell(
+    row,
+    "ack",
+    session.flow ? (session.flow.ack ? "ok" : "pendiente") : "no aplica"
+  );
   if (session.flow && !session.flow.ack) ack.classList.add("ack", "pending");
   return row;
 }
@@ -35,7 +65,7 @@ function table(sessions) {
   const table = document.createElement("table");
   const head = document.createElement("thead");
   const headRow = document.createElement("tr");
-  ["estado", "panel", "flujo", "siguiente", "ack"].forEach((name) => {
+  COLUMNS.forEach((name) => {
     const th = document.createElement("th");
     th.textContent = name;
     headRow.appendChild(th);
@@ -56,6 +86,34 @@ function block(title, sessions) {
   section.appendChild(heading);
   section.appendChild(table(sessions));
   return section;
+}
+
+function place(item) {
+  if (!item.workspace || !item.tab) return "sueltas";
+  return `${item.workspace}/${item.tab}`;
+}
+
+function ageText(ms) {
+  if (ms === null || ms === undefined) return "sin edad";
+  return `hace ${Math.floor(ms / 1000)}s`;
+}
+
+function renderInbox(items) {
+  const section = document.getElementById("inbox");
+  const list = document.getElementById("inbox-list");
+  list.textContent = "";
+  document.getElementById("pending-count").textContent = String(items.length);
+  section.hidden = items.length === 0;
+  items.forEach((item) => {
+    const li = document.createElement("li");
+    const who = document.createElement("strong");
+    who.textContent = item.label || item.id8 || item.id;
+    li.appendChild(who);
+    li.appendChild(document.createTextNode(
+      ` · ${(item.reasons || []).join(", ")} · ${place(item)} · ${ageText(item.age_ms)}`
+    ));
+    list.appendChild(li);
+  });
 }
 
 function render(data) {
@@ -91,11 +149,13 @@ function render(data) {
       : "sin sesiones visibles; el daemon no responde";
     panels.appendChild(empty);
   }
+  renderInbox(Array.isArray(data.inbox) ? data.inbox : []);
   const total = workspaces.reduce((sum, workspace) => sum + (workspace.tabs || [])
     .reduce((tabs, tab) => tabs + (tab.sessions || []).length, 0), 0) + loose.length;
   document.getElementById("summary").textContent =
-    `${total} panel(es) · ${data.pending || 0} pendiente(s)` +
-    (data.truncated ? " · lista recortada" : "");
+    `${total} panel(es)` +
+    (data.truncated ? " · lista recortada" : "") +
+    (data.partial ? ` · parcial (${data.partial_reason || "tope"})` : "");
   const band = document.getElementById("daemon");
   const down = !data.daemon || !data.daemon.ok;
   band.hidden = !down;

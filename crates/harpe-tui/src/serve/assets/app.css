@@ -155,3 +155,20 @@ footer {
     letter-spacing: 0.04em;
   }
 }
+
+.inbox {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.inbox h2 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  color: var(--warn);
+}
+
+.inbox ul { margin: 0; padding-left: 18px; }
+.inbox li { padding: 2px 0; }

@@ -1,10 +1,10 @@
 # Roadmap de Harpe
 
 Fecha: 2026-12-04
-Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **146 targets**;
-35 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`. La shell web
-local (0.3a, `harpe serve`) ya está implementada; el plan de producto 0.3–1.0
-vive en `docs/roadmap-1.0.md`.
+Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **147 targets**;
+36 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`. La fase 0.3
+del shell web (0.3a + 0.3b, `harpe serve`) está completa; el plan de producto
+0.3–1.0 vive en `docs/roadmap-1.0.md`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
 dependencias y de criterios para decidir qué sigue. Cada pieza mantiene las
@@ -180,13 +180,14 @@ dueño elija transporte, auth y una segunda máquina.
 ## Próximos pasos
 
 La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6 y O1–O4 hechos,
-**35 piezas** y **146 targets**. La fase ODD/RDD está completa, D2 queda
-preparado en local y la shell web arrancó con 0.3a (`harpe serve`). Lo que sigue,
-en orden de dependencia:
+**36 piezas** y **147 targets**. La fase ODD/RDD está completa, D2 queda
+preparado en local y la fase 0.3 (shell web) está completa con 0.3a y 0.3b. Lo
+que sigue, en orden de dependencia:
 
-1. **0.3b — Completar la shell.** Diff resumido, bandeja detallada y
-   proveedor/routing en la web (target 147); recién ahí la fase 0.3 cierra.
-2. **0.4 — Terminal web + comandos.** xterm.js sobre el PTY y snippets.
+1. **0.4 — Terminal web + comandos.** xterm.js sobre el PTY y snippets; es el
+   siguiente slice.
+2. **0.5 — Configuración y bots.** Secciones para workflow, bots/roles y
+   comandos; `workflow.json`/`bots.json`.
 3. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag, workflow, borrador y el zip
    ya verificado; después checksums y verificación manual Windows. Sigue
    bloqueado por remote + `gh auth`.
@@ -196,6 +197,7 @@ en orden de dependencia:
 
 O1 quedó documentado en `docs/decisions/0149`, O2 en `docs/decisions/0150`, O3
 en `docs/decisions/0151` y `docs/decisions/0152`, O4 en
-`docs/decisions/0153`, D2 en `docs/decisions/0154` y la shell web en
-`docs/decisions/0155`; la paridad de mux ya no es una decisión pendiente. El
-plan 0.3–1.0 (FODA, pilares y fases) está en `docs/roadmap-1.0.md`.
+`docs/decisions/0153`, D2 en `docs/decisions/0154`, la shell web en
+`docs/decisions/0155` y su diff/bandeja/routing en `docs/decisions/0156`; la
+paridad de mux ya no es una decisión pendiente. El plan 0.3–1.0 (FODA, pilares y
+fases) está en `docs/roadmap-1.0.md`.

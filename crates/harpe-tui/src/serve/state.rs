@@ -1,11 +1,14 @@
 //! Read-only state for the web shell.
 //!
-//! It joins `session.list` with the project profile, the O3 review binding and
-//! the saved layout. Nothing here writes, executes a step or exposes paths.
+//! It joins `session.list` with the project profile, the O3 review binding, the
+//! saved layout, a bounded git summary and the routing suggestion. Nothing here
+//! writes, executes a step or exposes paths. The inbox keeps only the three
+//! reasons that need a person (`permiso`, `error`, `cerrado`); queues and last
+//! lines are mux state and stay out of the web.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use harpe_profile::ProfileConfig;
 use harpe_server::session::SessionInfo;
@@ -14,14 +17,22 @@ use serde::Serialize;
 
 use crate::agents;
 use crate::layout_store;
+use crate::providers::Providers;
 use crate::review::{panel_repo, PanelReview, ReviewStatus};
 use crate::workflow::{bind_receipt, filter_for_plan, observe_with_status};
+
+use super::diff::{self, PanelDiff};
+use super::routing::{self, SizeCache};
 
 /// Root schema of `/api/state`.
 pub const SCHEMA: &str = "harpe-web/v1";
 pub const MAX_SESSIONS: usize = 50;
 pub const MAX_BYTES: usize = 128 * 1024;
 const MAX_ERROR_CHARS: usize = 120;
+/// Sections may start until this point; after it they are omitted.
+pub const SECTION_DEADLINE_MS: u64 = 700;
+/// The whole budget; exceeding it marks the response partial.
+pub const TOTAL_DEADLINE_MS: u64 = 900;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Daemon {
@@ -55,6 +66,8 @@ pub struct Session {
     pub delegated: bool,
     pub resources: Resources,
     pub flow: Option<Flow>,
+    pub diff: Option<diff::Summary>,
+    pub routing: Option<routing::View>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,15 +83,57 @@ pub struct Workspace {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InboxItem {
+    pub id: String,
+    pub id8: String,
+    pub label: String,
+    pub reasons: Vec<String>,
+    pub workspace: Option<String>,
+    pub tab: Option<String>,
+    /// Milliseconds in the current condition; `null` on the first observation.
+    pub age_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct State {
     pub schema: String,
     pub binary: String,
     pub daemon: Daemon,
     pub generated_at: u64,
     pub truncated: bool,
+    pub partial: bool,
+    pub partial_reason: Option<String>,
     pub workspaces: Vec<Workspace>,
     pub loose: Vec<Session>,
+    pub inbox: Vec<InboxItem>,
     pub pending: usize,
+}
+
+/// Budget for the optional sections. Tests may construct it with a past start
+/// to assert that a section is omitted without sleeping.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadline {
+    start: Instant,
+}
+
+impl Deadline {
+    pub fn now() -> Self {
+        Self {
+            start: Instant::now(),
+        }
+    }
+
+    pub fn from(start: Instant) -> Self {
+        Self { start }
+    }
+
+    pub fn can_start(&self) -> bool {
+        self.start.elapsed() < Duration::from_millis(SECTION_DEADLINE_MS)
+    }
+
+    pub fn expired(&self) -> bool {
+        self.start.elapsed() >= Duration::from_millis(TOTAL_DEADLINE_MS)
+    }
 }
 
 fn bounded(text: &str) -> String {
@@ -102,37 +157,6 @@ fn epoch_ms() -> u64 {
         .min(u128::from(u64::MAX)) as u64
 }
 
-fn flow_for(
-    info: &SessionInfo,
-    dir: &Path,
-    cwd: &Path,
-    config: &ProfileConfig,
-    base: &WorkflowInputs,
-    reviews: &mut PanelReview,
-    now: Instant,
-) -> Flow {
-    let plan = config.plan(Some(info.id.as_str()));
-    let mut inputs = filter_for_plan(base, &plan);
-    inputs.agent_state = info.state.clone();
-    inputs.review_on = plan.review_required;
-    if plan.review_required {
-        if let Some(repo) = panel_repo(Some(info), cwd) {
-            if let ReviewStatus::Ready(view) = reviews.current(&repo, dir, now, true) {
-                inputs.current_candidate = Some(view.candidate.clone());
-                bind_receipt(&mut inputs, dir, &view.candidate);
-                inputs.ack = harpe_review::rdd::read_ack(dir, &view.candidate).is_some();
-            }
-        }
-    }
-    let step = harpe_workflow::next(&inputs);
-    Flow {
-        state: step.state.to_string(),
-        rule: step.rule.to_owned(),
-        next: step.label.to_owned(),
-        ack: inputs.ack,
-    }
-}
-
 fn safe_label(info: &SessionInfo) -> String {
     let raw = agents::label(&info.command, &info.id);
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
@@ -148,7 +172,7 @@ fn safe_label(info: &SessionInfo) -> String {
     }
 }
 
-fn view(
+fn flow_for(
     info: &SessionInfo,
     dir: &Path,
     cwd: &Path,
@@ -156,84 +180,285 @@ fn view(
     base: &WorkflowInputs,
     reviews: &mut PanelReview,
     now: Instant,
-) -> Session {
-    Session {
-        id: info.id.clone(),
-        id8: info.id.chars().take(8).collect(),
-        label: safe_label(info),
-        alive: info.alive,
-        state: info.state.clone(),
-        needs_decision: info.needs_decision,
-        delegated: info.delegated,
-        resources: Resources {
-            memory_bytes: info.usage.memory_bytes,
-            cpu_percent: info.usage.cpu_percent,
-            children: info.usage.children,
+) -> (Flow, Option<harpe_review::Level>) {
+    let plan = config.plan(Some(info.id.as_str()));
+    let mut inputs = filter_for_plan(base, &plan);
+    inputs.agent_state = info.state.clone();
+    inputs.review_on = plan.review_required;
+    let mut level = None;
+    if plan.review_required {
+        if let Some(repo) = panel_repo(Some(info), cwd) {
+            if let ReviewStatus::Ready(view) = reviews.current(&repo, dir, now, true) {
+                inputs.current_candidate = Some(view.candidate.clone());
+                bind_receipt(&mut inputs, dir, &view.candidate);
+                inputs.ack = harpe_review::rdd::read_ack(dir, &view.candidate).is_some();
+                level = Some(view.level);
+            }
+        }
+    }
+    let step = harpe_workflow::next(&inputs);
+    (
+        Flow {
+            state: step.state.to_string(),
+            rule: step.rule.to_owned(),
+            next: step.label.to_owned(),
+            ack: inputs.ack,
         },
-        flow: Some(flow_for(info, dir, cwd, config, base, reviews, now)),
+        level,
+    )
+}
+
+fn place_map(
+    dir: &Path,
+    live: &HashSet<String>,
+) -> (
+    HashMap<String, (String, String)>,
+    Option<crate::workspaces::Workspaces>,
+) {
+    let mut places = HashMap::new();
+    let Ok(Some(file)) = layout_store::load(dir) else {
+        return (places, None);
+    };
+    let Ok(mut tree) = layout_store::restore(&file) else {
+        return (places, None);
+    };
+    layout_store::retain_live(&mut tree, live);
+    for workspace in &tree.workspaces {
+        for tab in &workspace.tabs {
+            for pane in &tab.state.panes {
+                places.insert(pane.id.clone(), (workspace.name.clone(), tab.name.clone()));
+            }
+        }
+    }
+    (places, Some(tree))
+}
+
+fn reasons_for(session: &Session) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if session.needs_decision || session.state == "WaitingPermission" {
+        reasons.push("permiso".to_owned());
+    }
+    if session.state == "Error" {
+        reasons.push("error".to_owned());
+    }
+    if session.state == "Closed" && session.delegated {
+        reasons.push("cerrado".to_owned());
+    }
+    reasons
+}
+
+fn clear_routing(state: &mut State) -> bool {
+    for session in state.loose.iter_mut().rev() {
+        if session.routing.take().is_some() {
+            return true;
+        }
+    }
+    for workspace in state.workspaces.iter_mut().rev() {
+        for tab in workspace.tabs.iter_mut().rev() {
+            for session in tab.sessions.iter_mut().rev() {
+                if session.routing.take().is_some() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn clear_diff(state: &mut State) -> bool {
+    for session in state.loose.iter_mut().rev() {
+        if session.diff.take().is_some() {
+            return true;
+        }
+    }
+    for workspace in state.workspaces.iter_mut().rev() {
+        for tab in workspace.tabs.iter_mut().rev() {
+            for session in tab.sessions.iter_mut().rev() {
+                if session.diff.take().is_some() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Condition ages for the inbox: one entry per live session. A change in
+/// `state|needs_decision` resets the clock; the first observation has no age.
+#[derive(Debug, Default)]
+pub struct Ages {
+    seen: HashMap<String, (String, Instant)>,
+}
+
+impl Ages {
+    pub fn observe(
+        &mut self,
+        sessions: &[&SessionInfo],
+        now: Instant,
+    ) -> HashMap<String, Option<u64>> {
+        let live: HashSet<&str> = sessions
+            .iter()
+            .filter(|info| info.alive)
+            .map(|info| info.id.as_str())
+            .collect();
+        self.seen.retain(|id, _| live.contains(id.as_str()));
+        let mut ages = HashMap::new();
+        for info in sessions {
+            if !info.alive {
+                continue;
+            }
+            let condition = format!("{}|{}", info.state, info.needs_decision);
+            match self.seen.get(&info.id) {
+                Some((stored, since)) if stored == &condition => {
+                    ages.insert(
+                        info.id.clone(),
+                        Some(now.saturating_duration_since(*since).as_millis() as u64),
+                    );
+                }
+                _ => {
+                    self.seen.insert(info.id.clone(), (condition, now));
+                    ages.insert(info.id.clone(), None);
+                }
+            }
+        }
+        ages
     }
 }
 
-/// Build the JSON-ready state. `daemon_error` is already bounded by the caller.
+/// Caches shared by every request: review, diff, routing size and inbox ages.
+#[derive(Default)]
+pub struct Caches {
+    pub reviews: PanelReview,
+    pub diffs: PanelDiff,
+    pub sizes: SizeCache,
+    pub ages: Ages,
+}
+
+/// Build the JSON-ready state. `daemon_error` is bounded here.
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     dir: &Path,
     cwd: &Path,
     sessions: &[SessionInfo],
     daemon_error: Option<String>,
-    reviews: &mut PanelReview,
+    caches: &mut Caches,
     now: Instant,
+) -> State {
+    build_with(
+        dir,
+        cwd,
+        sessions,
+        daemon_error,
+        caches,
+        now,
+        Deadline::now(),
+    )
+}
+
+/// Same as `build`, with an explicit deadline for tests.
+#[allow(clippy::too_many_arguments)]
+pub fn build_with(
+    dir: &Path,
+    cwd: &Path,
+    sessions: &[SessionInfo],
+    daemon_error: Option<String>,
+    caches: &mut Caches,
+    now: Instant,
+    deadline: Deadline,
 ) -> State {
     let config = ProfileConfig::load(dir).unwrap_or_default();
     let (base, _) = observe_with_status(dir);
+    let providers = crate::providers::load(dir).unwrap_or_else(|_| Providers::empty());
     let truncated = sessions.len() > MAX_SESSIONS;
     let listed: Vec<&SessionInfo> = sessions.iter().take(MAX_SESSIONS).collect();
-
-    let mut views: Vec<Session> = listed
-        .iter()
-        .map(|info| view(info, dir, cwd, &config, &base, reviews, now))
-        .collect();
-    let pending = views
-        .iter()
-        .filter(|session| session.needs_decision)
-        .count();
-
     let live: HashSet<String> = sessions
         .iter()
         .filter(|info| info.alive)
         .map(|info| info.id.clone())
         .collect();
+    let (places, layout_tree) = place_map(dir, &live);
+    let ages = caches.ages.observe(&listed, now);
+
+    let mut partial = false;
+    let mut partial_reason = None;
+    let mut views: Vec<Session> = Vec::new();
+    for info in &listed {
+        let (flow, level) = flow_for(info, dir, cwd, &config, &base, &mut caches.reviews, now);
+        let worktree = info.worktree.as_deref();
+        let repo = panel_repo(Some(info), cwd);
+        let diff = if deadline.can_start() {
+            repo.as_deref().map(|repo| caches.diffs.current(repo, now))
+        } else {
+            partial = true;
+            partial_reason = Some("tiempo".to_owned());
+            None
+        };
+        let routing = if deadline.can_start() {
+            Some(routing::view(
+                dir,
+                worktree,
+                level,
+                &providers,
+                &info.id,
+                now,
+                &mut caches.sizes,
+            ))
+        } else {
+            partial = true;
+            partial_reason = Some("tiempo".to_owned());
+            None
+        };
+        views.push(Session {
+            id: info.id.clone(),
+            id8: info.id.chars().take(8).collect(),
+            label: safe_label(info),
+            alive: info.alive,
+            state: info.state.clone(),
+            needs_decision: info.needs_decision,
+            delegated: info.delegated,
+            resources: Resources {
+                memory_bytes: info.usage.memory_bytes,
+                cpu_percent: info.usage.cpu_percent,
+                children: info.usage.children,
+            },
+            flow: Some(flow),
+            diff,
+            routing,
+        });
+    }
+    if deadline.expired() && !partial {
+        partial = true;
+        partial_reason = Some("tiempo".to_owned());
+    }
+
     let mut used: HashSet<String> = HashSet::new();
     let mut workspaces = Vec::new();
-    if let Ok(Some(file)) = layout_store::load(dir) {
-        if let Ok(mut tree) = layout_store::restore(&file) {
-            layout_store::retain_live(&mut tree, &live);
-            for workspace in tree.workspaces {
-                let mut tabs = Vec::new();
-                for tab in workspace.tabs {
-                    let mut in_tab = Vec::new();
-                    for pane in &tab.state.panes {
-                        if let Some(index) = views
-                            .iter()
-                            .position(|session| session.id == pane.id && !used.contains(&pane.id))
-                        {
-                            used.insert(pane.id.clone());
-                            in_tab.push(views[index].clone());
-                        }
-                    }
-                    if !in_tab.is_empty() {
-                        tabs.push(Tab {
-                            name: tab.name,
-                            sessions: in_tab,
-                        });
+    if let Some(tree) = layout_tree {
+        for workspace in tree.workspaces {
+            let mut tabs = Vec::new();
+            for tab in workspace.tabs {
+                let mut in_tab = Vec::new();
+                for pane in &tab.state.panes {
+                    if let Some(index) = views
+                        .iter()
+                        .position(|session| session.id == pane.id && !used.contains(&pane.id))
+                    {
+                        used.insert(pane.id.clone());
+                        in_tab.push(views[index].clone());
                     }
                 }
-                if !tabs.is_empty() {
-                    workspaces.push(Workspace {
-                        name: workspace.name,
-                        tabs,
+                if !in_tab.is_empty() {
+                    tabs.push(Tab {
+                        name: tab.name,
+                        sessions: in_tab,
                     });
                 }
+            }
+            if !tabs.is_empty() {
+                workspaces.push(Workspace {
+                    name: workspace.name,
+                    tabs,
+                });
             }
         }
     }
@@ -241,6 +466,33 @@ pub fn build(
         .drain(..)
         .filter(|session| !used.contains(&session.id))
         .collect();
+
+    let inbox: Vec<InboxItem> = loose
+        .iter()
+        .chain(
+            workspaces
+                .iter()
+                .flat_map(|workspace| &workspace.tabs)
+                .flat_map(|tab| &tab.sessions),
+        )
+        .filter_map(|session| {
+            let reasons = reasons_for(session);
+            if reasons.is_empty() {
+                return None;
+            }
+            let place = places.get(&session.id);
+            Some(InboxItem {
+                id: session.id.clone(),
+                id8: session.id8.clone(),
+                label: session.label.clone(),
+                reasons,
+                workspace: place.map(|(workspace, _)| workspace.clone()),
+                tab: place.map(|(_, tab)| tab.clone()),
+                age_ms: ages.get(&session.id).copied().flatten(),
+            })
+        })
+        .collect();
+    let pending = inbox.len();
 
     let mut state = State {
         schema: SCHEMA.to_owned(),
@@ -251,225 +503,22 @@ pub fn build(
         },
         generated_at: epoch_ms(),
         truncated,
+        partial,
+        partial_reason,
         workspaces,
         loose,
+        inbox,
         pending,
     };
     while serde_json::to_vec(&state).map_or(0, |bytes| bytes.len()) > MAX_BYTES {
-        state.truncated = true;
-        if state.loose.pop().is_some() {
-            continue;
-        }
-        let mut popped = false;
-        for workspace in state.workspaces.iter_mut().rev() {
-            for tab in workspace.tabs.iter_mut().rev() {
-                if tab.sessions.pop().is_some() {
-                    popped = true;
-                    break;
-                }
-            }
-            if popped {
-                break;
-            }
-        }
-        if !popped {
+        if !clear_routing(&mut state) && !clear_diff(&mut state) {
             break;
         }
+        state.partial = true;
+        state.partial_reason = Some("tope".to_owned());
     }
     state
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use harpe_server::resources::ResourceUsage;
-    use std::fs;
-    use std::path::PathBuf;
-
-    struct TempDir {
-        path: PathBuf,
-    }
-
-    impl TempDir {
-        fn new(label: &str) -> Self {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!(
-                "harpe-serve-state-{label}-{}-{nanos}",
-                std::process::id()
-            ));
-            fs::create_dir_all(&path).expect("temp");
-            Self { path }
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-
-    fn session(id: &str, state: &str, alive: bool) -> SessionInfo {
-        SessionInfo {
-            id: id.to_owned(),
-            command: vec!["C:/tools/opencode".to_owned(), "--flag".to_owned()],
-            alive,
-            cols: 120,
-            rows: 40,
-            state: state.to_owned(),
-            needs_decision: state == "WaitingPermission",
-            lines: 3,
-            bytes: 30,
-            limit_lines: 10_000,
-            pid: Some(1),
-            usage: ResourceUsage {
-                memory_bytes: 10,
-                cpu_percent: 1.5,
-                children: 0,
-            },
-            delegated: false,
-            worktree: None,
-            repo: None,
-        }
-    }
-
-    #[test]
-    fn state_has_the_declared_shape_without_paths_or_commands() {
-        let dir = TempDir::new("shape");
-        let state = super::build(
-            &dir.path,
-            &dir.path,
-            &[session("3f9a1c02-aaaa", "Working", true)],
-            None,
-            &mut PanelReview::default(),
-            Instant::now(),
-        );
-        assert_eq!(state.schema, SCHEMA);
-        assert!(!state.binary.is_empty());
-        assert!(state.daemon.ok);
-        assert_eq!(state.pending, 0);
-        assert_eq!(state.loose.len(), 1);
-        let view = &state.loose[0];
-        assert_eq!(view.id8, "3f9a1c02");
-        assert_eq!(view.label, "opencode");
-        assert_eq!(view.resources.memory_bytes, 10);
-        assert!(view.flow.is_some());
-
-        let json = serde_json::to_string(&state).expect("json");
-        for forbidden in ["worktree", "repo", "command", "C:/tools", "snapshot"] {
-            assert!(!json.contains(forbidden), "{forbidden}: {json}");
-        }
-    }
-
-    #[test]
-    fn a_missing_daemon_is_data_not_an_error() {
-        let dir = TempDir::new("daemon");
-        let state = super::build(
-            &dir.path,
-            &dir.path,
-            &[],
-            Some("cannot reach daemon at pipe".to_owned()),
-            &mut PanelReview::default(),
-            Instant::now(),
-        );
-        assert!(!state.daemon.ok);
-        assert_eq!(
-            state.daemon.error.as_deref(),
-            Some("cannot reach daemon at pipe")
-        );
-        assert!(state.loose.is_empty());
-        assert_eq!(state.schema, SCHEMA);
-    }
-
-    #[test]
-    fn a_saved_layout_groups_live_sessions_and_leaves_others_loose() {
-        let dir = TempDir::new("layout");
-        fs::write(
-            dir.path.join("mux-layout.json"),
-            r#"{
-                "schema": "harpe-mux-layout/v1",
-                "active": 0,
-                "workspaces": [{
-                    "name": "proyecto",
-                    "active": 0,
-                    "tabs": [{
-                        "name": "uno",
-                        "ids": ["live-one", "dead"],
-                        "focused": 0,
-                        "layout": "tiled"
-                    }]
-                }]
-            }"#,
-        )
-        .expect("layout");
-        let state = super::build(
-            &dir.path,
-            &dir.path,
-            &[
-                session("live-one", "Working", true),
-                session("dead", "Closed", false),
-                session("loose-one", "Done", true),
-            ],
-            None,
-            &mut PanelReview::default(),
-            Instant::now(),
-        );
-        assert_eq!(state.workspaces.len(), 1);
-        assert_eq!(state.workspaces[0].name, "proyecto");
-        assert_eq!(state.workspaces[0].tabs[0].name, "uno");
-        assert_eq!(state.workspaces[0].tabs[0].sessions[0].id, "live-one");
-        let loose: Vec<&str> = state.loose.iter().map(|row| row.id.as_str()).collect();
-        assert!(loose.contains(&"dead"), "{loose:?}");
-        assert!(loose.contains(&"loose-one"), "{loose:?}");
-    }
-
-    #[test]
-    fn without_a_layout_everything_is_loose() {
-        let dir = TempDir::new("nole");
-        let state = super::build(
-            &dir.path,
-            &dir.path,
-            &[session("a", "Working", true), session("b", "Working", true)],
-            None,
-            &mut PanelReview::default(),
-            Instant::now(),
-        );
-        assert!(state.workspaces.is_empty());
-        assert_eq!(state.loose.len(), 2);
-    }
-
-    #[test]
-    fn fifty_sessions_fit_and_more_are_marked_truncated() {
-        let dir = TempDir::new("limit");
-        let sessions: Vec<SessionInfo> = (0..51)
-            .map(|index| session(&format!("s{index:02}"), "Working", true))
-            .collect();
-        let state = super::build(
-            &dir.path,
-            &dir.path,
-            &sessions,
-            None,
-            &mut PanelReview::default(),
-            Instant::now(),
-        );
-        assert!(state.truncated);
-        assert_eq!(state.loose.len(), 50);
-        assert!(serde_json::to_vec(&state).expect("json").len() < MAX_BYTES);
-    }
-
-    #[test]
-    fn a_waiting_permission_counts_as_pending() {
-        let dir = TempDir::new("pending");
-        let state = super::build(
-            &dir.path,
-            &dir.path,
-            &[session("a", "WaitingPermission", true)],
-            None,
-            &mut PanelReview::default(),
-            Instant::now(),
-        );
-        assert_eq!(state.pending, 1);
-    }
-}
+mod tests;

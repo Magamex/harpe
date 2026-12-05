@@ -395,9 +395,19 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 - `/api/state` devuelve el JSON que consume la página (`harpe-web/v1`); sirve
   para scripts con `Authorization: Bearer <token>`.
 
-La página muestra `estado · panel · flujo · siguiente · ack`, cuenta los paneles
-que necesitan una decisión y se adapta a móvil. No expone rutas del proyecto,
-snapshot, última línea ni diff. Ver `docs/decisions/0155`.
+La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
+cuenta los pendientes y se adapta a móvil:
+
+- **diff** resume el worktree del panel con git: `+42 −7 · 3 archivos`, no
+  rastreados y truncado. No expone parches ni rutas.
+- **routing** sugiere worker o reviewer con el proveedor declarado, sin endpoint
+  ni llamada al modelo.
+- **bandeja** lista permiso, error y cierre de delegados con `hace Ns`, calculado
+  desde que el servidor lo vio; no incluye las colas del mux.
+
+No expone rutas del proyecto, snapshot ni última línea, y no corre git en cada
+poll: el resumen se cachea 5 s. Ver `docs/decisions/0155` y
+`docs/decisions/0156`.
 
 ## Memoria de proyecto
 
