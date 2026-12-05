@@ -2205,3 +2205,30 @@ comandos guardados.
 La fase 0.3 queda completa con **36 piezas** y **147 targets**. El plan 0.3–1.0
 está en `docs/roadmap-1.0.md`; D1 sigue bloqueado por remote + `gh auth` y el
 paquete de D2 ya no corresponde al binario actual.
+
+Centésimo cuadragésimo primer slice del flujo propio implementado: terminal web
+(`docs/decisions/0157`). `harpe serve` suma `/terminal`, `/terminal.js`,
+`/terminal.css`, `/vendor/*` y `/ws/terminal?session=<id>`; xterm.js 5.5.0 y
+addon-fit 0.10.0 quedan vendorizados (MIT, 289.441/1.497 B, dos licencias) con
+hashes SHA-256 que un test con `sha2` verifica. El WS autentica antes del
+upgrade con cookie o `?token=` (un `Origin` presente debe ser loopback; ausente
+exige token), limita a 4 conexiones y 2 por sesión, frames de 64 KB, ping de
+30 s y una inactividad de 30 min que sólo alcanza conexiones muertas porque el
+pong cuenta. `--allow-input` habilita escribir (sin él, `1008 read-only` y banner)
+y `--allow-resize` habilita cambiar el PTY, que afecta a todos los viewers
+incluido el mux; el fit local corre siempre. `--panel-token id|id8|label=token`
+se resuelve contra `session.list` en cada attach, una etiqueta ambigua falla sólo
+ese attach y el token no sale del proceso. La primera prueba en navegador
+encontró dos defectos que se corrigieron: sin `--allow-resize` la terminal
+quedaba en blanco (el fit estaba atado al flag) y una etiqueta ambigua bloqueaba
+todos los attaches; también query y cookie pasaron a ser alternativas en la
+auth. Verificado en el navegador de Orca con `cmd.exe` real: xterm pinta con la
+CSP estricta (no hizo falta `unsafe-inline`), `echo` vuelve por el WS, el resize
+lleva el PTY de 120×50 a 83×38 y sin el flag queda en 120×50 con el texto
+visible. 4 tests de integración con tungstenite, `serve` 11, `web` 12, lib 255 y
+`verify-all` **148/148**. Límites: sólo loopback sin TLS, la entrada no filtra
+comandos, dos pestañas por sesión, sin comandos guardados ni capas todavía.
+Siguiente: 0.4b (comandos, 149) y 0.4c (capas flotantes de Rex, 150).
+
+La 0.4a deja **37 piezas** y **148 targets**. D1 sigue bloqueado por remote +
+`gh auth`; el paquete de D2 ya no corresponde al binario.

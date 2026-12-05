@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>harpe · terminal</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/terminal.css">
+</head>
+<body data-allow-input="__ALLOW_INPUT__" data-allow-resize="__ALLOW_RESIZE__">
+  <header class="top">
+    <strong id="label">terminal</strong>
+    <span id="status" aria-live="polite">sin conectar</span>
+    <button id="attach" type="button">adjuntar</button>
+    <button id="detach" type="button">soltar</button>
+    <button id="reconnect" type="button">reconectar</button>
+    <button id="focus" type="button">foco al terminal</button>
+    <a href="/">volver al panel</a>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <div class="layout">
+    <aside id="sessions" class="sessions">
+      <h2>sesiones</h2>
+      <ul id="session-list"></ul>
+    </aside>
+    <section id="terminal" class="terminal" role="application"
+             aria-label="terminal de la sesión" tabindex="0"></section>
+  </div>
+  <noscript>necesita JavaScript; el estado está en <a href="/api/state">/api/state</a></noscript>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/terminal.js"></script>
+</body>
+</html>

@@ -31,12 +31,18 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 - **Caché compartida entre requests** (5 s, 16 entradas) para diff, tamaños,
   review y edades: el polling de 1,5 s no vuelve a correr git. Deadline de
   900 ms con `partial` y recorte determinista.
+- **Terminal web (`/terminal`).** xterm.js 5.5.0 vendorizado (MIT, hashes
+  fijados, sin CDN) y un WebSocket contra el PTY con snapshot, input, resize,
+  reconexión y `detach` limpio. `--allow-input` habilita escribir;
+  `--allow-resize`, cambiar el tamaño (afecta a todos los viewers).
+  `--panel-token` adjunta paneles delegados y se resuelve por attach. Límites de
+  4 conexiones, 2 por sesión y frames de 64 KB; CSP estricta.
 
 ### Cambiado
 
-- Suite de **147 targets** y **36 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0156`. La fase 0.3 queda completa: sesiones, flujo, acuse,
-  diff, bandeja y routing en la web, todo de sólo lectura.
+- Suite de **148 targets** y **37 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0157`. La 0.4 sigue abierta: comandos guardados (0.4b) y
+  capas flotantes (0.4c).
 
 ## [0.2.0] — 2026-12-03
 

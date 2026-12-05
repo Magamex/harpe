@@ -372,14 +372,18 @@ mux. Las sesiones humanas siguen igual. Ver `docs/decisions/0029`.
 
 ## Panel web local (`harpe serve`)
 
-La primera superficie web de Harpe es una página **de sólo lectura** servida por
-el propio binario, sin Node, sin build y sin CDN. Muestra las sesiones del
-daemon, su estado, el paso de workflow y el acuse del candidato; no tiene
-terminal, navegador ni escritura.
+La superficie web de Harpe es una página servida por el propio binario, sin
+Node, sin build y sin CDN. Muestra las sesiones del daemon, su estado, el paso
+de workflow, el diff, la bandeja y el routing; con `--allow-input` además se
+trabaja en una **terminal real** en el navegador. No hay navegador/CDP ni
+escritura de archivos.
 
 ```powershell
 .\target\release\harpe.exe serve
 # imprime: http://127.0.0.1:54321/?t=<token>
+
+.\target\release\harpe.exe serve --allow-input
+# además permite escribir en la terminal; el resize sigue siendo opt-in
 ```
 
 Abrí esa URL: el token pasa a una cookie `HttpOnly` y la barra queda en `/`. El
@@ -394,6 +398,17 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 - `--open` abre el navegador; por defecto sólo imprime la URL.
 - `/api/state` devuelve el JSON que consume la página (`harpe-web/v1`); sirve
   para scripts con `Authorization: Bearer <token>`.
+- `--allow-input` habilita escribir en el PTY desde `/terminal`; sin el flag la
+  terminal es de sólo lectura y lo avisa. `--allow-resize` habilita cambiar el
+  tamaño del PTY (afecta a todos los viewers, incluido el mux) y es otro flag.
+- `--panel-token <id|id8|label>=<token>` permite adjuntar un panel delegado; el
+  token se resuelve contra `session.list` en cada attach y nunca sale del
+  proceso.
+
+Cada fila del panel tiene un enlace `abrir terminal`. La página `/terminal`
+usa xterm.js vendorizado, se conecta por WebSocket al PTY, reconecta con
+snapshot, y muestra `sólo lectura` cuando corresponde. La CSP sigue estricta:
+no hay scripts ni estilos inline ni recursos externos.
 
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:

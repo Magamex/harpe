@@ -1,7 +1,7 @@
 "use strict";
 
 const POLL_MS = 1500;
-const COLUMNS = ["estado", "panel", "flujo", "siguiente", "diff", "routing", "acuse"];
+const COLUMNS = ["estado", "panel", "flujo", "siguiente", "diff", "routing", "acuse", "terminal"];
 
 function cell(row, label, text, title) {
   const td = document.createElement("td");
@@ -43,6 +43,17 @@ function routingText(routing) {
   return `${routing.role} · ${routing.provider.kind}/${routing.provider.model}`;
 }
 
+function linkCell(row, label, href, text) {
+  const td = document.createElement("td");
+  td.dataset.label = label;
+  const link = document.createElement("a");
+  link.href = href;
+  link.textContent = text;
+  td.appendChild(link);
+  row.appendChild(td);
+  return td;
+}
+
 function sessionRow(session) {
   const row = document.createElement("tr");
   stateCell(row, session);
@@ -58,6 +69,12 @@ function sessionRow(session) {
     session.flow ? (session.flow.ack ? "ok" : "pendiente") : "no aplica"
   );
   if (session.flow && !session.flow.ack) ack.classList.add("ack", "pending");
+  linkCell(
+    row,
+    "terminal",
+    `/terminal?session=${encodeURIComponent(session.id)}`,
+    "abrir terminal"
+  );
   return row;
 }
 

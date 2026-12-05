@@ -7,6 +7,9 @@
 pub mod diff;
 pub mod routing;
 pub mod state;
+pub mod terminal;
+pub mod vendor;
+pub mod ws;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -33,6 +36,9 @@ pub struct ServeOptions {
     pub port: u16,
     pub token: Option<String>,
     pub open: bool,
+    pub allow_input: bool,
+    pub allow_resize: bool,
+    pub panel_tokens: Vec<String>,
 }
 
 pub const SCHEMA: &str = "harpe-web/v1";
@@ -44,12 +50,16 @@ const INDEX: &str = include_str!("assets/index.html");
 const CSS: &str = include_str!("assets/app.css");
 const JS: &str = include_str!("assets/app.js");
 
-struct App {
-    token: String,
-    dir: PathBuf,
-    pipe: String,
-    port: u16,
-    caches: Mutex<crate::serve::state::Caches>,
+pub(crate) struct App {
+    pub(crate) token: String,
+    pub(crate) dir: PathBuf,
+    pub(crate) pipe: String,
+    pub(crate) port: u16,
+    pub(crate) allow_input: bool,
+    pub(crate) allow_resize: bool,
+    pub(crate) panel_tokens: Vec<(String, String)>,
+    pub(crate) ws: Mutex<ws::WsCounters>,
+    pub(crate) caches: Mutex<crate::serve::state::Caches>,
 }
 
 /// Constant-time byte comparison used for every token check.
@@ -171,6 +181,11 @@ fn redirect_with_cookie(token: &str) -> Response {
 
 async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
+    // The WS authenticates during the upgrade (`?token=` without Origin); the
+    // generic guard must not turn that into a 401 first.
+    if path == "/ws/terminal" {
+        return next.run(request).await;
+    }
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
         let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
         security(&mut response, &path);
@@ -298,11 +313,75 @@ async fn not_found() -> Response {
     error(StatusCode::NOT_FOUND, "not found")
 }
 
+fn asset(body: String, content_type: &'static str) -> Response {
+    let mut response = (StatusCode::OK, body).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    response
+}
+
+async fn terminal_page(State(app): State<Arc<App>>) -> Response {
+    asset(
+        terminal::page(app.allow_input, app.allow_resize),
+        "text/html; charset=utf-8",
+    )
+}
+
+async fn terminal_css() -> Response {
+    asset(terminal::CSS.to_owned(), "text/css; charset=utf-8")
+}
+
+async fn terminal_js() -> Response {
+    asset(terminal::JS.to_owned(), "text/javascript; charset=utf-8")
+}
+
+async fn vendor_xterm_js() -> Response {
+    asset(
+        vendor::XTERM_JS.to_owned(),
+        "text/javascript; charset=utf-8",
+    )
+}
+
+async fn vendor_xterm_css() -> Response {
+    asset(vendor::XTERM_CSS.to_owned(), "text/css; charset=utf-8")
+}
+
+async fn vendor_addon_fit() -> Response {
+    asset(
+        vendor::ADDON_FIT_JS.to_owned(),
+        "text/javascript; charset=utf-8",
+    )
+}
+
+async fn license_xterm() -> Response {
+    asset(
+        vendor::LICENSE_XTERM.to_owned(),
+        "text/plain; charset=utf-8",
+    )
+}
+
+async fn license_addon_fit() -> Response {
+    asset(
+        vendor::LICENSE_ADDON_FIT.to_owned(),
+        "text/plain; charset=utf-8",
+    )
+}
+
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/app.css", get(css))
         .route("/app.js", get(js))
+        .route("/terminal", get(terminal_page))
+        .route("/terminal.css", get(terminal_css))
+        .route("/terminal.js", get(terminal_js))
+        .route("/vendor/xterm.js", get(vendor_xterm_js))
+        .route("/vendor/xterm.css", get(vendor_xterm_css))
+        .route("/vendor/addon-fit.js", get(vendor_addon_fit))
+        .route("/vendor/LICENSE-xterm", get(license_xterm))
+        .route("/vendor/LICENSE-addon-fit", get(license_addon_fit))
+        .route("/ws/terminal", get(ws::upgrade))
         .route("/api/state", get(api_state))
         .route("/api/health", get(health))
         .route("/favicon.ico", get(favicon))
@@ -361,6 +440,10 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         dir: options.dir,
         pipe: options.pipe,
         port,
+        allow_input: options.allow_input,
+        allow_resize: options.allow_resize,
+        panel_tokens: ws::parse_panel_tokens(&options.panel_tokens)?,
+        ws: Mutex::new(ws::WsCounters::default()),
         caches: Mutex::new(crate::serve::state::Caches::default()),
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");

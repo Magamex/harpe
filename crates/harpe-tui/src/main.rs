@@ -111,6 +111,15 @@ enum Command {
         /// Open the page in the default browser; off by default.
         #[arg(long)]
         open: bool,
+        /// Allow keystrokes to reach the PTY; off by default.
+        #[arg(long)]
+        allow_input: bool,
+        /// Allow the browser to resize the PTY; off by default.
+        #[arg(long)]
+        allow_resize: bool,
+        /// <id|id8|label>=<token>, repeatable; resolved on each attach.
+        #[arg(long = "panel-token")]
+        panel_tokens: Vec<String>,
     },
     /// Full-screen multiplexor: one pane per session, prefix-key control.
     Mux {
@@ -992,6 +1001,9 @@ async fn cli_main() -> Result<()> {
             port,
             token,
             open,
+            allow_input,
+            allow_resize,
+            panel_tokens,
         } => {
             harpe_tui::serve::run(harpe_tui::serve::ServeOptions {
                 pipe,
@@ -999,6 +1011,9 @@ async fn cli_main() -> Result<()> {
                 port,
                 token,
                 open,
+                allow_input,
+                allow_resize,
+                panel_tokens,
             })
             .await
         }

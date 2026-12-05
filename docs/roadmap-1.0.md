@@ -1,8 +1,8 @@
 # Harpe 1.0 — propuesta de producto
 
-Fecha: 2026-12-04. Estado: **aprobado**; fase 0.3 completa. Base: `9c408be`,
-0.2.0 con 34 piezas y 145 targets; el shell web local agrega dos piezas y dos
-targets (36 piezas, 147 targets).
+Fecha: 2026-12-04. Estado: **aprobado**; fase 0.3 completa y 0.4a hecho. Base:
+`9c408be`, 0.2.0 con 34 piezas y 145 targets; el shell web y la terminal agregan
+tres piezas y tres targets (37 piezas, 148 targets).
 
 ## Punto de partida
 
@@ -93,7 +93,7 @@ La herramienta es una sola, pero se construye por pilares. La terminal es la bas
 | Versión | Foco | Primera pieza | Criterio de salida |
 |---|---|---|---|
 | 0.3 | **Shell web read-only** | **Completa:** 0.3a `harpe serve`/token/`/api/state`/página (146) y 0.3b diff, bandeja, routing y pulido (147) | Abre en el navegador, no escribe, sin JS framework; tests HTTP |
-| 0.4 | **Terminal web + comandos + capas** | **0.4a** terminal xterm.js + WebSocket al PTY (148); **0.4b** comandos guardados (149); **0.4c** capas flotantes en la web (150) | Se trabaja en un panel desde el navegador, se envían comandos guardados y se organizan terminales en capas |
+| 0.4 | **Terminal web + comandos + capas** | **0.4a hecho:** terminal xterm.js + WebSocket al PTY (148); **0.4b** comandos guardados (149); **0.4c** capas flotantes en la web (150) | Se trabaja en un panel desde el navegador, se envían comandos guardados y se organizan terminales en capas |
 | 0.5 | **Centro de configuración + bots** | Secciones para workflow, bots/roles y comandos; `workflow.json`/`bots.json`; ODD/RDD default | Un planner/reviewer local corre su rol; el flujo se edita desde la UI |
 | 0.6 | **Verificación web** | Perfil Chrome/Edge + CDP; consola/red/selector/screenshot; herramienta para el bot browser-tester | Un bot navega y verifica una página; la evidencia queda en el cockpit |
 | 0.7 | **Remoto/móvil** | Auth/TLS/SSH, host/cliente, UI móvil | Otra máquina se conecta y trabaja |
