@@ -93,11 +93,58 @@ La herramienta es una sola, pero se construye por pilares. La terminal es la bas
 | Versión | Foco | Primera pieza | Criterio de salida |
 |---|---|---|---|
 | 0.3 | **Shell web read-only** | **Completa:** 0.3a `harpe serve`/token/`/api/state`/página (146) y 0.3b diff, bandeja, routing y pulido (147) | Abre en el navegador, no escribe, sin JS framework; tests HTTP |
-| 0.4 | **Terminal web + comandos** | xterm.js + WebSocket al PTY; snippets e historial; editar proveedores/modelos locales | Se trabaja en un panel desde el navegador; snippets se guardan y ejecutan |
+| 0.4 | **Terminal web + comandos + capas** | **0.4a** terminal xterm.js + WebSocket al PTY (148); **0.4b** comandos guardados (149); **0.4c** capas flotantes en la web (150) | Se trabaja en un panel desde el navegador, se envían comandos guardados y se organizan terminales en capas |
 | 0.5 | **Centro de configuración + bots** | Secciones para workflow, bots/roles y comandos; `workflow.json`/`bots.json`; ODD/RDD default | Un planner/reviewer local corre su rol; el flujo se edita desde la UI |
 | 0.6 | **Verificación web** | Perfil Chrome/Edge + CDP; consola/red/selector/screenshot; herramienta para el bot browser-tester | Un bot navega y verifica una página; la evidencia queda en el cockpit |
 | 0.7 | **Remoto/móvil** | Auth/TLS/SSH, host/cliente, UI móvil | Otra máquina se conecta y trabaja |
 | 1.0 | **Distribución y confianza** | Instalador firmado, auto-update, soak, auditoría | Windows primero; mac/Linux verificados |
+
+## Aportes de Rex (2026-12-05)
+
+Referencia nueva del dueño: **Rex** de Superlogical
+(<https://www.superlogical.com/rex/docs/what-is-rex>), un terminal con servidor
+persistente, multiplexor y clientes Mac/iOS/CLI. Lo que interesa no es copiar el
+producto, sino dos ideas concretas:
+
+### Capas flotantes (se adopta en 0.4c)
+
+En Rex, una ventana tiene **una capa en mosaico** (el layout normal) y **capas
+flotantes**: bloques que viven encima, con posición y tamaño en fracciones de la
+ventana, orden de apilado (`raise`/`lower`), minimizar, flotar un bloque que ya
+estaba en el mosaico, zoom y cierre. Cada capa tiene id estable y puede tener
+varias terminales.
+
+Para Harpe: **0.4c** implementa capas flotantes en la **web**, no en el mux. Una
+pestaña tiene un panel base y capas flotantes, cada una atada a una sesión; se
+pueden mover, redimensionar, apilar, minimizar y cerrar. El layout se guarda en
+`.harpe/web-layout.json` (propio de la web; el `mux-layout.json` no cambia).
+Es UI sobre el WebSocket que ya entrega 0.4a: no toca PTY, daemon ni protocolo.
+Criterio de salida: dos o más terminales en capas, posición y orden persistentes,
+teclado y foco correctos, sin escritura de archivos fuera del layout.
+
+### Protocolo de estado de programa (candidato, no prometido)
+
+Rex define **OSC 7501** (`idle`, `working`, `done`, `blocked` con `kind` y
+`msg`) y **OSC 7577** para que un programa le diga al terminal qué hace y cómo
+reanudarlo. Harpe hoy **infiere** el estado del PTY con heurísticas. Adoptar el
+protocolo como señal opcional sería más determinista y encaja con ODD, pero
+requiere que los agentes lo emitan y una pieza propia; queda como candidato para
+después de 0.4, no como promesa.
+
+### Restauración de sesiones y Lua (no se adoptan ahora)
+
+- Rex restaura shells y programas tras reiniciar el servidor. Harpe hoy pierde
+  las sesiones si el daemon muere; persistir y reanudar es una pieza grande, más
+  cerca de 0.7 (remoto) que de 0.4. No se promete.
+- Rex se configura en Lua. Harpe mantiene **archivos JSON por dominio** y una UI
+  de configuración; agregar un intérprete Lua sería una dependencia y una
+  superficie nuevas sin necesidad. Se descarta.
+- El CLI y la skill para agentes de Rex tienen paralelo con `harpe` y
+  `harpe skills builtin`; no hace falta copiarlos.
+
+Regla: las capas son una mejora de **superficie**, no cambian la cuña
+(local-first + ODD/RDD + evidencia). Si no se pueden probar con un navegador
+real, no se dan por cerradas.
 
 ## Puertas y honestidad
 
