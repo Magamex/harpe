@@ -42,11 +42,18 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   list|show|add|remove` con guard y backup. En `/terminal` se eligen, se
   completan sus variables y se envían al PTY con confirmación; el render es del
   servidor y requiere `--allow-input`. Sin shell propio.
+- **Workspace con capas flotantes.** `/workspace` suma una terminal base y hasta
+  6 capas flotantes con posición, tamaño, apilado, minimizar y zoom; cada capa es
+  una terminal real. La disposición vive en `localStorage`
+  (`harpe-web-layout/v1`), no en archivos, y se restaura al recargar; las
+  sesiones que ya no existen se omiten con aviso. El tope de WebSocket sube a 8
+  conexiones (2 por sesión) y en móvil las capas se apilan como hojas. El
+  cliente WS se comparte con `/terminal`.
 
 ### Cambiado
 
-- Suite de **149 targets** y **38 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0158`. La 0.4 sigue abierta: capas flotantes (0.4c).
+- Suite de **150 targets** y **39 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0159`. La fase 0.4 queda completa: terminal, comandos y capas.
 
 ## [0.2.0] — 2026-12-03
 

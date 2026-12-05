@@ -9,6 +9,7 @@ pub mod routing;
 pub mod state;
 pub mod terminal;
 pub mod vendor;
+pub mod workspace;
 pub mod ws;
 
 use std::path::PathBuf;
@@ -336,6 +337,25 @@ async fn terminal_js() -> Response {
     asset(terminal::JS.to_owned(), "text/javascript; charset=utf-8")
 }
 
+async fn terminal_core() -> Response {
+    asset(workspace::CORE.to_owned(), "text/javascript; charset=utf-8")
+}
+
+async fn workspace_page(State(app): State<Arc<App>>) -> Response {
+    asset(
+        workspace::page(app.allow_input, app.allow_resize),
+        "text/html; charset=utf-8",
+    )
+}
+
+async fn workspace_css() -> Response {
+    asset(workspace::CSS.to_owned(), "text/css; charset=utf-8")
+}
+
+async fn workspace_js() -> Response {
+    asset(workspace::JS.to_owned(), "text/javascript; charset=utf-8")
+}
+
 async fn vendor_xterm_js() -> Response {
     asset(
         vendor::XTERM_JS.to_owned(),
@@ -376,6 +396,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/terminal", get(terminal_page))
         .route("/terminal.css", get(terminal_css))
         .route("/terminal.js", get(terminal_js))
+        .route("/terminal-core.js", get(terminal_core))
+        .route("/workspace", get(workspace_page))
+        .route("/workspace.css", get(workspace_css))
+        .route("/workspace.js", get(workspace_js))
         .route("/vendor/xterm.js", get(vendor_xterm_js))
         .route("/vendor/xterm.css", get(vendor_xterm_css))
         .route("/vendor/addon-fit.js", get(vendor_addon_fit))

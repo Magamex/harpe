@@ -502,3 +502,22 @@ fn two_viewers_receive_the_same_output() {
     });
     harness.stop();
 }
+
+#[test]
+fn a_third_viewer_on_the_same_session_is_rejected() {
+    let mut harness = Harness::start("limits", &["--allow-input"]);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let url = harness.url();
+        let first = connect(&url).await;
+        let second = connect(&url).await;
+        let third = tokio_tungstenite::connect_async(&url).await;
+        assert!(third.is_err(), "the third connection must be rejected");
+        drop(first);
+        drop(second);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let again = tokio_tungstenite::connect_async(&url).await;
+        assert!(again.is_ok(), "after releasing, a slot is free");
+    });
+    harness.stop();
+}

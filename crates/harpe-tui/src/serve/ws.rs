@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use super::{cookie, origin_allowed, token_eq, App};
 
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
-pub const MAX_CONNECTIONS: usize = 4;
+pub const MAX_CONNECTIONS: usize = 8;
 pub const MAX_PER_SESSION: usize = 2;
 pub const INACTIVITY: Duration = Duration::from_secs(30 * 60);
 pub const PING: Duration = Duration::from_secs(30);
@@ -530,16 +530,17 @@ mod tests {
     }
 
     #[test]
-    fn counters_enforce_four_total_and_two_per_session() {
+    fn counters_enforce_eight_total_and_two_per_session() {
         let mut counters = WsCounters::default();
         assert!(counters.acquire("a"));
         assert!(counters.acquire("a"));
         assert!(!counters.acquire("a"));
-        assert!(counters.acquire("b"));
-        assert!(counters.acquire("c"));
-        assert!(!counters.acquire("d"));
+        for id in ["b", "c", "d", "e", "f", "g"] {
+            assert!(counters.acquire(id), "{id}");
+        }
+        assert!(!counters.acquire("h"), "the ninth connection is rejected");
         counters.release("a");
-        assert!(counters.acquire("d"));
+        assert!(counters.acquire("h"));
     }
 
     #[test]

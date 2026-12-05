@@ -2259,3 +2259,33 @@ Siguiente: **0.4c**, capas flotantes al estilo Rex (150).
 
 La 0.4b deja **38 piezas** y **149 targets**. La fase 0.4 queda a una pieza
 (0.4c) de cerrarse; D1 sigue bloqueado por remote + `gh auth`.
+
+Centésimo cuadragésimo cuarto slice del flujo propio implementado: capas
+flotantes en la web (`docs/decisions/0159`), con lo que **cierra la fase 0.4**.
+`/workspace` abre una terminal base y hasta 6 capas flotantes, cada una con su
+sesión y su WebSocket; drag/resize con pointer events, `z` monótono, minimizar a
+una barra, zoom con `Esc`, teclado (flechas/Shift/Alt) y `role="group"`. La
+disposición vive en `localStorage["harpe.workspace.v1"]`
+(`harpe-web-layout/v1`) con debounce de 250 ms y clamp 0.2; las sesiones muertas
+se omiten con aviso sin borrar la entrada. Sin duplicados entre capas (la base sí
+se puede repetir) y etiquetas con id8 cuando se repiten. El tope de WebSocket
+sube a **8/2** y una capa sin cupo dice `sin conexión` con `reintentar`. Los
+comandos guardados van a la capa enfocada y el formulario sobrevive al poll
+(firma de contexto + `formOpen`). El cliente WS se extrajo a `terminal-core.js`
+y lo comparten `/terminal` y `/workspace`; `/terminal` no cambia. En móvil, ≤720
+px, las capas son hojas apiladas con selector. La prueba en navegador encontró y
+corrigió varios defectos antes de cerrar: el boot restauraba capas antes del
+primer `/api/state` (no aparecían al recargar), `?session=` perdía contra la base
+guardada, el drag mandaba un resize al PTY por píxel, restaurar minimizada no
+reajustaba el fit, duplicados de sesión se perdían al recargar y el poll borraba
+el formulario de comandos. Verificado en Orca: base, dos capas, mover,
+minimizar/restaurar, zoom/`Esc`, recarga con posiciones, selector sin duplicados,
+390 px con hoja, sin `--allow-input` con banner y comandos deshabilitados, y
+`HOLA-LAYER` ejecutado en la capa enfocada. Tests Rust de topes/CSP/assets y
+revisión estática del JS; geometría y restauración se verifican a mano (no hay
+runner de JS). `verify-all` **150/150**. Límites: disposición por navegador, 6
+capas, 8 conexiones, sin snapping ni archivos `.harpe`.
+
+La 0.4c deja **39 piezas** y **150 targets**. Las fases 0.3 y 0.4 quedan
+completas; lo siguiente es **0.5**, configuración y bots. D1 sigue bloqueado por
+remote + `gh auth`; el paquete de D2 ya no corresponde al binario.

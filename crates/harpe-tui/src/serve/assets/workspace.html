@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>harpe · workspace</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/workspace.css">
+</head>
+<body data-allow-input="__ALLOW_INPUT__" data-allow-resize="__ALLOW_RESIZE__">
+  <header class="top">
+    <strong id="base-label">workspace</strong>
+    <span id="status" aria-live="polite">sin conectar</span>
+    <button id="new-layer" type="button">nueva capa</button>
+    <select id="layer-select" aria-label="capas" hidden></select>
+    <a href="/terminal">terminal</a>
+    <a href="/">panel</a>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <main id="canvas" class="canvas">
+    <div id="base-terminal" class="base" role="group" aria-label="terminal base"></div>
+    <div id="layers"></div>
+    <div id="minimized" class="minimized" hidden></div>
+  </main>
+  <aside id="commands-panel" class="commands">
+    <h2 id="commands-title">comandos → sin capa</h2>
+    <div id="commands"></div>
+  </aside>
+  <noscript>necesita JavaScript; el estado está en <a href="/api/state">/api/state</a></noscript>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/terminal-core.js"></script>
+  <script src="/workspace.js"></script>
+</body>
+</html>

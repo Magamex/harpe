@@ -96,6 +96,7 @@ enum Command {
         repo: PathBuf,
     },
     /// Local web shell: dashboard, diff/routing and an optional PTY terminal.
+    /// `/terminal` and `/workspace` allow 8 WebSockets total and 2 per session.
     Serve {
         #[arg(long, default_value = protocol::DEFAULT_PIPE)]
         pipe: String,

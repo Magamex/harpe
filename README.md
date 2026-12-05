@@ -410,6 +410,8 @@ usa xterm.js vendorizado, se conecta por WebSocket al PTY, reconecta con
 snapshot, y muestra `sólo lectura` cuando corresponde. La CSP sigue estricta:
 no hay scripts ni estilos inline ni recursos externos.
 
+`/workspace` suma una terminal base y hasta 6 capas flotantes (mover, redimensionar, apilar, minimizar, zoom con `Esc`). La disposición vive sólo en `localStorage["harpe.workspace.v1"]`; el servidor no escribe archivos. Los límites de WebSocket son **8 conexiones totales y 2 por sesión**: al superarlos la capa queda en `sin conexión` con `límite de conexiones (8)` y `reintentar`. Sin `--allow-resize` el PTY conserva su tamaño aunque xterm se ajuste localmente.
+
 ### Comandos guardados
 
 Los comandos se guardan en `.harpe/commands.json` y se administran por CLI; la
@@ -427,6 +429,22 @@ En `/terminal`, la sección `comandos` abre un formulario con las variables
 (`{filtro}`), pide confirmación y envía el texto al PTY. Requiere `--allow-input`;
 el render ocurre en el servidor y un comando inválido no corta la terminal.
 Ver `docs/decisions/0158`.
+
+### Workspace con capas flotantes
+
+`/workspace` abre una terminal base y capas flotantes encima, al estilo Rex. Cada
+capa es una terminal real, con su sesión, y se puede mover, redimensionar,
+apilar, minimizar y hacer zoom.
+
+- La disposición se guarda en el **`localStorage` del navegador** (no escribe
+  archivos) y se restaura al recargar. Es de ese navegador, no del proyecto.
+- Hasta 6 capas; el tope de conexiones WebSocket es 8 en total y 2 por sesión.
+- `--allow-input` y `--allow-resize` valen para la base y todas las capas.
+- Los comandos guardados se envían a la capa enfocada, con la misma confirmación.
+- En móvil las capas se apilan como hojas, con un selector.
+- `/terminal` sigue siendo la terminal de una sola sesión.
+
+Ver `docs/decisions/0159`.
 
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:

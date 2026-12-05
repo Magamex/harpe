@@ -1,0 +1,182 @@
+:root {
+  color-scheme: light dark;
+  --bg: #101318;
+  --panel: #181c23;
+  --ink: #e8e8e8;
+  --muted: #9aa3ad;
+  --line: #2d3440;
+  --accent: #7fb3ea;
+  --warn: #ffca7a;
+  --warn-bg: #3a2a10;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  z-index: 1000;
+}
+.top button, .top select {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+}
+.top a { color: var(--accent); }
+#status { color: var(--muted); }
+
+.banner {
+  padding: 8px 12px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.base {
+  position: absolute;
+  inset: 0;
+}
+
+.layer {
+  position: absolute;
+  min-width: 120px;
+  min-height: 80px;
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.layer.focused { border-color: var(--accent); }
+.layer.minimized { display: none; }
+.layer.zoom { inset: 0 !important; width: auto !important; height: auto !important; z-index: 999 !important; }
+
+.layer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8rem;
+  cursor: move;
+  touch-action: none;
+}
+.layer-head strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.layer-head select {
+  max-width: 130px;
+  font-size: 0.75rem;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.layer-head button {
+  padding: 1px 5px;
+  font-size: 0.7rem;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.layer-head button:focus-visible, .top button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.layer-body { flex: 1; min-height: 0; }
+.layer-body .xterm { height: 100%; }
+.resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--line) 50%);
+}
+
+.minimized {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  z-index: 998;
+}
+.minimized button {
+  padding: 4px 8px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.minimized button[aria-selected="true"] { border-color: var(--accent); }
+
+.commands {
+  max-height: 26vh;
+  overflow: auto;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.commands h2 { margin: 0 0 6px; font-size: 0.85rem; color: var(--muted); }
+.commands .command, .command-form button {
+  margin: 0 6px 6px 0;
+  padding: 4px 8px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.commands .hint { color: var(--muted); font-size: 0.78rem; }
+.command-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
+.command-form label { display: flex; flex-direction: column; font-size: 0.75rem; color: var(--muted); }
+.command-form input { padding: 3px 6px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; }
+
+@media (max-width: 720px) {
+  .layer {
+    inset: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    display: none;
+    border-radius: 0;
+  }
+  .layer.focused { display: flex; }
+  .layer-head { cursor: default; }
+  .resize { display: none; }
+  #layer-select { display: block; }
+  .commands { max-height: 30vh; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

@@ -30,13 +30,16 @@ mod tests {
         assert!(page.contains("/vendor/xterm.js"));
         assert!(page.contains("/vendor/addon-fit.js"));
         assert!(page.contains("/terminal.js"));
+        assert!(page.contains("/terminal-core.js"));
         assert!(page.contains("<noscript>"));
         assert!(!page.contains("http://"));
         assert!(!page.contains("https://"));
         assert!(!JS.contains("unsafe-eval"));
-        assert!(JS.contains("function applyFit(sendResize)"));
-        assert!(JS.contains("applyFit(true)"));
-        assert!(!JS.contains("if (allowResize) fit.fit()"));
+        assert!(JS.contains("HarpeTerminal"));
+        assert!(
+            !JS.contains("new WebSocket"),
+            "the WS lives in terminal-core.js"
+        );
         assert!(CSS.contains(".terminal"));
     }
 }
