@@ -1,9 +1,9 @@
 # Harpe 1.0 — propuesta de producto
 
-Fecha: 2026-12-04. Estado: **aprobado**; fases 0.3, 0.4 y 0.5 completas, 0.6a
-hecho. Base: `9c408be`, 0.2.0 con 34 piezas y 145 targets; el shell web, la
-terminal, los comandos, las capas, la configuración, el workflow, los bots y el
-motor web agregan nueve piezas y nueve targets (43 piezas, 154 targets).
+Fecha: 2026-12-04. Estado: **aprobado**; fases 0.3 a 0.6 completas. Base:
+`9c408be`, 0.2.0 con 34 piezas y 145 targets; el shell web, la terminal, los
+comandos, las capas, la configuración, el workflow, los bots, el motor web y la
+evidencia agregan diez piezas y diez targets (44 piezas, 155 targets).
 
 ## Punto de partida
 
@@ -96,7 +96,7 @@ La herramienta es una sola, pero se construye por pilares. La terminal es la bas
 | 0.3 | **Shell web read-only** | **Completa:** 0.3a `harpe serve`/token/`/api/state`/página (146) y 0.3b diff, bandeja, routing y pulido (147) | Abre en el navegador, no escribe, sin JS framework; tests HTTP |
 | 0.4 | **Terminal web + comandos + capas** | **Completa:** 0.4a terminal xterm.js + WebSocket al PTY (148); 0.4b comandos guardados (149); 0.4c capas flotantes en la web (150) | Se trabaja en un panel desde el navegador, se envían comandos guardados y se organizan terminales en capas |
 | 0.5 | **Centro de configuración + workflow + bots** | **Completa:** 0.5a `/config` con `--allow-write` (151); 0.5b `workflow.json` (152); 0.5c `bots.json` + arranque manual (153) | Se configura desde la UI con escritura segura, el flujo respeta los gates y un bot con rol arranca su sesión |
-| 0.6 | **Verificación web** | **0.6a hecho:** motor CDP + `harpe browser check/list` y evidencia (154); **0.6b** evidencia en `e` y `/browser` de sólo lectura (155) | Un agente navega y verifica una página; la evidencia queda en el cockpit atada al candidato |
+| 0.6 | **Verificación web** | **Completa:** 0.6a motor CDP + `harpe browser check/list` y evidencia (154); 0.6b evidencia en `e` y `/browser` de sólo lectura (155) | Un agente navega y verifica una página; la evidencia queda en el cockpit atada al candidato |
 | 0.7 | **Remoto/móvil** | Auth/TLS/SSH, host/cliente, UI móvil | Otra máquina se conecta y trabaja |
 | 1.0 | **Distribución y confianza** | Instalador firmado, auto-update, soak, auditoría | Windows primero; mac/Linux verificados |
 

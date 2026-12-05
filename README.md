@@ -493,8 +493,11 @@ harpe browser list
   cuerpos ni query strings; `--candidate` la ata al diff y la marca `stale` si
   cambió.
 - Un 404 de `/favicon.ico` no cuenta como fallo; otros recursos 404 sí.
+- La página `/browser` lista la evidencia y abre el JSON y el PNG; es de **sólo
+  lectura** y no lanza checks. En el mux, `e` muestra la última evidencia del
+  panel sólo si coincide con su candidato.
 
-Ver `docs/decisions/0163`.
+Ver `docs/decisions/0163` y `docs/decisions/0164`.
 
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:

@@ -69,11 +69,15 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   opcional; exit 0/1/2. Evidencia JSON+PNG en `.harpe/evidence/browser/` sin
   cookies, cabeceras, cuerpos ni query; `--candidate` la marca `stale` si el
   diff cambió. Un favicon 404 no falla; otros recursos 404 sí.
+- **Evidencia en el cockpit.** `/browser` lista la evidencia y abre JSON/PNG
+  (sólo lectura); `e` muestra la última evidencia del panel sólo si coincide con
+  su candidato. La ruta de evidencia valida nombre, extensión y symlinks. La web
+  no lanza checks.
 
 ### Cambiado
 
-- Suite de **154 targets** y **43 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0163`. La 0.6 sigue abierta: cockpit y `/browser` (0.6b).
+- Suite de **155 targets** y **44 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0164`. La fase 0.6 queda completa: motor CDP y cockpit.
 
 ## [0.2.0] — 2026-12-03
 

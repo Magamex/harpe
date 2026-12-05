@@ -68,6 +68,7 @@ fn row() -> flow::Row {
         evidence: None,
         review: None,
         routing: None,
+        browser: None,
     }
 }
 

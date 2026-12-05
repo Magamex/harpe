@@ -193,6 +193,7 @@ fn row_for(
             frozen: true,
         }),
         routing: None,
+        browser: None,
     }
 }
 

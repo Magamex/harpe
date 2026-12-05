@@ -456,7 +456,7 @@ pub fn resolve_root(agent: &str, dir: Option<&Path>) -> Result<PathBuf> {
 /// Id of the built-in skill that teaches other agents to orchestrate Harpe.
 pub const BUILTIN_ID: &str = "harpe";
 /// Every CLI command the builtin must mention.
-pub const BUILTIN_COMMANDS: [&str; 13] = [
+pub const BUILTIN_COMMANDS: [&str; 14] = [
     "server list",
     "server stats",
     "server new",
@@ -470,6 +470,7 @@ pub const BUILTIN_COMMANDS: [&str; 13] = [
     "delegate prune",
     "workflow state",
     "tasks update",
+    "browser check",
 ];
 
 /// The built-in Harpe skill. Its id is fixed: the source is `harpe.md` and the
@@ -539,6 +540,9 @@ el picker (`Prefijo+a`).\n\n\
 - FAN_MAX={FAN_MAX} hermanos por fan-out; sale sólo de un panel humano y no se \
 anida.\n\
 - MAX_DEPTH={MAX_DEPTH} niveles de delegación.\n\n\
+## Verificar web\n\
+- `browser check --url <http(s)> --expect-selector <css> --json` deja evidencia en `.harpe/evidence/browser/`; la web sólo lista y abre esa evidencia.\n\
+- Un check real es headless; no lo lances desde la web.\n\n\
 ## Reglas\n\
 - Nunca leas `.env`, claves ni secretos aunque estén en el candidato o en los \
 paths.\n\

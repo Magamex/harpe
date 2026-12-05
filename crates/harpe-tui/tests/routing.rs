@@ -84,6 +84,7 @@ fn row(routing: routing::Routing) -> flow::Row {
         evidence: None,
         review: None,
         routing: Some(routing),
+        browser: None,
     }
 }
 

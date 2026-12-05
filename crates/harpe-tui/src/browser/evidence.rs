@@ -94,6 +94,22 @@ pub struct Listed {
     pub evidence: Evidence,
 }
 
+/// Read-only row for `/api/browser` and `/browser`: no console/network bodies
+/// and no PNG bytes, only what a person needs to find the check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    pub file: String,
+    pub at: String,
+    pub host: String,
+    pub title: String,
+    pub viewport: Viewport,
+    pub ok: bool,
+    pub candidate: Option<String>,
+    pub stale: bool,
+    pub screenshot: Option<String>,
+    pub problems: Vec<String>,
+}
+
 pub fn now_parts() -> (String, String) {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -195,6 +211,52 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Seconds since the Unix epoch for the evidence timestamp
+/// (`YYYY-MM-DDTHH:MM:SSZ`). `None` for anything else.
+pub fn at_epoch_secs(at: &str) -> Option<u64> {
+    if at.len() != 20 || !at.ends_with('Z') {
+        return None;
+    }
+    let year: i64 = at.get(0..4)?.parse().ok()?;
+    let month: u32 = at.get(5..7)?.parse().ok()?;
+    let day: u32 = at.get(8..10)?.parse().ok()?;
+    let hour: u64 = at.get(11..13)?.parse().ok()?;
+    let minute: u64 = at.get(14..16)?.parse().ok()?;
+    let second: u64 = at.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    Some((days * 86_400 + (hour * 3_600 + minute * 60 + second) as i64) as u64)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = i64::from(if month > 2 { month - 3 } else { month + 9 });
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub fn age_label(seconds: u64) -> String {
+    if seconds < 60 {
+        "ahora".to_owned()
+    } else if seconds < 3_600 {
+        format!("hace {}m", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("hace {}h", seconds / 3_600)
+    } else {
+        format!("hace {}d", seconds / 86_400)
+    }
+}
+
 /// Read every valid evidence file, newest first. Invalid files are skipped and
 /// reported by path only, so one broken file cannot hide the rest.
 pub fn list(dir: &Path) -> (Vec<Listed>, Vec<String>) {
@@ -234,6 +296,35 @@ pub fn list(dir: &Path) -> (Vec<Listed>, Vec<String>) {
     (listed, warnings)
 }
 
+/// Compact rows for the cockpit and `/browser`. The PNG is never read.
+pub fn summaries(dir: &Path) -> (Vec<Summary>, Vec<String>) {
+    let (listed, warnings) = list(dir);
+    let rows = listed
+        .into_iter()
+        .map(|item| {
+            let host = super::sanitize_network(&item.evidence.url).0;
+            Summary {
+                file: item
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("?")
+                    .to_owned(),
+                at: item.evidence.at,
+                host,
+                title: item.evidence.title,
+                viewport: item.evidence.viewport,
+                ok: item.evidence.ok,
+                candidate: item.evidence.candidate,
+                stale: item.evidence.stale,
+                screenshot: item.evidence.screenshot,
+                problems: item.evidence.problems,
+            }
+        })
+        .collect();
+    (rows, warnings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +342,17 @@ mod tests {
     fn a_civil_date_is_stable() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+    }
+
+    #[test]
+    fn evidence_timestamps_and_ages_are_parsed() {
+        assert_eq!(at_epoch_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(at_epoch_secs("2024-02-29T00:00:00Z"), Some(1_709_164_800));
+        assert_eq!(at_epoch_secs("2026-12-05"), None);
+        assert_eq!(age_label(59), "ahora");
+        assert_eq!(age_label(180), "hace 3m");
+        assert_eq!(age_label(7_200), "hace 2h");
+        assert_eq!(age_label(172_800), "hace 2d");
     }
 
     #[test]

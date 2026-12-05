@@ -126,7 +126,7 @@ fn handle_connection(mut stream: TcpStream) {
         _ => "OK",
     };
     let mut response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
     if status == 302 {
@@ -139,11 +139,16 @@ fn handle_connection(mut stream: TcpStream) {
 }
 
 fn main_page() -> String {
-    "<!doctype html><html><head><title>Login</title></head><body>\
-     <h1>hola mundo</h1><div id=\"form\">form</div>\
-     <script>console.error('boom')</script>\
-     <img src=\"/missing.png\" alt=\"missing\"></body></html>"
-        .to_owned()
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "<!doctype html><html><head><title>Login</title></head><body>\
+         <h1>hola mundo</h1><div id=\"form\">form</div>\
+         <script>console.error('boom')</script>\
+         <img src=\"/missing.png?cache={nonce}\" alt=\"missing\"></body></html>"
+    )
 }
 
 fn clean_page() -> String {

@@ -2394,3 +2394,27 @@ cockpit y `/browser`.
 
 La 0.6a deja **43 piezas** y **154 targets**. La 0.6 sigue abierta (cockpit);
 D1 sigue bloqueado por remote + `gh auth`.
+
+Centésimo cuadragésimo noveno slice del flujo propio implementado: evidencia web
+en el cockpit (`docs/decisions/0164`), con lo que **cierra la fase 0.6**. `e`
+suma una línea `browser` por panel: `ok/fallo · viewport · hace Nm · título` si
+la última evidencia **coincide con el candidato** del panel; si es de otro,
+`sin evidencia para este candidato`; si no hay, `sin evidencia`; con review
+apagado no se agrega. `/browser` es una página de sólo lectura (token, CSP
+estricta) con la lista más nueva primero, candidato id8, `vigente`/`stale` y
+enlaces JSON/PNG; `/api/browser` publica resúmenes sin console/network completos
+ni contenido. La ruta `/evidence/browser/<archivo>` acepta sólo
+`<yyyymmdd-hhmmss>-<id8>.json|png`, canonicaliza, rechaza `..`/symlinks/otras
+extensiones y sirve con `no-store`. La skill builtin suma `browser check`. La web
+no acepta URLs, no lanza checks y no escribe. Verificado el `/browser` con una
+evidencia real, `/api/browser` 200, 401 sin token, PNG/JSON 200 y `../`/nombre
+raro/extensión no permitida 404; `e` cubierto por tests de `flow` (coincide,
+otro candidato, sin evidencia, anchos 60/62/76). `browser_ui` 3/3, `flow` 4/4,
+lib 283/283, skills 4/4 + 7/7 y `verify-all` **155/155**. Límites: la web no
+lanza checks, sin `--allow-browser`/POST, sin diff visual ni red externa desde
+la web; los JSON pueden contener consola de la página, nunca cookies/cabeceras/
+cuerpos. Siguiente y único pendiente de producto: **D1**, publicar 0.2.0.
+
+La 0.6b deja **44 piezas** y **155 targets**. Las fases 0.3–0.6 quedan
+completas; D1 sigue bloqueado por remote + `gh auth` y el paquete de D2 ya no
+corresponde al binario.

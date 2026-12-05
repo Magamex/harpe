@@ -5,6 +5,7 @@
 //! PTY only with `--allow-input`, and only resizes it with `--allow-resize`.
 
 pub mod bots;
+pub mod browser;
 pub mod config;
 pub mod diff;
 pub mod routing;
@@ -552,6 +553,11 @@ fn router(app: Arc<App>) -> Router {
         .route("/config", get(config_page))
         .route("/config.css", get(config_css))
         .route("/config.js", get(config_js))
+        .route("/browser", get(browser::page))
+        .route("/browser.css", get(browser::css))
+        .route("/browser.js", get(browser::js))
+        .route("/api/browser", get(browser::api))
+        .route("/evidence/browser/{name}", get(browser::evidence_file))
         .route("/api/config/{name}", get(config_get).put(config_put))
         .route("/api/bots", get(bots_list))
         .route("/api/bots/{id}/start", post(bot_start))

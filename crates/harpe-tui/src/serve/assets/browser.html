@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>harpe · browser</title>
+  <link rel="stylesheet" href="/browser.css">
+</head>
+<body>
+  <header class="top">
+    <strong>browser</strong>
+    <span id="status" aria-live="polite"></span>
+    <a href="/">panel</a>
+    <a href="/workspace">workspace</a>
+    <a href="/config">configuración</a>
+  </header>
+  <main>
+    <h1>evidencia de browser</h1>
+    <p class="hint">sólo lectura; los checks se lanzan por CLI con <code>harpe browser check</code></p>
+    <ul id="list" aria-label="evidencias de browser"></ul>
+    <p id="empty" class="empty" hidden>sin evidencia de browser</p>
+  </main>
+  <script src="/browser.js"></script>
+</body>
+</html>

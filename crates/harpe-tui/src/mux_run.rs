@@ -1219,6 +1219,15 @@ fn build_flow(
         }
     }
     let mut rows = flow::rows(tree, infos, steps, &review_map, config);
+    let (browser_summaries, _) = crate::browser::evidence::summaries(dir);
+    for row in &mut rows {
+        let plan = config.unwrap_or(&fallback).plan(Some(row.id.as_str()));
+        row.browser = flow::browser_row(
+            &browser_summaries,
+            plan.review_required,
+            row.review.as_ref().map(|review| review.candidate.as_str()),
+        );
+    }
     let empty = Providers::empty();
     let loaded = providers.as_ref().unwrap_or(&empty);
     let routings = rows

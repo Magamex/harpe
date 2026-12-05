@@ -4,6 +4,7 @@
 //! executes a command or writes a file. The clipboard lives in `mux_run`.
 
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpe_profile::ProfileConfig;
 use harpe_review::Level;
@@ -11,6 +12,7 @@ use harpe_server::session::SessionInfo;
 use harpe_workflow::{derive, NextKind, NextStep, WorkflowInputs, WorkflowState};
 
 use crate::agents::label as agent_label;
+use crate::browser::evidence::{self, Summary};
 use crate::routing::{self, Routing};
 use crate::workspaces::Workspaces;
 
@@ -31,6 +33,19 @@ pub struct ReviewRow {
     pub frozen: bool,
 }
 
+/// Browser evidence summary for the `e` detail pane. It is derived from the
+/// newest matching candidate only; the engine is never invoked from here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserRow {
+    pub ok: bool,
+    pub width: u32,
+    pub height: u32,
+    pub age_secs: u64,
+    pub label: String,
+    pub has_evidence: bool,
+    pub matches: bool,
+}
+
 /// One panel of the active tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -47,6 +62,8 @@ pub struct Row {
     pub review: Option<ReviewRow>,
     /// Declared role/provider suggestion for this panel.
     pub routing: Option<Routing>,
+    /// Browser evidence line for the detail pane; `None` when review is off.
+    pub browser: Option<BrowserRow>,
 }
 
 /// Build one row per pane of the active tab, in tab order.
@@ -100,6 +117,7 @@ pub fn rows(
                 evidence: None,
                 review: reviews.get(&pane.id).cloned(),
                 routing: None,
+                browser: None,
             }
         })
         .collect()
@@ -118,6 +136,95 @@ pub fn attach_routing(rows: &mut [Row], routing: HashMap<String, Routing>) {
     for row in rows {
         row.routing = routing.get(&row.id).cloned();
     }
+}
+
+fn evidence_age(at: &str) -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    evidence::at_epoch_secs(at)
+        .map(|then| now.saturating_sub(then))
+        .unwrap_or(0)
+}
+
+fn browser_label(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Build the browser line for one panel. `review_on` comes from the effective
+/// profile: when review/evidence is off, the line is not added at all. A panel
+/// without a candidate never matches, even if evidence exists.
+pub fn browser_row(
+    summaries: &[Summary],
+    review_on: bool,
+    candidate: Option<&str>,
+) -> Option<BrowserRow> {
+    if !review_on {
+        return None;
+    }
+    let matching = candidate
+        .filter(|value| !value.is_empty())
+        .and_then(|candidate| {
+            summaries
+                .iter()
+                .find(|summary| summary.candidate.as_deref() == Some(candidate))
+        });
+    if let Some(summary) = matching {
+        let label = if summary.title.trim().is_empty() {
+            browser_label(&summary.host)
+        } else {
+            browser_label(&summary.title)
+        };
+        return Some(BrowserRow {
+            ok: summary.ok,
+            width: summary.viewport.w,
+            height: summary.viewport.h,
+            age_secs: evidence_age(&summary.at),
+            label,
+            has_evidence: true,
+            matches: true,
+        });
+    }
+    let has_evidence = !summaries.is_empty();
+    let (width, height) = summaries
+        .first()
+        .map(|summary| (summary.viewport.w, summary.viewport.h))
+        .unwrap_or((0, 0));
+    Some(BrowserRow {
+        ok: false,
+        width,
+        height,
+        age_secs: 0,
+        label: String::new(),
+        has_evidence,
+        matches: false,
+    })
+}
+
+/// One bounded line for the detail pane.
+pub fn browser_line(row: &Row, width: usize) -> Option<String> {
+    let browser = row.browser.as_ref()?;
+    let text = if browser.matches {
+        format!(
+            "browser: {} · {}x{} · {} · {}",
+            if browser.ok { "ok" } else { "fallo" },
+            browser.width,
+            browser.height,
+            evidence::age_label(browser.age_secs),
+            browser.label
+        )
+    } else if browser.has_evidence {
+        "browser: sin evidencia para este candidato".to_owned()
+    } else {
+        "browser: sin evidencia".to_owned()
+    };
+    Some(clip(&text, width))
 }
 
 fn kind_token(kind: NextKind) -> &'static str {
@@ -347,6 +454,9 @@ pub fn detail_lines(
         }
     ));
     lines.push(review_line(row, inputs, width));
+    if let Some(line) = browser_line(row, width) {
+        lines.push(line);
+    }
     if let Some(routing) = &row.routing {
         lines.push(routing::line(routing, width));
     }
@@ -753,6 +863,68 @@ mod tests {
             assert!(line.contains("acuse: no exigido"), "{width}: {line}");
             assert!(line.chars().count() <= width, "{width}: {line}");
         }
+    }
+
+    #[test]
+    fn the_browser_line_is_tied_to_the_candidate_and_widths() {
+        use crate::browser::evidence::{Summary, Viewport};
+
+        let candidate = "a".repeat(64);
+        let summary = Summary {
+            file: "20261205-100000-abcdef12.json".to_owned(),
+            at: "2026-12-05T10:00:00Z".to_owned(),
+            host: "127.0.0.1".to_owned(),
+            title: "Login".to_owned(),
+            viewport: Viewport { w: 1280, h: 800 },
+            ok: true,
+            candidate: Some(candidate.clone()),
+            stale: false,
+            screenshot: None,
+            problems: Vec::new(),
+        };
+        let row = review_row(false, true);
+        let mut matching = row.clone();
+        matching.browser = browser_row(std::slice::from_ref(&summary), true, Some(&candidate));
+        let line = browser_line(&matching, 76).expect("line");
+        assert!(line.starts_with("browser: ok · 1280x800 · hace "), "{line}");
+        assert!(line.contains("Login"), "{line}");
+
+        let missing = Summary {
+            candidate: Some("b".repeat(64)),
+            ..summary
+        };
+        let mut other = row.clone();
+        other.browser = browser_row(&[missing], true, Some(&candidate));
+        assert_eq!(
+            browser_line(&other, 60).as_deref(),
+            Some("browser: sin evidencia para este candidato")
+        );
+
+        let mut none = row.clone();
+        none.browser = browser_row(&[], true, Some(&candidate));
+        assert_eq!(
+            browser_line(&none, 76).as_deref(),
+            Some("browser: sin evidencia")
+        );
+
+        assert!(browser_row(&[], false, Some(&candidate)).is_none());
+
+        for width in [60, 62, 76] {
+            let line = browser_line(&matching, width).expect("line");
+            assert!(line.chars().count() <= width, "{width}: {line}");
+        }
+
+        let inputs = review_inputs(true);
+        let details = detail_lines(&matching, &inputs, "Working", "equilibrado", None, 76);
+        let browser_at = details
+            .iter()
+            .position(|line| line.starts_with("browser:"))
+            .expect("browser line");
+        let review_at = details
+            .iter()
+            .position(|line| line.contains("acuse: "))
+            .expect("review line");
+        assert!(browser_at > review_at, "{details:?}");
     }
 
     #[test]
