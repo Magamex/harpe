@@ -168,6 +168,7 @@ fn the_workspace_assets_exist_and_have_no_external_code() {
                 "displayName",
                 "function refreshCommands",
                 "formOpen",
+                "event.target.closest(\"button, select, a, input, textarea\")",
             ] {
                 assert!(body.contains(marker), "{marker}");
             }

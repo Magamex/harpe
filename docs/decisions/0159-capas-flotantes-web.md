@@ -93,7 +93,10 @@ segunda verdad de workspaces: `/workspace` es una disposición del navegador.
   antes del primer `/api/state` (no aparecían al recargar), `?session=` perdía
   contra la base guardada, el drag mandaba un resize al PTY por píxel, restaurar
   una capa minimizada no reajustaba el terminal, los duplicados de sesión se
-  deduplicaban al recargar y el poll borraba el formulario de comandos.
+  deduplicaban al recargar, el poll borraba el formulario de comandos y el
+  `pointerdown` de la cabecera capturaba el puntero y dejaba sin efecto a los
+  botones (`minimizar`, `zoom`, `subir`/`bajar`, `cerrar`) y al selector de
+  sesión; ahora el drag ignora los controles interactivos.
 
 ## Límites
 

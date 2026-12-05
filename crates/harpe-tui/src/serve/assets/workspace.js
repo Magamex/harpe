@@ -287,6 +287,7 @@ function renderLayer(layer) {
 function dragAndResize(layer, el, head, handle) {
   const start = (event, mode) => {
     if (event.button !== 0) return;
+    if (event.target.closest("button, select, a, input, textarea")) return;
     if (window.matchMedia("(max-width: 720px)").matches) return;
     const rect = canvas.getBoundingClientRect();
     const origin = { x: event.clientX, y: event.clientY, bounds: { ...layer.bounds } };
