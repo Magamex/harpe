@@ -2098,5 +2098,35 @@ hasta 5 s, los tabs ocultos no exigen acuse hasta activarse, el `.harpe` del
 worktree no se ve y el acuse sigue siendo una declaración local. Verificado y
 commiteado en `7a3da49` + `bb0a12a`/`4ca2114`/`80cf02c`.
 
-La 0.2.0 queda con 32 piezas y 144 targets. Siguiente paso: O4 (routing
-proporcional); publicar sigue esperando remote + gh auth.
+Centésimo trigésimo sexto slice del flujo propio implementado: routing
+proporcional (`docs/decisions/0153`). `providers.json` v2 agrega `roles`
+opcional con `worker`/`reviewer` y los mismos campos de O2; v1 sigue válido, un
+v1 con `roles` es inválido, v3 se rechaza con `schema` y un rol inválido conserva
+su estado por entrada. `worker` resuelve panel → `roles.worker` → `default` →
+`sin declarar`; `reviewer` sólo usa `roles.reviewer` y no cae al default, y si
+comparte `kind`/`model`/`endpoint` con el worker avisa `mismo modelo que el
+worker`. La tabla: alto → reviewer; medio + grande → reviewer; medio + chica o
+sin dato → worker; pasivo → worker; sin nivel + grande → reviewer; sin nivel +
+chica o sin dato → worker. El tamaño sale de la tarea del audit `apply`/`launch`
+(por worktree, `ListRow.task`) o de la única tarea abierta del proyecto; con
+varias da `sin dato (N tareas abiertas)`, sin ninguna `sin dato` y con una tarea
+inexistente `sin dato (tarea <id> no encontrada)`, sin elegir la más nueva. `e`
+agrega `routing:` después de RDD:
+`routing: <rol> · <kind>/<model> · <clase> (<endpoint>) · <nivel/tamaño>` en
+ancho; en angosto omite clase/endpoint y recorta el modelo antes que el nivel, y
+si no entra cae la fuente del tamaño y luego el proveedor. El rol y el nivel
+nunca se cortan; un rol inválido muestra el motivo y lo recorta último. Un perfil
+`off` no muestra la línea; `workflow next`, `y` y `K` no cambian. Tests `routing`
+4/4, `flow` 4/4, `providers` 4/4, `rdd_view` 4/4, `rdd` 6/6,
+`delegate_list` 4/4, lib 229/229, targets de 144 a 145 y `verify-all` 145/145.
+PTY: v2 medio+grande → reviewer `llamacpp/qwen-32b`; pasivo → worker; sin reviewer
+→ `reviewer sin declarar`; tres tareas → `sin dato (3 tareas abiertas)`;
+delegado con `task: t2` chica cerrada → worker y sin task cae al proyecto; rol
+inválido a 80 → `campo no permitido`; mismo modelo → aviso; `workflow next` sin
+routing y `K` sin filas. Límites: a 62/60 interiores el tamaño puede reducirse a
+`nivel medio`, a 80 un modelo de 13 caracteres puede recortarse 1–2 y la forma
+larga topa en 88; no mide calidad, tokens ni latencia, no ejecuta y no conoce un
+modelo real. Verificado y commiteado en `6e18a7e` y `bbcb0b3`.
+
+La 0.2.0 queda con 33 piezas y 145 targets. La fase ODD/RDD queda completa;
+siguiente paso: publicar (remote + gh auth) y D2 (paquete Windows).
