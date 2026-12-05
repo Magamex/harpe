@@ -87,6 +87,10 @@ por el mismo camino que un tecleo.
 - La lista no se refresca sola; recargar la página tras `harpe commands add`.
 - No entran las capas flotantes (0.4c), CDP, escritura web ni ejecución sin
   confirmar.
+- El escaneo de secretos usa `contains_secret_anywhere`: cubre `key=value` o
+  `key: value` en cualquier posición y también el `default` de cada variable. Un
+  archivo viejo con un default secreto queda inválido y la web muestra
+  `commands: []` con un motivo acotado que no repite el valor.
 - El paquete de D2 sigue desactualizado; D1 debe reempaquetar.
 
 La 0.4b deja **38 piezas** y **149 targets**.

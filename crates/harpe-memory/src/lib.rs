@@ -223,6 +223,82 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
 /// assignments, private-key blocks and well-known token prefixes. A false
 /// positive is preferred over storing a credential; a false negative is why
 /// entries remain versionable and easy to audit by hand.
+/// Stronger heuristic used by saved commands: besides the line-start check,
+/// every `key=value`/`key: value` pair is examined anywhere in the text. The key
+/// is the identifier immediately before the separator; `Bearer` is unwrapped.
+/// References (`$VAR`, `${VAR}`, `%VAR%`, `{VAR}`, `$(...)`) are not values.
+pub fn contains_secret_anywhere(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("-----begin ") && lower.contains("private key-----") {
+        return true;
+    }
+    if ["sk-", "ghp_", "github_pat_", "xoxb-", "akia"]
+        .iter()
+        .any(|prefix| lower.contains(prefix))
+    {
+        return true;
+    }
+    for (index, separator) in text.char_indices() {
+        if separator != '=' && separator != ':' {
+            continue;
+        }
+        let before = text[..index].trim_end();
+        let mut start = before.len();
+        for (offset, character) in before.char_indices().rev() {
+            if character.is_ascii_alphanumeric() || character == '_' || character == '-' {
+                start = offset;
+                if before.len() - start >= 40 {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        let key = &before[start..];
+        if key.is_empty() || !is_secret_key(key) {
+            continue;
+        }
+        let mut after = text[index + 1..].trim_start();
+        if after.to_ascii_lowercase().starts_with("bearer ") {
+            after = after[7..].trim_start();
+        }
+        if after.is_empty() {
+            continue;
+        }
+        let candidate = take_value(after);
+        if candidate.is_empty() || is_reference(candidate) {
+            continue;
+        }
+        if is_secret_value(candidate) {
+            return true;
+        }
+    }
+    false
+}
+
+fn take_value(text: &str) -> &str {
+    let end = text
+        .find(|c: char| {
+            c.is_whitespace() || matches!(c, '"' | '\'' | ';' | ',' | '&' | '|' | ')' | '}')
+        })
+        .unwrap_or(text.len());
+    // `end` is a byte index from `find`, so it is a boundary; the 200-byte cap
+    // may not be, especially with multibyte characters.
+    let mut cut = end.min(200);
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &text[..cut]
+}
+
+fn is_reference(value: &str) -> bool {
+    let value = value.trim();
+    value.starts_with('$')
+        || (value.starts_with('%') && value.ends_with('%'))
+        || (value.starts_with('{') && value.ends_with('}'))
+}
+
+/// Existing line-start heuristic, unchanged for current callers.
 pub fn contains_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if lower.contains("-----begin ") && lower.contains("private key-----") {
@@ -326,5 +402,24 @@ mod tests {
         assert!(contains_secret("export OPENAI_API_KEY = abc123"));
         assert!(contains_secret("token: REDACTED_VALUE"));
         assert!(!contains_secret("token: redacted"));
+    }
+
+    #[test]
+    fn contains_secret_anywhere_scans_every_assignment_and_reference() {
+        assert!(contains_secret_anywhere("echo API_KEY=abc123"));
+        assert!(contains_secret_anywhere("v=sk-abc123"));
+        assert!(contains_secret_anywhere("Authorization: Bearer abc123"));
+        assert!(!contains_secret_anywhere("Authorization: Bearer $TOKEN"));
+        assert!(!contains_secret_anywhere("v=${SECRET}"));
+        assert!(!contains_secret_anywhere("v=%SECRET%"));
+        assert!(!contains_secret_anywhere("v={SECRET}"));
+        assert!(!contains_secret_anywhere("v=$(cat secreto)"));
+        assert!(!contains_secret_anywhere("echo hola"));
+        assert!(contains_secret_anywhere("API_KEY=abc123"));
+        assert!(contains_secret_anywhere(&format!(
+            "password={}",
+            "€".repeat(120)
+        )));
+        assert!(!contains_secret_anywhere(&"ñ".repeat(500)));
     }
 }

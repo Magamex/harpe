@@ -204,6 +204,137 @@ fn cli_add_list_show_and_remove_round_trip() {
 }
 
 #[test]
+fn secret_defaults_and_commands_are_rejected_without_writing() {
+    let temp = TempDir::new("secrets");
+    let repo = temp.path.to_string_lossy().into_owned();
+    let dir = temp.dir().to_string_lossy().into_owned();
+    let base = [
+        "commands",
+        "--repo",
+        &repo,
+        "--dir",
+        &dir,
+        "add",
+        "--id",
+        "ok",
+        "--name",
+        "Ok",
+        "--command",
+        "echo {v}",
+        "--var",
+        "v=hola",
+    ];
+    assert!(harpe(&temp.path, &base).status.success());
+    let target = temp.dir().join("commands.json");
+    let before = fs::read_to_string(&target).expect("before");
+    for (id, command, var) in [
+        ("s1", "echo {v}", "v=API_KEY=abc123"),
+        ("s2", "echo {v}", "v=sk-abc"),
+        ("s3", "echo API_KEY=abc123", "v=hola"),
+    ] {
+        let output = harpe(
+            &temp.path,
+            &[
+                "commands",
+                "--repo",
+                &repo,
+                "--dir",
+                &dir,
+                "add",
+                "--id",
+                id,
+                "--name",
+                "X",
+                "--command",
+                command,
+                "--var",
+                var,
+            ],
+        );
+        assert!(!output.status.success(), "{id} was accepted");
+        assert_eq!(fs::read_to_string(&target).unwrap(), before, "{id} wrote");
+    }
+    let accepted = harpe(
+        &temp.path,
+        &[
+            "commands",
+            "--repo",
+            &repo,
+            "--dir",
+            &dir,
+            "add",
+            "--id",
+            "ref",
+            "--name",
+            "Ref",
+            "--command",
+            "echo {v}",
+            "--var",
+            "v=$SECRET",
+        ],
+    );
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+}
+
+#[test]
+fn state_hides_a_secret_default_from_an_old_file() {
+    let temp = TempDir::new("old-secret");
+    fs::write(
+        temp.dir().join("commands.json"),
+        r#"{"schema":"harpe-commands/v1","commands":[{"id":"s4","name":"X","command":"echo {v}","description":"","variables":[{"name":"v","required":false,"default":"API_KEY=abc123"}]}]}"#,
+    )
+    .expect("old file");
+    let now = std::time::Instant::now();
+    let state = state::build_with(
+        &temp.dir(),
+        &temp.path,
+        &[],
+        None,
+        &mut Caches::default(),
+        now,
+        Deadline::from(now + std::time::Duration::from_secs(60)),
+    );
+    assert!(state.commands.is_empty());
+    assert!(state.commands_error.is_some());
+    let text = serde_json::to_string(&state).expect("json");
+    assert!(!text.contains("abc123"), "{text}");
+}
+
+#[test]
+fn a_utf8_command_with_a_secret_fails_without_panicking() {
+    let temp = TempDir::new("utf8");
+    let repo = temp.path.to_string_lossy().into_owned();
+    let dir = temp.dir().to_string_lossy().into_owned();
+    let command = format!("echo password={}", "€".repeat(120));
+    let output = harpe(
+        &temp.path,
+        &[
+            "commands",
+            "--repo",
+            &repo,
+            "--dir",
+            &dir,
+            "add",
+            "--id",
+            "p1",
+            "--name",
+            "X",
+            "--command",
+            &command,
+        ],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(stderr.contains("secreto"), "{stderr}");
+    assert!(!temp.dir().join("commands.json").exists());
+}
+
+#[test]
 fn a_malformed_file_is_not_overwritten_by_the_cli() {
     let temp = TempDir::new("broken");
     let repo = temp.path.to_string_lossy().into_owned();

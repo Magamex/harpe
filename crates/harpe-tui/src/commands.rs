@@ -140,7 +140,14 @@ impl CommandDef {
             names.push(variable.name.clone());
         }
         for text in [&self.id, &self.name, &self.command, &self.description] {
-            if harpe_memory::contains_secret(text) {
+            if harpe_memory::contains_secret_anywhere(text) {
+                bail!("el comando parece contener un secreto");
+            }
+        }
+        for variable in &self.variables {
+            if harpe_memory::contains_secret_anywhere(&variable.name)
+                || harpe_memory::contains_secret_anywhere(&variable.default)
+            {
                 bail!("el comando parece contener un secreto");
             }
         }

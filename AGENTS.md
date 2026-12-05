@@ -2237,8 +2237,9 @@ Centésimo cuadragésimo segundo slice del flujo propio implementado: comandos
 guardados (`docs/decisions/0158`). `.harpe/commands.json` (`harpe-commands/v1`)
 guarda hasta 50 comandos con id `[a-z0-9-]{1,32}`, nombre ≤40, comando ≤500 sin
 controles, descripción ≤120 y hasta 8 variables `{nombre}`; cada placeholder
-debe estar declarado y cada variable usarse, y `contains_secret` filtra el
-archivo. La CLI es la única que escribe: `harpe commands list|show|add|remove`
+debe estar declarado y cada variable usarse, y `contains_secret_anywhere` filtra
+el archivo, incluidos los defaults de las variables (`key=value` en cualquier
+posición), sin cortar caracteres UTF-8. La CLI es la única que escribe: `harpe commands list|show|add|remove`
 con guard, backup, `tmp` y `rename`; `add` rechaza duplicados y `remove` no toca
 un archivo inválido. `/api/state` publica los metadatos y `commands_error`,
 nunca el texto del comando. En `/terminal`, la sección `comandos` abre un
