@@ -183,14 +183,19 @@ impl ReviewConfig {
         let path = root.join(FILE_NAME);
         match fs::read_to_string(&path) {
             Ok(raw) => {
-                let config: Self = serde_json::from_str(&raw)
-                    .with_context(|| format!("parse {}", path.display()))?;
-                config.validate()?;
+                let config = Self::parse_text(&raw).map_err(anyhow::Error::msg)?;
                 Ok(config)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(default_config()),
             Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
         }
+    }
+
+    /// Parse and validate without filesystem access, shared with `/config`.
+    pub fn parse_text(raw: &str) -> Result<Self, String> {
+        let config: Self = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+        config.validate().map_err(|error| format!("{error:#}"))?;
+        Ok(config)
     }
 
     /// Reject a wrong schema, duplicate names, empty or oversized patterns and

@@ -49,11 +49,16 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   sesiones que ya no existen se omiten con aviso. El tope de WebSocket sube a 8
   conexiones (2 por sesión) y en móvil las capas se apilan como hojas. El
   cliente WS se comparte con `/terminal`.
+- **Configuración web (`/config`).** Edición de `profile`, `providers`, `review`,
+  `checks` y `commands` con `--allow-write`: allowlist cerrada, validación por
+  dominio antes del disco, secretos rechazados, `Origin`+token, guard, backup y
+  escritura atómica. `/api/state` publica sólo metadatos y el contenido se lee
+  por `GET /api/config/<name>`.
 
 ### Cambiado
 
-- Suite de **150 targets** y **39 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0159`. La fase 0.4 queda completa: terminal, comandos y capas.
+- Suite de **151 targets** y **40 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0160`. La 0.5 sigue abierta: workflow (0.5b) y bots (0.5c).
 
 ## [0.2.0] — 2026-12-03
 

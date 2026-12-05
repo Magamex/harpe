@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>harpe · configuración</title>
+  <link rel="stylesheet" href="/config.css">
+</head>
+<body data-allow-write="__ALLOW_WRITE__">
+  <header class="top">
+    <strong>configuración</strong>
+    <span id="state" aria-live="polite"></span>
+    <a href="/">volver al panel</a>
+    <a href="/workspace">workspace</a>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <div class="layout">
+    <nav id="sections" aria-label="archivos de configuración"></nav>
+    <main class="editor">
+      <div class="head">
+        <h1 id="title">profile.json</h1>
+        <span id="status" class="status"></span>
+      </div>
+      <label class="sr-only" for="content">contenido JSON</label>
+      <textarea id="content" spellcheck="false" aria-describedby="result"></textarea>
+      <div class="actions">
+        <button id="validate" type="button">validar</button>
+        <button id="save" type="button">guardar</button>
+        <button id="template" type="button">crear desde plantilla</button>
+      </div>
+      <p id="result" class="result" aria-live="polite"></p>
+    </main>
+  </div>
+  <noscript>necesita JavaScript; los archivos están en <code>.harpe/</code> y el estado en <a href="/api/state">/api/state</a></noscript>
+  <script src="/config.js"></script>
+</body>
+</html>

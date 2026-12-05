@@ -124,6 +124,7 @@ pub struct State {
     pub inbox: Vec<InboxItem>,
     pub commands: Vec<CommandView>,
     pub commands_error: Option<String>,
+    pub config: Vec<super::config::Summary>,
     pub pending: usize,
 }
 
@@ -551,6 +552,7 @@ pub fn build_with(
         inbox,
         commands: command_views,
         commands_error,
+        config: super::config::statuses(dir),
         pending,
     };
     while serde_json::to_vec(&state).map_or(0, |bytes| bytes.len()) > MAX_BYTES {

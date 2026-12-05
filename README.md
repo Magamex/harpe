@@ -448,6 +448,27 @@ apilar, minimizar y hacer zoom.
 
 Ver `docs/decisions/0159`.
 
+### Configuración en la web
+
+`/config` edita los archivos de `.harpe` desde el navegador, con escritura
+explícita y validada:
+
+```powershell
+.\target\release\harpe.exe serve --allow-write
+```
+
+- Archivos: `profile`, `providers`, `review`, `checks` y `commands` (allowlist
+  cerrada; `workflow` y `bots` llegan en 0.5b/0.5c).
+- Sin `--allow-write`, la página es de sólo lectura.
+- El servidor valida el esquema **antes** de escribir, rechaza secretos, hace
+  backup y escribe de forma atómica; `Origin` y token son obligatorios en `PUT`.
+- `/api/state` sólo muestra `{name, exists, valid}`; el contenido se lee por
+  `GET /api/config/<name>`.
+- El editor es JSON con validación de sintaxis local y de esquema en el servidor;
+  no hay autoguardado.
+
+Ver `docs/decisions/0160`.
+
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:
 

@@ -284,43 +284,50 @@ pub fn load(root: &Path) -> Result<Providers, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Providers::empty()),
         Err(_) => return Err("json".to_owned()),
     };
-    let value: Value = serde_json::from_str(&raw).map_err(|_| "json".to_owned())?;
-    let object = value.as_object().ok_or_else(|| "json".to_owned())?;
-    let schema = object.get("schema").and_then(Value::as_str);
-    let v2 = match schema {
-        Some(SCHEMA) => false,
-        Some(SCHEMA_V2) => true,
-        _ => return Err("schema".to_owned()),
-    };
-    if object.keys().any(|key| match key.as_str() {
-        "schema" | "default" | "panels" => false,
-        "roles" => !v2,
-        _ => true,
-    }) {
-        return Err("json".to_owned());
-    }
-    let default = object.get("default").map(parse_entry);
-    let mut panels = BTreeMap::new();
-    if let Some(value) = object.get("panels") {
-        let map = value.as_object().ok_or_else(|| "json".to_owned())?;
-        for (key, entry) in map {
-            if key.trim().is_empty() {
-                continue;
-            }
-            panels.insert(key.clone(), parse_entry(entry));
+    Providers::parse_text(&raw)
+}
+
+impl Providers {
+    /// Parse and validate the sidecar text without touching the filesystem.
+    pub fn parse_text(raw: &str) -> Result<Providers, String> {
+        let value: Value = serde_json::from_str(raw).map_err(|_| "json".to_owned())?;
+        let object = value.as_object().ok_or_else(|| "json".to_owned())?;
+        let schema = object.get("schema").and_then(Value::as_str);
+        let v2 = match schema {
+            Some(SCHEMA) => false,
+            Some(SCHEMA_V2) => true,
+            _ => return Err("schema".to_owned()),
+        };
+        if object.keys().any(|key| match key.as_str() {
+            "schema" | "default" | "panels" => false,
+            "roles" => !v2,
+            _ => true,
+        }) {
+            return Err("json".to_owned());
         }
+        let default = object.get("default").map(parse_entry);
+        let mut panels = BTreeMap::new();
+        if let Some(value) = object.get("panels") {
+            let map = value.as_object().ok_or_else(|| "json".to_owned())?;
+            for (key, entry) in map {
+                if key.trim().is_empty() {
+                    continue;
+                }
+                panels.insert(key.clone(), parse_entry(entry));
+            }
+        }
+        let mut roles = Roles::default();
+        if let Some(value) = object.get("roles") {
+            let map = value.as_object().ok_or_else(|| "json".to_owned())?;
+            roles.worker = map.get("worker").map(parse_entry);
+            roles.reviewer = map.get("reviewer").map(parse_entry);
+        }
+        Ok(Providers {
+            default,
+            panels,
+            roles,
+        })
     }
-    let mut roles = Roles::default();
-    if let Some(value) = object.get("roles") {
-        let map = value.as_object().ok_or_else(|| "json".to_owned())?;
-        roles.worker = map.get("worker").map(parse_entry);
-        roles.reviewer = map.get("reviewer").map(parse_entry);
-    }
-    Ok(Providers {
-        default,
-        panels,
-        roles,
-    })
 }
 
 /// Status for a panel when the file itself may have failed to load.

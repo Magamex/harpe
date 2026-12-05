@@ -2289,3 +2289,29 @@ capas, 8 conexiones, sin snapping ni archivos `.harpe`.
 La 0.4c deja **39 piezas** y **150 targets**. Las fases 0.3 y 0.4 quedan
 completas; lo siguiente es **0.5**, configuración y bots. D1 sigue bloqueado por
 remote + `gh auth`; el paquete de D2 ya no corresponde al binario.
+
+Centésimo cuadragésimo quinto slice del flujo propio implementado: configuración
+desde la web (`docs/decisions/0160`), la primera escritura de archivos desde el
+navegador. `harpe serve --allow-write` habilita `PUT /api/config/<name>` para
+`profile`, `providers`, `review`, `checks` y `commands` con allowlist cerrada;
+la ruta la arma el servidor (`dir/<name>.json`) y nunca el request. Cada archivo
+se valida con el `parse_text` de su crate, se escanea cada string con
+`contains_secret_anywhere`, se aplica `require_safe` sobre el proyecto (padre de
+`.harpe`), se guarda backup y se publica con `tmp`+`rename`; un archivo inválido
+no se toca. `PUT` exige `Origin` de loopback y token; sin flag, 403; body ≤64 KB;
+`/api/state` sólo publica `{name, exists, valid}` y el contenido sale por `GET`
+autenticado. La página `/config` tiene navegación por archivo con estado, editor
+JSON, validación de sintaxis local, validación de esquema en el servidor,
+`crear desde plantilla`, aviso de cambios sin guardar y banner sin flag; en 390
+la navegación se desplaza. Los errores al cliente son genéricos (`perfil
+inválido`, `JSON inválido`, secreto) y el detalle real va a stderr. La prueba
+con server real encontró y corrigió: la URL dejó de ser la primera línea con el
+flag, el guard usaba el cwd en vez del proyecto de `--dir`, los errores repetían
+valores y el mensaje de arranque estaba desordenado. 10 tests de `config`, 11 de
+`serve`, 12 de `web`, 4 de `workspace`, 7 de `serve_ws`, 10 de `commands` y
+`verify-all` **151/151**. Límites: sin formularios por sección (editor JSON), sin
+workflow/bots todavía, sin probar endpoints y sin historial de versiones (un
+backup por escritura). Siguiente: **0.5b**, workflow configurable (152).
+
+La 0.5a deja **40 piezas** y **151 targets**. La 0.5 sigue abierta (workflow y
+bots); D1 sigue bloqueado por remote + `gh auth`.

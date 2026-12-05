@@ -234,13 +234,15 @@ impl ProfileConfig {
             }
             Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         };
-        let config: Self =
-            serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
+        Self::parse_text(&raw).map_err(anyhow::Error::msg)
+    }
+
+    /// Parse and validate a JSON document without touching the filesystem. The
+    /// web `/config` editor uses the same rules as `load`.
+    pub fn parse_text(raw: &str) -> Result<Self, String> {
+        let config: Self = serde_json::from_str(raw).map_err(|error| error.to_string())?;
         if config.schema != SCHEMA {
-            bail!(
-                "unsupported profile schema {:?}; expected {SCHEMA}",
-                config.schema
-            );
+            return Err(format!("unsupported profile schema; expected {SCHEMA}"));
         }
         Ok(config)
     }

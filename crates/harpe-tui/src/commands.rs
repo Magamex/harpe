@@ -183,9 +183,17 @@ pub fn load(dir: &Path) -> Result<Doc> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Doc::empty()),
         Err(error) => return Err(error).with_context(|| "no se pudo leer commands.json"),
     };
-    let doc: Doc = serde_json::from_str(&raw).with_context(|| "commands.json no es JSON válido")?;
-    validate(&doc)?;
-    Ok(doc)
+    Doc::parse_text(&raw).map_err(anyhow::Error::msg)
+}
+
+impl Doc {
+    /// Parse and validate without touching the filesystem; `/config` uses the
+    /// same rules as `load`.
+    pub fn parse_text(raw: &str) -> Result<Doc, String> {
+        let doc: Doc = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+        validate(&doc).map_err(|error| format!("{error:#}"))?;
+        Ok(doc)
+    }
 }
 
 /// Substitute `{name}` with the value or default. Required values must be

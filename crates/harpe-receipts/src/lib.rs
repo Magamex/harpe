@@ -42,6 +42,31 @@ pub struct ChecksConfig {
     pub findings: Vec<String>,
 }
 
+impl ChecksConfig {
+    /// Parse and validate a checks document without running anything. Shared
+    /// with the `/config` editor and with `harpe review freeze`.
+    pub fn parse_text(raw: &str) -> Result<Self, String> {
+        let config: Self = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+        for check in &config.checks {
+            if check.name.trim().is_empty() {
+                return Err("cada check necesita un nombre".to_owned());
+            }
+            if check.command.is_empty() || check.command[0].trim().is_empty() {
+                return Err(format!("el check '{}' necesita un programa", check.name));
+            }
+        }
+        if config.findings.len() > MAX_FINDINGS {
+            return Err(format!("más de {MAX_FINDINGS} hallazgos declarados"));
+        }
+        for finding in &config.findings {
+            if finding.trim().is_empty() {
+                return Err("un hallazgo declarado está vacío".to_owned());
+            }
+        }
+        Ok(config)
+    }
+}
+
 /// What a single check did. Output and findings are bounded on purpose.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckResult {

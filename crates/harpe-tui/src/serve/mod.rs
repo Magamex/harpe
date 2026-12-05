@@ -4,6 +4,7 @@
 //! assets are embedded. The dashboard never writes; `/terminal` writes to the
 //! PTY only with `--allow-input`, and only resizes it with `--allow-resize`.
 
+pub mod config;
 pub mod diff;
 pub mod routing;
 pub mod state;
@@ -39,6 +40,7 @@ pub struct ServeOptions {
     pub open: bool,
     pub allow_input: bool,
     pub allow_resize: bool,
+    pub allow_write: bool,
     pub panel_tokens: Vec<String>,
 }
 
@@ -64,6 +66,7 @@ pub(crate) struct App {
     pub(crate) port: u16,
     pub(crate) allow_input: bool,
     pub(crate) allow_resize: bool,
+    pub(crate) allow_write: bool,
     pub(crate) panel_tokens: Vec<(String, String)>,
     pub(crate) ws: Mutex<ws::WsCounters>,
     pub(crate) caches: Mutex<crate::serve::state::Caches>,
@@ -197,7 +200,34 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     if path == "/ws/terminal" {
         return next.run(request).await;
     }
-    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+    let method = request.method().clone();
+    let is_config_put = method == Method::PUT && path.starts_with("/api/config/");
+    if method == Method::PUT {
+        if !is_config_put {
+            let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
+            security(&mut response, &path);
+            return response;
+        }
+        let origin = header_text(request.headers(), header::ORIGIN);
+        if origin.is_none() || !origin_allowed(origin.as_deref(), app.port) {
+            let mut response = error(StatusCode::FORBIDDEN, "origin");
+            security(&mut response, &path);
+            return response;
+        }
+        let provided = bearer(request.headers()).or_else(|| cookie(request.headers()));
+        let allowed = provided
+            .as_deref()
+            .is_some_and(|token| token_eq(token.as_bytes(), app.token.as_bytes()));
+        if !allowed {
+            let mut response = error(StatusCode::UNAUTHORIZED, "token");
+            security(&mut response, &path);
+            return response;
+        }
+        let mut response = next.run(request).await;
+        security(&mut response, &path);
+        return response;
+    }
+    if !matches!(method, Method::GET | Method::HEAD) {
         let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
         security(&mut response, &path);
         return response;
@@ -366,6 +396,95 @@ async fn workspace_js() -> Response {
     asset(workspace::JS.to_owned(), "text/javascript; charset=utf-8")
 }
 
+async fn config_page(State(app): State<Arc<App>>) -> Response {
+    asset(config::page(app.allow_write), "text/html; charset=utf-8")
+}
+
+async fn config_css() -> Response {
+    asset(config::CSS.to_owned(), "text/css; charset=utf-8")
+}
+
+async fn config_js() -> Response {
+    asset(config::JS.to_owned(), "text/javascript; charset=utf-8")
+}
+
+fn config_failure(error: config::ConfigError) -> Response {
+    let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut body = serde_json::json!({ "error": error.error });
+    if let Some(detail) = error.detail {
+        body["detail"] = serde_json::Value::String(detail);
+    }
+    json(status, &body)
+}
+
+async fn config_get(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    match config::read(&app.dir, &name) {
+        Ok(read) => json(StatusCode::OK, &read),
+        Err(error) => config_failure(error),
+    }
+}
+
+async fn config_put(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    request: Request,
+) -> Response {
+    if !app.allow_write {
+        return json(
+            StatusCode::FORBIDDEN,
+            &serde_json::json!({
+                "error": "write disabled",
+                "detail": "reiniciá con --allow-write"
+            }),
+        );
+    }
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    if !content_type.starts_with("application/json") {
+        return json(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            &serde_json::json!({ "error": "content-type" }),
+        );
+    }
+    let bytes = match axum::body::to_bytes(request.into_body(), config::MAX_BODY + 1).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &serde_json::json!({ "error": "body" }),
+            )
+        }
+    };
+    if bytes.len() > config::MAX_BODY {
+        return json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &serde_json::json!({ "error": "body", "detail": "el cuerpo supera 64 KB" }),
+        );
+    }
+    let text = match String::from_utf8(bytes.to_vec()) {
+        Ok(text) => text,
+        Err(_) => {
+            return json(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "error": "schema", "detail": "el cuerpo no es UTF-8" }),
+            )
+        }
+    };
+    match config::write(&app.dir, &name, &text) {
+        Ok(bytes) => json(
+            StatusCode::OK,
+            &serde_json::json!({ "name": name, "bytes": bytes, "valid": true }),
+        ),
+        Err(error) => config_failure(error),
+    }
+}
+
 async fn vendor_xterm_js() -> Response {
     asset(
         vendor::XTERM_JS.to_owned(),
@@ -410,6 +529,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/workspace", get(workspace_page))
         .route("/workspace.css", get(workspace_css))
         .route("/workspace.js", get(workspace_js))
+        .route("/config", get(config_page))
+        .route("/config.css", get(config_css))
+        .route("/config.js", get(config_js))
+        .route("/api/config/{name}", get(config_get).put(config_put))
         .route("/vendor/xterm.js", get(vendor_xterm_js))
         .route("/vendor/xterm.css", get(vendor_xterm_css))
         .route("/vendor/addon-fit.js", get(vendor_addon_fit))
@@ -469,6 +592,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
     };
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
     let port = listener.local_addr()?.port();
+    let dir_text = options.dir.display().to_string();
     let app = Arc::new(App {
         token: token.clone(),
         dir: options.dir,
@@ -476,6 +600,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         port,
         allow_input: options.allow_input,
         allow_resize: options.allow_resize,
+        allow_write: options.allow_write,
         panel_tokens: ws::parse_panel_tokens(&options.panel_tokens)?,
         ws: Mutex::new(ws::WsCounters::default()),
         caches: Mutex::new(crate::serve::state::Caches::default()),
@@ -484,6 +609,11 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
     {
         use std::io::Write;
         println!("{url}");
+        let _ = std::io::stdout().flush();
+    }
+    if options.allow_write {
+        println!("escritura habilitada: {dir_text}/ (5 archivos)");
+        use std::io::Write;
         let _ = std::io::stdout().flush();
     }
     if options.open {
