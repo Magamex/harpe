@@ -6,6 +6,7 @@ pub mod agents;
 pub mod annotations;
 pub mod bots;
 pub mod broadcast;
+pub mod browser;
 pub mod capabilities;
 pub mod command;
 pub mod commands;

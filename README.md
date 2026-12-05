@@ -475,6 +475,27 @@ explícita y validada:
 
 Ver `docs/decisions/0160`, `docs/decisions/0161` y `docs/decisions/0162`.
 
+### Verificación web (`harpe browser`)
+
+La CLI puede navegar una página real con Edge/Chrome headless por CDP y dejar
+evidencia:
+
+```powershell
+harpe browser check --url http://127.0.0.1:8080/ --expect-selector "#form" --screenshot --json
+harpe browser list
+```
+
+- Un navegador por check, en un perfil temporal; se cierra siempre.
+- Recoge consola, excepciones, red y expectativas (selector, texto, status);
+  exit `0` si está ok, `1` si falla, `2` si no se puede verificar.
+- Sólo `http(s)`; `http` fuera de loopback requiere `--allow-http`.
+- Evidencia JSON (+PNG) en `.harpe/evidence/browser/`, sin cookies, cabeceras,
+  cuerpos ni query strings; `--candidate` la ata al diff y la marca `stale` si
+  cambió.
+- Un 404 de `/favicon.ico` no cuenta como fallo; otros recursos 404 sí.
+
+Ver `docs/decisions/0163`.
+
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:
 

@@ -2369,3 +2369,28 @@ Siguiente: **0.6**, verificación web con CDP.
 La 0.5c deja **42 piezas** y **153 targets**. Las fases 0.3, 0.4 y 0.5 quedan
 completas; lo siguiente es 0.6 (navegador/CDP). D1 sigue bloqueado por remote +
 `gh auth`; el paquete de D2 ya no corresponde al binario.
+
+Centésimo cuadragésimo octavo slice del flujo propio implementado: motor de
+verificación web con CDP (`docs/decisions/0163`). `harpe browser check --url`
+lanza Edge/Chrome headless en un perfil temporal, lee `DevToolsActivePort`,
+navega, espera selector/texto por polling de `Runtime.evaluate`, recoge consola,
+excepciones, red y status, saca screenshot opcional y escribe evidencia
+`harpe-evidence-browser/v1` en `.harpe/evidence/browser/` (JSON ≤64 KB, PNG
+≤2 MB, sin cookies/cabeceras/cuerpos/query; red sólo método/status/host/path).
+Veredicto con carga + sin excepción + sin `console.error` (salvo
+`--ignore-console`, registrado) + sin request fallido + expectativas + status;
+exit 0/1/2. URL sólo http(s), loopback sin flag y `--allow-http` fuera;
+credenciales y `file:`/`data:`/`javascript:` rechazadas. `--candidate` ata al
+diff y marca `stale` si cambió. `browser list` lista y omite JSON roto. RAII +
+`taskkill /F /T` matan el árbol siempre; perfil temporal borrado. El test real
+con Edge encontró que un `/favicon.ico` 404 hacía fallar una página limpia (y
+era una carrera): se ignora sólo ese recurso, con fila en `network`; un
+`/missing.png` 404 y `console.error` siguen fallando. `tokio-tungstenite` y
+`futures-util` pasan a runtime sin crates nuevos. `browser` 5/5 con Edge real,
+11 unitarios, lib 279 y `verify-all` **154/154**. Límites: sin web/POST,
+`/browser`, cockpit, skill, multi-pestaña, auth, descargas ni Playwright; E2E
+completo y móvil real no se prometen. Siguiente: **0.6b**, evidencia en el
+cockpit y `/browser`.
+
+La 0.6a deja **43 piezas** y **154 targets**. La 0.6 sigue abierta (cockpit);
+D1 sigue bloqueado por remote + `gh auth`.

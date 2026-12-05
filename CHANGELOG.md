@@ -64,12 +64,16 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   `--allow-start`, `/config` los lista y `iniciar` crea una sesión real en el
   daemon (sin shell ni worktree) que se abre en `/terminal`. `GET /api/bots`
   sólo publica metadatos.
+- **Verificación web (`harpe browser`).** Checks con Edge/Chrome headless por
+  CDP: navegar, esperar selector/texto, consola, red, status y screenshot
+  opcional; exit 0/1/2. Evidencia JSON+PNG en `.harpe/evidence/browser/` sin
+  cookies, cabeceras, cuerpos ni query; `--candidate` la marca `stale` si el
+  diff cambió. Un favicon 404 no falla; otros recursos 404 sí.
 
 ### Cambiado
 
-- Suite de **153 targets** y **42 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0162`. La fase 0.5 queda completa: configuración, workflow y
-  bots.
+- Suite de **154 targets** y **43 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0163`. La 0.6 sigue abierta: cockpit y `/browser` (0.6b).
 
 ## [0.2.0] — 2026-12-03
 

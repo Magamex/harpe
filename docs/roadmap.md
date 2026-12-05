@@ -1,10 +1,10 @@
 # Roadmap de Harpe
 
 Fecha: 2026-12-04
-Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **153 targets**;
-42 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`. Las fases 0.3,
-0.4 y 0.5 están completas; el plan de producto 0.3–1.0 vive en
-`docs/roadmap-1.0.md`.
+Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **154 targets**;
+43 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`. Las fases 0.3,
+0.4 y 0.5 están completas y la 0.6 arrancó con el motor de verificación web; el
+plan de producto 0.3–1.0 vive en `docs/roadmap-1.0.md`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
 dependencias y de criterios para decidir qué sigue. Cada pieza mantiene las
@@ -180,12 +180,12 @@ dueño elija transporte, auth y una segunda máquina.
 ## Próximos pasos
 
 La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6 y O1–O4 hechos,
-**42 piezas** y **153 targets**. Las fases ODD/RDD, 0.3, 0.4 y 0.5 están
-completas. Lo que sigue, en orden de dependencia:
+**43 piezas** y **154 targets**. Las fases ODD/RDD, 0.3, 0.4 y 0.5 están
+completas y la 0.6 arrancó con el motor de verificación web. Lo que sigue, en
+orden de dependencia:
 
-1. **0.6 — Verificación web.** Perfil Chrome/Edge + CDP: navegar, consola, red,
-   selectores y screenshots; una herramienta para el bot browser-tester y la
-   evidencia atada al candidato.
+1. **0.6b — Evidencia en el cockpit.** `e` con la última evidencia atada al
+   candidato y página `/browser` de sólo lectura (target 155).
 2. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag, workflow, borrador y el zip
    ya verificado; después checksums y verificación manual Windows. Sigue
    bloqueado por remote + `gh auth`.
@@ -200,6 +200,7 @@ en `docs/decisions/0151` y `docs/decisions/0152`, O4 en
 terminal web en `docs/decisions/0157`, los comandos guardados en
 `docs/decisions/0158`, las capas flotantes en `docs/decisions/0159`, la
 configuración web en `docs/decisions/0160`, el workflow configurable en
-`docs/decisions/0161` y los bots en `docs/decisions/0162`; la paridad de mux ya
-no es una decisión pendiente. El plan 0.3–1.0 (FODA, pilares, fases y aportes de
-Rex) está en `docs/roadmap-1.0.md`.
+`docs/decisions/0161`, los bots en `docs/decisions/0162` y el motor de
+verificación web en `docs/decisions/0163`; la paridad de mux ya no es una
+decisión pendiente. El plan 0.3–1.0 (FODA, pilares, fases y aportes de Rex) está
+en `docs/roadmap-1.0.md`.

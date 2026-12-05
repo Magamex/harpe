@@ -269,6 +269,11 @@ enum Command {
         #[command(subcommand)]
         command: WorkflowCommand,
     },
+    /// Headless Edge/Chrome checks with CDP; evidence stays under `.harpe`.
+    Browser {
+        #[command(subcommand)]
+        command: BrowserCommand,
+    },
     /// Project flow profile, per-panel bypass and a read-only cost counter.
     Profile {
         /// Root with `profile.json`; no global config is written.
@@ -808,6 +813,64 @@ enum WorkflowCommand {
         /// Print only the composed text instead of the JSON report.
         #[arg(long)]
         text: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum BrowserCommand {
+    /// Headless check with CDP; prints the evidence path unless --json.
+    Check {
+        /// Only http/https; http outside loopback needs --allow-http.
+        #[arg(long)]
+        url: String,
+        /// CSS selector to wait for; repeatable.
+        #[arg(long = "wait-selector")]
+        wait_selector: Vec<String>,
+        /// Text to wait for; repeatable.
+        #[arg(long = "wait-text")]
+        wait_text: Vec<String>,
+        /// CSS selector that must exist at the end; repeatable.
+        #[arg(long = "expect-selector")]
+        expect_selector: Vec<String>,
+        /// Text that must exist at the end; repeatable.
+        #[arg(long = "expect-text")]
+        expect_text: Vec<String>,
+        /// Expected status of the final document.
+        #[arg(long)]
+        status: Option<u16>,
+        /// Viewport WxH, within 320..=3840 x 240..=2160.
+        #[arg(long, default_value = "1280x800")]
+        viewport: String,
+        /// Capture a PNG beside the JSON evidence.
+        #[arg(long)]
+        screenshot: bool,
+        /// Candidate hash to compare with the current review candidate.
+        #[arg(long)]
+        candidate: Option<String>,
+        /// Root with the config and the evidence directory.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        /// Total deadline in seconds.
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+        /// Do not fail on console.error (still recorded).
+        #[arg(long)]
+        ignore_console: bool,
+        /// Allow plain http outside loopback.
+        #[arg(long)]
+        allow_http: bool,
+        /// Print only the evidence JSON on stdout.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List saved browser evidence, newest first.
+    List {
+        /// Root with the config and the evidence directory.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        /// Print a JSON array on stdout.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -2105,6 +2168,182 @@ async fn cli_main() -> Result<()> {
             print!("{}", keys_text(&views, &prefix));
             Ok(())
         }
+        Command::Browser { command } => match command {
+            BrowserCommand::Check {
+                url,
+                wait_selector,
+                wait_text,
+                expect_selector,
+                expect_text,
+                status,
+                viewport,
+                screenshot,
+                candidate,
+                dir,
+                timeout,
+                ignore_console,
+                allow_http,
+                json,
+            } => {
+                let viewport = match harpe_tui::browser::parse_viewport(&viewport) {
+                    Ok(viewport) => viewport,
+                    Err(reason) => {
+                        eprintln!("{reason}");
+                        std::process::exit(2);
+                    }
+                };
+                let url = match harpe_tui::browser::parse_url(&url, allow_http) {
+                    Ok(url) => url,
+                    Err(reason) => {
+                        eprintln!("{reason}");
+                        std::process::exit(2);
+                    }
+                };
+                if timeout == 0 {
+                    eprintln!("--timeout debe ser mayor que cero");
+                    std::process::exit(2);
+                }
+                let mut waits = Vec::new();
+                waits.extend(
+                    wait_selector
+                        .into_iter()
+                        .map(harpe_tui::browser::Wait::Selector),
+                );
+                waits.extend(wait_text.into_iter().map(harpe_tui::browser::Wait::Text));
+                let mut expects = Vec::new();
+                expects.extend(
+                    expect_selector
+                        .into_iter()
+                        .map(harpe_tui::browser::Expect::Selector),
+                );
+                expects.extend(
+                    expect_text
+                        .into_iter()
+                        .map(harpe_tui::browser::Expect::Text),
+                );
+                let options = harpe_tui::browser::CheckOptions {
+                    url,
+                    waits,
+                    expects,
+                    status,
+                    viewport,
+                    screenshot,
+                    candidate,
+                    dir,
+                    timeout: std::time::Duration::from_secs(timeout),
+                    ignore_console,
+                };
+                match harpe_tui::browser::check(options).await {
+                    harpe_tui::browser::Outcome::Unverifiable(reason) => {
+                        eprintln!("{reason}");
+                        std::process::exit(2);
+                    }
+                    harpe_tui::browser::Outcome::Checked(written) => {
+                        if let Some(warning) = harpe_tui::browser::stale_warning(
+                            written.evidence.candidate.as_deref(),
+                            written.evidence.stale,
+                        ) {
+                            eprintln!("aviso: {warning}");
+                        }
+                        if json {
+                            println!("{}", serde_json::to_string_pretty(&written.evidence)?);
+                        } else {
+                            println!(
+                                "{}  {}  {} ms",
+                                if written.evidence.ok { "ok" } else { "fallo" },
+                                written.evidence.final_url,
+                                written.evidence.duration_ms
+                            );
+                            if !written.evidence.title.is_empty() {
+                                println!("  título: {}", written.evidence.title);
+                            }
+                            println!(
+                                "  consola: {}  red: {}",
+                                written.evidence.console.len(),
+                                written.evidence.network.len()
+                            );
+                            for check in &written.evidence.checks {
+                                println!(
+                                    "  {} {}: {}",
+                                    check.kind,
+                                    check.value,
+                                    if check.ok { "ok" } else { "fallo" }
+                                );
+                            }
+                            for problem in &written.evidence.problems {
+                                println!("  - {problem}");
+                            }
+                            println!("  evidencia: {}", written.json.display());
+                            if let Some(png) = &written.png {
+                                println!("  screenshot: {}", png.display());
+                            }
+                        }
+                        std::process::exit(if written.evidence.ok { 0 } else { 1 });
+                    }
+                }
+            }
+            BrowserCommand::List { dir, json } => {
+                let (listed, warnings) = harpe_tui::browser::evidence::list(&dir);
+                for warning in warnings {
+                    eprintln!("aviso: {warning}");
+                }
+                if json {
+                    let mut items = Vec::new();
+                    for item in &listed {
+                        let mut value = serde_json::to_value(&item.evidence)?;
+                        if let Some(object) = value.as_object_mut() {
+                            object.insert(
+                                "path".to_owned(),
+                                serde_json::json!(item.path.display().to_string()),
+                            );
+                            if let Some(name) = &item.evidence.screenshot {
+                                object.insert(
+                                    "png".to_owned(),
+                                    serde_json::json!(item
+                                        .path
+                                        .with_file_name(name)
+                                        .display()
+                                        .to_string()),
+                                );
+                            }
+                        }
+                        items.push(value);
+                    }
+                    println!("{}", serde_json::to_string_pretty(&items)?);
+                } else if listed.is_empty() {
+                    println!("sin evidencia de browser");
+                } else {
+                    for item in &listed {
+                        let evidence = &item.evidence;
+                        let host = harpe_tui::browser::sanitize_network(&evidence.url).0;
+                        let candidate = evidence
+                            .candidate
+                            .as_deref()
+                            .map(|value| value.chars().take(8).collect::<String>())
+                            .filter(|value| !value.is_empty())
+                            .unwrap_or_else(|| "-".to_owned());
+                        println!(
+                            "{}  {}  {}  {}  {}  {}{}",
+                            evidence.at,
+                            host,
+                            if evidence.ok { "ok" } else { "fallo" },
+                            candidate,
+                            if evidence.stale { "stale" } else { "vigente" },
+                            item.path.display(),
+                            evidence
+                                .screenshot
+                                .as_deref()
+                                .map(|name| format!(
+                                    "  {}",
+                                    item.path.with_file_name(name).display()
+                                ))
+                                .unwrap_or_default()
+                        );
+                    }
+                }
+                Ok(())
+            }
+        },
         Command::Profile { dir, command } => match command {
             ProfileCommand::Show { panel } => {
                 let config = ProfileConfig::load(&dir)?;

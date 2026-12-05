@@ -56,14 +56,12 @@ uuid = { workspace = true }
 # base for the future PTY WebSocket (0.4) and CDP client (0.5), so the stack is
 # not thrown away. no default features to keep the tree small.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+# WebSocket client for the browser CDP engine (already in the lock via axum ws).
+tokio-tungstenite = "0.29"
+# Stream/sink combinators for the CDP WebSocket (already transitive).
+futures-util = "0.3"
 
 [dev-dependencies]
 # SHA-256 for the vendored asset integrity test (MIT OR Apache-2.0); already in
 # the workspace as a transitive dependency, only tests use it here.
 sha2 = "0.10"
-# WebSocket client used only by tests/serve_ws.rs (MIT). Same major as the
-# tungstenite that axum's `ws` feature brings in.
-tokio-tungstenite = "0.29"
-# `futures-util` is already transitive (tokio-tungstenite); tests need its
-# StreamExt/SinkExt. No runtime use.
-futures-util = "0.3"

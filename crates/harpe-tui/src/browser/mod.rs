@@ -1,0 +1,1179 @@
+//! `harpe browser check`: a headless Edge/Chrome driven by CDP.
+//!
+//! One browser per check, one temporary profile under `%TEMP%`, and one
+//! evidence file under `.harpe/evidence/browser/`. The engine does not know
+//! about the daemon or `serve`: a person or an agent runs this CLI directly.
+//! It never stores cookies, headers, bodies, query strings or fragments.
+
+pub mod cdp;
+pub mod evidence;
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use cdp::Cdp;
+use evidence::{
+    BrowserInfo, CheckRow, ConsoleRow, Evidence, NetworkRow, Viewport, MAX_CONSOLE, MAX_NETWORK,
+    MAX_TEXT,
+};
+
+pub const MAX_PROBLEMS: usize = 20;
+const DEVTOOLS_WAIT: Duration = Duration::from_secs(10);
+const PORT_POLL: Duration = Duration::from_millis(50);
+const WAIT_POLL: Duration = Duration::from_millis(100);
+const DRAIN: Duration = Duration::from_millis(120);
+
+/// The PID of the browser currently owned by this process. It is only used by
+/// the Ctrl+C watcher, which cannot borrow the `Child` held by the check.
+static BROWSER_PID: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Browser {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedUrl {
+    /// Original URL, kept only in memory for navigation.
+    pub navigate: String,
+    /// URL without query or fragment, the only form stored or printed.
+    pub clean: String,
+    pub scheme: String,
+    pub host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckOptions {
+    pub url: ParsedUrl,
+    pub waits: Vec<Wait>,
+    pub expects: Vec<Expect>,
+    pub status: Option<u16>,
+    pub viewport: Viewport,
+    pub screenshot: bool,
+    pub candidate: Option<String>,
+    pub dir: PathBuf,
+    pub timeout: Duration,
+    pub ignore_console: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wait {
+    Selector(String),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expect {
+    Selector(String),
+    Text(String),
+}
+
+/// A completed check. `evidence.ok` decides exit 0 vs 1; an `Err` from
+/// `check` is exit 2 because nothing could be verified.
+#[allow(clippy::large_enum_variant)]
+pub enum Outcome {
+    Checked(evidence::Written),
+    Unverifiable(String),
+}
+
+/// Discovery order from the design: explicit path, Edge, Chrome, PATH.
+pub fn find_browser() -> Result<Browser, String> {
+    if let Some(explicit) = std::env::var_os("HARPE_BROWSER") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Ok(browser_from_path(path));
+        }
+        return Err("navegador no encontrado: HARPE_BROWSER no existe".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        let candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ];
+        for candidate in candidates {
+            let path = PathBuf::from(candidate);
+            if path.is_file() {
+                return Ok(browser_from_path(path));
+            }
+        }
+    }
+    for name in ["msedge", "chrome", "chromium", "google-chrome"] {
+        if let Some(path) = find_in_path(name) {
+            return Ok(browser_from_path(path));
+        }
+    }
+    Err("navegador no encontrado".to_owned())
+}
+
+fn browser_from_path(path: PathBuf) -> Browser {
+    let name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("navegador")
+        .to_ascii_lowercase();
+    Browser { name, path }
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let extensions: Vec<String> = if cfg!(windows) {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".EXE;.CMD;.BAT".to_owned())
+            .split(';')
+            .map(|ext| ext.trim().trim_start_matches('.').to_owned())
+            .filter(|ext| !ext.is_empty())
+            .collect()
+    } else {
+        vec![String::new()]
+    };
+    for dir in std::env::split_paths(&path) {
+        for ext in &extensions {
+            let candidate = if ext.is_empty() {
+                dir.join(name)
+            } else {
+                dir.join(format!("{name}.{ext}"))
+            };
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// A launched browser and its temporary profile. Dropping it always kills the
+/// whole tree (Edge leaves children) and removes the profile best-effort.
+pub struct BrowserProcess {
+    child: Option<Child>,
+    profile: PathBuf,
+}
+
+impl BrowserProcess {
+    async fn launch(browser: &Browser, viewport: Viewport) -> Result<(Self, u16), String> {
+        let profile = std::env::temp_dir().join(format!("harpe-cdp-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&profile).map_err(|error| format!("perfil temporal: {error}"))?;
+        let mut command = Command::new(&browser.path);
+        command
+            .arg("--headless=new")
+            .arg("--remote-debugging-port=0")
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("--no-first-run")
+            .arg("--no-default-browser-check")
+            .arg("--disable-gpu")
+            .arg("--disable-extensions")
+            .arg("--disable-background-networking")
+            .arg("--disable-sync")
+            .arg("--disable-default-apps")
+            .arg("--mute-audio")
+            .arg("--hide-scrollbars")
+            .arg(format!("--window-size={},{}", viewport.w, viewport.h))
+            .arg("about:blank")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&profile);
+                return Err(format!("no se pudo lanzar el navegador: {error}"));
+            }
+        };
+        BROWSER_PID.store(child.id(), Ordering::Relaxed);
+        let active = profile.join("DevToolsActivePort");
+        let deadline = Instant::now() + DEVTOOLS_WAIT;
+        loop {
+            if let Ok(text) = fs::read_to_string(&active) {
+                if let Some((port, _ws)) = parse_devtools_port(&text) {
+                    return Ok((
+                        Self {
+                            child: Some(child),
+                            profile,
+                        },
+                        port,
+                    ));
+                }
+            }
+            if child.try_wait().ok().flatten().is_some() {
+                BROWSER_PID.store(0, Ordering::Relaxed);
+                let _ = fs::remove_dir_all(&profile);
+                return Err("el navegador terminó antes de abrir el CDP".to_owned());
+            }
+            if Instant::now() >= deadline {
+                kill_tree(&mut child);
+                BROWSER_PID.store(0, Ordering::Relaxed);
+                let _ = fs::remove_dir_all(&profile);
+                return Err("DevToolsActivePort no apareció".to_owned());
+            }
+            tokio::time::sleep(PORT_POLL).await;
+        }
+    }
+}
+
+impl Drop for BrowserProcess {
+    fn drop(&mut self) {
+        BROWSER_PID.store(0, Ordering::Relaxed);
+        if let Some(mut child) = self.child.take() {
+            kill_tree(&mut child);
+        }
+        let _ = fs::remove_dir_all(&self.profile);
+    }
+}
+
+/// First line: port. Second line: the browser WebSocket path. Both are needed
+/// before the CDP can be reached; a partially written file is retried.
+pub fn parse_devtools_port(text: &str) -> Option<(u16, String)> {
+    let mut lines = text.lines();
+    let port = lines.next()?.trim().parse::<u16>().ok()?;
+    let ws = lines.next()?.trim();
+    if !ws.starts_with('/') {
+        return None;
+    }
+    Some((port, ws.to_owned()))
+}
+
+fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let pid = child.id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn page_ws(port: u16) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))
+        .map_err(|error| format!("CDP HTTP: {error}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    stream
+        .write_all(
+            format!(
+                "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .map_err(|error| format!("CDP HTTP: {error}"))?;
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let split = raw
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4)
+        .ok_or_else(|| "CDP HTTP: respuesta incompleta".to_owned())?;
+    let value: Value =
+        serde_json::from_slice(&raw[split..]).map_err(|error| format!("CDP HTTP: JSON {error}"))?;
+    value
+        .as_array()
+        .and_then(|targets| {
+            targets
+                .iter()
+                .find(|target| target["type"] == "page")
+                .and_then(|target| target["webSocketDebuggerUrl"].as_str())
+        })
+        .map(str::to_owned)
+        .ok_or_else(|| "CDP: no hay page target".to_owned())
+}
+
+/// Only http/https; `http` outside loopback needs the explicit flag.
+pub fn parse_url(raw: &str, allow_http: bool) -> Result<ParsedUrl, String> {
+    if raw.is_empty() || raw.chars().any(char::is_control) || raw.chars().any(char::is_whitespace) {
+        return Err("URL inválida".to_owned());
+    }
+    let (scheme, rest) = raw
+        .split_once("://")
+        .ok_or_else(|| "URL inválida: falta el esquema".to_owned())?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("URL inválida: sólo http/https".to_owned());
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if authority.is_empty() {
+        return Err("URL inválida: host vacío".to_owned());
+    }
+    if authority.contains('@') {
+        return Err("URL inválida: credenciales no permitidas".to_owned());
+    }
+    let (host, _port) = split_host_port(authority)?;
+    let host = host.to_ascii_lowercase();
+    if scheme == "http" {
+        let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
+        if !loopback && !allow_http {
+            return Err("http fuera de loopback: usá --allow-http".to_owned());
+        }
+    }
+    let clean = clean_url(raw);
+    Ok(ParsedUrl {
+        navigate: raw.to_owned(),
+        clean,
+        scheme,
+        host,
+    })
+}
+
+fn split_host_port(authority: &str) -> Result<(String, Option<u16>), String> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
+            return Err("URL inválida: IPv6 sin cerrar".to_owned());
+        };
+        let port = if tail.is_empty() {
+            None
+        } else if let Some(port) = tail.strip_prefix(':') {
+            Some(parse_port(port)?)
+        } else {
+            return Err("URL inválida: autoridad".to_owned());
+        };
+        if host.is_empty() {
+            return Err("URL inválida: host vacío".to_owned());
+        }
+        return Ok((host.to_owned(), port));
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) => {
+            if host.contains(':') {
+                return Err("URL inválida: IPv6 necesita corchetes".to_owned());
+            }
+            if host.is_empty() {
+                return Err("URL inválida: host vacío".to_owned());
+            }
+            Ok((host.to_owned(), Some(parse_port(port)?)))
+        }
+        None => Ok((authority.to_owned(), None)),
+    }
+}
+
+fn parse_port(text: &str) -> Result<u16, String> {
+    let port: u16 = text
+        .parse()
+        .map_err(|_| "URL inválida: puerto no numérico".to_owned())?;
+    if port == 0 {
+        return Err("URL inválida: puerto".to_owned());
+    }
+    Ok(port)
+}
+
+/// Remove query, fragment and any userinfo before anything is stored or
+/// printed.
+pub fn clean_url(raw: &str) -> String {
+    let cut = raw.find(['?', '#']).unwrap_or(raw.len());
+    let clean = &raw[..cut];
+    if let Some((scheme, rest)) = clean.split_once("://") {
+        let end = rest.find('/').unwrap_or(rest.len());
+        let authority = &rest[..end];
+        if let Some((_, host)) = authority.rsplit_once('@') {
+            return format!("{scheme}://{host}{}", &rest[end..]);
+        }
+    }
+    clean.to_owned()
+}
+
+fn storable_url(url: &str) -> Option<String> {
+    let (scheme, _) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme == "http" || scheme == "https" {
+        Some(clean_url(url))
+    } else {
+        None
+    }
+}
+
+pub fn parse_viewport(text: &str) -> Result<Viewport, String> {
+    let index = text
+        .find(['x', 'X'])
+        .ok_or_else(|| "viewport inválido: usá WxH".to_owned())?;
+    let width: u32 = text[..index]
+        .parse()
+        .map_err(|_| "viewport inválido: ancho".to_owned())?;
+    let height: u32 = text[index + 1..]
+        .parse()
+        .map_err(|_| "viewport inválido: alto".to_owned())?;
+    if !(320..=3840).contains(&width) || !(240..=2160).contains(&height) {
+        return Err("viewport fuera de rango".to_owned());
+    }
+    Ok(Viewport {
+        w: width,
+        h: height,
+    })
+}
+
+fn project_root(dir: &Path) -> PathBuf {
+    let absolute = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(dir)
+    };
+    let is_harpe = absolute
+        .file_name()
+        .is_some_and(|name| name == std::ffi::OsStr::new(".harpe"));
+    if is_harpe {
+        absolute.parent().map(Path::to_path_buf).unwrap_or(absolute)
+    } else {
+        absolute
+    }
+}
+
+fn current_candidate(repo: &Path) -> Result<Option<String>, String> {
+    let paths = harpe_receipts::candidate_paths(repo, &[]).map_err(|error| format!("{error:#}"))?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    harpe_receipts::hash_paths(repo, &paths)
+        .map(Some)
+        .map_err(|error| format!("{error:#}"))
+}
+
+fn bounded_text(text: &str, max: usize) -> String {
+    let flat: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let mut short: String = flat.chars().take(max.saturating_sub(1)).collect();
+    short.push('…');
+    short
+}
+
+struct Collector {
+    console: Vec<ConsoleRow>,
+    network: Vec<NetworkRow>,
+    problems: Vec<String>,
+    methods: HashMap<String, String>,
+    urls: HashMap<String, String>,
+    main_status: Option<u16>,
+    final_url: Option<String>,
+    exceptions: bool,
+    console_error: bool,
+    network_failed: bool,
+    console_capped: bool,
+    network_capped: bool,
+}
+
+impl Collector {
+    fn new() -> Self {
+        Self {
+            console: Vec::new(),
+            network: Vec::new(),
+            problems: Vec::new(),
+            methods: HashMap::new(),
+            urls: HashMap::new(),
+            main_status: None,
+            final_url: None,
+            exceptions: false,
+            console_error: false,
+            network_failed: false,
+            console_capped: false,
+            network_capped: false,
+        }
+    }
+
+    fn problem(&mut self, text: String) {
+        if self.problems.len() < MAX_PROBLEMS {
+            self.problems.push(bounded_text(&text, 160));
+        }
+    }
+
+    fn handle(&mut self, event: &Value, ignore_console: bool) {
+        let method = event["method"].as_str().unwrap_or("");
+        let params = &event["params"];
+        match method {
+            "Runtime.consoleAPICalled" => {
+                let kind = params["type"].as_str().unwrap_or("log").to_owned();
+                let text = console_text(&params["args"]);
+                if self.console.len() < MAX_CONSOLE {
+                    self.console.push(ConsoleRow {
+                        kind: kind.clone(),
+                        text: text.clone(),
+                    });
+                    if kind == "error" && !ignore_console && !mentions_favicon(&text) {
+                        self.console_error = true;
+                        self.problem(format!("console.error: {text}"));
+                    }
+                } else if !self.console_capped {
+                    self.console_capped = true;
+                    self.problem("consola truncada a 50 entradas".to_owned());
+                }
+            }
+            "Runtime.exceptionThrown" => {
+                let details = &params["exceptionDetails"];
+                let text = details["exception"]["description"]
+                    .as_str()
+                    .or_else(|| details["text"].as_str())
+                    .unwrap_or("excepción");
+                self.exceptions = true;
+                self.problem(format!("excepción: {}", bounded_text(text, MAX_TEXT)));
+                if self.console.len() < MAX_CONSOLE {
+                    self.console.push(ConsoleRow {
+                        kind: "exception".to_owned(),
+                        text: bounded_text(text, MAX_TEXT),
+                    });
+                }
+            }
+            "Log.entryAdded" => {
+                let entry = &params["entry"];
+                let level = entry["level"].as_str().unwrap_or("info");
+                let text = entry["text"].as_str().unwrap_or("");
+                if self.console.len() < MAX_CONSOLE {
+                    self.console.push(ConsoleRow {
+                        kind: format!("log:{level}"),
+                        text: bounded_text(text, MAX_TEXT),
+                    });
+                }
+            }
+            "Network.requestWillBeSent" => {
+                let id = params["requestId"].as_str().unwrap_or("");
+                let verb = params["request"]["method"].as_str().unwrap_or("GET");
+                let url = params["request"]["url"].as_str().unwrap_or("");
+                self.methods.insert(id.to_owned(), verb.to_owned());
+                self.urls.insert(id.to_owned(), url.to_owned());
+            }
+            "Network.responseReceived" => {
+                let response = &params["response"];
+                let url = response["url"].as_str().unwrap_or("");
+                let status = response["status"].as_u64().unwrap_or(0) as u16;
+                let id = params["requestId"].as_str().unwrap_or("");
+                let verb = self.methods.remove(id).unwrap_or_else(|| "GET".to_owned());
+                self.urls.remove(id);
+                let (host, path) = sanitize_network(url);
+                push_network(
+                    self,
+                    NetworkRow {
+                        method: verb,
+                        status,
+                        host,
+                        path,
+                    },
+                );
+                if status >= 400 && !is_favicon(url) {
+                    self.network_failed = true;
+                    self.problem(format!(
+                        "red {status} {}",
+                        bounded_text(&clean_url(url), MAX_TEXT)
+                    ));
+                }
+                if params["type"].as_str() == Some("Document") {
+                    self.main_status = Some(status);
+                    self.final_url = Some(url.to_owned());
+                }
+            }
+            "Network.loadingFailed" => {
+                let id = params["requestId"].as_str().unwrap_or("");
+                let url = self.urls.remove(id).unwrap_or_default();
+                let error = params["errorText"].as_str().unwrap_or("");
+                if error != "net::ERR_ABORTED" && !is_favicon(&url) {
+                    self.network_failed = true;
+                    self.problem(format!("red: {}", bounded_text(error, MAX_TEXT)));
+                }
+                let verb = self.methods.remove(id).unwrap_or_else(|| "GET".to_owned());
+                let (host, path) = sanitize_network(&url);
+                push_network(
+                    self,
+                    NetworkRow {
+                        method: verb,
+                        status: 0,
+                        host,
+                        path,
+                    },
+                );
+            }
+            "Page.frameNavigated" => {
+                let frame = &params["frame"];
+                if frame["parentId"].is_null() {
+                    if let Some(url) = frame["url"].as_str() {
+                        self.final_url = Some(url.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_network(collector: &mut Collector, row: NetworkRow) {
+    if collector.network.len() < MAX_NETWORK {
+        collector.network.push(row);
+    } else if !collector.network_capped {
+        collector.network_capped = true;
+        collector.problem("red truncada a 50 entradas".to_owned());
+    }
+}
+
+fn console_text(args: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(items) = args.as_array() {
+        for item in items {
+            if let Some(text) = item["value"].as_str() {
+                parts.push(text.to_owned());
+            } else if let Some(text) = item["description"].as_str() {
+                parts.push(text.to_owned());
+            } else if let Some(value) = item["value"].as_f64() {
+                parts.push(value.to_string());
+            }
+        }
+    }
+    bounded_text(&parts.join(" "), MAX_TEXT)
+}
+
+fn url_path(url: &str) -> &str {
+    let clean = url.split(['?', '#']).next().unwrap_or("");
+    let rest = clean
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(clean);
+    match rest.find('/') {
+        Some(index) => &rest[index..],
+        None => "/",
+    }
+}
+
+/// The browser asks for `/favicon.ico` on almost every page and most pages do
+/// not declare one. Its 404 is noise, not a failure of the page under test.
+pub fn is_favicon(url: &str) -> bool {
+    url_path(url).eq_ignore_ascii_case("/favicon.ico")
+}
+
+fn mentions_favicon(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("favicon.ico")
+}
+
+/// Keep only method, status, host and path. Query, fragment, headers, cookies
+/// and bodies never leave this function.
+pub fn sanitize_network(url: &str) -> (String, String) {
+    let without_fragment = url.split('#').next().unwrap_or("");
+    let without_query = without_fragment.split('?').next().unwrap_or("");
+    let Some((scheme, rest)) = without_query.split_once("://") else {
+        // `data:` is a body in the URL; keep only the scheme.
+        let scheme = without_query.split(':').next().unwrap_or("");
+        return (bounded_text(scheme, 120), "/".to_owned());
+    };
+    if scheme != "http" && scheme != "https" {
+        return (bounded_text(scheme, 120), "/".to_owned());
+    }
+    let end = rest.find('/').unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let path = if end < rest.len() { &rest[end..] } else { "/" };
+    let host = authority
+        .split('@')
+        .next_back()
+        .unwrap_or(authority)
+        .to_owned();
+    let host = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(rest).to_owned()
+    } else {
+        host.split(':').next().unwrap_or(&host).to_owned()
+    };
+    (bounded_text(&host, 120), bounded_text(path, 160))
+}
+
+async fn evaluate(cdp: &mut Cdp, expression: String, timeout: Duration) -> Result<Value, String> {
+    let result = cdp
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": expression, "returnByValue": true, "awaitPromise": false }),
+            timeout,
+        )
+        .await?;
+    Ok(result["result"]["value"].clone())
+}
+
+fn selector_expression(selector: &str) -> String {
+    let quoted = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_owned());
+    format!("document.querySelector({quoted}) !== null")
+}
+
+fn text_expression(text: &str) -> String {
+    let quoted = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned());
+    format!("document.body && document.body.innerText.includes({quoted})")
+}
+
+async fn wait_for(cdp: &mut Cdp, expression: String, deadline: Instant) -> Result<bool, String> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(false);
+        }
+        let value = evaluate(
+            cdp,
+            expression.clone(),
+            remaining.min(Duration::from_secs(3)),
+        )
+        .await?;
+        if value.as_bool() == Some(true) {
+            return Ok(true);
+        }
+        tokio::time::sleep(WAIT_POLL).await;
+    }
+}
+
+fn parse_version(product: &str) -> String {
+    product
+        .split_once('/')
+        .map(|(_, version)| version.to_owned())
+        .unwrap_or_else(|| product.to_owned())
+}
+
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let mut output = Vec::with_capacity(text.len() * 3 / 4);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => u32::from(byte - b'A'),
+            b'a'..=b'z' => u32::from(byte - b'a') + 26,
+            b'0'..=b'9' => u32::from(byte - b'0') + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => continue,
+        };
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    Some(output)
+}
+
+/// Run one check. Infrastructure failures return `Unverifiable` (exit 2);
+/// page/console/network/expectation failures produce evidence with `ok:false`
+/// (exit 1).
+pub async fn check(options: CheckOptions) -> Outcome {
+    let started = Instant::now();
+    let deadline = started + options.timeout;
+    // Ctrl+C must not leave a headless browser behind. The watcher only knows
+    // the PID, because the check owns the `Child`.
+    tokio::spawn(async {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let pid = BROWSER_PID.load(Ordering::Relaxed);
+            if pid != 0 {
+                kill_pid(pid);
+            }
+            std::process::exit(130);
+        }
+    });
+    let browser = match find_browser() {
+        Ok(browser) => browser,
+        Err(reason) => return Outcome::Unverifiable(reason),
+    };
+    let repo = project_root(&options.dir);
+    let stale = match &options.candidate {
+        Some(given) => match current_candidate(&repo) {
+            Ok(Some(actual)) if actual == *given => false,
+            Ok(Some(_)) => true,
+            Ok(None) => true,
+            Err(_) => true,
+        },
+        None => false,
+    };
+    let (process, port) = match BrowserProcess::launch(&browser, options.viewport).await {
+        Ok(launched) => launched,
+        Err(reason) => return Outcome::Unverifiable(reason),
+    };
+    let ws = match page_ws(port) {
+        Ok(ws) => ws,
+        Err(reason) => {
+            drop(process);
+            return Outcome::Unverifiable(reason);
+        }
+    };
+    let mut cdp = match Cdp::connect(&ws).await {
+        Ok(cdp) => cdp,
+        Err(reason) => {
+            drop(process);
+            return Outcome::Unverifiable(reason);
+        }
+    };
+    let mut collector = Collector::new();
+    let mut loaded = false;
+    let mut checks: Vec<CheckRow> = Vec::new();
+    let mut screenshot: Option<Vec<u8>> = None;
+
+    let setup = async {
+        for domain in [
+            "Page.enable",
+            "Runtime.enable",
+            "Log.enable",
+            "Network.enable",
+        ] {
+            cdp.call(domain, json!({}), Duration::from_secs(5)).await?;
+        }
+        cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({
+                "width": options.viewport.w,
+                "height": options.viewport.h,
+                "deviceScaleFactor": 1,
+                "mobile": false,
+            }),
+            Duration::from_secs(5),
+        )
+        .await?;
+        cdp.call(
+            "Page.navigate",
+            json!({ "url": options.url.navigate }),
+            Duration::from_secs(10),
+        )
+        .await
+    }
+    .await;
+    match setup {
+        Ok(result) => {
+            if let Some(error) = result["errorText"].as_str().filter(|text| !text.is_empty()) {
+                collector.problem(format!("carga: {error}"));
+            } else {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match cdp
+                    .wait_event(
+                        "Page.loadEventFired",
+                        remaining.min(Duration::from_secs(30)),
+                    )
+                    .await
+                {
+                    Ok(_) => loaded = true,
+                    Err(error) => collector.problem(format!("carga: {error}")),
+                }
+            }
+        }
+        Err(error) => {
+            collector.problem(format!("CDP: {error}"));
+        }
+    }
+    for event in cdp.take_events() {
+        collector.handle(&event, options.ignore_console);
+    }
+
+    // Optional waits: polling an expression, never injecting a script.
+    for wait in &options.waits {
+        let (kind, value, expression) = match wait {
+            Wait::Selector(selector) => (
+                "wait-selector",
+                selector.clone(),
+                selector_expression(selector),
+            ),
+            Wait::Text(text) => ("wait-text", text.clone(), text_expression(text)),
+        };
+        let ok = match wait_for(&mut cdp, expression, deadline).await {
+            Ok(ok) => ok,
+            Err(error) => {
+                collector.problem(format!("{kind}: {error}"));
+                false
+            }
+        };
+        checks.push(CheckRow {
+            kind: kind.to_owned(),
+            value: bounded_text(&value, MAX_TEXT),
+            ok,
+        });
+        if !ok {
+            collector.problem(format!(
+                "{kind}: no apareció '{}'",
+                bounded_text(&value, 80)
+            ));
+        }
+    }
+    cdp.drain(DRAIN).await;
+    for event in cdp.take_events() {
+        collector.handle(&event, options.ignore_console);
+    }
+
+    // Expectations evaluated at the end, once the document is stable.
+    for expect in &options.expects {
+        match expect {
+            Expect::Selector(selector) => {
+                let ok = evaluate(
+                    &mut cdp,
+                    selector_expression(selector),
+                    Duration::from_secs(3),
+                )
+                .await
+                .ok()
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+                checks.push(CheckRow {
+                    kind: "selector".to_owned(),
+                    value: bounded_text(selector, MAX_TEXT),
+                    ok,
+                });
+                if !ok {
+                    collector.problem(format!("selector ausente: {}", bounded_text(selector, 80)));
+                }
+            }
+            Expect::Text(text) => {
+                let ok = evaluate(&mut cdp, text_expression(text), Duration::from_secs(3))
+                    .await
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                checks.push(CheckRow {
+                    kind: "text".to_owned(),
+                    value: bounded_text(text, MAX_TEXT),
+                    ok,
+                });
+                if !ok {
+                    collector.problem(format!("texto ausente: {}", bounded_text(text, 80)));
+                }
+            }
+        }
+    }
+    if let Some(status) = options.status {
+        let ok = collector.main_status == Some(status);
+        checks.push(CheckRow {
+            kind: "status".to_owned(),
+            value: status.to_string(),
+            ok,
+        });
+    }
+
+    if options.screenshot {
+        match cdp
+            .call(
+                "Page.captureScreenshot",
+                json!({ "format": "png", "fromSurface": true }),
+                Duration::from_secs(10),
+            )
+            .await
+        {
+            Ok(result) => {
+                if let Some(data) = result["data"].as_str() {
+                    screenshot = decode_base64(data);
+                }
+                if screenshot.is_none() {
+                    collector.problem("screenshot no disponible".to_owned());
+                }
+            }
+            Err(error) => collector.problem(format!("screenshot: {error}")),
+        }
+    }
+
+    let title = evaluate(
+        &mut cdp,
+        "document.title".to_owned(),
+        Duration::from_secs(3),
+    )
+    .await
+    .ok()
+    .and_then(|value| value.as_str().map(str::to_owned))
+    .unwrap_or_default();
+    let final_href = evaluate(&mut cdp, "location.href".to_owned(), Duration::from_secs(3))
+        .await
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let final_url = final_href
+        .as_deref()
+        .and_then(storable_url)
+        .or_else(|| collector.final_url.as_deref().and_then(storable_url))
+        .unwrap_or_else(|| options.url.clean.clone());
+
+    cdp.drain(DRAIN).await;
+    for event in cdp.take_events() {
+        collector.handle(&event, options.ignore_console);
+    }
+
+    let version = cdp
+        .call("Browser.getVersion", json!({}), Duration::from_secs(3))
+        .await
+        .ok()
+        .and_then(|value| value["product"].as_str().map(parse_version))
+        .unwrap_or_else(|| "desconocida".to_owned());
+    let _ = cdp
+        .call(
+            "Browser.setDownloadBehavior",
+            json!({ "behavior": "deny", "eventsEnabled": false }),
+            Duration::from_secs(2),
+        )
+        .await;
+    let _ = cdp
+        .call("Browser.close", json!({}), Duration::from_secs(2))
+        .await;
+    cdp.close().await;
+    drop(process);
+
+    let expectations_ok = checks.iter().all(|check| check.ok);
+    let status_ok = options
+        .status
+        .is_none_or(|status| collector.main_status == Some(status));
+    if !status_ok {
+        collector.problem(format!(
+            "status: se esperaba {}, llegó {}",
+            options.status.unwrap_or(0),
+            collector
+                .main_status
+                .map_or_else(|| "ninguno".to_owned(), |value| value.to_string())
+        ));
+    }
+    let console_ok = options.ignore_console || !collector.console_error;
+    let network_ok = !collector.network_failed;
+    let ok =
+        loaded && !collector.exceptions && console_ok && network_ok && expectations_ok && status_ok;
+    if !loaded {
+        collector.problem("carga: no se recibió loadEventFired".to_owned());
+    }
+    let evidence = Evidence {
+        schema: evidence::SCHEMA.to_owned(),
+        at: evidence::now_parts().0,
+        url: options.url.clean.clone(),
+        final_url,
+        title: bounded_text(&title, MAX_TEXT),
+        viewport: options.viewport,
+        browser: BrowserInfo {
+            name: browser.name.clone(),
+            version,
+        },
+        candidate: options.candidate.clone(),
+        stale,
+        ok,
+        duration_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+        checks,
+        console: collector.console,
+        network: collector.network,
+        screenshot: None,
+        ignored_console: options.ignore_console,
+        problems: collector.problems,
+    };
+    match evidence.write(&options.dir, &repo, screenshot.as_deref()) {
+        Ok(written) => Outcome::Checked(written),
+        Err(reason) => Outcome::Unverifiable(format!("no se pudo guardar la evidencia: {reason}")),
+    }
+}
+
+/// The stale warning shown in text mode and on stderr in JSON mode.
+pub fn stale_warning(candidate: Option<&str>, stale: bool) -> Option<String> {
+    if !stale {
+        return None;
+    }
+    let id8 = candidate
+        .map(|candidate| candidate.chars().take(8).collect::<String>())
+        .unwrap_or_default();
+    Some(if id8.is_empty() {
+        "el repo no tiene candidato; la evidencia queda stale".to_owned()
+    } else {
+        format!("el candidato {id8} no coincide; la evidencia queda stale")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devtools_active_port_needs_both_lines() {
+        assert_eq!(
+            parse_devtools_port("9222\n/devtools/browser/abc\n"),
+            Some((9222, "/devtools/browser/abc".to_owned()))
+        );
+        assert_eq!(parse_devtools_port("9222\n"), None);
+        assert_eq!(parse_devtools_port("no\n/devtools/browser/abc"), None);
+        assert_eq!(parse_devtools_port(""), None);
+    }
+
+    #[test]
+    fn urls_are_restricted_and_cleaned() {
+        assert!(parse_url("http://127.0.0.1:8080/a?b=1#c", false).is_ok());
+        assert_eq!(
+            parse_url("http://127.0.0.1:8080/a?b=1#c", false)
+                .unwrap()
+                .clean,
+            "http://127.0.0.1:8080/a"
+        );
+        assert!(parse_url("http://example.com/", false).is_err());
+        assert!(parse_url("http://example.com/", true).is_ok());
+        assert!(parse_url("file:///etc/passwd", true).is_err());
+        assert!(parse_url("data:text/html,x", true).is_err());
+        assert!(parse_url("about:blank", true).is_err());
+        assert!(parse_url("ftp://example.com/", true).is_err());
+        assert!(parse_url("javascript:alert(1)", true).is_err());
+        assert!(parse_url("http://user@host/", true).is_err());
+        assert!(parse_url("http://[::1]:8080/", false).is_ok());
+        assert!(parse_url("http://host:no/", true).is_err());
+        assert_eq!(
+            clean_url("http://user:pass@example.com/a?b=1#c"),
+            "http://example.com/a"
+        );
+    }
+
+    #[test]
+    fn stale_warning_names_the_candidate_or_the_missing_one() {
+        assert!(stale_warning(Some("abcdef1234567890"), true)
+            .unwrap()
+            .contains("abcdef12"));
+        assert!(stale_warning(None, true)
+            .unwrap()
+            .contains("no tiene candidato"));
+        assert!(stale_warning(Some("abcdef12"), false).is_none());
+    }
+
+    #[test]
+    fn viewport_is_bounded() {
+        let viewport = parse_viewport("1280x800").expect("viewport");
+        assert_eq!((viewport.w, viewport.h), (1280, 800));
+        assert!(parse_viewport("100x800").is_err());
+        assert!(parse_viewport("1280-800").is_err());
+    }
+
+    #[test]
+    fn network_rows_drop_query_fragment_and_credentials() {
+        let (host, path) = sanitize_network("http://user:pass@example.com:8080/a/b?c=1#d");
+        assert_eq!(host, "example.com");
+        assert_eq!(path, "/a/b");
+        let (_, path) = sanitize_network("http://example.com?x=1");
+        assert_eq!(path, "/");
+    }
+
+    #[test]
+    fn favicon_responses_are_identified_without_ignoring_other_assets() {
+        assert!(is_favicon("http://127.0.0.1:1/favicon.ico?x=1"));
+        assert!(is_favicon("http://127.0.0.1:1/FAVICON.ICO"));
+        assert!(!is_favicon("http://127.0.0.1:1/missing.png"));
+        assert!(!is_favicon("http://127.0.0.1:1/icons/favicon.ico"));
+    }
+
+    #[test]
+    fn base64_round_trip_for_the_screenshot() {
+        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+    }
+}
