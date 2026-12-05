@@ -4,7 +4,9 @@ Recorrido corto para pasar de un repo recién clonado a delegar un trabajo real
 desde el mux. Son ocho pasos; los cinco primeros son el camino mínimo.
 
 Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.2.0`
-está preparada, pero no se publican binarios: se compila desde el código.
+está preparada, pero no se publican binarios: se compila desde el código. El zip
+precompilado de Windows y su `.sha256` llegan con D1; verificalos con
+`Get-FileHash`. Compilar desde el código sigue siendo el camino verificado.
 
 ## 1. Antes de empezar
 

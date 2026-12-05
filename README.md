@@ -34,6 +34,28 @@ Versión `v0.2.0` (2026-12-03), preparada y sin publicar: ver el [CHANGELOG](CHA
 
 [Guía de inicio](docs/guia-inicio.md)
 
+### Instalar el paquete Windows (sin compilar)
+
+Cuando D1 publique la 0.2.0, descargá `harpe-v0.2.0-windows-x86_64.zip` y su
+`.sha256` desde el release. Hoy el zip sólo existe en `target/package` hasta que
+se publique.
+
+```powershell
+Get-FileHash .\harpe-v0.2.0-windows-x86_64.zip -Algorithm SHA256
+# comparar con la línea del .sha256
+Expand-Archive .\harpe-v0.2.0-windows-x86_64.zip -DestinationPath .
+cd .\harpe-v0.2.0-windows-x86_64
+.\harpe.exe --version   # harpe 0.2.0
+```
+
+El zip es portable y no requiere administrador; no instala servicios. Opcional:
+agregá la carpeta al PATH del usuario para ejecutar `harpe` desde cualquier
+terminal. Windows puede mostrar SmartScreen porque el binario no está firmado:
+el checksum protege la integridad, no la autenticidad. Los datos van a `.harpe/`
+del proyecto y el daemon corre por usuario. Para desinstalar, borrá la carpeta.
+Para compilar desde el repo, seguí el resto de esta sección. Ver
+`docs/decisions/0154`.
+
 En una terminal, iniciar el daemon; en otra, crear una sesión y adjuntar:
 
 ```powershell
