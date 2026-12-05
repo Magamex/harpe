@@ -68,14 +68,32 @@ No es "otro Orca": es el lugar donde el trabajo se **verifica** y se **recorre c
 6. **Remoto/móvil después.** La UI web ya se puede abrir en LAN; auth/TLS/SSH y cliente móvil son una fase con segunda máquina.
 7. **Distribución.** Un exe con la UI embebida; zip/checksums ahora, instalador/firma/auto-update en 1.0; Tauri si hace falta una ventana nativa.
 
+## Los cuatro pilares
+
+La herramienta es una sola, pero se construye por pilares. La terminal es la base; el flujo y la evidencia son la cuña; el navegador y los bots son las herramientas que la diferencian.
+
+1. **Terminal.** xterm.js sobre el PTY existente, con scrollback, selección, resize y mouse. Encima: **comandos guardados** (snippets con variables), historial y acciones por panel. No se promete el modelo de "bloques" de Warp en 1.0: primero snippets e historial; bloques sólo si se valida que aportan.
+2. **Workflow configurable.** Un archivo por proyecto declara etapas, roles, gates y acciones; ODD/RDD son el default. El motor sigue siendo determinista y sin modelo. La UI permite ver y editar el flujo, no ejecutarlo solo.
+3. **Bots con rol.** Perfiles con nombre, rol (planner, implementer, reviewer, browser-tester), proveedor/modelo, worktree, memoria y agenda. Primero locales; conectores (Slack/GitHub/Linear) después. Un bot es una sesión + rol + workflow, no un modelo nuevo.
+4. **Verificación web.** Perfil dedicado de Chrome/Edge por CDP, con navegación, consola, red, selectores y screenshots. Un bot browser-tester lo usa; la evidencia queda atada al candidato. Harpe no llama al modelo.
+
+## Configuración: una interfaz, varios archivos
+
+"No configurar todo en un solo JSON gigante" es una decisión, no una carencia. La UI de configuración edita archivos por dominio, todos locales al proyecto:
+
+- `.harpe/profile.json` (flujo, ya existe), `.harpe/providers.json` (proveedores y roles), `.harpe/review.json` y `.harpe/checks.json` (revisión), `.harpe/mux-layout.json` (layout).
+- Nuevos: `.harpe/workflow.json` (etapas/gates), `.harpe/bots.json` (perfiles), `.harpe/commands.json` (snippets).
+- La UI muestra secciones y guarda con el guard, backup y escritura atómica; sin configuración global ni secretos. Un `harpe config` read-only puede validar y explicar lo mismo desde la CLI.
+- Todo archivo nuevo es opcional y tiene default; un archivo inválido se informa, no rompe el arranque.
+
 ## Roadmap propuesto (0.3 → 1.0)
 
 | Versión | Foco | Primera pieza | Criterio de salida |
 |---|---|---|---|
-| 0.3 | **Shell web read-only** | `harpe serve` con token local y dashboard de sesiones/tabs/estado/flujo/bandeja/diff | Abre en el navegador, no escribe, no requiere JS framework; tests HTTP |
-| 0.4 | **Terminal web + comandos** | xterm.js + WebSocket al PTY; snippets de comandos | Se puede trabajar en un panel desde el navegador; resize/keys/scroll |
-| 0.5 | **Verificación web** | Perfil Chrome/Edge + CDP; checks de consola/red/selector/screenshot; herramienta para el agente | Un agente navega y verifica una página; evidencia en el cockpit |
-| 0.6 | **Bots y workflow configurable** | Perfiles de bot/rol/agenda; `workflow.json` con etapas/gates; ODD/RDD default | Un bot planner/reviewer/browser-tester corre su flujo |
+| 0.3 | **Shell web read-only** | `harpe serve` con token y dashboard de sesiones/estado/flujo/bandeja | Abre en el navegador, no escribe, sin JS framework; tests HTTP |
+| 0.4 | **Terminal web + comandos** | xterm.js + WebSocket al PTY; snippets e historial; editar proveedores/modelos locales | Se trabaja en un panel desde el navegador; snippets se guardan y ejecutan |
+| 0.5 | **Centro de configuración + bots** | Secciones para workflow, bots/roles y comandos; `workflow.json`/`bots.json`; ODD/RDD default | Un planner/reviewer local corre su rol; el flujo se edita desde la UI |
+| 0.6 | **Verificación web** | Perfil Chrome/Edge + CDP; consola/red/selector/screenshot; herramienta para el bot browser-tester | Un bot navega y verifica una página; la evidencia queda en el cockpit |
 | 0.7 | **Remoto/móvil** | Auth/TLS/SSH, host/cliente, UI móvil | Otra máquina se conecta y trabaja |
 | 1.0 | **Distribución y confianza** | Instalador firmado, auto-update, soak, auditoría | Windows primero; mac/Linux verificados |
 
@@ -88,11 +106,12 @@ No es "otro Orca": es el lugar donde el trabajo se **verifica** y se **recorre c
 
 ## Decisiones que dependen del dueño
 
-1. **Shell**: UI web local (recomendada), Tauri/escritorio, o seguir TUI.
+1. **Shell**: UI web local (elegida); Tauri queda como envoltorio posterior.
 2. **Navegador**: CDP nativo (sin dependencias) o Playwright (más simple, más peso).
 3. **Bots**: roles locales primero, o conectores (Slack/GitHub/Linear) desde el inicio.
 4. **Remoto**: SSH o TLS, y qué segunda máquina.
 5. **Distribución**: zip portable ahora, instalador/firma en 1.0.
+6. **Orden**: terminal primero (0.4) y configuración/bots (0.5), o navegador antes (0.6). La propuesta pone la terminal y la configuración antes porque son el uso diario; el navegador necesita un bot que lo maneje.
 
 ## Primer slice propuesto
 
