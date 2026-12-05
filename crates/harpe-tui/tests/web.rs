@@ -301,7 +301,7 @@ fn the_serialized_state_has_no_paths_endpoints_or_commands() {
         "127.0.0.1",
         "C:\\",
         "/home/",
-        "command",
+        "\"command\"",
     ] {
         assert!(!text.contains(forbidden), "{forbidden}: {text}");
     }

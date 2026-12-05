@@ -154,6 +154,10 @@ impl Harness {
         )
     }
 
+    fn harpe_dir(&self) -> PathBuf {
+        self._dir.path.join(".harpe")
+    }
+
     fn stop(&mut self) {
         if let Some(mut child) = self.serve.take() {
             let _ = child.kill();
@@ -239,6 +243,133 @@ async fn output_contains(
             if String::from_utf8_lossy(&bytes).contains(needle) {
                 return true;
             }
+        }
+    }
+}
+
+#[test]
+fn a_saved_command_runs_and_a_bad_one_keeps_the_socket() {
+    let mut harness = Harness::start("command", &["--allow-input"]);
+    fs::write(
+        harness.harpe_dir().join("commands.json"),
+        r#"{
+            "schema": "harpe-commands/v1",
+            "commands": [
+                {"id":"hola","name":"Hola","command":"echo CMDOK","description":"","variables":[]},
+                {"id":"ver","name":"Ver","command":"echo {x}","description":"","variables":[{"name":"x","required":true,"default":""}]}
+            ]
+        }"#,
+    )
+    .expect("commands");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let mut socket = connect(&harness.url()).await;
+        socket
+            .send(Message::Text(
+                serde_json::json!({"type":"command","id":"hola","vars":{}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .expect("command");
+        assert!(
+            output_contains(&mut socket, "CMDOK", Duration::from_secs(10)).await,
+            "command output"
+        );
+
+        socket
+            .send(Message::Text(
+                serde_json::json!({"type":"command","id":"ver","vars":{}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .expect("missing variable");
+        let frame = next_event_named(&mut socket, "command-error", Duration::from_secs(5)).await;
+        assert_eq!(frame["event"], "command-error", "{frame}");
+
+        socket
+            .send(Message::Text(
+                serde_json::json!({"type":"command","id":"nope","vars":{}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .expect("unknown");
+        let frame = next_event_named(&mut socket, "command-error", Duration::from_secs(5)).await;
+        assert_eq!(frame["event"], "command-error", "{frame}");
+
+        socket
+            .send(Message::Text(
+                serde_json::json!({"type":"input","data":b64_encode(b"echo SIGUE\r")})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .expect("still alive");
+        assert!(
+            output_contains(&mut socket, "SIGUE", Duration::from_secs(10)).await,
+            "socket stayed open"
+        );
+        let _ = socket.close(None).await;
+    });
+    harness.stop();
+}
+
+#[test]
+fn a_command_without_allow_input_closes_read_only() {
+    let mut harness = Harness::start("command-ro", &[]);
+    fs::write(
+        harness.harpe_dir().join("commands.json"),
+        r#"{"schema":"harpe-commands/v1","commands":[{"id":"hola","name":"Hola","command":"echo CMDOK","description":"","variables":[]}]}"#,
+    )
+    .expect("commands");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let mut socket = connect(&harness.url()).await;
+        socket
+            .send(Message::Text(
+                serde_json::json!({"type":"command","id":"hola","vars":{}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .expect("command");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Ok(Some(Ok(message))) = tokio::time::timeout(left, socket.next()).await else {
+                panic!("no close frame");
+            };
+            if let Message::Close(Some(frame)) = message {
+                assert_eq!(u16::from(frame.code), 1008);
+                assert_eq!(frame.reason.as_str(), "read-only");
+                return;
+            }
+        }
+    });
+    harness.stop();
+}
+
+async fn next_event_named(
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    name: &str,
+    limit: Duration,
+) -> serde_json::Value {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(left, socket.next()).await
+        else {
+            return serde_json::json!({"event": "timeout"});
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if value.get("event").and_then(|event| event.as_str()) == Some(name) {
+            return value;
         }
     }
 }

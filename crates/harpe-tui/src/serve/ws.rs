@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
@@ -184,6 +185,10 @@ pub fn resolve_panel_token(
 pub enum Frame {
     Input(String),
     Resize(u16, u16),
+    Command {
+        id: String,
+        vars: std::collections::HashMap<String, String>,
+    },
     Detach,
     Ignore,
 }
@@ -206,6 +211,27 @@ pub fn parse_frame(text: &str) -> Frame {
             let cols = value.get("cols").and_then(Value::as_u64).unwrap_or(0);
             let rows = value.get("rows").and_then(Value::as_u64).unwrap_or(0);
             Frame::Resize(clamp_size(cols), clamp_size(rows))
+        }
+        "command" => {
+            let Some(id) = value.get("id").and_then(Value::as_str) else {
+                return Frame::Ignore;
+            };
+            if id.is_empty() {
+                return Frame::Ignore;
+            }
+            let mut vars = std::collections::HashMap::new();
+            if let Some(object) = value.get("vars").and_then(Value::as_object) {
+                for (key, value) in object {
+                    let Some(value) = value.as_str() else {
+                        return Frame::Ignore;
+                    };
+                    vars.insert(key.clone(), value.to_owned());
+                }
+            }
+            Frame::Command {
+                id: id.to_owned(),
+                vars,
+            }
         }
         "detach" => Frame::Detach,
         _ => Frame::Ignore,
@@ -333,6 +359,47 @@ async fn run_socket(app: Arc<App>, mut socket: WebSocket, id: String, permit: Pe
                                 let _ = client
                                     .send_event(json!({"event": "input", "data": data}))
                                     .await;
+                            }
+                            Frame::Command { id, vars } => {
+                                if !app.allow_input {
+                                    close(&mut socket, 1008, "read-only").await;
+                                    break;
+                                }
+                                let rendered = crate::commands::load(&app.dir).and_then(|doc| {
+                                    let command = doc
+                                        .commands
+                                        .iter()
+                                        .find(|command| command.id == id)
+                                        .with_context(|| format!("no existe el comando {id}"))?;
+                                    crate::commands::render(command, &vars)
+                                });
+                                match rendered {
+                                    Ok(text) => {
+                                        let mut text = text;
+                                        text.push('\r');
+                                        let data =
+                                            harpe_pty::recording::b64_encode(text.as_bytes());
+                                        let _ = client
+                                            .send_event(json!({"event": "input", "data": data}))
+                                            .await;
+                                    }
+                                    Err(error) => {
+                                        let reason: String = format!("{error:#}")
+                                            .chars()
+                                            .take(120)
+                                            .collect();
+                                        let _ = socket
+                                            .send(Message::Text(
+                                                json!({
+                                                    "event": "command-error",
+                                                    "reason": reason
+                                                })
+                                                .to_string()
+                                                .into(),
+                                            ))
+                                            .await;
+                                    }
+                                }
                             }
                             Frame::Resize(cols, rows) => {
                                 if app.allow_resize {

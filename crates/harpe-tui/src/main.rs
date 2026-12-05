@@ -174,6 +174,17 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
+    /// Saved commands: hand-editable JSON; the CLI is the only writer.
+    Commands {
+        /// Directory holding `commands.json`.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        /// Repository root used as the write boundary.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[command(subcommand)]
+        command: CommandCommand,
+    },
     /// Proportional tasks stored as plain Markdown files in the repo.
     Tasks {
         /// Directory holding the task documents; no global config is written.
@@ -322,6 +333,36 @@ enum MemoryCommand {
         #[arg(long, default_value_t = 2_000)]
         max_chars: usize,
     },
+}
+
+#[derive(Subcommand, Debug)]
+enum CommandCommand {
+    /// List commands without the command text; `--json` includes it.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one command.
+    Show {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a command; `--var name` is required, `--var name=default` is not.
+    Add {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        command: String,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long = "var")]
+        vars: Vec<String>,
+    },
+    /// Remove one command by id.
+    Remove { id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1114,6 +1155,112 @@ async fn cli_main() -> Result<()> {
                 }
                 MemoryCommand::Context { limit, max_chars } => {
                     print!("{}", store.context(limit, max_chars)?);
+                    Ok(())
+                }
+            }
+        }
+        Command::Commands { dir, repo, command } => {
+            use harpe_tui::commands::{self, CommandDef, Variable, SCHEMA};
+            match command {
+                CommandCommand::List { json } => {
+                    let doc = commands::load(&dir)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&doc)?);
+                    } else {
+                        for cmd in &doc.commands {
+                            let vars: Vec<String> = cmd
+                                .variables
+                                .iter()
+                                .map(|variable| {
+                                    if variable.required {
+                                        variable.name.clone()
+                                    } else {
+                                        format!("{}={}", variable.name, variable.default)
+                                    }
+                                })
+                                .collect();
+                            let extra = if vars.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · [{}]", vars.join(", "))
+                            };
+                            println!("{} · {} · {}{}", cmd.id, cmd.name, cmd.description, extra);
+                        }
+                    }
+                    Ok(())
+                }
+                CommandCommand::Show { id, json } => {
+                    let doc = commands::load(&dir)?;
+                    let cmd = doc
+                        .commands
+                        .iter()
+                        .find(|cmd| cmd.id == id)
+                        .with_context(|| format!("no existe el comando {id}"))?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(cmd)?);
+                    } else {
+                        println!("{}", cmd.id);
+                        println!("{}", cmd.name);
+                        if !cmd.description.is_empty() {
+                            println!("{}", cmd.description);
+                        }
+                        for variable in &cmd.variables {
+                            let kind = if variable.required {
+                                "requerida"
+                            } else {
+                                "opcional"
+                            };
+                            println!("var {} ({kind}) = {}", variable.name, variable.default);
+                        }
+                        println!("{}", cmd.command);
+                    }
+                    Ok(())
+                }
+                CommandCommand::Add {
+                    id,
+                    name,
+                    command: text,
+                    description,
+                    vars,
+                } => {
+                    let mut doc = commands::load(&dir)?;
+                    if doc.commands.iter().any(|cmd| cmd.id == id) {
+                        anyhow::bail!("el comando {id} ya existe");
+                    }
+                    let mut variables = Vec::new();
+                    for raw in vars {
+                        let (key, default) = raw
+                            .split_once('=')
+                            .map_or((raw.as_str(), None), |(key, value)| (key, Some(value)));
+                        variables.push(Variable {
+                            name: key.to_owned(),
+                            required: default.is_none(),
+                            default: default.unwrap_or_default().to_owned(),
+                        });
+                    }
+                    doc.commands.push(CommandDef {
+                        id,
+                        name,
+                        command: text,
+                        description: description.unwrap_or_default(),
+                        variables,
+                    });
+                    if doc.schema != SCHEMA {
+                        doc.schema = SCHEMA.to_owned();
+                    }
+                    let path = commands::write(&repo, &dir, &doc)?;
+                    println!("{}", path.display());
+                    Ok(())
+                }
+                CommandCommand::Remove { id } => {
+                    let mut doc = commands::load(&dir)?;
+                    let before = doc.commands.len();
+                    doc.commands.retain(|cmd| cmd.id != id);
+                    if doc.commands.len() == before {
+                        anyhow::bail!("no existe el comando {id}");
+                    }
+                    let path = commands::write(&repo, &dir, &doc)?;
+                    println!("{}", path.display());
                     Ok(())
                 }
             }

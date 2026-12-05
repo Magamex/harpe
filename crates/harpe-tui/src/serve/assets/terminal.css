@@ -94,3 +94,53 @@ body {
   .layout { flex-direction: column; }
   .sessions { width: auto; max-height: 30vh; border-right: 0; border-bottom: 1px solid var(--line); }
 }
+
+.sessions .command {
+  display: block;
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.sessions .command:hover { border-color: var(--accent); }
+
+.command-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.command-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.command-form input {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.command-form button {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.command-form button:disabled { opacity: 0.45; cursor: default; }
+.hint { color: var(--muted); font-size: 0.78rem; margin: 4px 0; }

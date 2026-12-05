@@ -2232,3 +2232,29 @@ Siguiente: 0.4b (comandos, 149) y 0.4c (capas flotantes de Rex, 150).
 
 La 0.4a deja **37 piezas** y **148 targets**. D1 sigue bloqueado por remote +
 `gh auth`; el paquete de D2 ya no corresponde al binario.
+
+Centésimo cuadragésimo segundo slice del flujo propio implementado: comandos
+guardados (`docs/decisions/0158`). `.harpe/commands.json` (`harpe-commands/v1`)
+guarda hasta 50 comandos con id `[a-z0-9-]{1,32}`, nombre ≤40, comando ≤500 sin
+controles, descripción ≤120 y hasta 8 variables `{nombre}`; cada placeholder
+debe estar declarado y cada variable usarse, y `contains_secret` filtra el
+archivo. La CLI es la única que escribe: `harpe commands list|show|add|remove`
+con guard, backup, `tmp` y `rename`; `add` rechaza duplicados y `remove` no toca
+un archivo inválido. `/api/state` publica los metadatos y `commands_error`,
+nunca el texto del comando. En `/terminal`, la sección `comandos` abre un
+formulario con las variables, pide confirmación en dos pasos y manda
+`{"type":"command","id","vars"}`; el **servidor** renderiza y envía texto + `\r`
+por el mismo `input` del PTY, exige `--allow-input` (si no, `1008 read-only`) y
+devuelve `command-error` sin cerrar el socket ante id inexistente, variable
+faltante o control; el texto se corta a 4 KB. Sin shell ni expansión propia.
+Verificado en navegador con `cmd.exe`: `echo HOLA-{quien}` con default `WEB`
+ejecutó `HOLA-WEB` y con `MUNDO` ejecutó `HOLA-MUNDO`; en sólo lectura `enviar`
+queda deshabilitado; el JSON no incluye el comando. 7 tests de `commands` (add
+con backup, duplicado, remove, JSON roto, placeholders, secretos, render), 6 de
+`serve_ws` (comando real y `command-error` sin cerrar), `serve` 11, `web` 12,
+lib 257 y `verify-all` **149/149**. Límites: la web no crea ni edita comandos,
+no hay variables anidadas ni shell, y la lista se refresca al recargar.
+Siguiente: **0.4c**, capas flotantes al estilo Rex (150).
+
+La 0.4b deja **38 piezas** y **149 targets**. La fase 0.4 queda a una pieza
+(0.4c) de cerrarse; D1 sigue bloqueado por remote + `gh auth`.

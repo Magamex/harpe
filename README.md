@@ -410,6 +410,24 @@ usa xterm.js vendorizado, se conecta por WebSocket al PTY, reconecta con
 snapshot, y muestra `sólo lectura` cuando corresponde. La CSP sigue estricta:
 no hay scripts ni estilos inline ni recursos externos.
 
+### Comandos guardados
+
+Los comandos se guardan en `.harpe/commands.json` y se administran por CLI; la
+página sólo los lee y los envía con confirmación.
+
+```powershell
+harpe commands add --id tests --name "Correr tests" `
+  --command "cargo test {filtro}" --var filtro=web
+harpe commands list
+harpe commands show tests
+harpe commands remove tests
+```
+
+En `/terminal`, la sección `comandos` abre un formulario con las variables
+(`{filtro}`), pide confirmación y envía el texto al PTY. Requiere `--allow-input`;
+el render ocurre en el servidor y un comando inválido no corta la terminal.
+Ver `docs/decisions/0158`.
+
 La página muestra `estado · panel · flujo · siguiente · diff · routing · ack`,
 cuenta los pendientes y se adapta a móvil:
 

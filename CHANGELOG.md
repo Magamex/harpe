@@ -37,12 +37,16 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   `--allow-resize`, cambiar el tamaño (afecta a todos los viewers).
   `--panel-token` adjunta paneles delegados y se resuelve por attach. Límites de
   4 conexiones, 2 por sesión y frames de 64 KB; CSP estricta.
+- **Comandos guardados.** `.harpe/commands.json` (`harpe-commands/v1`) con
+  variables `{nombre}`, validado y escrito sólo por `harpe commands
+  list|show|add|remove` con guard y backup. En `/terminal` se eligen, se
+  completan sus variables y se envían al PTY con confirmación; el render es del
+  servidor y requiere `--allow-input`. Sin shell propio.
 
 ### Cambiado
 
-- Suite de **148 targets** y **37 piezas** posteriores a `v0.1.0`; documentado en
-  `docs/decisions/0157`. La 0.4 sigue abierta: comandos guardados (0.4b) y
-  capas flotantes (0.4c).
+- Suite de **149 targets** y **38 piezas** posteriores a `v0.1.0`; documentado en
+  `docs/decisions/0158`. La 0.4 sigue abierta: capas flotantes (0.4c).
 
 ## [0.2.0] — 2026-12-03
 

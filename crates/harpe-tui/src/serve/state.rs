@@ -16,6 +16,7 @@ use harpe_workflow::WorkflowInputs;
 use serde::Serialize;
 
 use crate::agents;
+use crate::commands;
 use crate::layout_store;
 use crate::providers::Providers;
 use crate::review::{panel_repo, PanelReview, ReviewStatus};
@@ -95,6 +96,21 @@ pub struct InboxItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VariableView {
+    pub name: String,
+    pub required: bool,
+    pub default: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CommandView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub variables: Vec<VariableView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct State {
     pub schema: String,
     pub binary: String,
@@ -106,6 +122,8 @@ pub struct State {
     pub workspaces: Vec<Workspace>,
     pub loose: Vec<Session>,
     pub inbox: Vec<InboxItem>,
+    pub commands: Vec<CommandView>,
+    pub commands_error: Option<String>,
     pub pending: usize,
 }
 
@@ -493,6 +511,29 @@ pub fn build_with(
         })
         .collect();
     let pending = inbox.len();
+    let (command_views, commands_error) = match commands::load(dir) {
+        Ok(doc) => (
+            doc.commands
+                .into_iter()
+                .map(|command| CommandView {
+                    id: command.id,
+                    name: command.name,
+                    description: command.description,
+                    variables: command
+                        .variables
+                        .into_iter()
+                        .map(|variable| VariableView {
+                            name: variable.name,
+                            required: variable.required,
+                            default: variable.default,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            None,
+        ),
+        Err(error) => (Vec::new(), Some(bounded(&format!("{error:#}")))),
+    };
 
     let mut state = State {
         schema: SCHEMA.to_owned(),
@@ -508,6 +549,8 @@ pub fn build_with(
         workspaces,
         loose,
         inbox,
+        commands: command_views,
+        commands_error,
         pending,
     };
     while serde_json::to_vec(&state).map_or(0, |bytes| bytes.len()) > MAX_BYTES {

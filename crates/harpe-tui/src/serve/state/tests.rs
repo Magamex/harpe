@@ -84,7 +84,12 @@ fn state_has_the_declared_shape_without_paths_or_commands() {
 
     let json = serde_json::to_string(&state).expect("json");
     for forbidden in [
-        "worktree", "\"repo\"", "command", "C:/tools", "snapshot", "endpoint",
+        "worktree",
+        "\"repo\"",
+        "\"command\"",
+        "C:/tools",
+        "snapshot",
+        "endpoint",
     ] {
         assert!(!json.contains(forbidden), "{forbidden}: {json}");
     }

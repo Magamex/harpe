@@ -7,6 +7,7 @@ pub mod annotations;
 pub mod broadcast;
 pub mod capabilities;
 pub mod command;
+pub mod commands;
 pub mod compat;
 pub mod compose;
 pub mod copy;
