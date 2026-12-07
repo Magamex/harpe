@@ -20,6 +20,7 @@ use crate::delegation;
 use crate::protocol;
 use crate::session::{OutputChunk, SessionInfo, SessionManager};
 
+#[cfg(windows)]
 const MAX_INSTANCES: usize = 64;
 
 struct AttachState {
