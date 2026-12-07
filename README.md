@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.7.0` (2026-12-07), **en preparación**: el instalador per-user y el
-zip portable se publicarán en las
-[releases](https://github.com/Magamex/harpe/releases), junto con el
+Versión `v0.7.0` (2026-12-07), **publicada**: el instalador per-user y el
+zip portable están en el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.7.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,11 +38,11 @@ zip portable se publicarán en las
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.7.0 publicará un instalador per-user y el zip portable.
+Hay dos formas. La 0.7.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.7.0-windows-x86_64-setup.exe` y su `.sha256` desde las
-[releases](https://github.com/Magamex/harpe/releases).
+`harpe-v0.7.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.7.0](https://github.com/Magamex/harpe/releases/tag/v0.7.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los

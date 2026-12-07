@@ -98,7 +98,7 @@ La herramienta es una sola, pero se construye por pilares. La terminal es la bas
 | 0.4 | **Terminal web + comandos + capas** | **Completa:** 0.4a terminal xterm.js + WebSocket al PTY (148); 0.4b comandos guardados (149); 0.4c capas flotantes en la web (150) | Se trabaja en un panel desde el navegador, se envían comandos guardados y se organizan terminales en capas |
 | 0.5 | **Centro de configuración + workflow + bots** | **Completa:** 0.5a `/config` con `--allow-write` (151); 0.5b `workflow.json` (152); 0.5c `bots.json` + arranque manual (153) | Se configura desde la UI con escritura segura, el flujo respeta los gates y un bot con rol arranca su sesión |
 | 0.6 | **Verificación web** | **Completa:** 0.6a motor CDP + `harpe browser check/list` y evidencia (154); 0.6b evidencia en `e` y `/browser` de sólo lectura (155) | Un agente navega y verifica una página; la evidencia queda en el cockpit atada al candidato |
-| 0.7 | **Remoto/móvil** | Auth/TLS/SSH, host/cliente, UI móvil | Otra máquina se conecta y trabaja |
+| 0.7 | **Windows: instalador y actualización** | **Completa:** instalador Inno per-user (W3a, decisión 0166) y `harpe update --check` (W3b, 0167) | Se instala y desinstala en limpio, con PATH de usuario y comprobación de versión |
 | 1.0 | **Distribución y confianza** | Instalador firmado, auto-update, soak, auditoría | Windows primero; mac/Linux verificados |
 
 ## Aportes de Rex (2026-12-05)

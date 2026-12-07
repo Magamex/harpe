@@ -5,8 +5,8 @@ desde el mux. Son ocho pasos; los cinco primeros son el camino mínimo.
 
 Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.7.0`
 incorpora un instalador per-user para Windows y mantiene el zip portable; los
-artefactos y su `.sha256` estarán en las
-[releases](https://github.com/Magamex/harpe/releases); verificalos con
+artefactos y su `.sha256` están en el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.7.0); verificalos con
 `Get-FileHash`. Compilar desde el código sigue siendo el camino verificado.
 
 ### Instalador per-user (recomendado)

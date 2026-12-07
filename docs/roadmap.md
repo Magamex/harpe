@@ -88,7 +88,7 @@ sigue siendo la fase de distribución.
 |----|-------|-------|--------|------------|--------------|
 | W1 | **ConPTY, pegado y atajos** | Matriz de terminales Windows: resize, pegado, foco, `Ctrl+Shift+Q` y arrastre, con lo que realmente funciona. | M | máquina Windows | Checklist manual grabado + PTY |
 | W2 | **Rendimiento con agentes y modelo local** | 6+ agentes y un proceso de modelo local sin deriva de memoria ni buffers. | M | build estable, O2 | 1 h de soak con métricas |
-| W3 | **Instalador y actualización Windows** | Zip ya preparado en D2; faltan MSI/winget, actualización y PATH. | M | D2 | Instalación en limpio y desinstalación |
+| W3 | **Hecho.** **Instalador y actualización Windows** | Instalador Inno per-user sin admin (`%LOCALAPPDATA%\Programs\Harpe`), PATH de usuario y desinstalación; `harpe update --check` de sólo lectura. Release 0.7.0 con zip + setup y sus `.sha256`. Sin firma ni winget (1.0). | M | D2 | Instalación en limpio y desinstalación + `update --check` |
 
 ## Fase D — Distribución y calidad (transversal, 1.0)
 
@@ -178,13 +178,16 @@ dueño elija transporte, auth y una segunda máquina.
 
 ## Próximos pasos
 
-La 0.6.0 quedó **publicada** con A1–A8, D5, D6, O1–O4 y las fases 0.3–0.6,
-**44 piezas** y **155 targets**. Lo que sigue, en orden de dependencia:
+La 0.7.0 quedó **publicada** con el instalador per-user (W3a) y
+`harpe update --check` (W3b), sobre las 44 piezas y 155 targets de la 0.6.0
+(156 con el test de `update`). Lo que sigue, en orden de dependencia:
 
-1. **W1–W3 — Ventaja Windows.** ConPTY/pegado, soak con agentes y modelo local,
-   instalador/actualización, según lo decida el dueño.
-2. **CI verde y W3 — Distribución.** Cerrar el lint/tests multiplataforma y
-   después instalador/firma/auto-update.
+1. **W1 — ConPTY, pegado y atajos.** Verificación real en Windows y los fixes
+   que salgan.
+2. **W2 — Soak con agentes y modelo local.** 1 h con 6+ agentes y métricas.
+3. **D3/D4 — macOS/Linux a mano y soak.** Lo que CI no prueba.
+
+Firma de código, winget y auto-update quedan para 1.0 (decisión 0166).
 
 O1 quedó documentado en `docs/decisions/0149`, O2 en `docs/decisions/0150`, O3
 en `docs/decisions/0151` y `docs/decisions/0152`, O4 en
