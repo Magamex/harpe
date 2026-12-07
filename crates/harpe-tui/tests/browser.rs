@@ -63,7 +63,11 @@ impl LocalServer {
         let handle = std::thread::spawn(move || {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => handle_connection(stream),
+                    // Chrome opens helper connections (preconnect, favicon);
+                    // handling them on the accept loop would stall the page.
+                    Ok((stream, _)) => {
+                        std::thread::spawn(move || handle_connection(stream));
+                    }
                     Err(_) => std::thread::sleep(Duration::from_millis(10)),
                 }
             }
@@ -91,6 +95,7 @@ impl Drop for LocalServer {
 
 fn handle_connection(mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let mut raw = Vec::new();
     let mut buffer = [0u8; 1024];
     while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
