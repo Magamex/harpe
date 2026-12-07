@@ -5,6 +5,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// `git worktree` records the canonical long path, so the audit and the test
+/// must start from it too (Windows temp can be reached through a short name).
+fn canonical_dir(path: PathBuf) -> PathBuf {
+    let canonical = fs::canonicalize(&path).unwrap_or(path);
+    #[cfg(windows)]
+    {
+        let text = canonical.to_string_lossy().into_owned();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest.to_owned());
+        }
+    }
+    canonical
+}
+
 fn temp(label: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -15,7 +32,7 @@ fn temp(label: &str) -> PathBuf {
         std::process::id()
     ));
     fs::create_dir_all(&path).unwrap();
-    path
+    canonical_dir(path)
 }
 
 fn git(repo: &Path, args: &[&str]) -> String {

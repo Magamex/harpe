@@ -26,7 +26,28 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Browser probe (temporary)
+        if: runner.os == 'Linux'
+        run: |
+          set -x
+          for name in msedge chrome chromium google-chrome; do
+            if command -v "$name" >/dev/null 2>&1; then
+              echo "== $name: $(command -v "$name")"
+              "$name" --version || true
+              dir=$(mktemp -d)
+              "$name" --headless=new --remote-debugging-port=0 \
+                --user-data-dir="$dir" --no-first-run --no-default-browser-check \
+                --disable-gpu about:blank >"$dir/out" 2>"$dir/err" &
+              pid=$!
+              sleep 3
+              if [ -f "$dir/DevToolsActivePort" ]; then echo "CDP OK"; else echo "CDP NO"; fi
+              kill "$pid" 2>/dev/null || true
+              echo "--- stderr ---"
+              cat "$dir/err" || true
+            fi
+          done
+          true
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       - name: Release build
         run: cargo build --release

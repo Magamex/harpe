@@ -43,17 +43,18 @@ struct Harness {
     port: u16,
 }
 
+/// A short name keeps the derived Unix socket under `sun_path` (104 bytes on
+/// macOS): `socket_path` prefixes `harpe-` and the temporary directory is long.
+fn short_pipe() -> String {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(r"\\.\pipe\harpe-b{}-{id}", std::process::id())
+}
+
 impl Harness {
     fn start(label: &str, allow_start: bool) -> Self {
         let temp = TempDir::new(label);
-        let pipe = format!(
-            r"\\.\pipe\harpe-bots-test-{}-{}-{label}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        );
+        let pipe = short_pipe();
         let daemon = Command::new(env!("CARGO_BIN_EXE_harpe"))
             .args(["server", "serve", "--pipe", &pipe])
             .stdout(Stdio::null())
