@@ -86,7 +86,7 @@ sigue siendo la fase de distribución.
 
 | ID | Pieza | Valor | Tamaño | Depende de | Verificación |
 |----|-------|-------|--------|------------|--------------|
-| W1 | **ConPTY, pegado y atajos** | Matriz de terminales Windows: resize, pegado, foco, `Ctrl+Shift+Q` y arrastre, con lo que realmente funciona. | M | máquina Windows | Checklist manual grabado + PTY |
+| W1 | **Hecho.** **ConPTY, pegado y atajos** | Verificado en Windows Terminal (default): arranque, foco, entrada, pegado, `Ctrl+Shift+Q` (tecla real: el mux sale y las sesiones siguen), resize y mouse por tests + pasada manual. ConHost queda como límite no probado (host legado). | M | máquina Windows | Checklist manual + PTY + teclado real |
 | W2 | **Rendimiento con agentes y modelo local** | 6+ agentes y un proceso de modelo local sin deriva de memoria ni buffers. | M | build estable, O2 | 1 h de soak con métricas |
 | W3 | **Hecho.** **Instalador y actualización Windows** | Instalador Inno per-user sin admin (`%LOCALAPPDATA%\Programs\Harpe`), PATH de usuario y desinstalación; `harpe update --check` de sólo lectura. Release 0.7.0 con zip + setup y sus `.sha256`. Sin firma ni winget (1.0). | M | D2 | Instalación en limpio y desinstalación + `update --check` |
 

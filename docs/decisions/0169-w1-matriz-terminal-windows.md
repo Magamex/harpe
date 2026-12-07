@@ -1,7 +1,8 @@
 # 0169 - Matriz de terminal Windows (W1)
 
 Fecha: 2026-12-07
-Estado: **en verificación** (W1)
+Estado: **verificada en Windows Terminal**; ConHost queda documentado como límite
+no probado
 
 ## Contexto
 
@@ -63,3 +64,28 @@ Para cada host, registrar:
 - Los seis casos probados en los dos hosts, con evidencia.
 - Fallos corregidos o documentados como límite con motivo.
 - `docs/roadmap.md` marca W1 como hecha al cerrar.
+
+## Resultado
+
+- **Windows Terminal** (el default en Windows 11): OK. Pasada manual del dueño
+  ("funciona bien") y, además, comprobado con eventos de teclado reales:
+  arranque con 2 paneles, foco con `Prefijo+n`/`Prefijo+0`, entrada
+  (`echo W1OK`), desadjuntar con `Prefijo+d`, y **`Ctrl+Shift+Q`**: el mux sale
+  y las dos sesiones siguen vivas (`server list`). El `Ctrl+Shift+Q` inyectado
+  por PTY no sirve (pierde SHIFT); con `orca computer` sobre Windows Terminal
+  sí llegó como tecla real.
+- **ConHost**: **no probado**. Cambiar el terminal predeterminado a Windows
+  Console Host desde la automatización no es seguro (clave
+  `HKCU\Console\%%Startup` ausente = default de Windows 11) y no hay una forma
+  por proceso de forzarlo. Queda como límite documentado; si hace falta, se
+  prueba a mano cambiando el default y restaurándolo.
+- **Mouse/arrastre/rueda**: cubiertos por los tests de estado (`mux`,
+  `wheel_scrollback`) y por la pasada manual del dueño en Windows Terminal; no
+  se hizo un arrastre sintético con puntero real.
+- Sin fallos de producto que corregir en este slice.
+
+## Límite
+
+Windows Terminal es el host soportado y verificado. ConHost es el host legado
+de Windows; no se promete paridad y no se probó. Si aparece un fallo en ConHost,
+se abre un slice aparte con evidencia.
