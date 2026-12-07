@@ -115,10 +115,10 @@ function Count-PathEntry([string]$Path, [string]$Entry) {
 }
 
 try {
-    $isWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+    $onWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
         [System.Runtime.InteropServices.OSPlatform]::Windows
     )
-    if (-not $isWindows) {
+    if (-not $onWindows) {
         Fail 'el instalador sólo se construye en Windows'
     }
 
