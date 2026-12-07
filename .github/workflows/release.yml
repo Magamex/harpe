@@ -1,3 +1,4 @@
+# Release: builds and packages on tags; leaves a draft release.
 name: Release
 
 on:
