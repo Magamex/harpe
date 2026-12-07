@@ -3,20 +3,17 @@
 //! and no file is written.
 
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use harpe_memory::{AddRequest, MemoryStore};
 use harpe_tui::memory::{preview, with_memory, MemoryPreview};
 
 fn temp_memory() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "harpe-memory-inject-{}-{nanos}",
-        std::process::id()
-    ));
+    // Parallel tests run the same binary: pid plus a counter is unique even if
+    // two threads read the same clock value.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("harpe-memory-inject-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
