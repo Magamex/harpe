@@ -25,13 +25,15 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
+        let base = std::env::temp_dir().join(format!(
             "harpe-delegate-test-{label}-{}-{nanos}",
             std::process::id()
         ));
-        fs::create_dir_all(&path).unwrap();
-        // The guard canonicalizes the repository, so planning tests need a
-        // real directory even when they never write there.
+        fs::create_dir_all(&base).unwrap();
+        // macOS `/var` and Windows runner TEMP can be symlinks or short paths.
+        // `git worktree` records the canonical long path, so the audit and the
+        // test must start from it too.
+        let path = canonical_dir(base);
         fs::create_dir_all(path.join("repo")).unwrap();
         Self { path }
     }
@@ -39,6 +41,21 @@ impl TempDir {
     fn join(&self, relative: &str) -> PathBuf {
         self.path.join(relative)
     }
+}
+
+fn canonical_dir(path: PathBuf) -> PathBuf {
+    let canonical = fs::canonicalize(&path).unwrap_or(path);
+    #[cfg(windows)]
+    {
+        let text = canonical.to_string_lossy().into_owned();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest.to_owned());
+        }
+    }
+    canonical
 }
 
 impl Drop for TempDir {
@@ -210,6 +227,9 @@ fn tree(root: &Path) -> Vec<String> {
         visit(root, &mut found);
     }
     found.sort();
+    // Git's internal directory is not project content: maintenance locks and
+    // object packing vary between platforms and runs.
+    found.retain(|path| !path.split('/').any(|part| part == ".git"));
     found
 }
 
@@ -624,10 +644,16 @@ fn prune_dry_run_lists_an_audited_missing_worktree_without_touching_it() {
     assert_eq!(report.audited, 1);
     assert_eq!(report.unknown, 0);
     assert_eq!(report.entries.len(), 1);
-    assert_eq!(report.entries[0].worktree, applied.worktree);
+    assert!(same_worktree(
+        &report.entries[0].worktree,
+        &applied.worktree
+    ));
     assert!(report.entries[0].audited);
     assert!(!report.entries[0].exists);
-    assert!(!report.entries.iter().any(|entry| entry.worktree == live));
+    assert!(!report
+        .entries
+        .iter()
+        .any(|entry| same_worktree(&entry.worktree, &live)));
 
     let listed = git(&repo, &["worktree", "list", "--porcelain"]);
     assert!(

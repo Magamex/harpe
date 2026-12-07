@@ -108,9 +108,12 @@ mod tests {
     #[test]
     fn opencode_is_detected_without_trusting_the_extension() {
         assert!(is_opencode("opencode"));
-        assert!(is_opencode(r"C:\tools\opencode.exe"));
         assert!(is_opencode("opencode.cmd"));
         assert!(!is_opencode("cmd.exe"));
+        #[cfg(windows)]
+        assert!(is_opencode(r"C:\tools\opencode.exe"));
+        #[cfg(not(windows))]
+        assert!(is_opencode("/usr/local/bin/opencode.exe"));
     }
 
     #[test]
