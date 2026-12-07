@@ -27,34 +27,43 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.6.0` (2026-12-06), **publicada**: ver el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.6.0), el
+Versión `v0.7.0` (2026-12-07), **en preparación**: el instalador per-user y el
+zip portable se publicarán en las
+[releases](https://github.com/Magamex/harpe/releases), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
 
 [Guía de inicio](docs/guia-inicio.md)
 
-### Instalar el paquete Windows (sin compilar)
+### Instalar en Windows (sin compilar)
 
-Descargá `harpe-v0.6.0-windows-x86_64.zip` y su `.sha256` desde el
-[release 0.6.0](https://github.com/Magamex/harpe/releases/tag/v0.6.0).
+Hay dos formas. La 0.7.0 publicará un instalador per-user y el zip portable.
+
+**Instalador per-user (recomendado).** Descargá
+`harpe-v0.7.0-windows-x86_64-setup.exe` y su `.sha256` desde las
+[releases](https://github.com/Magamex/harpe/releases).
+Verificá el hash y ejecutá el EXE. No pide administrador: instala en
+`%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
+una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
+`.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.6.0-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\harpe-v0.7.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
-Expand-Archive .\harpe-v0.6.0-windows-x86_64.zip -DestinationPath .
-cd .\harpe-v0.6.0-windows-x86_64
-.\harpe.exe --version   # harpe 0.6.0
 ```
 
-El zip es portable y no requiere administrador; no instala servicios. Opcional:
-agregá la carpeta al PATH del usuario para ejecutar `harpe` desde cualquier
-terminal. Windows puede mostrar SmartScreen porque el binario no está firmado:
-el checksum protege la integridad, no la autenticidad. Los datos van a `.harpe/`
-del proyecto y el daemon corre por usuario. Para desinstalar, borrá la carpeta.
-Para compilar desde el repo, seguí el resto de esta sección. Ver
-`docs/decisions/0154`.
+Windows puede mostrar SmartScreen porque el instalador no está firmado: el
+checksum protege la integridad, no la autenticidad.
+
+**Zip portable.** El zip `harpe-v0.7.0-windows-x86_64.zip` mantiene la vía sin
+instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
+terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
+la carpeta.
+
+Los datos van a `.harpe/` del proyecto y el daemon corre por usuario. Para
+compilar desde el repo, seguí el resto de esta sección. Ver
+`docs/decisions/0166`.
 
 En una terminal, iniciar el daemon; en otra, crear una sesión y adjuntar:
 

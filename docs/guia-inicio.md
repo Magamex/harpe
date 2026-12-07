@@ -3,10 +3,22 @@
 Recorrido corto para pasar de un repo recién clonado a delegar un trabajo real
 desde el mux. Son ocho pasos; los cinco primeros son el camino mínimo.
 
-Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.6.0`
-está publicada: el zip de Windows y su `.sha256` están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.6.0); verificalos con
+Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.7.0`
+incorpora un instalador per-user para Windows y mantiene el zip portable; los
+artefactos y su `.sha256` estarán en las
+[releases](https://github.com/Magamex/harpe/releases); verificalos con
 `Get-FileHash`. Compilar desde el código sigue siendo el camino verificado.
+
+### Instalador per-user (recomendado)
+
+`harpe-v0.7.0-windows-x86_64-setup.exe` no pide administrador: instala en
+`%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
+una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
+`.harpe/` de tus proyectos. Windows puede mostrar SmartScreen porque no está
+firmado; el checksum protege la integridad, no la autenticidad.
+
+El zip `harpe-v0.7.0-windows-x86_64.zip` sigue siendo la vía portable: descomprimí
+y ejecutá `harpe.exe`; para el PATH manual, agregá la carpeta al PATH del usuario.
 
 ## 1. Antes de empezar
 
@@ -279,7 +291,8 @@ movimientos no lo guardan solos.
 - MVP fase 1, no producción. Windows es la plataforma verificada a mano; macOS y
   Linux pasan formato, clippy, tests y build en CI, pero la verificación manual
   queda pendiente.
-- Los binarios publicados de `0.6.0` están en el release; si el ejecutable no
+- Los binarios publicados están en las
+  [releases](https://github.com/Magamex/harpe/releases); si el ejecutable no
   arranca, compilá desde el código con `cargo build --release`.
 - «No hay sesiones»: el daemon no está corriendo, está en otra terminal o ambos
   clientes usan pipes distintos.

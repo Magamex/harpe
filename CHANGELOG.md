@@ -5,6 +5,18 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.7.0] - 2026-12-07
+
+### Añadido
+
+- **Instalador Windows per-user (W3a).** `harpe-v0.7.0-windows-x86_64-setup.exe`
+  instala en `%LOCALAPPDATA%\Programs\Harpe` sin pedir administrador, agrega la
+  carpeta al PATH del usuario y se desinstala limpio desde "Aplicaciones
+  instaladas". No crea servicios, tareas programadas, accesos directos ni
+  autoarranque, y no toca los `.harpe/` de los proyectos. El zip portable sigue
+  disponible como alternativa. El instalador no está firmado: Windows puede
+  mostrar SmartScreen.
+
 ## [0.6.0] — 2026-12-06
 
 Primera versión publicada después de `v0.1.0`. Reúne las fases 0.3–0.6: shell

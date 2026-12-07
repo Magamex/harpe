@@ -37,3 +37,11 @@ jobs:
         run: cargo test --workspace --no-fail-fast
       - name: Release build
         run: cargo build --release
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-installer.ps1
