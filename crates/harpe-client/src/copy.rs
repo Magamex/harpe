@@ -371,10 +371,11 @@ pub async fn write_clipboard(text: &str) -> Result<()> {
                 .context("esperando el portapapeles")
                 .map(|_| ());
         }
-        bail!(
+        return Err(anyhow::anyhow!(
             "portapapeles no disponible: {}",
             last.map_or_else(|| "sin herramienta".to_owned(), |error| error.to_string())
-        );
+        ));
     }
+    #[cfg(windows)]
     Ok(())
 }
