@@ -65,6 +65,21 @@ Los datos van a `.harpe/` del proyecto y el daemon corre por usuario. Para
 compilar desde el repo, seguí el resto de esta sección. Ver
 `docs/decisions/0166`.
 
+### Comprobar si hay una versión nueva
+
+`harpe update --check` consulta los tags del repo público y dice si hay una
+versión más nueva:
+
+```powershell
+harpe update --check          # p. ej. harpe 0.7.0 · última 0.8.0 · actualización disponible
+harpe update --check --json   # harpe-update-check/v1
+```
+
+Sólo comprueba: no descarga, no escribe archivos y no se actualiza solo. El
+instalador y el zip se bajan del [release](https://github.com/Magamex/harpe/releases)
+como hasta ahora. Si no hay red o `git` falla, termina con código 2 y explica el
+motivo.
+
 En una terminal, iniciar el daemon; en otra, crear una sesión y adjuntar:
 
 ```powershell

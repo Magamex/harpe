@@ -289,6 +289,15 @@ enum Command {
         #[arg(long, default_value = "Ctrl+B")]
         prefix: String,
     },
+    /// Comprueba si hay una versión nueva; sólo lectura.
+    Update {
+        /// Consulta los tags del repo público; no descarga ni escribe nada.
+        #[arg(long)]
+        check: bool,
+        /// Reporte `harpe-update-check/v1` en JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Control the persistent session daemon.
     Server {
         #[command(subcommand)]
@@ -2381,6 +2390,36 @@ async fn cli_main() -> Result<()> {
                 Ok(())
             }
         },
+        Command::Update { check, json } => {
+            if !check {
+                let reason = "por ahora sólo existe `harpe update --check`";
+                eprintln!("{reason}");
+                if json {
+                    println!("{}", update_error_json(reason)?);
+                }
+                std::process::exit(2);
+            }
+            match harpe_tui::update::check() {
+                Ok(report) => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    } else {
+                        print!("{}", harpe_tui::update::text(&report));
+                    }
+                    std::io::stdout().flush()?;
+                    Ok(())
+                }
+                Err(reason) => {
+                    // The human reason goes to stderr; `--json` keeps stdout
+                    // machine-readable with `status: "error"`.
+                    eprintln!("{reason}");
+                    if json {
+                        println!("{}", update_error_json(&reason)?);
+                    }
+                    std::process::exit(2);
+                }
+            }
+        }
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,
             ServerCommand::List { pipe } => client::list(&pipe).await,
@@ -2528,6 +2567,17 @@ fn read_checks(repo: &Path, checks: Option<PathBuf>) -> Result<ChecksConfig> {
         }),
         Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
     }
+}
+
+/// `status: "error"` envelope printed by `harpe update --check --json` when the
+/// query could not run. It keeps stdout parseable even on the exit-2 path.
+fn update_error_json(reason: &str) -> Result<String> {
+    Ok(serde_json::to_string_pretty(&serde_json::json!({
+        "schema": harpe_tui::update::SCHEMA,
+        "current": harpe_tui::update::CURRENT,
+        "status": "error",
+        "error": reason,
+    }))?)
 }
 
 fn write_json<T: serde::Serialize>(path: &std::path::Path, value: &T) -> Result<()> {

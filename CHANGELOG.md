@@ -17,6 +17,14 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   disponible como alternativa. El instalador no está firmado: Windows puede
   mostrar SmartScreen.
 
+- **`harpe update --check` (W3b).** Consulta los tags del repo público con
+  `git ls-remote --tags --refs` (sin dependencias nuevas) y dice si hay una
+  versión más nueva: `update`, `up_to_date`, `local_newer` o `unknown`. Sólo
+  lectura: no descarga, no escribe archivos ni caché, no reemplaza el binario y
+  no hay auto-update. `--json` emite `harpe-update-check/v1`; timeout propio de
+  10 s, salida acotada a 1 MiB y exit 2 si no se pudo comprobar. El remote se
+  cambia con `HARPE_UPDATE_REMOTE`.
+
 ## [0.6.0] — 2026-12-06
 
 Primera versión publicada después de `v0.1.0`. Reúne las fases 0.3–0.6: shell

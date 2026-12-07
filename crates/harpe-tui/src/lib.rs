@@ -50,5 +50,6 @@ pub mod search;
 pub mod serve;
 pub mod session;
 pub mod trace;
+pub mod update;
 pub mod workflow;
 pub mod workspaces;

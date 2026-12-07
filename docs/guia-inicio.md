@@ -304,6 +304,8 @@ movimientos no lo guardan solos.
   detector y la evidencia de las filas.
 - Un worktree ausente que sigue en `git worktree list` se poda con
   `harpe delegate prune`; revisá el dry-run antes de aprobar.
+- `harpe update --check` sólo comprueba: no descarga ni reemplaza el binario. Si
+  dice `actualización disponible`, bajá el instalador o el zip del release.
 
 Más detalle:
 
