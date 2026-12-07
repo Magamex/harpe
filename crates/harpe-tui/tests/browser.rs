@@ -104,6 +104,12 @@ fn handle_connection(mut stream: TcpStream) {
             Ok(count) => raw.extend_from_slice(&buffer[..count]),
         }
     }
+    // A preconnect that never sent a request (or a request split past the
+    // timeout) must not receive a default page: Chrome would take it as the
+    // answer to a request it sends right after.
+    if !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+        return;
+    }
     let request = String::from_utf8_lossy(&raw);
     let path = request
         .lines()

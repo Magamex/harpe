@@ -343,6 +343,24 @@ fn kill_tree(child: &mut Child) {
 }
 
 fn page_ws(port: u16) -> Result<String, String> {
+    // Chrome publishes DevToolsActivePort slightly before its HTTP endpoint
+    // answers; retry briefly instead of failing the whole check on a half-open
+    // connection.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match page_ws_once(port) {
+            Ok(ws) => return Ok(ws),
+            Err(error) => {
+                if Instant::now() >= deadline {
+                    return Err(error);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+fn page_ws_once(port: u16) -> Result<String, String> {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))
         .map_err(|error| format!("CDP HTTP: {error}"))?;
