@@ -53,14 +53,11 @@ struct Harness {
 impl Harness {
     fn start(label: &str, extra: &[&str]) -> Self {
         let dir = TempDir::new(label);
-        let pipe = format!(
-            r"\\.\pipe\harpe-serve-ws-{}-{}-{label}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        );
+        // Short on purpose: on Unix the pipe maps to `$TMPDIR/harpe-<name>.sock`
+        // and `sun_path` is only 104 bytes on macOS.
+        static NEXT_PIPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let id = NEXT_PIPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pipe = format!(r"\\.\pipe\harpe-sw{}-{id}", std::process::id());
         let daemon = harpe()
             .args(["server", "serve", "--pipe", &pipe])
             .stdout(Stdio::null())

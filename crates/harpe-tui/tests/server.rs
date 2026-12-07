@@ -37,11 +37,11 @@ fn shell_command(script: &str) -> Vec<String> {
 }
 
 fn unique_pipe() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    format!(r"\\.\pipe\harpe-test-{}-{nanos}", std::process::id())
+    // Short on purpose: on Unix the pipe maps to `$TMPDIR/harpe-<name>.sock`
+    // and `sun_path` is only 104 bytes on macOS.
+    static NEXT_PIPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let id = NEXT_PIPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(r"\\.\pipe\harpe-s{}-{id}", std::process::id())
 }
 
 impl Daemon {

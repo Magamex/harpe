@@ -36,17 +36,17 @@ impl Drop for TempDir {
 }
 
 fn pipe_name() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
+    // Short on purpose: on Unix the pipe maps to `$TMPDIR/harpe-<name>.sock`
+    // and `sun_path` is only 104 bytes on macOS.
+    static NEXT_PIPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let id = NEXT_PIPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(windows)]
     {
-        format!(r"\\.\pipe\harpe-compat-{}-{nanos}", std::process::id())
+        format!(r"\\.\pipe\harpe-c{}-{id}", std::process::id())
     }
     #[cfg(unix)]
     {
-        format!("harpe-compat-{}-{nanos}", std::process::id())
+        format!("harpe-c{}-{id}", std::process::id())
     }
 }
 

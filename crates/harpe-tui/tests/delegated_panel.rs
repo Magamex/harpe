@@ -29,11 +29,11 @@ impl Daemon {
         let lock = DAEMON_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let pipe = format!(
-            r"\\.\pipe\harpe-delegate-test-{}-{nanos}",
-            std::process::id()
-        );
+        // Short on purpose: on Unix the pipe maps to `$TMPDIR/harpe-<name>.sock`
+        // and `sun_path` is only 104 bytes on macOS.
+        static NEXT_PIPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let id = NEXT_PIPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pipe = format!(r"\\.\pipe\harpe-dp{}-{id}", std::process::id());
         let child = Command::new(env!("CARGO_BIN_EXE_harpe"))
             .args(["server", "serve", "--pipe", &pipe])
             .stdin(Stdio::null())
