@@ -7,11 +7,18 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use harpe_pty::recording::b64_encode;
 use tokio_tungstenite::tungstenite::Message;
+
+/// Each test starts a daemon, the web shell, a PTY and one or more sockets;
+/// seven of those at once starve the command handshake and produce spurious
+/// `{"event":"timeout"}` frames. Serialize them, as `browser.rs` does with the
+/// real browser, instead of raising the timeouts.
+static SERIAL: Mutex<()> = Mutex::new(());
 
 fn harpe() -> Command {
     Command::new(env!("CARGO_BIN_EXE_harpe"))
@@ -246,6 +253,9 @@ async fn output_contains(
 
 #[test]
 fn a_saved_command_runs_and_a_bad_one_keeps_the_socket() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut harness = Harness::start("command", &["--allow-input"]);
     fs::write(
         harness.harpe_dir().join("commands.json"),
@@ -315,6 +325,9 @@ fn a_saved_command_runs_and_a_bad_one_keeps_the_socket() {
 
 #[test]
 fn a_command_without_allow_input_closes_read_only() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut harness = Harness::start("command-ro", &[]);
     fs::write(
         harness.harpe_dir().join("commands.json"),
@@ -391,6 +404,9 @@ fn http_get(port: u16, path: &str) -> u16 {
 
 #[test]
 fn snapshot_echo_and_resize_work_with_allow_input() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut harness = Harness::start("input", &["--allow-input", "--allow-resize"]);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime.block_on(async {
@@ -427,6 +443,9 @@ fn snapshot_echo_and_resize_work_with_allow_input() {
 
 #[test]
 fn without_allow_input_a_keystroke_closes_read_only() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut harness = Harness::start("readonly", &[]);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime.block_on(async {
@@ -457,6 +476,9 @@ fn without_allow_input_a_keystroke_closes_read_only() {
 
 #[test]
 fn a_panel_token_entry_does_not_break_a_human_session() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     #[cfg(windows)]
     let label = "cmd.exe";
     #[cfg(not(windows))]
@@ -476,6 +498,9 @@ fn a_panel_token_entry_does_not_break_a_human_session() {
 
 #[test]
 fn two_viewers_receive_the_same_output() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut harness = Harness::start("two", &["--allow-input"]);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime.block_on(async {
@@ -502,6 +527,9 @@ fn two_viewers_receive_the_same_output() {
 
 #[test]
 fn a_third_viewer_on_the_same_session_is_rejected() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut harness = Harness::start("limits", &["--allow-input"]);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime.block_on(async {

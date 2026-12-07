@@ -2570,12 +2570,16 @@ fn read_checks(repo: &Path, checks: Option<PathBuf>) -> Result<ChecksConfig> {
 }
 
 /// `status: "error"` envelope printed by `harpe update --check --json` when the
-/// query could not run. It keeps stdout parseable even on the exit-2 path.
+/// query could not run. It keeps stdout parseable even on the exit-2 path and
+/// keeps every field of the declared schema.
 fn update_error_json(reason: &str) -> Result<String> {
     Ok(serde_json::to_string_pretty(&serde_json::json!({
         "schema": harpe_tui::update::SCHEMA,
         "current": harpe_tui::update::CURRENT,
+        "latest": serde_json::Value::Null,
         "status": "error",
+        "url": serde_json::Value::Null,
+        "remote": harpe_tui::update::resolve_remote(),
         "error": reason,
     }))?)
 }

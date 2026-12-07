@@ -66,7 +66,7 @@ impl Report {
     }
 }
 
-/// One-line summary plus the release URL when it is known.
+/// One-line summary; only `update` adds the release URL as a second line.
 pub fn text(report: &Report) -> String {
     let mut out = match (report.status, report.latest.as_deref()) {
         ("unknown", _) => format!("harpe {} · sin tags válidos\n", report.current),
@@ -83,9 +83,13 @@ pub fn text(report: &Report) -> String {
         ),
         (_, None) => format!("harpe {} · sin tags válidos\n", report.current),
     };
-    if let Some(url) = &report.url {
-        out.push_str(url);
-        out.push('\n');
+    // Decision 0167: only an available update points at the release page;
+    // `up_to_date` and `local_newer` stay one line.
+    if report.status == "update" {
+        if let Some(url) = &report.url {
+            out.push_str(url);
+            out.push('\n');
+        }
     }
     out
 }
@@ -125,10 +129,36 @@ fn validate_remote(remote: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Only the real shapes of the official remote count, compared by host and
+/// path: a local directory or a look-alike host must not produce a GitHub URL.
 fn is_harpe_github(remote: &str) -> bool {
-    remote
-        .to_ascii_lowercase()
-        .contains("github.com/magamex/harpe")
+    let remote = remote.trim().to_ascii_lowercase();
+    let remote = remote.trim_end_matches('/');
+    if let Some(rest) = remote.strip_prefix("https://") {
+        return is_harpe_host_path(rest);
+    }
+    if let Some(rest) = remote.strip_prefix("ssh://") {
+        return is_harpe_host_path(rest.strip_prefix("git@").unwrap_or(rest));
+    }
+    // scp-like syntax: `git@github.com:Magamex/harpe.git`.
+    if let Some(rest) = remote.strip_prefix("git@") {
+        let Some((host, path)) = rest.split_once(':') else {
+            return false;
+        };
+        return host == "github.com" && is_harpe_path(path);
+    }
+    false
+}
+
+fn is_harpe_host_path(rest: &str) -> bool {
+    let Some((host, path)) = rest.split_once('/') else {
+        return false;
+    };
+    host == "github.com" && is_harpe_path(path)
+}
+
+fn is_harpe_path(path: &str) -> bool {
+    path == "magamex/harpe" || path == "magamex/harpe.git"
 }
 
 /// `git ls-remote --tags --refs <remote>` with no prompt, piped output and an
@@ -321,15 +351,15 @@ mod tests {
         assert_eq!(Version::parse(""), None);
     }
 
-    #[test]
-    fn update_status_covers_every_comparison() {
-        let current = Version::parse(CURRENT).expect("current version");
-        let remote = DEFAULT_REMOTE.to_string();
-        let newer = Version {
+    fn next_version(current: Version) -> Version {
+        Version {
             patch: current.patch + 1,
             ..current
-        };
-        let older = if current.patch > 0 {
+        }
+    }
+
+    fn previous_version(current: Version) -> Version {
+        if current.patch > 0 {
             Version {
                 patch: current.patch - 1,
                 ..current
@@ -346,17 +376,64 @@ mod tests {
                 minor: 0,
                 patch: 0,
             }
-        };
-        assert_eq!(Report::new(remote.clone(), Some(newer)).status, "update");
+        }
+    }
+
+    #[test]
+    fn update_status_covers_every_comparison() {
+        let current = Version::parse(CURRENT).expect("current version");
+        let remote = DEFAULT_REMOTE.to_string();
+        assert_eq!(
+            Report::new(remote.clone(), Some(next_version(current))).status,
+            "update"
+        );
         assert_eq!(
             Report::new(remote.clone(), Some(current)).status,
             "up_to_date"
         );
         assert_eq!(
-            Report::new(remote.clone(), Some(older)).status,
+            Report::new(remote.clone(), Some(previous_version(current))).status,
             "local_newer"
         );
         assert_eq!(Report::new(remote, None).status, "unknown");
+    }
+
+    #[test]
+    fn update_recognizes_only_the_official_remote() {
+        let current = Version::parse(CURRENT).expect("current version");
+        for remote in [
+            DEFAULT_REMOTE,
+            "https://github.com/Magamex/harpe",
+            "https://github.com/Magamex/harpe.git",
+            "https://github.com/Magamex/harpe/",
+            "https://github.com/Magamex/harpe.git/",
+            "HTTPS://GitHub.com/Magamex/HARPE.git",
+            "git@github.com:Magamex/harpe.git",
+            "git@github.com:Magamex/harpe",
+            "ssh://git@github.com/Magamex/harpe",
+            "ssh://git@github.com/Magamex/harpe.git",
+        ] {
+            assert!(is_harpe_github(remote), "debería aceptar {remote}");
+            let report = Report::new(remote.to_string(), Some(current));
+            assert!(report.url.is_some(), "debería emitir URL para {remote}");
+        }
+        for remote in [
+            "C:/tmp/github.com/magamex/harpe",
+            r"D:\tmp\github.com\Magamex\harpe.git",
+            "https://github.com/magamex/harpe-evil",
+            "https://github.com/Magamex/harpe-fork",
+            "https://evil.example/github.com/magamex/harpe",
+            "https://github.com.evil.example/Magamex/harpe",
+            "https://github.com/other/harpe",
+            "https://gitlab.com/Magamex/harpe",
+            "git@github.com:Magamex/harpe-evil.git",
+            "mirror.git",
+            "",
+        ] {
+            assert!(!is_harpe_github(remote), "no debería aceptar {remote}");
+            let report = Report::new(remote.to_string(), Some(current));
+            assert!(report.url.is_none(), "no debería emitir URL para {remote}");
+        }
     }
 
     #[test]
@@ -365,34 +442,44 @@ mod tests {
         let expected = format!("https://github.com/Magamex/harpe/releases/tag/v{CURRENT}");
         let report = Report::new(DEFAULT_REMOTE.to_string(), Some(current));
         assert_eq!(report.url.as_deref(), Some(expected.as_str()));
-        let local = Report::new(r"D:\repo local.git".to_string(), Some(current));
-        assert_eq!(local.url, None);
+        let look_alike = Report::new("C:/tmp/github.com/magamex/harpe".to_string(), Some(current));
+        assert_eq!(look_alike.url, None);
         let unknown = Report::new(DEFAULT_REMOTE.to_string(), None);
         assert_eq!(unknown.url, None);
     }
 
     #[test]
-    fn update_text_has_one_line_per_status() {
+    fn update_text_puts_the_url_only_after_an_update() {
         let current = Version::parse(CURRENT).expect("current version");
-        let newer = Version {
-            patch: current.patch + 1,
-            ..current
-        };
-        let latest = newer.to_string();
-        let report = Report::new(DEFAULT_REMOTE.to_string(), Some(newer));
+        let newer = next_version(current);
+        let update = Report::new(DEFAULT_REMOTE.to_string(), Some(newer));
+        let rendered = text(&update);
+        let lines: Vec<&str> = rendered.lines().collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("actualización disponible"), "{lines:?}");
         assert_eq!(
-            text(&report),
-            format!(
-                "harpe {CURRENT} · última {latest} · actualización disponible\n\
-                 https://github.com/Magamex/harpe/releases/tag/v{latest}\n"
-            )
+            lines[1],
+            format!("https://github.com/Magamex/harpe/releases/tag/v{newer}")
         );
-        let local = Report::new("mirror.git".to_string(), Some(current));
-        let line = text(&local);
-        assert_eq!(line.lines().count(), 1, "{line}");
-        assert!(line.contains("al día"), "{line}");
-        assert!(!line.contains("https://"), "{line}");
-        let unknown = Report::new("mirror.git".to_string(), None);
+
+        let cases = [
+            (
+                Report::new(DEFAULT_REMOTE.to_string(), Some(current)),
+                "al día",
+            ),
+            (
+                Report::new(DEFAULT_REMOTE.to_string(), Some(previous_version(current))),
+                "versión local más nueva",
+            ),
+        ];
+        for (report, suffix) in cases {
+            let out = text(&report);
+            assert_eq!(out.lines().count(), 1, "{out}");
+            assert!(!out.contains("https://"), "{out}");
+            assert!(out.contains(suffix), "{out}");
+        }
+
+        let unknown = Report::new(DEFAULT_REMOTE.to_string(), None);
         assert_eq!(
             text(&unknown),
             format!("harpe {CURRENT} · sin tags válidos\n")

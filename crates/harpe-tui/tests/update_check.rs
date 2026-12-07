@@ -245,7 +245,13 @@ fn update_check_fails_with_exit_2_when_the_remote_is_missing() {
     let report = json(&output);
     assert_eq!(report["schema"], SCHEMA);
     assert_eq!(report["current"], current());
+    assert_eq!(report["latest"], Value::Null);
     assert_eq!(report["status"], "error");
+    assert_eq!(report["url"], Value::Null);
+    assert_eq!(
+        report["remote"].as_str().expect("remote"),
+        missing.to_string_lossy()
+    );
     assert!(!report["error"].as_str().expect("error").is_empty());
     assert!(!stderr(&output).trim().is_empty());
 }

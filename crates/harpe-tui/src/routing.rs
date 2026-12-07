@@ -446,12 +446,16 @@ mod tests {
 
     impl TempDir {
         fn new(label: &str) -> Self {
+            // Several tests share the `declared` label; pid plus a counter keeps
+            // the directory unique when two threads read the same clock value.
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
+            let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "harpe-routing-{label}-{}-{nanos}",
+                "harpe-routing-{label}-{}-{id}-{nanos}",
                 std::process::id()
             ));
             fs::create_dir_all(&path).expect("temp");

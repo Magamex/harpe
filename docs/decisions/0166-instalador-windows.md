@@ -18,8 +18,10 @@ actualización y PATH. El dueño eligió:
 Datos del entorno:
 
 - `windows-latest` (Server 2025) ya trae **Inno Setup 6.7.1**; no hay que
-  instalar nada en CI. En esta máquina de desarrollo no está instalado, así que
-  la verificación real la hace CI.
+  instalar nada en CI. En esta máquina de desarrollo está instalado **Inno Setup
+  6.7.3 per-user** en `%LOCALAPPDATA%\Programs\Inno Setup 6`;
+  `scripts/package-installer.ps1` lo encuentra ahí y la verificación local
+  (instalación, PATH y desinstalación) pasó.
 - El zip `harpe-v0.7.0-windows-x86_64.zip` sigue siendo el artefacto portable;
   el instalador lo envuelve, no lo reemplaza.
 - No hay firma de código (eso es 1.0): SmartScreen puede avisar y se documenta.
@@ -54,7 +56,10 @@ Datos del entorno:
 3. **Verificación obligatoria en el propio script** (exit 1 si falla):
    - Snapshot de `HKCU\Environment\Path`.
    - Instalación silenciosa en una carpeta temporal:
-     `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=<temp>`.
+     `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<temp>`. Sin
+     `/CURRENTUSER`: con `PrivilegesRequired=lowest` el usuario actual ya es el
+     default e Inno no acepta ese flag sin
+     `PrivilegesRequiredOverridesAllowed=commandline`.
    - `harpe.exe --version` desde la carpeta instalada == `harpe <version>`.
    - El PATH de usuario contiene la carpeta instalada después de instalar.
    - Desinstalación silenciosa (`unins000.exe /VERYSILENT ...`), con reintentos
