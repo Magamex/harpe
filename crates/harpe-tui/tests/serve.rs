@@ -231,6 +231,11 @@ fn digest(root: &Path) -> Vec<u8> {
             .collect();
         entries.sort();
         for path in entries {
+            // A read-only `git status` still refreshes `.git/index`, so that
+            // directory changes on its own; this check is about project files.
+            if path.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
             out.extend_from_slice(path.to_string_lossy().as_bytes());
             if path.is_dir() {
                 walk(&path, out);

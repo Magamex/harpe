@@ -13,11 +13,18 @@ struct TempDir {
 
 impl TempDir {
     fn new(label: &str) -> Self {
+        // Parallel tests share labels (`seed`): pid and a counter keep the
+        // directory unique even when two threads read the same clock value.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("harpe-rdd-cli-{label}-{nanos}"));
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "harpe-rdd-cli-{label}-{}-{id}-{nanos}",
+            std::process::id()
+        ));
         fs::create_dir_all(path.join("repo")).expect("repo");
         Self { path }
     }

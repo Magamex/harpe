@@ -322,7 +322,12 @@ async fn a_delegated_panel_uses_the_worktree_and_a_scoped_token() -> Result<()> 
         ))
         .await?;
     assert_eq!(attached["ok"], true, "{attached}");
-    let output = wait_for_output(&mut client, prompt, Duration::from_secs(5)).await?;
+    let marker = sandbox
+        .worktree
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("worktree name")?;
+    let output = wait_for_output(&mut client, marker, Duration::from_secs(5)).await?;
     let normalised = output.replace('\\', "/").to_ascii_lowercase();
     let worktree = display(&sandbox.worktree)
         .replace('\\', "/")
