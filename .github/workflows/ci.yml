@@ -30,8 +30,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # The runner also ships Ubuntu's `chromium` snap, which opens no CDP
-          # here; the discovery order rightly prefers it. Point the tests at the
-          # real Chrome, the documented `HARPE_BROWSER` escape hatch.
+          # here and comes before Chrome in the discovery order. Point the tests
+          # at the real Chrome through the documented `HARPE_BROWSER` hatch.
           echo "HARPE_BROWSER=/usr/bin/google-chrome" >> "$GITHUB_ENV"
       - name: Tests
         run: cargo test --workspace --no-fail-fast
