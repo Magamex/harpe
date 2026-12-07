@@ -1,10 +1,10 @@
 # Harpe 1.0 — propuesta de producto
 
-Fecha: 2026-12-04. Estado: **aprobado**; fases 0.3 a 0.6 completas y release
-**0.6.0** preparada. Base: `9c408be`, 0.2.0 con 34 piezas y 145 targets; el shell
-web, la terminal, los comandos, las capas, la configuración, el workflow, los
-bots, el motor web y la evidencia agregan diez piezas y diez targets (44 piezas,
-155 targets). La 0.6.0 se publica en D1.
+Fecha: 2026-12-04. Estado: **aprobado**; fases 0.3 a 0.6 completas y **0.6.0
+publicada**. Base: `9c408be`, 0.2.0 con 34 piezas y 145 targets; el shell web, la
+terminal, los comandos, las capas, la configuración, el workflow, los bots, el
+motor web y la evidencia agregan diez piezas y diez targets (44 piezas, 155
+targets). Release: <https://github.com/Magamex/harpe/releases/tag/v0.6.0>.
 
 ## Punto de partida
 

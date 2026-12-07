@@ -1,7 +1,8 @@
 # 0165 — Release 0.6.0
 
 Fecha: 2026-12-06
-Estado: preparada localmente; publicación **bloqueada** por remote + `gh auth`
+Estado: **publicada** en
+<https://github.com/Magamex/harpe/releases/tag/v0.6.0> (repo público)
 
 ## Contexto
 
@@ -18,17 +19,23 @@ features como 0.2.0. El árbol queda en **44 piezas / 155 targets**.
 2. **CHANGELOG.** La sección `[No publicado]` pasa a `[0.6.0] — 2026-12-06` con
    las piezas de 0.3–0.6; la 0.2.0 queda como historial. Es la primera versión
    publicada después de `v0.1.0`.
-3. **Paquete Windows.** `scripts/package.ps1` sobre el release `0.6.0` produce
-   `target/package/harpe-v0.6.0-windows-x86_64.zip` de **3.916.711 bytes** con
-   SHA-256 `677cb8aa0ffb18251b2229e77c6aa1175bd8f80edb73fb52677b3bc3bb3a3a7b`,
-   seis archivos (`harpe.exe`, README, CHANGELOG, dos licencias y la guía) y su
-   `.sha256` de 98 bytes. Verifica las seis entradas, `harpe --version` y el
-   checksum.
+3. **Paquete.** `scripts/package.ps1` sobre el release `0.6.0` produce un zip
+   local de **3.916.711 bytes** con SHA-256
+   `677cb8aa0ffb18251b2229e77c6aa1175bd8f80edb73fb52677b3bc3bb3a3a7b`. El
+   release público usa los artefactos que construye CI, no ese zip local: el
+   asset de Windows es `harpe-v0.6.0-windows-x86_64.zip` de **4.072.269 bytes**
+   con SHA-256 `a7193928cf547c7602deca1ee041e575e672cd0520a8cb877a5bf05556af86ce`
+   (verificado descargándolo y con `--version` → `harpe 0.6.0`). También hay
+   `linux-x86_64.tar.gz` y `macos-arm64.tar.gz` con sus `.sha256`.
 4. **D2 queda superada.** El paquete de 0.2.0 (decisión 0154) ya no corresponde
    al binario ni a los docs. El artefacto válido es el 0.6.0.
-5. **D1 sigue bloqueada.** No hay remote configurado y `gh auth status` dice que
-   no hay sesión. Sin eso no se puede crear el tag `v0.6.0`, empujar ni abrir el
-   release. No se crea el tag local: se hace en D1 cuando exista remote.
+5. **D1 hecha.** El repo público se creó en
+   <https://github.com/Magamex/harpe>, el remote es
+   `https://github.com/Magamex/harpe.git`, el tag `v0.6.0` está empujado y el
+   release se publicó el 2026-12-07 desde el borrador que dejó el workflow. El
+   CI de `master` quedó rojo por lint multiplataforma y tests de `delegate` en
+   Windows; se está corrigiendo por separado y **no bloquea** el release ya
+   descargable.
 
 ## Verificación
 
@@ -38,16 +45,20 @@ features como 0.2.0. El árbol queda en **44 piezas / 155 targets**.
 - `target/package` es el único lugar del artefacto; está ignorado por git.
 - La suite completa se corre después del bump (155 targets) y antes de publicar.
 
-## D1: qué falta
+## Publicación
 
-1. Configurar el remote de GitHub en `D:\test\harpe`.
-2. Autenticar `gh` en esta máquina (`gh auth login`).
-3. Crear y empujar el tag `v0.6.0`; el workflow `.github/workflows/release.yml`
-   deja el release en borrador.
-4. Adjuntar el zip y el `.sha256` de la corrida final, y verificar el borrador
-   desde Windows.
-5. Si cambia cualquier archivo empaquetado después del zip, volver a ejecutar
-   `package.ps1`: el hash cambia.
+1. Remote configurado a `https://github.com/Magamex/harpe.git`.
+2. `gh` autenticado como `Magamex`.
+3. Tag `v0.6.0` creado y empujado; el workflow `release.yml` construyó y
+   empaquetó Windows, macOS y Linux y dejó el release en borrador.
+4. El borrador se revisó, se le puso el cuerpo de release y se publicó con los
+   seis assets (tres artefactos y sus `.sha256`).
+5. El asset de Windows se descargó, se comparó su hash y se ejecutó
+   `harpe --version` → `harpe 0.6.0`.
+6. Pendiente de calidad: el CI de `master` sigue rojo por lint no-Windows y
+   tests de `delegate` en Windows; se corrige en un slice aparte sin tocar el
+   release. Si cambia el código, el release publicado no se reemplaza sin una
+   decisión explícita.
 
 ## Límites
 
@@ -56,6 +67,9 @@ features como 0.2.0. El árbol queda en **44 piezas / 155 targets**.
 - macOS/Linux sólo se construyen y prueban en CI; la verificación manual sigue
   pendiente.
 - No se publica 0.2.0 ni se reescribe su paquete.
-- Sin remote ni `gh auth` no hay URL pública: el release no existe todavía.
+- El zip local (`3.916.711`) y el asset de CI (`4.072.269`) no son el mismo
+  archivo; el release publica el de CI. No hay firma ni reputación SmartScreen.
+- El CI de `master` aún no está verde; se corrige después sin reemplazar el
+  release.
 
 La 0.6.0 deja **44 piezas** y **155 targets**.

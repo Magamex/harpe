@@ -27,7 +27,8 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.6.0` (2026-12-06), preparada y sin publicar todavía: ver el
+Versión `v0.6.0` (2026-12-06), **publicada**: ver el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.6.0), el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -36,9 +37,8 @@ Versión `v0.6.0` (2026-12-06), preparada y sin publicar todavía: ver el
 
 ### Instalar el paquete Windows (sin compilar)
 
-Cuando D1 publique la 0.6.0, descargá `harpe-v0.6.0-windows-x86_64.zip` y su
-`.sha256` desde el release. Hoy el zip sólo existe en `target/package` hasta que
-se publique.
+Descargá `harpe-v0.6.0-windows-x86_64.zip` y su `.sha256` desde el
+[release 0.6.0](https://github.com/Magamex/harpe/releases/tag/v0.6.0).
 
 ```powershell
 Get-FileHash .\harpe-v0.6.0-windows-x86_64.zip -Algorithm SHA256

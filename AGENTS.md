@@ -2435,3 +2435,17 @@ guía hay que reempaquetar, porque el hash cambia.
 
 La 0.6.0 queda **preparada** con **44 piezas** y **155 targets**. Falta D1
 (remote + `gh auth` + tag + release) y, después, W1–W3 y B/C.
+
+Centésimo quincuagésimo primer slice del flujo propio implementado: **0.6.0
+publicada** (`docs/decisions/0165`). `gh` autenticado como `Magamex`, repo
+público <https://github.com/Magamex/harpe>, remote `origin`, tag `v0.6.0`
+empujado y release publicado con tres artefactos y sus `.sha256` (Windows
+4.072.269 B SHA-256 `a7193928…`, Linux y macOS). El asset Windows se descargó,
+se comparó el hash y `harpe --version` devolvió `harpe 0.6.0`. El zip local
+(3.916.711 B, `677cb8aa…`) no es el asset de CI; el release usa el de CI. README,
+guía y roadmap marcan la versión como publicada. El CI de `master` quedó rojo por
+lint no-Windows y tests de `delegate` en Windows; se corrige en un slice aparte
+sin reemplazar el release.
+
+La 0.6.0 queda **publicada** con **44 piezas** y **155 targets**. Próximo:
+CI verde y W1–W3 (Windows/instalador); B/C siguen congelados.
