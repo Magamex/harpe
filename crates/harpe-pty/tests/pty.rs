@@ -101,7 +101,6 @@ fn test_shim_resolution() {
     #[cfg(not(windows))]
     {
         eprintln!("skipped: Windows shim resolution is only exercised on Windows");
-        return;
     }
 
     #[cfg(windows)]

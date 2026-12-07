@@ -236,7 +236,6 @@ fn schema_accepts_and_rejects_structure() {
 #[test]
 fn cwd_must_exist_and_stay_inside_the_project() {
     let temp = TempDir::new("cwd");
-    let outside = TempDir::new("cwd-outside");
     let body = r#"{"schema":"harpe-bots/v1","bots":[{"id":"a","name":"A","role":"tester","command":"echo","cwd":".."}]}"#;
     let config = BotsConfig::parse_text(body).expect("structural");
     assert_eq!(
@@ -255,6 +254,7 @@ fn cwd_must_exist_and_stay_inside_the_project() {
     // the `..` case above still covers the containment rule.
     #[cfg(windows)]
     {
+        let outside = TempDir::new("cwd-outside");
         let junction = temp.path.join("escape");
         let status = Command::new("cmd.exe")
             .args([

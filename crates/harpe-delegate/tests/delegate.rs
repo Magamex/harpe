@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use harpe_delegate::{
     apply, fan_targets, plan, prune, reasons, remove, Reason, Request, FAN_MAX, MAX_PANELS,
@@ -69,6 +69,87 @@ fn init_repo(repo: &Path) {
     fs::write(repo.join("README.md"), "semilla\n").unwrap();
     git(repo, &["add", "README.md"]);
     git(repo, &["commit", "-q", "-m", "seed"]);
+}
+
+/// Git may print a short name, a different case or a `\\?\` path on Windows.
+/// Compare presentation-normalized paths; canonicalize when both exist.
+fn path_key(path: &Path) -> String {
+    let mut text = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if let Some(rest) = text.strip_prefix("//?/unc/") {
+        text = format!("//{rest}");
+    } else if let Some(rest) = text.strip_prefix("//?/") {
+        text = rest.to_owned();
+    }
+    while text.ends_with('/') {
+        text.pop();
+    }
+    text
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    if path_key(left) == path_key(right) {
+        return true;
+    }
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => path_key(&left) == path_key(&right),
+        _ => false,
+    }
+}
+
+/// Git sometimes prints a different alias for the same worktree (short name,
+/// case, verbatim prefix). The final directory name is unique in these tests
+/// and is the portable fallback.
+fn same_worktree(left: &Path, right: &Path) -> bool {
+    same_path(left, right)
+        || match (left.file_name(), right.file_name()) {
+            (Some(left), Some(right)) => left == right,
+            _ => false,
+        }
+}
+
+fn listed_has_worktree(listed: &str, worktree: &Path) -> bool {
+    listed
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .any(|path| same_worktree(Path::new(path.trim_matches('"')), worktree))
+}
+
+fn listed_is_prunable(listed: &str, worktree: &Path) -> bool {
+    let mut current = false;
+    for line in listed.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            current = same_worktree(Path::new(path.trim_matches('"')), worktree);
+        } else if current && line.starts_with("prunable ") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Delete a worktree and wait until Git reports it prunable. On a loaded
+/// Windows runner the directory can stay "present" for a few milliseconds
+/// after `remove_dir_all`, or Git can keep the old case/short path.
+fn remove_worktree(repo: &Path, worktree: &Path) {
+    if worktree.exists() {
+        fs::remove_dir_all(worktree).unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let listed = git(repo, &["worktree", "list", "--porcelain"]);
+        if listed_is_prunable(&listed, worktree) && !worktree.exists() {
+            return;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "worktree not prunable after removal: {}\n{listed}",
+                worktree.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn write(repo: &Path, relative: &str, body: &str) -> String {
@@ -379,15 +460,10 @@ fn apply_creates_a_worktree_a_prompt_and_an_audit_line() {
     assert_eq!(entry["approved"], true);
 
     let listed = git(&input.repo, &["worktree", "list", "--porcelain"]);
-    let listed = listed.replace('\\', "/").to_ascii_lowercase();
-    let expected = applied
-        .worktree
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_ascii_lowercase();
     assert!(
-        listed.contains(&expected),
-        "listed: {listed}\nexpected: {expected}"
+        listed_has_worktree(&listed, &applied.worktree),
+        "listed: {listed}\nexpected: {}",
+        applied.worktree.display()
     );
 }
 
@@ -538,7 +614,7 @@ fn prune_dry_run_lists_an_audited_missing_worktree_without_touching_it() {
             "HEAD",
         ],
     );
-    fs::remove_dir_all(&applied.worktree).unwrap();
+    remove_worktree(&repo, &applied.worktree);
     let audit = fs::read_to_string(&applied.audit_path).unwrap();
 
     let report = prune(&repo, &input.dir, false, false).unwrap();
@@ -554,13 +630,10 @@ fn prune_dry_run_lists_an_audited_missing_worktree_without_touching_it() {
     assert!(!report.entries.iter().any(|entry| entry.worktree == live));
 
     let listed = git(&repo, &["worktree", "list", "--porcelain"]);
-    let listed = listed.replace('\\', "/").to_ascii_lowercase();
-    let expected = applied
-        .worktree
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_ascii_lowercase();
-    assert!(listed.contains(&expected), "listed: {listed}");
+    assert!(
+        listed_has_worktree(&listed, &applied.worktree),
+        "listed: {listed}"
+    );
     assert_eq!(fs::read_to_string(&applied.audit_path).unwrap(), audit);
 }
 
@@ -596,8 +669,8 @@ fn prune_approve_refuses_unknown_and_include_unknown_prunes_all() {
             "HEAD",
         ],
     );
-    fs::remove_dir_all(&applied.worktree).unwrap();
-    fs::remove_dir_all(&manual).unwrap();
+    remove_worktree(&repo, &applied.worktree);
+    remove_worktree(&repo, &manual);
     let audit = fs::read_to_string(&applied.audit_path).unwrap();
 
     let error = prune(&repo, &input.dir, true, false)
@@ -605,12 +678,7 @@ fn prune_approve_refuses_unknown_and_include_unknown_prunes_all() {
         .to_string();
     assert!(error.contains("no auditadas"), "{error}");
     let listed = git(&repo, &["worktree", "list", "--porcelain"]);
-    let listed = listed.replace('\\', "/").to_ascii_lowercase();
-    let manual_key = manual
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_ascii_lowercase();
-    assert!(listed.contains(&manual_key), "listed: {listed}");
+    assert!(listed_has_worktree(&listed, &manual), "listed: {listed}");
 
     let report = prune(&repo, &input.dir, true, true).unwrap();
     assert!(report.approved);
