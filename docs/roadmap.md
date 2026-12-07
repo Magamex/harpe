@@ -1,10 +1,9 @@
 # Roadmap de Harpe
 
 Fecha: 2026-12-04
-Estado base: `0.2.0` **cerrada en lo funcional**, sin publicar; **155 targets**;
-44 piezas posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`. Las fases 0.3
-a 0.6 están completas; el plan de producto 0.3–1.0 vive en
-`docs/roadmap-1.0.md`.
+Estado base: `0.6.0` **preparada**, sin publicar; **155 targets**; 44 piezas
+posteriores a `v0.1.0`; tag público `v0.1.0` en `126fa8c`. Las fases 0.3 a 0.6
+están completas; el plan de producto 0.3–1.0 vive en `docs/roadmap-1.0.md`.
 
 Este documento ordena lo que falta. No es una promesa de fechas: es un mapa de
 dependencias y de criterios para decidir qué sigue. Cada pieza mantiene las
@@ -54,7 +53,7 @@ Windows.
 
 | Hito | Tema | Criterio para cerrarlo |
 |------|------|------------------------|
-| `0.2.0` | base actual | **Cerrada en lo funcional** (34 piezas, 145 targets); el paquete Windows está preparado y verificado localmente; falta publicar (remote/`gh auth`), adjuntar checksums y la verificación manual en Windows. |
+| `0.6.0` | release actual | **Preparada** (44 piezas, 155 targets), paquete Windows verificado localmente; falta publicar (remote/`gh auth`), adjuntar checksums y la verificación manual en Windows. |
 | `0.3.0` | ciclo ODD/RDD | O3 cerrado: el ciclo congelar → revisar → acusar se recorre desde el cockpit, con archivos locales y sin git. |
 | `0.4.0` | routing y escala | O4 cerrado: `e` sugiere worker/reviewer de forma proporcional al tamaño y al nivel; la persona decide y nada se ejecuta. La paridad de agentes entra sólo si el flujo la necesita. |
 | `1.0` | distribución | Windows como primera plataforma verificada, paquete e instalador, macOS/Linux a mano, soak, compatibilidad de protocolo y seguridad revisada. |
@@ -95,8 +94,8 @@ sigue siendo la fase de distribución.
 
 | ID | Pieza | Valor | Tamaño | Depende de | Verificación |
 |----|-------|-------|--------|------------|--------------|
-| D1 | **Publicar 0.2.0** | Remote + `gh auth`, tag `v0.2.0`, workflow, borrador de release. | S | dueño | Tag + artefactos + `--version` |
-| D2 | **Preparado (local; falta publicar).** **Paquete Windows** | Zip portable `harpe-v0.2.0-windows-x86_64.zip` verificado localmente (2.937.954 B, SHA-256 `13081d04…`, 6 archivos, `--version` y checksum); sin MSI ni firma. D1 lo publica. | M | D1 | Zip extraído y `harpe.exe --version`; checksum comparado |
+| D1 | **Publicar 0.6.0** | Remote + `gh auth`, tag `v0.6.0`, workflow, borrador de release. | S | dueño | Tag + artefactos + `--version` |
+| D2 | **Preparado (local; falta publicar).** **Paquete Windows 0.6.0** | Zip portable `harpe-v0.6.0-windows-x86_64.zip` verificado localmente (3.916.711 B, SHA-256 `677cb8aa…`, 6 archivos, `--version` y checksum); sin MSI ni firma. D1 lo publica. | M | D1 | Zip extraído y `harpe.exe --version`; checksum comparado |
 | D3 | **macOS/Linux a mano** | Lo que el CI no prueba: PTY, agente real, atajos, pegado. | M | máquinas | Checklist manual |
 | D4 | **Soak y rendimiento** | 6+ agentes, memoria, buffers ocultos, git concurrente. | M | build estable | 1 h sin deriva |
 | D5 | **Hecho.** **Seguridad** | Lista de denegación de rutas, filtro de secretos, revisión de permisos, dependencias. | M | D1 | Tests + revisión |
@@ -171,7 +170,7 @@ dueño elija transporte, auth y una segunda máquina.
 
 ## Decisiones que dependen del dueño
 
-1. **Publicar 0.2.0**: agregar remote, `gh auth` y crear el tag; el workflow ya
+1. **Publicar 0.6.0**: agregar remote, `gh auth` y crear el tag; el workflow ya
    deja el release en borrador.
 2. **Windows**: decidir si W1–W3 se adelantan a D2 o van después del release.
 3. **B/C**: hooks, GitHub, remoto y multiusuario siguen congelados hasta que una
@@ -179,12 +178,11 @@ dueño elija transporte, auth y una segunda máquina.
 
 ## Próximos pasos
 
-La 0.2.0 quedó **cerrada en lo funcional** con A1–A8, D5, D6 y O1–O4 hechos,
-**44 piezas** y **155 targets**. Las fases ODD/RDD y 0.3–0.6 están completas. Lo
-que sigue, en orden de dependencia:
+La 0.6.0 quedó **preparada** con A1–A8, D5, D6, O1–O4 y las fases 0.3–0.6,
+**44 piezas** y **155 targets**. Lo que sigue, en orden de dependencia:
 
-1. **D1 — Publicar 0.2.0.** Remote + `gh auth`, tag, workflow, borrador y el zip
-   ya verificado; después checksums y verificación manual Windows. Sigue
+1. **D1 — Publicar 0.6.0.** Remote + `gh auth`, tag `v0.6.0`, workflow, borrador y
+   el zip ya verificado; después checksums y verificación manual Windows. Sigue
    bloqueado por remote + `gh auth`.
 2. **W1–W3 — Ventaja Windows.** ConPTY/pegado, soak con agentes y modelo local,
    instalador/actualización, según lo decida el dueño.
@@ -198,6 +196,7 @@ terminal web en `docs/decisions/0157`, los comandos guardados en
 `docs/decisions/0158`, las capas flotantes en `docs/decisions/0159`, la
 configuración web en `docs/decisions/0160`, el workflow configurable en
 `docs/decisions/0161`, los bots en `docs/decisions/0162`, el motor de
-verificación web en `docs/decisions/0163` y la evidencia en el cockpit en
-`docs/decisions/0164`; la paridad de mux ya no es una decisión pendiente. El plan
-0.3–1.0 (FODA, pilares, fases y aportes de Rex) está en `docs/roadmap-1.0.md`.
+verificación web en `docs/decisions/0163`, la evidencia en el cockpit en
+`docs/decisions/0164` y la release 0.6.0 en `docs/decisions/0165`; la paridad de
+mux ya no es una decisión pendiente. El plan 0.3–1.0 (FODA, pilares, fases y
+aportes de Rex) está en `docs/roadmap-1.0.md`.

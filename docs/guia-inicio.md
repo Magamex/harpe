@@ -3,9 +3,9 @@
 Recorrido corto para pasar de un repo recién clonado a delegar un trabajo real
 desde el mux. Son ocho pasos; los cinco primeros son el camino mínimo.
 
-Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.2.0`
-está preparada, pero no se publican binarios: se compila desde el código. El zip
-precompilado de Windows y su `.sha256` llegan con D1; verificalos con
+Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.6.0`
+está preparada, pero todavía no se publican binarios: se compila desde el código.
+El zip precompilado de Windows y su `.sha256` llegan con D1; verificalos con
 `Get-FileHash`. Compilar desde el código sigue siendo el camino verificado.
 
 ## 1. Antes de empezar
@@ -279,7 +279,7 @@ movimientos no lo guardan solos.
 - MVP fase 1, no producción. Windows es la plataforma verificada a mano; macOS y
   Linux pasan formato, clippy, tests y build en CI, pero la verificación manual
   queda pendiente.
-- No hay binarios publicados de `0.2.0`: si falta el ejecutable, corré
+- No hay binarios publicados de `0.6.0`: si falta el ejecutable, corré
   `cargo build --release`.
 - «No hay sesiones»: el daemon no está corriendo, está en otra terminal o ambos
   clientes usan pipes distintos.

@@ -1,7 +1,8 @@
 # 0129 — Release v0.2.0
 
 Fecha: 2026-12-03
-Estado: preparado; sin tag ni publicación
+Estado: preparado; sin tag ni publicación. **Superada por `0165`**: la release
+publicable es **0.6.0**, que incluye las fases 0.3–0.6.
 
 ## Contexto
 

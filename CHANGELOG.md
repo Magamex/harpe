@@ -5,17 +5,21 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
-## [No publicado]
+## [0.6.0] — 2026-12-06
+
+Primera versión publicada después de `v0.1.0`. Reúne las fases 0.3–0.6: shell
+web, terminal, comandos guardados, capas flotantes, configuración con escritura
+segura, workflow configurable, bots con rol y verificación web con evidencia.
 
 ### Añadido
 
-- **Panel web local (`harpe serve`).** Primera superficie de sólo lectura,
-  servida por el binario en `127.0.0.1` con token por corrida: imprime la URL,
-  el token pasa a cookie `HttpOnly` mediante `302` y la página muestra sesiones,
-  estado, paso de workflow y acuse (`estado · panel · flujo · siguiente · ack`)
-  con polling. `/api/state` (`harpe-web/v1`) agrupa por el layout guardado sin
-  escribirlo, usa el binding de RDD por panel y devuelve `200` aunque el daemon
-  no responda. Sin terminal, navegador ni escritura.
+- **Panel web local (`harpe serve`).** Superficie servida por el binario en
+  `127.0.0.1` con token por corrida: imprime la URL, el token pasa a cookie
+  `HttpOnly` mediante `302` y la página muestra sesiones, estado, paso de
+  workflow y acuse (`estado · panel · flujo · siguiente · ack`) con polling.
+  `/api/state` (`harpe-web/v1`) agrupa por el layout guardado sin escribirlo, usa
+  el binding de RDD por panel y devuelve `200` aunque el daemon no responda. La
+  0.4 sumó terminal y escritura opt-in; la 0.6, evidencia de navegador.
 - **`axum` 0.8** con `default-features = false` (`http1`, `tokio`) como base del
   shell; es también la base del WebSocket al PTY (0.4) y del cliente CDP (0.5).
 

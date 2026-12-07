@@ -2415,6 +2415,23 @@ lanza checks, sin `--allow-browser`/POST, sin diff visual ni red externa desde
 la web; los JSON pueden contener consola de la página, nunca cookies/cabeceras/
 cuerpos. Siguiente y único pendiente de producto: **D1**, publicar 0.2.0.
 
-La 0.6b deja **44 piezas** y **155 targets**. Las fases 0.3–0.6 quedan
+La 0.6b deja **44 piezas** y **155 targets**. Las fases 0.3-0.6 quedan
 completas; D1 sigue bloqueado por remote + `gh auth` y el paquete de D2 ya no
 corresponde al binario.
+
+Centésimo quincuagésimo slice del flujo propio implementado: release **0.6.0**
+preparada (`docs/decisions/0165`). El workspace pasa de 0.2.0 a **0.6.0** en
+`Cargo.toml`/`Cargo.lock`; `harpe --version` imprime `harpe 0.6.0`. El CHANGELOG
+abre con `[0.6.0] — 2026-12-06` y reúne las fases 0.3–0.6 (la 0.2.0 queda como
+historial). `scripts/package.ps1` sobre el release produce
+`target/package/harpe-v0.6.0-windows-x86_64.zip` de **3.916.711 bytes** con
+SHA-256 `677cb8aa0ffb18251b2229e77c6aa1175bd8f80edb73fb52677b3bc3bb3a3a7b`,
+seis archivos y `.sha256`; la corrida terminó con
+`verificado: 6 archivos, --version y checksum`. README y guía mencionan 0.6.0 y
+el paquete; la decisión 0129 queda marcada como superada. **D1 sigue bloqueada**:
+no hay remote configurado y `gh auth status` no tiene sesión, así que no se creó
+el tag `v0.6.0` ni el release. Después de cualquier cambio en README/CHANGELOG/
+guía hay que reempaquetar, porque el hash cambia.
+
+La 0.6.0 queda **preparada** con **44 piezas** y **155 targets**. Falta D1
+(remote + `gh auth` + tag + release) y, después, W1–W3 y B/C.

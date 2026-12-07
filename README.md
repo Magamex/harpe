@@ -27,8 +27,8 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.2.0` (2026-12-03), preparada y sin publicar: ver el [CHANGELOG](CHANGELOG.md) y la
-[Guía de inicio](docs/guia-inicio.md).
+Versión `v0.6.0` (2026-12-06), preparada y sin publicar todavía: ver el
+[CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
 
@@ -36,16 +36,16 @@ Versión `v0.2.0` (2026-12-03), preparada y sin publicar: ver el [CHANGELOG](CHA
 
 ### Instalar el paquete Windows (sin compilar)
 
-Cuando D1 publique la 0.2.0, descargá `harpe-v0.2.0-windows-x86_64.zip` y su
+Cuando D1 publique la 0.6.0, descargá `harpe-v0.6.0-windows-x86_64.zip` y su
 `.sha256` desde el release. Hoy el zip sólo existe en `target/package` hasta que
 se publique.
 
 ```powershell
-Get-FileHash .\harpe-v0.2.0-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\harpe-v0.6.0-windows-x86_64.zip -Algorithm SHA256
 # comparar con la línea del .sha256
-Expand-Archive .\harpe-v0.2.0-windows-x86_64.zip -DestinationPath .
-cd .\harpe-v0.2.0-windows-x86_64
-.\harpe.exe --version   # harpe 0.2.0
+Expand-Archive .\harpe-v0.6.0-windows-x86_64.zip -DestinationPath .
+cd .\harpe-v0.6.0-windows-x86_64
+.\harpe.exe --version   # harpe 0.6.0
 ```
 
 El zip es portable y no requiere administrador; no instala servicios. Opcional:

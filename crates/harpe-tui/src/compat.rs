@@ -314,7 +314,7 @@ mod tests {
             },
         };
         let text = text(&report);
-        assert!(text.contains("binario: 0.2.0 · protocolo 1"));
+        assert!(text.contains(&format!("binario: {BINARY} · protocolo 1")));
         assert!(text.contains("daemon: 0.2.0 · protocolo 1"));
         assert!(text.contains("layout: ausente"));
         assert!(text.contains("ratios: inválido"));
