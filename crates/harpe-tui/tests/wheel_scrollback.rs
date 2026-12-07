@@ -53,7 +53,10 @@ fn session_with_history() -> ViewSession<TestBackend> {
         TestBackend::new(80, 24),
     )
     .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // PowerShell can take several seconds to start on a loaded CI runner; the
+    // child keeps running afterwards, so a longer wait does not weaken the
+    // check.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while session.last_snapshot.scrollback.total_lines < 10 && Instant::now() < deadline {
         let _ = session.pump().unwrap();
         std::thread::sleep(Duration::from_millis(10));
