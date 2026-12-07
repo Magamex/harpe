@@ -4,3 +4,5 @@
 *.md text eol=lf
 *.json text eol=lf
 *.yml text eol=lf
+# Vendored JS/CSS/licenses are integrity-checked by SHA-256; keep LF bytes.
+crates/harpe-tui/src/serve/assets/vendor/* -text

@@ -45,4 +45,17 @@ mod tests {
         assert_eq!(hex(LICENSE_XTERM), LICENSE_XTERM_SHA256);
         assert_eq!(hex(LICENSE_ADDON_FIT), LICENSE_ADDON_FIT_SHA256);
     }
+
+    #[test]
+    fn vendored_assets_keep_lf_bytes_after_checkout() {
+        for (name, text) in [
+            ("xterm.js", XTERM_JS),
+            ("xterm.css", XTERM_CSS),
+            ("addon-fit.js", ADDON_FIT_JS),
+            ("LICENSE-xterm", LICENSE_XTERM),
+            ("LICENSE-addon-fit", LICENSE_ADDON_FIT),
+        ] {
+            assert!(!text.contains('\r'), "{name} was checked out with CRLF");
+        }
+    }
 }

@@ -41,19 +41,15 @@ fn opencode_gets_a_prompt_flag_without_losing_its_arguments() {
     let injected = inject_prompt(&args(&["opencode"]), "MEM-DIGEST").unwrap();
     assert_eq!(injected, args(&["opencode", "--prompt", "MEM-DIGEST"]));
 
-    let with_path = inject_prompt(
-        &args(&[r"C:\tools\opencode.exe", "--standalone"]),
-        "MEM-DIGEST",
-    )
-    .unwrap();
+    let path = if cfg!(windows) {
+        r"C:\tools\opencode.exe"
+    } else {
+        "/usr/local/bin/opencode.exe"
+    };
+    let with_path = inject_prompt(&args(&[path, "--standalone"]), "MEM-DIGEST").unwrap();
     assert_eq!(
         with_path,
-        args(&[
-            r"C:\tools\opencode.exe",
-            "--standalone",
-            "--prompt",
-            "MEM-DIGEST"
-        ])
+        args(&[path, "--standalone", "--prompt", "MEM-DIGEST"])
     );
 }
 
