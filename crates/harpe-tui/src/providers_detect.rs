@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -209,8 +209,9 @@ fn display_endpoint(host: &str, port: u16) -> String {
     }
 }
 
-/// Runtime from the response shape first; the declared kind and the port are
-/// fallbacks for an OpenAI-compatible answer and for an unknown one.
+/// Runtime from the response shape. The declared kind and the port are only
+/// fallbacks for an OpenAI-compatible answer; an unknown shape is always
+/// `desconocido`, never the declared kind or the default port.
 fn runtime_for(shape: &Shape, declared: Option<&str>, port: u16) -> String {
     match shape {
         Shape::Ollama(_) => "ollama".to_owned(),
@@ -218,7 +219,7 @@ fn runtime_for(shape: &Shape, declared: Option<&str>, port: u16) -> String {
             .map(str::to_owned)
             .or_else(|| default_runtime(port).map(str::to_owned))
             .unwrap_or_else(|| "desconocido".to_owned()),
-        Shape::Unknown => declared.unwrap_or("desconocido").to_owned(),
+        Shape::Unknown => "desconocido".to_owned(),
     }
 }
 
@@ -328,11 +329,41 @@ fn parse_shape(body: &[u8]) -> Result<Shape, Failure> {
     Ok(Shape::Unknown)
 }
 
-/// Trim, deduplicate, sort and bound the model list.
+/// Replace control characters (`\n`, `\r`, `\t`, ESC, …) with a space, collapse
+/// repeated spaces and trim, so a model name can never break the one-line-per-
+/// runtime contract.
+fn clean_name(raw: &str) -> String {
+    let spaced: String = raw
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    let mut collapsed = String::with_capacity(spaced.len());
+    let mut last_space = false;
+    for character in spaced.chars() {
+        if character == ' ' {
+            if !last_space {
+                collapsed.push(' ');
+            }
+            last_space = true;
+        } else {
+            collapsed.push(character);
+            last_space = false;
+        }
+    }
+    collapsed.trim().to_owned()
+}
+
+/// Sanitise, deduplicate, sort and bound the model list.
 pub fn clean_models(models: Vec<String>) -> Vec<String> {
     let mut models: Vec<String> = models
-        .into_iter()
-        .map(|model| clip(model.trim(), MAX_MODEL_CHARS))
+        .iter()
+        .map(|model| clip(&clean_name(model), MAX_MODEL_CHARS))
         .filter(|model| !model.is_empty())
         .collect();
     models.sort();
@@ -423,10 +454,11 @@ fn addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>, Failure> {
     Ok(addrs)
 }
 
-fn connect(host: &str, port: u16) -> Result<TcpStream, Failure> {
+fn connect(host: &str, port: u16, deadline: Instant) -> Result<TcpStream, Failure> {
     let mut last = Failure::Resolve;
     for addr in addresses(host, port)? {
-        match TcpStream::connect_timeout(&addr, TIMEOUT) {
+        let wait = remaining(deadline)?;
+        match TcpStream::connect_timeout(&addr, wait) {
             Ok(stream) => return Ok(stream),
             Err(error) => last = Failure::Connect(error.to_string()),
         }
@@ -434,16 +466,24 @@ fn connect(host: &str, port: u16) -> Result<TcpStream, Failure> {
     Err(last)
 }
 
-/// One `GET`, status checked, body bounded. `Connection: close` plus a
-/// Content-Length/chunked stop means a polite server closes or ends the body
-/// without waiting for the timeout.
+/// Time left until the request deadline; zero means the probe is over.
+fn remaining(deadline: Instant) -> Result<Duration, Failure> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err(Failure::Timeout)
+    } else {
+        Ok(left)
+    }
+}
+
+/// One `GET`, status checked, body bounded. The deadline is **total for the
+/// request**: connect, write and every read share the same 1 s, so a server
+/// dripping one byte at a time cannot keep the probe alive.
 fn fetch(host: &str, port: u16, path: &str) -> Result<Vec<u8>, Failure> {
-    let mut stream = connect(host, port)?;
+    let deadline = Instant::now() + TIMEOUT;
+    let mut stream = connect(host, port, deadline)?;
     stream
-        .set_read_timeout(Some(TIMEOUT))
-        .map_err(|error| Failure::Io(error.to_string()))?;
-    stream
-        .set_write_timeout(Some(TIMEOUT))
+        .set_write_timeout(Some(remaining(deadline)?))
         .map_err(|error| Failure::Io(error.to_string()))?;
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
@@ -455,13 +495,19 @@ fn fetch(host: &str, port: u16, path: &str) -> Result<Vec<u8>, Failure> {
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Failure::Timeout,
             _ => Failure::Io(error.to_string()),
         })?;
-    read_response(&mut stream)
+    read_response(&mut stream, deadline)
 }
 
-fn read_response(stream: &mut TcpStream) -> Result<Vec<u8>, Failure> {
+fn read_response(stream: &mut TcpStream, deadline: Instant) -> Result<Vec<u8>, Failure> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     loop {
+        // Each read waits at most what is left; the deadline is rechecked after
+        // every timeout instead of restarting the clock.
+        let wait = remaining(deadline)?.max(Duration::from_millis(1));
+        stream
+            .set_read_timeout(Some(wait))
+            .map_err(|error| Failure::Io(error.to_string()))?;
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => {
@@ -473,14 +519,14 @@ fn read_response(stream: &mut TcpStream) -> Result<Vec<u8>, Failure> {
                     break;
                 }
             }
-            Err(error) => {
-                return Err(match error.kind() {
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-                        Failure::Timeout
+            Err(error) => match error.kind() {
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                    if Instant::now() >= deadline {
+                        return Err(Failure::Timeout);
                     }
-                    _ => Failure::Io(error.to_string()),
-                });
-            }
+                }
+                _ => return Err(Failure::Io(error.to_string())),
+            },
         }
     }
     if buffer.is_empty() {
@@ -660,6 +706,40 @@ mod tests {
             "ollama"
         );
         assert_eq!(runtime_for(&Shape::Unknown, None, 9999), "desconocido");
+    }
+
+    #[test]
+    fn providers_detect_unknown_shape_is_always_desconocido() {
+        // Decision 0172: an unrecognised 200 is `desconocido` even when the
+        // sidecar declares a kind or the port is one of the defaults.
+        assert_eq!(
+            runtime_for(&Shape::Unknown, Some("ollama"), 11434),
+            "desconocido"
+        );
+        assert_eq!(
+            runtime_for(&Shape::Unknown, Some("lmstudio"), 1234),
+            "desconocido"
+        );
+        assert_eq!(
+            runtime_for(&Shape::Unknown, Some("llamacpp"), 8080),
+            "desconocido"
+        );
+        assert_eq!(runtime_for(&Shape::Unknown, None, 11434), "desconocido");
+    }
+
+    #[test]
+    fn providers_detect_cleans_control_characters_in_names() {
+        let clean = clean_models(vec![
+            "bad\nname".to_owned(),
+            "  spaced\t\tout  ".to_owned(),
+            "\u{1b}[31mred".to_owned(),
+            "bad name".to_owned(),
+        ]);
+        assert_eq!(clean, vec!["[31mred", "bad name", "spaced out"]);
+        for model in &clean {
+            assert!(!model.chars().any(char::is_control), "{model:?}");
+        }
+        assert_eq!(clean_models(vec!["\n\t ".to_owned()]), Vec::<String>::new());
     }
 
     #[test]

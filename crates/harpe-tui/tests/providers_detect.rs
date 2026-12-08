@@ -198,6 +198,37 @@ fn read_request(stream: &mut TcpStream) -> Option<String> {
     Some(path)
 }
 
+/// Announced as `Content-Length: 1000` and then one byte every 500 ms: a
+/// per-read timeout would keep the probe alive ~10 s, a total deadline cuts it.
+fn dripping_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let endpoint = format!("127.0.0.1:{}", listener.local_addr().expect("addr").port());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                if stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n",
+                    )
+                    .is_err()
+                {
+                    return;
+                }
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(500));
+                    if stream.write_all(b"x").is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    endpoint
+}
+
 fn providers(default_endpoint: &str, kind: &str) -> String {
     format!(
         r#"{{"schema":"harpe-providers/v1","default":{{"kind":"{kind}","model":"m","endpoint":"{default_endpoint}"}}}}"#
@@ -356,6 +387,80 @@ fn detect_accepts_a_chunked_response() {
     assert_eq!(entry["runtime"], "ollama");
     assert_eq!(entry["reachable"], true);
     assert_eq!(entry["models"], serde_json::json!(["chunked"]));
+}
+
+#[test]
+fn detect_unknown_json_is_always_desconocido() {
+    // Declared kind and a custom port must not name the runtime.
+    let declared = Server::serve(|_| Reply::Json(r#"{"hola":1}"#));
+    let sandbox = Sandbox::new("unknown-declared");
+    sandbox.write_providers(&providers(&declared.endpoint, "ollama"));
+    let report = json(&sandbox.detect(&["--json"]));
+    let declared_entry = entry(&report, &declared.endpoint).expect("declared entry");
+    assert_eq!(declared_entry["runtime"], "desconocido");
+    assert_eq!(declared_entry["reachable"], true);
+    assert_eq!(declared_entry["models"], serde_json::json!([]));
+
+    // The same body on the Ollama default port is still unknown.
+    let Some(default_port) = Server::on(11434, |_| Reply::Json(r#"{"hola":1}"#)) else {
+        eprintln!("puerto 11434 ocupado: se omite la prueba del default");
+        return;
+    };
+    let bare = Sandbox::new("unknown-default");
+    fs::remove_file(bare.dir().join("providers.json")).ok();
+    let report = json(&bare.detect(&["--json"]));
+    let default_entry = entry(&report, &default_port.endpoint).expect("default entry");
+    assert_eq!(default_entry["runtime"], "desconocido");
+    assert_eq!(default_entry["reachable"], true);
+}
+
+#[test]
+fn detect_cuts_a_dripping_response() {
+    let endpoint = dripping_server();
+    let sandbox = Sandbox::new("dripping");
+    sandbox.write_providers(&providers(&endpoint, "ollama"));
+
+    let started = Instant::now();
+    let output = sandbox.detect(&["--json"]);
+    let elapsed = started.elapsed();
+    assert!(output.status.success(), "{}", stderr(&output));
+    // The defaults may spend up to 1 s each on this machine; the point is that
+    // the drip endpoint does not add its 10 s.
+    assert!(
+        elapsed < Duration::from_secs(6),
+        "la sonda no cortó por deadline: {elapsed:?}"
+    );
+
+    let report = json(&output);
+    let entry = entry(&report, &endpoint).expect("dripping entry");
+    assert_eq!(entry["reachable"], false, "{entry}");
+    let error = entry["error"].as_str().expect("error");
+    assert!(error.contains("tiempo de espera"), "{error}");
+}
+
+#[test]
+fn detect_text_stays_one_line_with_control_characters() {
+    let server = Server::serve(|path| match path {
+        "/v1/models" => Reply::Json(r#"{"data":[{"id":"bad\nname"}]}"#),
+        _ => Reply::Status(404),
+    });
+    let sandbox = Sandbox::new("controls");
+    sandbox.write_providers(&providers(&server.endpoint, "lmstudio"));
+
+    let report = json(&sandbox.detect(&["--json"]));
+    let entry = entry(&report, &server.endpoint).expect("entry");
+    assert_eq!(entry["models"], serde_json::json!(["bad name"]));
+
+    let output = sandbox.detect(&[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(&server.endpoint))
+        .collect();
+    assert_eq!(lines.len(), 1, "{text:?}");
+    assert!(lines[0].contains("bad name"), "{text:?}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
 }
 
 #[test]
