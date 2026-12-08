@@ -73,4 +73,7 @@ un GET HTTP/1.1 mínimo sobre `TcpStream`, como ya hace el motor CDP.
 
 - Sólo lista modelos; no descarga, no ejecuta prompts, no configura nada.
 - Sin TLS ni endpoints remotos.
+- El sondeo es secuencial: con los tres defaults caídos el comando tarda ~3 s
+  (1 s por endpoint). Un endpoint que gotea corta en 1 s; el total depende de
+  cuántos endpoints se prueben.
 - La UI y la escritura de `providers.json` quedan para 0173.
