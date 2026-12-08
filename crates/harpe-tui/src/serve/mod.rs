@@ -8,6 +8,7 @@ pub mod bots;
 pub mod browser;
 pub mod config;
 pub mod diff;
+pub mod home;
 pub mod projects;
 pub mod routing;
 pub mod state;
@@ -223,8 +224,8 @@ fn security(response: &mut Response, path: &str) {
     }
 }
 
-fn redirect_with_cookie(token: &str) -> Response {
-    let mut response = (StatusCode::FOUND, [(header::LOCATION, "/")], "").into_response();
+fn redirect_with_cookie(token: &str, location: &'static str) -> Response {
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, location)], "").into_response();
     if let Ok(cookie) = HeaderValue::from_str(&format!(
         "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/"
     )) {
@@ -285,16 +286,21 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
         return response;
     }
     let query = request.uri().query().unwrap_or("").to_owned();
-    let from_query = (path == "/").then(|| query_token(&query)).flatten();
+    // `/` and `/home` accept `?t=`; both set the cookie and come back without
+    // the token in the URL.
+    let from_query = matches!(path.as_str(), "/" | "/home")
+        .then(|| query_token(&query))
+        .flatten();
     let cookie_token = cookie(request.headers());
     let header_token = bearer(request.headers());
-    // A fresh `?t=` always wins on `/`: a cookie from an earlier run is scoped
-    // by host, not by port, and must not lock the user out after a restart.
+    // A fresh `?t=` always wins: a cookie from an earlier run is scoped by
+    // host, not by port, and must not lock the user out after a restart.
     if from_query
         .as_deref()
         .is_some_and(|token| token_eq(token.as_bytes(), app.token.as_bytes()))
     {
-        let mut response = redirect_with_cookie(&app.token);
+        let target = if path == "/home" { "/home" } else { "/" };
+        let mut response = redirect_with_cookie(&app.token, target);
         security(&mut response, &path);
         return response;
     }
@@ -391,7 +397,17 @@ async fn api_state(State(app): State<Arc<App>>) -> Response {
         &mut caches,
         Instant::now(),
     );
-    json(StatusCode::OK, &built)
+    // Additive: the four flags so a page can disable controls. The server keeps
+    // being the authority; nothing else in the state changes.
+    let mut value = serde_json::to_value(&built).unwrap_or_else(|_| serde_json::json!({}));
+    value["capabilities"] = serde_json::to_value(home::Capabilities::new(
+        app.allow_input,
+        app.allow_resize,
+        app.allow_start,
+        app.allow_write,
+    ))
+    .unwrap_or_else(|_| serde_json::json!({}));
+    json(StatusCode::OK, &value)
 }
 
 async fn not_found() -> Response {
@@ -438,6 +454,30 @@ async fn workspace_css() -> Response {
 
 async fn workspace_js() -> Response {
     asset(workspace::JS.to_owned(), "text/javascript; charset=utf-8")
+}
+
+/// `/home` HTML with the boot JSON. The same cookie/`?token=` scheme as `/`.
+async fn home_page(State(app): State<Arc<App>>, request: Request) -> Response {
+    let (sessions, _) = fetch_sessions(&app.pipe).await;
+    let requested = query_value(request.uri().query().unwrap_or(""), "session");
+    let caps = home::Capabilities::new(
+        app.allow_input,
+        app.allow_resize,
+        app.allow_start,
+        app.allow_write,
+    );
+    asset(
+        home::page(caps, &sessions, requested.as_deref()),
+        "text/html; charset=utf-8",
+    )
+}
+
+async fn home_css() -> Response {
+    asset(home::CSS.to_owned(), "text/css; charset=utf-8")
+}
+
+async fn home_js() -> Response {
+    asset(home::JS.to_owned(), "text/javascript; charset=utf-8")
 }
 
 async fn config_page(State(app): State<Arc<App>>) -> Response {
@@ -831,6 +871,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/config", get(config_page))
         .route("/config.css", get(config_css))
         .route("/config.js", get(config_js))
+        .route("/home", get(home_page))
+        .route("/home.css", get(home_css))
+        .route("/home.js", get(home_js))
         .route("/projects", get(projects_page))
         .route("/projects.css", get(projects_css))
         .route("/projects.js", get(projects_js))

@@ -754,6 +754,50 @@ fn config_validate_answers_without_writing() {
 }
 
 #[test]
+fn home_is_authenticated_with_a_strict_csp() {
+    let mut harness = Harness::start("home");
+    let (status, _) = harness.get("/home", None);
+    assert_eq!(status, 401);
+
+    let (status, head, body) =
+        harness.request("GET", "/home", &[("Authorization", "Bearer test-token")]);
+    assert_eq!(status, 200);
+    assert!(head.contains("content-type: text/html"), "{head}");
+    assert!(head.contains("script-src 'self'"), "{head}");
+    assert!(!head.contains("unsafe-inline"), "{head}");
+    let html = String::from_utf8_lossy(&body);
+    for needle in [
+        "/terminal-core.js",
+        "/vendor/xterm.js",
+        "/vendor/xterm.css",
+        "/vendor/addon-fit.js",
+        r#"href="/projects""#,
+        r#"href="/config""#,
+        r#"href="/browser""#,
+    ] {
+        assert!(html.contains(needle), "falta {needle}");
+    }
+
+    for asset in ["/home.css", "/home.js", "/terminal-core.js"] {
+        let (status, _) = harness.get(asset, Some("test-token"));
+        assert_eq!(status, 200, "{asset}");
+    }
+
+    let (status, index) = harness.get("/", Some("test-token"));
+    assert_eq!(status, 200);
+    assert!(String::from_utf8_lossy(&index).contains("/home"));
+
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(
+        value["capabilities"],
+        serde_json::json!({"input": false, "resize": false, "start": false, "write": false})
+    );
+    harness.stop();
+}
+
+#[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
     let (status, body) = harness.get("/api/state", None);
