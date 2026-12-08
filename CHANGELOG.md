@@ -5,6 +5,16 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.9.0] - 2026-12-07
+
+### Añadido
+
+- **Runtimes locales en `K` (0173).** El panel de capacidades muestra hasta tres
+  líneas `local: <runtime> <endpoint> · N modelos` con lo que detectó
+  `providers detect` en loopback, o `local: sin runtimes`. La detección corre en
+  segundo plano con caché de 30 s y `r` la refresca; `K` nunca espera la red.
+  Sólo lectura: no escribe `providers.json` ni elige modelo.
+
 ## [0.8.0] - 2026-12-07
 
 ### Añadido

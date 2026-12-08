@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -91,6 +92,7 @@ use crate::picker::{
     PendingRetire, Picker, PickerEntry, PickerInput, PickerMode, TaskChoice,
 };
 use crate::providers::{self, Providers};
+use crate::providers_detect;
 use crate::queue::{self, Drain, Queue};
 use crate::ratios_store;
 use crate::relay::{self, RelayInput};
@@ -368,14 +370,93 @@ fn panel_notice_label(tree: &Workspaces, infos: &HashMap<String, SessionInfo>, i
     fan_entry_label(id, &meta.label, info, dir)
 }
 
+/// Background loopback detection shared with `K`. The TUI only clones a
+/// finished report under a short lock; it never waits for a socket.
+struct DetectCache {
+    report: Option<providers_detect::Report>,
+    started: Option<Instant>,
+    running: bool,
+}
+
+type DetectHandle = Arc<Mutex<DetectCache>>;
+
+/// A result older than this is refreshed by `r`; the first `K` may still show it.
+const DETECT_TTL: Duration = Duration::from_secs(30);
+
+fn new_detect_cache() -> DetectHandle {
+    Arc::new(Mutex::new(DetectCache {
+        report: None,
+        started: None,
+        running: false,
+    }))
+}
+
+/// Whether a probe is worth starting: nothing cached, older than `DETECT_TTL`
+/// (`r` refreshes), and never two at once.
+fn detect_due(state: &DetectCache) -> bool {
+    if state.running {
+        return false;
+    }
+    match (&state.report, state.started) {
+        (None, _) => true,
+        (Some(_), Some(started)) => started.elapsed() > DETECT_TTL,
+        (Some(_), None) => true,
+    }
+}
+
+/// Starts a probe in its own thread when there is no result yet or the last one
+/// is older than `DETECT_TTL`. Returns immediately: no join and no I/O under
+/// the lock, so the caller (the TUI loop) never waits for the network.
+fn refresh_detect(cache: &DetectHandle, dir: &Path) {
+    let mut state = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !detect_due(&state) {
+        return;
+    }
+    state.running = true;
+    let dir = dir.to_path_buf();
+    let worker = Arc::clone(cache);
+    drop(state);
+    std::thread::spawn(move || {
+        let report = providers_detect::detect(&dir).ok();
+        let mut state = worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // An invalid providers.json keeps the last good report instead of
+        // blanking the panel; `r` retries on demand.
+        if let Some(report) = report {
+            state.report = Some(report);
+        }
+        state.started = Some(Instant::now());
+        state.running = false;
+    });
+}
+
+/// `local:` lines for `K`: cached report or the waiting notice, never a probe.
+fn detect_lines(cache: &DetectHandle, width: usize) -> Vec<String> {
+    let report = {
+        let state = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.report.clone()
+    };
+    match report {
+        Some(report) => providers_detect::capability_lines(&report, width),
+        None => vec!["local: detectando…".to_owned()],
+    }
+}
+
 /// Re-read one panel's capabilities. `r` calls this again so the modes come
 /// from the attached pane, never from a stale copy.
+#[allow(clippy::too_many_arguments)]
 fn capabilities_snapshot(
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
     tokens: &Tokens,
     panes: &[Pane],
     providers: &Result<Providers, String>,
+    detect: &DetectHandle,
     id: &str,
     width: usize,
 ) -> (
@@ -385,7 +466,9 @@ fn capabilities_snapshot(
     Vec<String>,
     Option<String>,
 ) {
-    let declaration = capabilities::declaration_lines(&providers::status_of(providers, id), width);
+    let mut declaration =
+        capabilities::declaration_lines(&providers::status_of(providers, id), width);
+    declaration.extend(detect_lines(detect, width));
     let fallback_label: String = id.chars().take(8).collect();
     let Some(index) = tree.tab().state.panes.iter().position(|meta| meta.id == id) else {
         return (
@@ -2341,6 +2424,10 @@ pub async fn run_mux(
     // Declared providers are read once; an invalid file is shown in `e`/`K`,
     // never a reason to stop the mux.
     let providers = providers::load(&profile_dir);
+    // Loopback detection starts in the background: the first `K` shows
+    // `detectando…` and the next render uses the finished report.
+    let detect_cache = new_detect_cache();
+    refresh_detect(&detect_cache, &profile_dir);
     let (memory_limit, memory_max_chars) = match profile_config.as_ref() {
         Some(config) => config.plan(None).memory_budget(None, None),
         None => (10, 2_000),
@@ -3171,9 +3258,19 @@ pub async fn run_mux(
                             KeyCode::Char('r') => match ui.id.as_deref() {
                                 Some(id) => {
                                     let width = usize::from(cols.min(64).saturating_sub(2));
+                                    // `r` also re-probes if the result is older
+                                    // than 30 s; the call never blocks.
+                                    refresh_detect(&detect_cache, &profile_dir);
                                     let (label, header, rows, declaration, notice) =
                                         capabilities_snapshot(
-                                            &tree, &infos, tokens, &panes, &providers, id, width,
+                                            &tree,
+                                            &infos,
+                                            tokens,
+                                            &panes,
+                                            &providers,
+                                            &detect_cache,
+                                            id,
+                                            width,
                                         );
                                     ui.label = label;
                                     ui.header = header;
@@ -6009,7 +6106,14 @@ pub async fn run_mux(
                                     Some("sin panel".to_owned()),
                                 ),
                                 Some(id) => capabilities_snapshot(
-                                    &tree, &infos, tokens, &panes, &providers, id, width,
+                                    &tree,
+                                    &infos,
+                                    tokens,
+                                    &panes,
+                                    &providers,
+                                    &detect_cache,
+                                    id,
+                                    width,
                                 ),
                             };
                             capabilities_ui = Some(CapabilitiesUi {
@@ -9771,6 +9875,7 @@ mod tests {
             &Tokens::new(),
             &[],
             &providers,
+            &new_detect_cache(),
             "aaa",
             62,
         );
@@ -9778,7 +9883,75 @@ mod tests {
         assert_eq!(header, "sin panel");
         assert!(notice.is_none());
         assert!(rows.is_empty());
-        assert_eq!(declaration, vec!["proveedor inválido: json".to_owned()]);
+        assert_eq!(
+            declaration,
+            vec![
+                "proveedor inválido: json".to_owned(),
+                "local: detectando…".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn capabilities_show_the_cached_runtimes() {
+        let tree = Workspaces::from_specs(vec![parse_tab_spec("repo/tab1:aaa", 1).unwrap()])
+            .expect("tree");
+        let providers: Result<Providers, String> = Ok(Providers::empty());
+        let cache = new_detect_cache();
+        {
+            let mut state = cache.lock().expect("cache");
+            state.report = Some(providers_detect::Report {
+                schema: providers_detect::SCHEMA,
+                runtimes: vec![providers_detect::RuntimeReport {
+                    runtime: "ollama".to_owned(),
+                    endpoint: "127.0.0.1:11434".to_owned(),
+                    reachable: true,
+                    models: vec!["llama3.1:8b".to_owned(), "qwen2.5:7b".to_owned()],
+                    error: None,
+                }],
+            });
+            state.started = Some(Instant::now());
+        }
+        let (_, _, _, declaration, _) = capabilities_snapshot(
+            &tree,
+            &HashMap::new(),
+            &Tokens::new(),
+            &[],
+            &providers,
+            &cache,
+            "aaa",
+            62,
+        );
+        assert_eq!(
+            declaration,
+            vec![
+                "proveedor: sin declarar".to_owned(),
+                "local: ollama 127.0.0.1:11434 · 2 modelos".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn detect_refresh_is_due_only_without_a_fresh_report() {
+        let mut state = DetectCache {
+            report: None,
+            started: None,
+            running: false,
+        };
+        assert!(detect_due(&state), "sin reporte");
+        state.running = true;
+        assert!(!detect_due(&state), "una detección en curso no se duplica");
+        state.running = false;
+        state.report = Some(providers_detect::Report {
+            schema: providers_detect::SCHEMA,
+            runtimes: Vec::new(),
+        });
+        state.started = Some(Instant::now());
+        assert!(!detect_due(&state), "un reporte fresco se reusa");
+        state.started = Some(Instant::now() - DETECT_TTL - Duration::from_secs(1));
+        assert!(detect_due(&state), "más de 30 s pide refresco");
+        state.started = None;
+        assert!(detect_due(&state), "sin marca de tiempo se refresca");
     }
 
     #[test]

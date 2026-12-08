@@ -3,21 +3,21 @@
 Recorrido corto para pasar de un repo recién clonado a delegar un trabajo real
 desde el mux. Son ocho pasos; los cinco primeros son el camino mínimo.
 
-Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.8.0`
+Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.9.0`
 incorpora un instalador per-user para Windows y mantiene el zip portable; los
 artefactos y su `.sha256` están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.8.0); verificalos con
+[release](https://github.com/Magamex/harpe/releases/tag/v0.9.0); verificalos con
 `Get-FileHash`. Compilar desde el código sigue siendo el camino verificado.
 
 ### Instalador per-user (recomendado)
 
-`harpe-v0.8.0-windows-x86_64-setup.exe` no pide administrador: instala en
+`harpe-v0.9.0-windows-x86_64-setup.exe` no pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos. Windows puede mostrar SmartScreen porque no está
 firmado; el checksum protege la integridad, no la autenticidad.
 
-El zip `harpe-v0.8.0-windows-x86_64.zip` sigue siendo la vía portable: descomprimí
+El zip `harpe-v0.9.0-windows-x86_64.zip` sigue siendo la vía portable: descomprimí
 y ejecutá `harpe.exe`; para el PATH manual, agregá la carpeta al PATH del usuario.
 
 ## 1. Antes de empezar
@@ -142,7 +142,8 @@ harpe keys --view mux
   lo muestran como `declarado` y no se llama al endpoint.
 - `harpe providers detect` (CLI, sin daemon) lista Ollama/LM Studio/llama.cpp en
   loopback y sus modelos; sólo lectura, sin ejecutar prompts. `--json` emite
-  `harpe-providers-detect/v1`.
+  `harpe-providers-detect/v1`. En `K`, una línea `local: …` muestra los
+  detectados (o `sin runtimes`); `r` refresca.
 - `K` muestra qué soporta el panel (pegado, mouse, foco, convenciones
   verificadas); `r` refresca.
 - `Y` sube un pase de 15 min o baja a manual; en manual `Ctrl+C` pide siempre.

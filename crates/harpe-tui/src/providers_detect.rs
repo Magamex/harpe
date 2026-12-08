@@ -69,6 +69,53 @@ impl Report {
     }
 }
 
+/// Lines for `K`: up to three reachable runtimes, in report order. Truncated
+/// to `width` with a final `.` (same one-line rule as `declaration_lines`).
+pub fn capability_lines(report: &Report, width: usize) -> Vec<String> {
+    let reachable: Vec<&RuntimeReport> = report
+        .runtimes
+        .iter()
+        .filter(|runtime| runtime.reachable)
+        .take(3)
+        .collect();
+    if reachable.is_empty() {
+        return vec!["local: sin runtimes".to_owned()];
+    }
+    reachable
+        .into_iter()
+        .map(|runtime| {
+            let plural = if runtime.models.len() == 1 {
+                "modelo"
+            } else {
+                "modelos"
+            };
+            fit_line(
+                &format!(
+                    "local: {} {} · {} {plural}",
+                    runtime.runtime,
+                    runtime.endpoint,
+                    runtime.models.len()
+                ),
+                width,
+            )
+        })
+        .collect()
+}
+
+/// Never wider than `width`; a cut line ends with a period, never `…` here,
+/// because the panel already uses `.` as its own end marker.
+fn fit_line(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let mut clipped: String = text.chars().take(width - 1).collect();
+    clipped.push('.');
+    clipped
+}
+
 /// Reads `providers.json` (if any) and probes every loopback target.
 ///
 /// The only error is a declared but invalid `providers.json`; an unreachable
@@ -725,6 +772,95 @@ mod tests {
             "desconocido"
         );
         assert_eq!(runtime_for(&Shape::Unknown, None, 11434), "desconocido");
+    }
+
+    fn runtime_report(runtime: &str, endpoint: &str, models: usize) -> RuntimeReport {
+        RuntimeReport {
+            runtime: runtime.to_owned(),
+            endpoint: endpoint.to_owned(),
+            reachable: true,
+            models: (0..models).map(|index| format!("m{index}")).collect(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn providers_detect_capability_lines_for_the_cockpit() {
+        let report = Report {
+            schema: SCHEMA,
+            runtimes: vec![
+                runtime_report("ollama", "127.0.0.1:11434", 3),
+                runtime_report("lmstudio", "127.0.0.1:1234", 1),
+                runtime_report("llamacpp", "127.0.0.1:8080", 0),
+                runtime_report("desconocido", "127.0.0.1:9999", 0),
+            ],
+        };
+        assert_eq!(
+            capability_lines(&report, 62),
+            vec![
+                "local: ollama 127.0.0.1:11434 · 3 modelos".to_owned(),
+                "local: lmstudio 127.0.0.1:1234 · 1 modelo".to_owned(),
+                "local: llamacpp 127.0.0.1:8080 · 0 modelos".to_owned(),
+            ],
+            "hasta tres líneas, en orden"
+        );
+
+        let empty = Report {
+            schema: SCHEMA,
+            runtimes: Vec::new(),
+        };
+        assert_eq!(
+            capability_lines(&empty, 62),
+            vec!["local: sin runtimes".to_owned()]
+        );
+
+        let unreachable = Report {
+            schema: SCHEMA,
+            runtimes: vec![
+                RuntimeReport {
+                    reachable: false,
+                    error: Some("status HTTP 500".to_owned()),
+                    ..runtime_report("ollama", "127.0.0.1:11434", 0)
+                },
+                RuntimeReport {
+                    reachable: false,
+                    error: Some("conexión".to_owned()),
+                    ..runtime_report("lmstudio", "127.0.0.1:1234", 0)
+                },
+            ],
+        };
+        assert_eq!(
+            capability_lines(&unreachable, 62),
+            vec!["local: sin runtimes".to_owned()]
+        );
+    }
+
+    #[test]
+    fn providers_detect_capability_lines_fit_the_panel() {
+        let long = runtime_report(
+            "desconocido",
+            "127.0.0.1:65535/un/endpoint/bastante/largo/para/recortar",
+            12,
+        );
+        for width in [60, 62] {
+            let report = Report {
+                schema: SCHEMA,
+                runtimes: vec![long.clone(), runtime_report("ollama", "127.0.0.1:11434", 2)],
+            };
+            let lines = capability_lines(&report, width);
+            assert_eq!(lines.len(), 2);
+            for line in &lines {
+                assert!(
+                    line.chars().count() <= width,
+                    "{width}: {line:?} ({} chars)",
+                    line.chars().count()
+                );
+            }
+            assert!(lines[0].ends_with('.'), "{:?}", lines[0]);
+            assert_eq!(lines[1], "local: ollama 127.0.0.1:11434 · 2 modelos");
+        }
+        assert_eq!(fit_line("corto", 60), "corto");
+        assert_eq!(fit_line("", 0), "");
     }
 
     #[test]
