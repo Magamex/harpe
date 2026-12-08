@@ -14,6 +14,7 @@ use harpe_review::ReviewConfig;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::bots::{Bot, BotsConfig, Role, MAX_BOTS, SCHEMA as BOTS_SCHEMA};
 use crate::commands::Doc;
 use crate::providers::{Providers, SCHEMA_V2};
 
@@ -303,6 +304,113 @@ pub const PAGE: &str = include_str!("assets/config.html");
 pub const CSS: &str = include_str!("assets/config.css");
 pub const JS: &str = include_str!("assets/config.js");
 
+/// The `/config` bot form, mirroring the HTML inputs (`role` arrives as text).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BotForm {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub command: String,
+    pub cwd: String,
+    pub provider: String,
+    pub memory: bool,
+}
+
+fn parse_bots(raw: &str) -> BotsConfig {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return BotsConfig::default();
+    };
+    if value.get("schema").and_then(Value::as_str) != Some(BOTS_SCHEMA) {
+        return BotsConfig::default();
+    }
+    serde_json::from_value(value).unwrap_or_default()
+}
+
+fn finish_bots(config: &BotsConfig) -> Result<String, String> {
+    let text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(config).map_err(|error| error.to_string())?
+    );
+    BotsConfig::parse_text(&text)?;
+    Ok(text)
+}
+
+fn role_of(text: &str) -> Result<Role, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "planner" => Ok(Role::Planner),
+        "implementer" => Ok(Role::Implementer),
+        "reviewer" => Ok(Role::Reviewer),
+        "tester" => Ok(Role::Tester),
+        other => Err(format!(
+            "rol inválido: {other}; usá planner, implementer, reviewer o tester"
+        )),
+    }
+}
+
+impl BotForm {
+    fn to_bot(&self) -> Result<Bot, String> {
+        let role = role_of(&self.role)?;
+        let cwd = self.cwd.trim();
+        let provider = self.provider.trim();
+        Ok(Bot {
+            id: self.id.trim().to_owned(),
+            name: self.name.trim().to_owned(),
+            role,
+            command: self.command.trim().to_owned(),
+            cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
+            provider: (!provider.is_empty()).then(|| provider.to_owned()),
+            memory: self.memory,
+        })
+    }
+}
+
+/// Adds one bot to `bots.json`. Invalid text or another schema starts from the
+/// v1 template; the id must be new and the whole document must validate.
+pub fn compose_bot(raw: &str, form: &BotForm) -> Result<String, String> {
+    let mut config = parse_bots(raw);
+    let bot = form.to_bot()?;
+    if config.bots.iter().any(|existing| existing.id == bot.id) {
+        return Err(format!("ya existe un bot con id {}", bot.id));
+    }
+    if config.bots.len() >= MAX_BOTS {
+        return Err(format!("bots.json admite hasta {MAX_BOTS} bots"));
+    }
+    config.bots.push(bot);
+    finish_bots(&config)
+}
+
+/// Replaces the bot with `id` (which must exist); a renamed bot must not
+/// collide with another id.
+pub fn edit_bot(raw: &str, id: &str, form: &BotForm) -> Result<String, String> {
+    let mut config = parse_bots(raw);
+    let bot = form.to_bot()?;
+    let Some(index) = config.bots.iter().position(|existing| existing.id == id) else {
+        return Err(format!("no existe el bot {id}"));
+    };
+    if bot.id != id
+        && config
+            .bots
+            .iter()
+            .enumerate()
+            .any(|(at, existing)| at != index && existing.id == bot.id)
+    {
+        return Err(format!("ya existe un bot con id {}", bot.id));
+    }
+    config.bots[index] = bot;
+    finish_bots(&config)
+}
+
+/// Removes only the bot with `id` from the document.
+pub fn remove_bot(raw: &str, id: &str) -> Result<String, String> {
+    let mut config = parse_bots(raw);
+    let before = config.bots.len();
+    config.bots.retain(|bot| bot.id != id);
+    if config.bots.len() == before {
+        return Err(format!("no existe el bot {id}"));
+    }
+    finish_bots(&config)
+}
+
 /// Contract of the `/config` provider composer, mirrored by `composeProvider`
 /// in `config.js`: the document is kept as-is (panels, roles, extra keys) and
 /// only `default` or `roles.<role>` is set; unparsable text (or a non-object)
@@ -535,5 +643,101 @@ mod tests {
         let value: Value = serde_json::from_str(&entry).expect("JSON");
         assert_eq!(value["schema"], "harpe-providers/v2");
         assert_eq!(value["default"]["model"], "a");
+    }
+
+    fn bot_form(id: &str) -> BotForm {
+        BotForm {
+            id: id.to_owned(),
+            name: format!("Bot {id}"),
+            role: "reviewer".to_owned(),
+            command: "opencode".to_owned(),
+            ..BotForm::default()
+        }
+    }
+
+    #[test]
+    fn bot_composer_keeps_existing_bots_and_rejects_duplicates() {
+        let raw = r#"{"schema":"harpe-bots/v1","bots":[{"id":"a","name":"A","role":"planner","command":"opencode"}]}"#;
+        let mut form = bot_form("b");
+        form.memory = true;
+        form.cwd = "sub".to_owned();
+        form.provider = "ollama".to_owned();
+        let out = compose_bot(raw, &form).expect("compose");
+        let config = BotsConfig::parse_text(&out).expect("valid");
+        assert_eq!(config.bots.len(), 2);
+        assert_eq!(config.bots[0].id, "a");
+        assert_eq!(config.bots[0].name, "A");
+        assert_eq!(config.bots[1].id, "b");
+        assert_eq!(config.bots[1].role, Role::Reviewer);
+        assert!(config.bots[1].memory);
+        assert_eq!(config.bots[1].cwd.as_deref(), Some("sub"));
+        assert_eq!(config.bots[1].provider.as_deref(), Some("ollama"));
+        assert!(validate_text("bots", &out).is_ok(), "{out}");
+        assert!(compose_bot(raw, &bot_form("a"))
+            .unwrap_err()
+            .contains("ya existe"));
+    }
+
+    #[test]
+    fn bot_composer_validates_role_and_limits() {
+        let raw = r#"{"schema":"harpe-bots/v1","bots":[]}"#;
+        let mut form = bot_form("ok");
+        form.role = "browser-tester".to_owned();
+        assert!(compose_bot(raw, &form)
+            .unwrap_err()
+            .contains("rol inválido"));
+
+        let mut form = bot_form("ok");
+        form.name = "x".repeat(41);
+        assert!(compose_bot(raw, &form).is_err(), "nombre de 41");
+
+        let form = bot_form("UPPER");
+        assert!(compose_bot(raw, &form).is_err(), "id con mayúsculas");
+
+        let mut form = bot_form("ok");
+        form.command = String::new();
+        assert!(compose_bot(raw, &form).is_err(), "command vacío");
+    }
+
+    #[test]
+    fn bot_editor_replaces_and_removes_only_that_id() {
+        let raw = r#"{"schema":"harpe-bots/v1","bots":[
+            {"id":"a","name":"A","role":"planner","command":"opencode"},
+            {"id":"b","name":"B","role":"tester","command":"opencode"}]}"#;
+        let mut form = bot_form("b");
+        form.name = "B dos".to_owned();
+        form.role = "reviewer".to_owned();
+        let out = edit_bot(raw, "b", &form).expect("edit");
+        let config = BotsConfig::parse_text(&out).expect("valid");
+        assert_eq!(config.bots.len(), 2);
+        assert_eq!(config.bots[0].name, "A");
+        assert_eq!(config.bots[1].name, "B dos");
+        assert_eq!(config.bots[1].role, Role::Reviewer);
+        assert!(validate_text("bots", &out).is_ok(), "{out}");
+        assert!(edit_bot(raw, "zz", &form)
+            .unwrap_err()
+            .contains("no existe"));
+
+        let out = remove_bot(raw, "a").expect("remove");
+        let config = BotsConfig::parse_text(&out).expect("valid");
+        assert_eq!(config.bots.len(), 1);
+        assert_eq!(config.bots[0].id, "b");
+        assert!(validate_text("bots", &out).is_ok(), "{out}");
+        assert!(remove_bot(raw, "zz").unwrap_err().contains("no existe"));
+    }
+
+    #[test]
+    fn bot_composer_falls_back_to_the_v1_template() {
+        let out = compose_bot("no soy json", &bot_form("x")).expect("compose");
+        let value: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(value["schema"], "harpe-bots/v1");
+        assert_eq!(value["bots"].as_array().expect("bots").len(), 1);
+        assert!(validate_text("bots", &out).is_ok(), "{out}");
+
+        let out =
+            compose_bot(r#"{"schema":"otro/v1","bots":[]}"#, &bot_form("y")).expect("compose");
+        let value: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(value["bots"][0]["id"], "y");
+        assert!(validate_text("bots", &out).is_ok(), "{out}");
     }
 }

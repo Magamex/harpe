@@ -34,6 +34,32 @@
       <section id="bots-panel" class="bots" hidden aria-label="bots declarados">
         <h2>bots declarados</h2>
         <ul id="bots-list"></ul>
+        <form id="bot-form" class="bot-form" autocomplete="off" aria-label="crear o editar bot">
+          <h3>crear o editar bot</h3>
+          <label for="bot-id">id</label>
+          <input id="bot-id" name="id" maxlength="32" placeholder="reviewer">
+          <label for="bot-name">name</label>
+          <input id="bot-name" name="name" maxlength="40" placeholder="Reviewer">
+          <label for="bot-role">role</label>
+          <select id="bot-role" name="role">
+            <option value="planner">planner</option>
+            <option value="implementer">implementer</option>
+            <option value="reviewer" selected>reviewer</option>
+            <option value="tester">tester</option>
+          </select>
+          <label for="bot-command">command</label>
+          <input id="bot-command" name="command" maxlength="300" placeholder="opencode">
+          <label for="bot-cwd">cwd</label>
+          <input id="bot-cwd" name="cwd" maxlength="200" placeholder="opcional">
+          <label for="bot-provider">provider</label>
+          <input id="bot-provider" name="provider" maxlength="32" placeholder="opcional">
+          <label class="check" for="bot-memory"><input id="bot-memory" type="checkbox"> memory</label>
+          <div class="bot-actions">
+            <button id="bot-apply" type="button">agregar/actualizar al editor</button>
+            <button id="bot-clear" type="button">limpiar formulario</button>
+          </div>
+          <p id="bot-form-result" class="result" aria-live="polite"></p>
+        </form>
         <p id="bots-result" class="result" aria-live="polite"></p>
       </section>
       <section id="detect-panel" class="detect" hidden aria-label="modelos locales detectados">

@@ -627,6 +627,36 @@ fn projects_page_has_the_tree_and_viewer_without_write_controls() {
 }
 
 #[test]
+fn config_has_the_bot_form_and_the_composer() {
+    let mut harness = Harness::start("bot-form");
+    let (status, html) = harness.get("/config", Some("test-token"));
+    assert_eq!(status, 200);
+    let html = String::from_utf8_lossy(&html);
+    for needle in [
+        r#"id="bot-form""#,
+        r#"id="bot-id""#,
+        r#"id="bot-name""#,
+        r#"id="bot-role""#,
+        r#"id="bot-command""#,
+        r#"id="bot-cwd""#,
+        r#"id="bot-provider""#,
+        r#"id="bot-memory""#,
+        r#"id="bot-apply""#,
+        r#"id="bot-clear""#,
+    ] {
+        assert!(html.contains(needle), "falta {needle}");
+    }
+    let (status, js) = harness.get("/config.js", Some("test-token"));
+    assert_eq!(status, 200);
+    let js = String::from_utf8_lossy(&js);
+    for needle in ["composeBot", "editBot", "removeBot", "loadBotIntoForm"] {
+        assert!(js.contains(needle), "falta {needle}");
+    }
+    assert!(!js.contains("innerHTML"), "{js}");
+    harness.stop();
+}
+
+#[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
     let (status, body) = harness.get("/api/state", None);

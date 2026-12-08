@@ -98,6 +98,35 @@ textarea {
 .bots li a { color: var(--accent); }
 .bots button { padding: 3px 8px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
 .bots button:disabled { opacity: 0.45; }
+.bot-form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 10px;
+  align-items: center;
+  margin: 8px 0;
+}
+.bot-form h3 { grid-column: 1 / -1; margin: 0 0 4px; font-size: 0.95rem; }
+.bot-form label { color: var(--muted); }
+.bot-form input:not([type="checkbox"]),
+.bot-form select {
+  padding: 3px 6px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+.bot-form .check { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; }
+.bot-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.bot-actions button {
+  padding: 3px 8px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.bot-form button:disabled { opacity: 0.45; }
+#bot-form-result { grid-column: 1 / -1; margin: 0; }
 .detect { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
 .detect h2 { margin: 0 0 6px; font-size: 0.95rem; }
 .detect ul { list-style: none; margin: 0; padding: 0; }

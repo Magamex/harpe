@@ -20,6 +20,18 @@ const detectPanel = document.getElementById("detect-panel");
 const detectList = document.getElementById("detect-list");
 const detectResult = document.getElementById("detect-result");
 const detectNote = document.getElementById("detect-note");
+const botForm = document.getElementById("bot-form");
+const botId = document.getElementById("bot-id");
+const botName = document.getElementById("bot-name");
+const botRole = document.getElementById("bot-role");
+const botCommand = document.getElementById("bot-command");
+const botCwd = document.getElementById("bot-cwd");
+const botProvider = document.getElementById("bot-provider");
+const botMemory = document.getElementById("bot-memory");
+const botApply = document.getElementById("bot-apply");
+const botClear = document.getElementById("bot-clear");
+const botFormResult = document.getElementById("bot-form-result");
+let editingBot = null;
 
 const TEMPLATES = {
   profile: { schema: "harpe-profile/v1", project: "equilibrado", panels: {} },
@@ -95,6 +107,123 @@ function botTerminalLink(id) {
   return link;
 }
 
+function setBotFormResult(text, bad) {
+  botFormResult.textContent = text || "";
+  botFormResult.classList.toggle("bad", Boolean(bad));
+}
+
+// Mirrors compose_bot/edit_bot/remove_bot in serve/config.rs.
+function parseBots(text) {
+  let doc = null;
+  try {
+    doc = JSON.parse(text);
+  } catch (_) {
+    doc = null;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc) || doc.schema !== "harpe-bots/v1") {
+    return { schema: "harpe-bots/v1", bots: [] };
+  }
+  if (!Array.isArray(doc.bots)) doc.bots = [];
+  return doc;
+}
+
+function botFromForm() {
+  const cwd = botCwd.value.trim();
+  const provider = botProvider.value.trim();
+  return {
+    id: botId.value.trim(),
+    name: botName.value.trim(),
+    role: botRole.value,
+    command: botCommand.value.trim(),
+    cwd: cwd ? cwd : null,
+    provider: provider ? provider : null,
+    memory: botMemory.checked,
+  };
+}
+
+function composeBot(text, entry) {
+  const doc = parseBots(text);
+  if (doc.bots.some((bot) => bot.id === entry.id)) {
+    throw new Error(`ya existe un bot con id ${entry.id}`);
+  }
+  doc.bots.push(entry);
+  return doc;
+}
+
+function editBot(text, id, entry) {
+  const doc = parseBots(text);
+  const at = doc.bots.findIndex((bot) => bot.id === id);
+  if (at < 0) throw new Error(`no existe el bot ${id}`);
+  if (entry.id !== id && doc.bots.some((bot) => bot.id === entry.id)) {
+    throw new Error(`ya existe un bot con id ${entry.id}`);
+  }
+  doc.bots[at] = entry;
+  return doc;
+}
+
+function removeBot(text, id) {
+  const doc = parseBots(text);
+  const before = doc.bots.length;
+  doc.bots = doc.bots.filter((bot) => bot.id !== id);
+  if (doc.bots.length === before) throw new Error(`no existe el bot ${id}`);
+  return doc;
+}
+
+function applyBot() {
+  if (!allowWrite) return;
+  try {
+    const entry = botFromForm();
+    const doc =
+      editingBot === null
+        ? composeBot(content.value, entry)
+        : editBot(content.value, editingBot, entry);
+    content.value = JSON.stringify(doc, null, 2) + "\n";
+    editingBot = entry.id;
+    setDirty(true);
+    setBotFormResult("revisá y guardá");
+    setResult("revisá y guardá");
+  } catch (error) {
+    setBotFormResult(error.message, true);
+  }
+}
+
+function loadBotIntoForm(id) {
+  const doc = parseBots(content.value);
+  const bot = doc.bots.find((item) => item.id === id);
+  if (!bot) {
+    setBotFormResult(`no está en el editor: ${id}`, true);
+    return;
+  }
+  botId.value = bot.id || "";
+  botName.value = bot.name || "";
+  botRole.value = bot.role || "reviewer";
+  botCommand.value = bot.command || "";
+  botCwd.value = bot.cwd || "";
+  botProvider.value = bot.provider || "";
+  botMemory.checked = Boolean(bot.memory);
+  editingBot = bot.id;
+  setBotFormResult(`editando ${bot.id}`);
+}
+
+function clearBotForm() {
+  editingBot = null;
+  botForm.reset();
+  setBotFormResult("");
+}
+
+function removeBotFromText(id) {
+  if (!allowWrite) return;
+  try {
+    const doc = removeBot(content.value, id);
+    content.value = JSON.stringify(doc, null, 2) + "\n";
+    if (editingBot === id) clearBotForm();
+    setDirty(true);
+    setResult("revisá y guardá");
+  } catch (error) {
+    setBotFormResult(error.message, true);
+  }
+}
+
 function renderBots(bots, error) {
   botsList.textContent = "";
   bots.forEach((bot) => {
@@ -109,6 +238,20 @@ function renderBots(bots, error) {
     button.setAttribute("aria-label", `iniciar bot ${bot.id}`);
     button.addEventListener("click", () => startBot(bot.id, button));
     item.appendChild(button);
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = "editar";
+    edit.disabled = !allowWrite;
+    edit.setAttribute("aria-label", `editar bot ${bot.id}`);
+    edit.addEventListener("click", () => loadBotIntoForm(bot.id));
+    item.appendChild(edit);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "quitar";
+    remove.disabled = !allowWrite;
+    remove.setAttribute("aria-label", `quitar bot ${bot.id}`);
+    remove.addEventListener("click", () => removeBotFromText(bot.id));
+    item.appendChild(remove);
     if (started[bot.id]) item.appendChild(botTerminalLink(started[bot.id]));
     botsList.appendChild(item);
   });
@@ -309,6 +452,9 @@ async function select(name) {
   status.classList.remove("bad");
   setResult("");
   setDirty(false);
+  editingBot = null;
+  botForm.reset();
+  setBotFormResult("");
   renderNav();
   try {
     const response = await fetch(`/api/config/${name}`, { credentials: "same-origin" });
@@ -402,6 +548,14 @@ window.addEventListener("beforeunload", (event) => {
   event.preventDefault();
   event.returnValue = "";
 });
+
+botForm.addEventListener("submit", (event) => event.preventDefault());
+botApply.addEventListener("click", applyBot);
+botClear.addEventListener("click", clearBotForm);
+if (!allowWrite) {
+  botApply.disabled = true;
+  botClear.disabled = true;
+}
 
 renderNav();
 refreshStatuses();
