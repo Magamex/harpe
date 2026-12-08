@@ -184,12 +184,73 @@ impl Sandbox {
         serde_json::from_slice(&raw[split..]).expect("JSON")
     }
 
+    /// The same POST the page makes, so the test can drive the endpoint without
+    /// a pointer.
+    fn post_ack(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        use std::io::{Read, Write};
+        let body = body.to_string();
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).expect("connect");
+        let request = format!(
+            "POST /api/review/ack HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            self.port,
+            self.port,
+            body.len(),
+            body
+        );
+        stream.write_all(request.as_bytes()).expect("write");
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).expect("read");
+        let split = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|index| index + 4)
+            .unwrap_or(raw.len());
+        let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0);
+        (
+            status,
+            serde_json::from_slice(&raw[split..]).unwrap_or(serde_json::json!({})),
+        )
+    }
+
+    fn session_id(&self) -> String {
+        self.http("/api/state")["loose"][0]["id"]
+            .as_str()
+            .expect("session id")
+            .to_owned()
+    }
+
     fn candidate(&self) -> String {
         let state = self.http("/api/state");
         state["loose"][0]["flow"]["candidate"]
             .as_str()
             .expect("candidate")
             .to_owned()
+    }
+
+    /// `harpe review freeze --approve` from the repository root, the human step
+    /// that precedes any ack.
+    fn freeze(&self) {
+        let output = harpe()
+            .args([
+                "review",
+                "freeze",
+                "--repo",
+                self.root.to_str().expect("utf8"),
+                "--approve",
+            ])
+            .current_dir(&self.root)
+            .output()
+            .expect("freeze");
+        assert!(
+            output.status.success(),
+            "freeze: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     fn write_receipt(&self, candidate: &str) {
@@ -412,6 +473,112 @@ fn home_bandeja_tab_reuses_the_right_column_list_at_390() {
         "#right #inbox-block li .inbox-go",
         "--expect-selector",
         "#right #inbox-block li .inbox-copy",
+    ]);
+    assert_ok(&output);
+}
+
+/// The row offers `acusar` only when the server runs with `--allow-write`.
+#[test]
+fn home_ack_button_follows_the_write_flag() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let allowed = Sandbox::start("ack-on", true, &["--allow-write"]);
+    allowed.prepare_ack_repo();
+    allowed.open_session();
+    let candidate = allowed.candidate();
+    allowed.write_receipt(&candidate);
+    let output = allowed.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-selector",
+        ".inbox-ack:not([disabled])",
+        "--expect-text",
+        "acusar",
+    ]);
+    assert_ok(&output);
+
+    let denied = Sandbox::start("ack-off", true, &[]);
+    denied.prepare_ack_repo();
+    denied.open_session();
+    let candidate = denied.candidate();
+    denied.write_receipt(&candidate);
+    let output = denied.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-selector",
+        ".inbox-ack[disabled]",
+        "--expect-selector",
+        ".inbox-ack[title*=allow-write]",
+    ]);
+    assert_ok(&output);
+}
+
+/// Once the ack exists, the next load of the page no longer lists the row.
+#[test]
+fn home_bandeja_drops_the_row_after_an_ack() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("ack-done", true, &["--allow-write"]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+    sandbox.freeze();
+    let (status, value) = sandbox.post_ack(&serde_json::json!({
+        "session": sandbox.session_id(),
+        "candidate": candidate,
+    }));
+    assert_eq!(status, 200, "{value}");
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (0)",
+        "--expect-text",
+        "sin pendientes",
+    ]);
+    assert_ok(&output);
+}
+
+/// A stale candidate is a 409: nothing is written and the row stays.
+#[test]
+fn home_bandeja_keeps_the_row_when_the_candidate_changed() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("ack-stale", true, &["--allow-write"]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+    let stale = "e".repeat(64);
+    let (status, value) = sandbox.post_ack(&serde_json::json!({
+        "session": sandbox.session_id(),
+        "candidate": stale,
+    }));
+    assert_eq!(status, 409, "{value}");
+    assert_eq!(
+        value["detail"],
+        "el candidato cambió: congelá y revisá de nuevo"
+    );
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-text",
+        "acuse",
+        "--expect-selector",
+        ".inbox-ack:not([disabled])",
     ]);
     assert_ok(&output);
 }

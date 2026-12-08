@@ -205,7 +205,8 @@ body {
   white-space: normal;
 }
 .inbox-go:hover { background: #212734; }
-.inbox-copy {
+.inbox-copy,
+.inbox-ack {
   flex: 0 0 auto;
   padding: 1px 6px;
   background: var(--bg);
@@ -214,6 +215,7 @@ body {
   border-radius: 6px;
   font: inherit;
 }
+.inbox-ack:disabled { color: var(--muted); }
 .inbox-more { color: var(--muted); }
 
 .modal {

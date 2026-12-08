@@ -183,7 +183,7 @@ fn epoch_ms() -> u64 {
         .min(u128::from(u64::MAX)) as u64
 }
 
-fn safe_label(info: &SessionInfo) -> String {
+pub(crate) fn safe_label(info: &SessionInfo) -> String {
     let raw = agents::label(&info.command, &info.id);
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let clean: String = base

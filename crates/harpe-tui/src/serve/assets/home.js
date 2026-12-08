@@ -116,7 +116,11 @@ async function getJSON(url, options) {
   const response = await fetch(url, { credentials: "same-origin", ...options });
   if (response.status === 401) throw new Error("sin token: abrí la URL impresa");
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || data.error || `HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(data.detail || data.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -527,6 +531,40 @@ async function copyAck(id) {
   }
 }
 
+/// Acknowledges the current candidate of a row through the server. The click is
+/// the explicit approval, so the dialog names the hash and the zero counts the
+/// artifact will carry, exactly like `ack` without `--findings`.
+async function ackSession(id) {
+  if (!caps.write) {
+    setBanner("requiere --allow-write", true);
+    return;
+  }
+  const info = sessions.find((session) => session.id === id);
+  const candidate = info && info.flow && info.flow.candidate;
+  if (!candidate) {
+    setBanner("sin candidato", true);
+    return;
+  }
+  const short = candidate.slice(0, 8);
+  const ok = window.confirm(
+    `¿acusar el candidato ${short}?\n\nacuse sin conteo de hallazgos (como ack sin --findings)`,
+  );
+  if (!ok) return;
+  try {
+    const data = await getJSON("/api/review/ack", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session: id, candidate }),
+    });
+    setBanner(data.already ? "acuse registrado · ya estaba" : "acuse registrado", false);
+    await loadState();
+  } catch (error) {
+    if (error.status === 403) setBanner("requiere --allow-write", true);
+    else if (error.status === 404) setBanner("sin candidato", true);
+    else setBanner(error.message, true);
+  }
+}
+
 function renderInbox(state) {
   const daemonDown = Boolean(state.daemon && state.daemon.ok === false);
   const rows = daemonDown ? [] : state.inbox || [];
@@ -556,6 +594,13 @@ function renderInbox(state) {
       copy.type = "button";
       copy.addEventListener("click", () => copyAck(row.id));
       item.appendChild(copy);
+      const ack = el("button", "acusar", "inbox-ack");
+      ack.type = "button";
+      ack.disabled = !caps.write;
+      if (!caps.write) ack.title = "requiere --allow-write";
+      ack.setAttribute("aria-label", `acusar el candidato de ${row.label || row.id8 || row.id}`);
+      ack.addEventListener("click", () => ackSession(row.id));
+      item.appendChild(ack);
     }
     inboxEl.appendChild(item);
   });

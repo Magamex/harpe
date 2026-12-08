@@ -10,6 +10,7 @@ pub mod config;
 pub mod diff;
 pub mod home;
 pub mod projects;
+pub mod review;
 pub mod routing;
 pub mod state;
 pub mod terminal;
@@ -253,8 +254,14 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
             || (path.starts_with("/api/sessions/") && path.ends_with("/close")));
     let is_bot_start =
         method == Method::POST && path.starts_with("/api/bots/") && path.ends_with("/start");
+    let is_review_ack = method == Method::POST && path == "/api/review/ack";
     if method == Method::PUT || method == Method::POST {
-        if !is_config_put && !is_bot_start && !is_config_validate && !is_session_post {
+        if !is_config_put
+            && !is_bot_start
+            && !is_config_validate
+            && !is_session_post
+            && !is_review_ack
+        {
             let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
             security(&mut response, &path);
             return response;
@@ -923,6 +930,102 @@ async fn api_session_close(
     }
 }
 
+/// `POST /api/review/ack`: acknowledges the current review candidate of one
+/// session through `harpe_review::rdd::ack`. The body is closed and the server
+/// resolves repo, `.harpe` directory and paths, so the page can only confirm a
+/// candidate it was shown. Needs `--allow-write`.
+async fn api_review_ack(State(app): State<Arc<App>>, http: Request) -> Response {
+    let content_type = http
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    if !content_type.starts_with("application/json") {
+        return json(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            &serde_json::json!({ "error": "content-type" }),
+        );
+    }
+    let bytes = match axum::body::to_bytes(http.into_body(), review::MAX_BODY + 1).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &serde_json::json!({ "error": "body" }),
+            )
+        }
+    };
+    if bytes.len() > review::MAX_BODY {
+        return json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &serde_json::json!({ "error": "body", "detail": "el cuerpo supera 4 KB" }),
+        );
+    }
+    let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => {
+            return json(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "error": "body" }),
+            )
+        }
+    };
+    let body = match review::AckBody::parse(&value) {
+        Ok(body) => body,
+        Err(reason) => {
+            return json(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "error": "body", "detail": short_detail(&reason) }),
+            )
+        }
+    };
+    let (sessions, error) = fetch_sessions(&app.pipe).await;
+    if sessions.is_empty() {
+        if let Some(error) = error {
+            return json(
+                StatusCode::CONFLICT,
+                &serde_json::json!({ "error": "daemon", "detail": short_detail(&error) }),
+            );
+        }
+    }
+    // Git, the review motor and the guarded write are blocking: they run off
+    // the async worker and the response waits for the result.
+    let dir = app.dir.clone();
+    let allow_write = app.allow_write;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
+    let outcome = tokio::task::spawn_blocking(move || {
+        review::ack_session(&sessions, &cwd, &dir, allow_write, &body)
+    })
+    .await;
+    match outcome {
+        Ok(Ok(outcome)) => json(StatusCode::OK, &outcome.value()),
+        Ok(Err(review::AckError::Forbidden)) => json(
+            StatusCode::FORBIDDEN,
+            &serde_json::json!({
+                "error": "write disabled",
+                "detail": "reiniciá con --allow-write",
+            }),
+        ),
+        Ok(Err(review::AckError::NotFound(detail))) => json(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({ "error": "not found", "detail": short_detail(&detail) }),
+        ),
+        Ok(Err(review::AckError::Conflict(detail))) => json(
+            StatusCode::CONFLICT,
+            &serde_json::json!({ "error": "conflict", "detail": short_detail(&detail) }),
+        ),
+        Ok(Err(review::AckError::BadBody(detail))) => json(
+            StatusCode::BAD_REQUEST,
+            &serde_json::json!({ "error": "body", "detail": short_detail(&detail) }),
+        ),
+        Err(_) => json(
+            StatusCode::CONFLICT,
+            &serde_json::json!({ "error": "conflict", "detail": "la escritura no se pudo ejecutar" }),
+        ),
+    }
+}
+
 async fn bots_list(State(app): State<Arc<App>>) -> Response {
     let repo = config::project_root(&app.dir);
     json(StatusCode::OK, &bots::listing(&app.dir, &repo))
@@ -1100,6 +1203,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/providers/detect", get(api_providers_detect))
         .route("/api/sessions", post(api_session_create))
         .route("/api/sessions/{id}/close", post(api_session_close))
+        .route("/api/review/ack", post(api_review_ack))
         .route("/api/bots", get(bots_list))
         .route("/api/bots/{id}/start", post(bot_start))
         .route("/vendor/xterm.js", get(vendor_xterm_js))
@@ -1193,7 +1297,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         let _ = std::io::stdout().flush();
     }
     if options.allow_write {
-        println!("escritura habilitada: {dir_text}/ (7 archivos)");
+        println!("escritura habilitada: {dir_text}/ (configuración y acuses)");
         use std::io::Write;
         let _ = std::io::stdout().flush();
     }

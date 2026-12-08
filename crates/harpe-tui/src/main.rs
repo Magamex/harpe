@@ -116,7 +116,7 @@ enum Command {
         /// Allow the browser to resize the PTY; off by default.
         #[arg(long)]
         allow_resize: bool,
-        /// Allow `/config` to write the seven declared files; off by default.
+        /// Allow `/config` and `/api/review/ack` to write configuration and acks under `.harpe/`; off by default.
         #[arg(long)]
         allow_write: bool,
         /// Allow `/config` and `/home` to start and close sessions and bots; off by default.

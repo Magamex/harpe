@@ -216,7 +216,7 @@ fn the_url_is_always_the_first_line() {
         serve
             .lines
             .iter()
-            .any(|line| line.contains("escritura habilitada: .harpe/ (7 archivos)")),
+            .any(|line| line.contains("escritura habilitada: .harpe/ (configuración y acuses)")),
         "{:?}",
         serve.lines
     );

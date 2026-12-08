@@ -222,6 +222,93 @@ impl Harness {
         (status, body)
     }
 
+    fn state(&self) -> serde_json::Value {
+        let (status, body) = self.get("/api/state", Some("test-token"));
+        assert_eq!(status, 200);
+        serde_json::from_slice(&body).expect("state JSON")
+    }
+
+    /// A repo with one commit, `.harpe/` ignored and one uncommitted change.
+    fn prepare_ack_repo(&self) {
+        let root = &self.dir.path;
+        fs::write(root.join(".gitignore"), ".harpe/\n").expect("gitignore");
+        fs::write(root.join("README.md"), "semilla\n").expect("seed");
+        git_in(root, &["init", "-q"]);
+        git_in(root, &["add", "-A"]);
+        git_in(
+            root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@e",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "seed",
+            ],
+        );
+        fs::write(root.join("README.md"), "semilla\ncambio\n").expect("change");
+    }
+
+    /// `harpe review freeze --approve` from the repository root, like a person
+    /// reviewing in the CLI. Returns the frozen candidate.
+    fn freeze(&self) -> String {
+        let output = harpe()
+            .args([
+                "review",
+                "freeze",
+                "--repo",
+                self.dir.path.to_str().expect("utf8"),
+                "--approve",
+            ])
+            .current_dir(&self.dir.path)
+            .output()
+            .expect("freeze");
+        assert!(
+            output.status.success(),
+            "freeze: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("freeze JSON");
+        value["candidate"].as_str().expect("candidate").to_owned()
+    }
+
+    fn post_ack(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        let origin = format!("http://127.0.0.1:{}", self.port);
+        let (status, _, raw) = self.request_with_body(
+            "POST",
+            "/api/review/ack",
+            &[
+                ("Authorization", "Bearer test-token"),
+                ("Origin", origin.as_str()),
+                ("Content-Type", "application/json"),
+            ],
+            &body.to_string(),
+        );
+        (
+            status,
+            serde_json::from_slice(&raw).unwrap_or(serde_json::json!({})),
+        )
+    }
+
+    fn session_id(&self) -> String {
+        self.state()["loose"][0]["id"]
+            .as_str()
+            .expect("session id")
+            .to_owned()
+    }
+
+    fn ack_path(&self, candidate: &str) -> PathBuf {
+        self.dir
+            .path
+            .join(".harpe")
+            .join("reviews")
+            .join(format!("{candidate}.ack.json"))
+    }
+
     fn stop(&mut self) {
         if let Some(mut child) = self.serve.take() {
             let _ = child.kill();
@@ -978,6 +1065,100 @@ fn state_without_a_daemon_has_an_empty_inbox() {
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["daemon"]["ok"], false);
     assert_eq!(value["inbox"], serde_json::json!([]));
+    harness.stop();
+}
+
+#[test]
+fn an_ack_writes_the_artifact_and_a_second_is_already() {
+    let mut harness = Harness::start_with("ack", &["--allow-write"]);
+    harness.prepare_ack_repo();
+    harness.open_session();
+    let candidate = harness.freeze();
+    let session = harness.session_id();
+
+    let (status, value) = harness.post_ack(&serde_json::json!({
+        "session": session,
+        "candidate": candidate,
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["candidate"], candidate);
+    assert_eq!(value["already"], false);
+    assert!(value["level"].is_string(), "{value}");
+    let path = harness.ack_path(&candidate);
+    let first = fs::read(&path).expect("ack file");
+
+    let (status, value) = harness.post_ack(&serde_json::json!({
+        "session": harness.session_id(),
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["already"], true);
+    assert_eq!(
+        fs::read(&path).expect("ack file"),
+        first,
+        "un segundo acuse no reescribe el archivo"
+    );
+    harness.stop();
+}
+
+#[test]
+fn a_stale_candidate_is_a_conflict_and_writes_no_ack() {
+    let mut harness = Harness::start_with("ack-stale", &["--allow-write"]);
+    harness.prepare_ack_repo();
+    harness.open_session();
+    let stale = harness.freeze();
+    fs::write(harness.dir.path.join("OTRO.md"), "más\n").expect("change");
+
+    let (status, value) = harness.post_ack(&serde_json::json!({
+        "session": harness.session_id(),
+        "candidate": stale,
+    }));
+    assert_eq!(status, 409, "{value}");
+    assert_eq!(
+        value["detail"],
+        "el candidato cambió: congelá y revisá de nuevo"
+    );
+    let reviews = harness.dir.path.join(".harpe").join("reviews");
+    let acks = fs::read_dir(&reviews)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().ends_with(".ack.json"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(acks, 0, "no se creó ningún acuse");
+    harness.stop();
+}
+
+#[test]
+fn without_allow_write_the_ack_is_forbidden_and_nothing_changes() {
+    let mut harness = Harness::start("ack-off");
+    harness.open_session();
+    let before = digest(&harness.dir.path);
+
+    let (status, value) = harness.post_ack(&serde_json::json!({
+        "session": harness.session_id(),
+    }));
+    assert_eq!(status, 403, "{value}");
+    assert_eq!(value["error"], "write disabled");
+    assert_eq!(digest(&harness.dir.path), before, "el repo queda igual");
+    harness.stop();
+}
+
+#[test]
+fn a_missing_session_or_a_foreign_key_is_refused() {
+    let mut harness = Harness::start_with("ack-bad", &["--allow-write"]);
+    harness.open_session();
+
+    let (status, value) = harness.post_ack(&serde_json::json!({ "session": "nadie" }));
+    assert_eq!(status, 404, "{value}");
+
+    let (status, value) = harness.post_ack(&serde_json::json!({
+        "session": "x",
+        "repo": ".",
+    }));
+    assert_eq!(status, 400, "{value}");
+    assert!(value["detail"].as_str().is_some_and(|d| d.contains("repo")));
     harness.stop();
 }
 
