@@ -5,6 +5,38 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.13.0] - 2026-12-08
+
+### Añadido
+
+- **Home unificada (0177).** Nueva página `/home` que junta lo que antes había
+  que buscar en `/`, `/terminal`, `/projects` y `/config`: árbol de proyectos
+  con visor de archivos, la lista de sesiones vivas con su estado, los bots con
+  su botón de arranque y la terminal de la sesión activa, más una columna
+  derecha colapsable con evidencia, diff y pendientes. Una sola conexión
+  WebSocket por página: cambiar de sesión cierra la anterior antes de abrir la
+  nueva. En pantallas de hasta 720 px, tres pestañas (proyectos, terminal,
+  evidencia) sin scroll horizontal.
+- **Selección de sesión recordada.** `?session=` manda al cargar; si no,
+  `localStorage["harpe.home.v1"]`; si no, la primera sesión viva. Una sesión
+  pedida o activa que ya no está viva avisa y cae a la primera viva.
+- **`capabilities` en `/api/state`.** Campo aditivo con los cuatro permisos
+  (`input`, `resize`, `start`, `write`) para que las páginas deshabiliten sus
+  controles; el servidor sigue siendo la autoridad. `/` gana el enlace
+  `abrir cockpit`.
+
+### Corregido
+
+- `?t=` en `/home` ya no descarta `?session=`: redirige conservando la sesión
+  pedida cuando es un id seguro y elimina el token de la URL.
+- El terminal en sólo lectura deja el textarea de xterm no enfocable
+  (`readOnly`, sin tabulación), sin cambiar `/terminal` ni `/workspace`.
+
+### Notas
+
+- Sin escritura de archivos, sin endpoints nuevos fuera de `/home`, sin flags
+  nuevos; `/config`, los esquemas, el daemon y el protocolo quedan igual.
+
 ## [0.12.0] - 2026-12-08
 
 ### Añadido
