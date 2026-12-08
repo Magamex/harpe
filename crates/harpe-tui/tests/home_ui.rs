@@ -187,11 +187,19 @@ impl Sandbox {
     /// The same POST the page makes, so the test can drive the endpoint without
     /// a pointer.
     fn post_ack(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        self.post_review("/api/review/ack", body)
+    }
+
+    fn post_freeze(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        self.post_review("/api/review/freeze", body)
+    }
+
+    fn post_review(&self, path: &str, body: &serde_json::Value) -> (u16, serde_json::Value) {
         use std::io::{Read, Write};
         let body = body.to_string();
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).expect("connect");
         let request = format!(
-            "POST /api/review/ack HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             self.port,
             self.port,
             body.len(),
@@ -477,7 +485,8 @@ fn home_bandeja_tab_reuses_the_right_column_list_at_390() {
     assert_ok(&output);
 }
 
-/// The row offers `acusar` only when the server runs with `--allow-write`.
+/// The ack button only exists once the candidate is frozen, and it follows the
+/// same `--allow-write` gate as the freeze one.
 #[test]
 fn home_ack_button_follows_the_write_flag() {
     let _guard = SERIAL
@@ -486,35 +495,23 @@ fn home_ack_button_follows_the_write_flag() {
     if skip_without_browser() {
         return;
     }
-    let allowed = Sandbox::start("ack-on", true, &["--allow-write"]);
-    allowed.prepare_ack_repo();
-    allowed.open_session();
-    let candidate = allowed.candidate();
-    allowed.write_receipt(&candidate);
-    let output = allowed.check(&[
-        "--wait-text",
-        "bandeja (1)",
-        "--expect-selector",
-        ".inbox-ack:not([disabled])",
-        "--expect-text",
-        "acusar",
-    ]);
-    assert_ok(&output);
-
-    let denied = Sandbox::start("ack-off", true, &[]);
-    denied.prepare_ack_repo();
-    denied.open_session();
-    let candidate = denied.candidate();
-    denied.write_receipt(&candidate);
-    let output = denied.check(&[
-        "--wait-text",
-        "bandeja (1)",
-        "--expect-selector",
-        ".inbox-ack[disabled]",
-        "--expect-selector",
-        ".inbox-ack[title*=allow-write]",
-    ]);
-    assert_ok(&output);
+    for (label, extra, selector) in [
+        (
+            "ack-on",
+            &["--allow-write"][..],
+            ".inbox-ack:not([disabled])",
+        ),
+        ("ack-off", &[][..], ".inbox-ack[disabled]"),
+    ] {
+        let sandbox = Sandbox::start(label, true, extra);
+        sandbox.prepare_ack_repo();
+        sandbox.open_session();
+        let candidate = sandbox.candidate();
+        sandbox.write_receipt(&candidate);
+        sandbox.freeze();
+        let output = sandbox.check(&["--wait-text", "bandeja (1)", "--expect-selector", selector]);
+        assert_ok(&output);
+    }
 }
 
 /// Once the ack exists, the next load of the page no longer lists the row.
@@ -547,7 +544,7 @@ fn home_bandeja_drops_the_row_after_an_ack() {
     assert_ok(&output);
 }
 
-/// A stale candidate is a 409: nothing is written and the row stays.
+/// A stale candidate on the ack is a 409: nothing is written and the row stays.
 #[test]
 fn home_bandeja_keeps_the_row_when_the_candidate_changed() {
     let _guard = SERIAL
@@ -561,6 +558,7 @@ fn home_bandeja_keeps_the_row_when_the_candidate_changed() {
     sandbox.open_session();
     let candidate = sandbox.candidate();
     sandbox.write_receipt(&candidate);
+    sandbox.freeze();
     let stale = "e".repeat(64);
     let (status, value) = sandbox.post_ack(&serde_json::json!({
         "session": sandbox.session_id(),
@@ -579,6 +577,110 @@ fn home_bandeja_keeps_the_row_when_the_candidate_changed() {
         "acuse",
         "--expect-selector",
         ".inbox-ack:not([disabled])",
+    ]);
+    assert_ok(&output);
+}
+
+/// Without a freeze the row offers `congelar`; once it exists, `acusar`.
+#[test]
+fn home_freeze_button_follows_the_frozen_state() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("freeze", true, &["--allow-write"]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-text",
+        "congelar",
+        "--expect-selector",
+        ".inbox-freeze:not([disabled])",
+    ]);
+    assert_ok(&output);
+
+    let (status, value) = sandbox.post_freeze(&serde_json::json!({
+        "session": sandbox.session_id(),
+    }));
+    assert_eq!(status, 200, "{value}");
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-text",
+        "acusar",
+        "--expect-selector",
+        ".inbox-ack:not([disabled])",
+    ]);
+    assert_ok(&output);
+}
+
+/// Without `--allow-write` the freeze button is disabled, like the ack one.
+#[test]
+fn home_freeze_button_is_disabled_without_the_flag() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("freeze-off", true, &[]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-selector",
+        ".inbox-freeze[disabled]",
+        "--expect-selector",
+        ".inbox-freeze[title*=allow-write]",
+    ]);
+    assert_ok(&output);
+}
+
+/// A stale candidate is a 409: nothing is written and the row still freezes.
+#[test]
+fn home_bandeja_keeps_the_row_when_the_freeze_candidate_changed() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("freeze-stale", true, &["--allow-write"]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+    fs::write(sandbox.root.join("OTRO.md"), "más\n").expect("change");
+
+    let (status, value) = sandbox.post_freeze(&serde_json::json!({
+        "session": sandbox.session_id(),
+        "candidate": candidate,
+    }));
+    assert_eq!(status, 409, "{value}");
+    assert_eq!(
+        value["detail"],
+        "el candidato cambió: recargá y congelá de nuevo"
+    );
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-text",
+        "congelar",
+        "--expect-selector",
+        ".inbox-freeze:not([disabled])",
     ]);
     assert_ok(&output);
 }

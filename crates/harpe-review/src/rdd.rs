@@ -173,6 +173,32 @@ pub fn freeze(dir: &Path, request: &FreezeRequest, approve: bool) -> Result<Free
         bail!("se requiere --approve para congelar; no se escribió nada");
     }
     let dir = absolute_dir(dir)?;
+    let review = plan_freeze(request)?;
+    store_freeze(&dir, &review)
+}
+
+/// Freeze only if the candidate is still the one the caller showed to a person.
+/// The diff can change between that check and the write, so the comparison
+/// happens here, on the fresh assessment, before anything touches the disk.
+pub fn freeze_at(
+    dir: &Path,
+    request: &FreezeRequest,
+    expected: &str,
+    approve: bool,
+) -> Result<Freeze> {
+    if !approve {
+        bail!("se requiere --approve para congelar; no se escribió nada");
+    }
+    let expected = candidate_hash(expected)?;
+    let dir = absolute_dir(dir)?;
+    let review = plan_freeze(request)?;
+    if review.candidate != expected {
+        bail!("el candidato cambió: recargá y congelá de nuevo");
+    }
+    store_freeze(&dir, &review)
+}
+
+fn plan_freeze(request: &FreezeRequest) -> Result<crate::ReviewPlan> {
     if request.paths.is_empty() {
         bail!("HEAD limpio: no hay candidato que congelar");
     }
@@ -181,19 +207,23 @@ pub fn freeze(dir: &Path, request: &FreezeRequest, approve: bool) -> Result<Free
     if review.candidate.trim().is_empty() {
         bail!("HEAD limpio: no hay candidato que congelar");
     }
+    Ok(review)
+}
+
+fn store_freeze(dir: &Path, review: &crate::ReviewPlan) -> Result<Freeze> {
     let freeze = Freeze {
         schema: FREEZE_SCHEMA.to_owned(),
         candidate: review.candidate.clone(),
         level: review.level,
-        lenses: review.lenses,
-        checks: review.checks,
+        lenses: review.lenses.clone(),
+        checks: review.checks.clone(),
         files: review.files.len(),
-        paths: review.files,
+        paths: review.files.clone(),
         date: date(),
     };
     write_json(
-        artifact_root(&dir),
-        &freeze_path(&dir, &freeze.candidate),
+        artifact_root(dir),
+        &freeze_path(dir, &freeze.candidate),
         &freeze,
     )?;
     Ok(freeze)
@@ -490,6 +520,60 @@ mod tests {
         .expect("copy");
         let error = read_freeze(&repo.dir(), &other).unwrap_err().to_string();
         assert!(error.contains("congelado inválido"), "{error}");
+    }
+
+    #[test]
+    fn freeze_at_refuses_a_different_candidate_without_writing() {
+        let repo = Repo::new("at");
+        fs::write(repo.repo.join("a.txt"), "uno\ndos\n").expect("edit");
+        let request = FreezeRequest {
+            repo: repo.repo.clone(),
+            paths: vec!["a.txt".to_owned()],
+            config: default_config(),
+            checks: ChecksConfig {
+                checks: Vec::new(),
+                findings: Vec::new(),
+            },
+        };
+        let current = assess(&request.repo, &request.paths, &request.config)
+            .expect("assess")
+            .candidate;
+        let error = freeze_at(&repo.dir(), &request, &"f".repeat(64), true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("el candidato cambió"), "{error}");
+        assert!(
+            !repo.dir().join("reviews").exists(),
+            "un candidato distinto no escribe nada"
+        );
+
+        let frozen = freeze_at(&repo.dir(), &request, &current, true).expect("freeze");
+        assert_eq!(frozen.candidate, current);
+        assert_eq!(
+            read_freeze(&repo.dir(), &current).expect("read freeze"),
+            frozen
+        );
+    }
+
+    #[test]
+    fn freeze_at_still_needs_approval_and_a_candidate() {
+        let repo = Repo::new("at-approve");
+        fs::write(repo.repo.join("a.txt"), "uno\ndos\n").expect("edit");
+        let request = FreezeRequest {
+            repo: repo.repo.clone(),
+            paths: vec!["a.txt".to_owned()],
+            config: default_config(),
+            checks: ChecksConfig {
+                checks: Vec::new(),
+                findings: Vec::new(),
+            },
+        };
+        let current = assess(&request.repo, &request.paths, &request.config)
+            .expect("assess")
+            .candidate;
+        assert!(freeze_at(&repo.dir(), &request, &current, false).is_err());
+        assert!(freeze_at(&repo.dir(), &request, "no-es-un-hash", true).is_err());
+        assert!(!repo.dir().join("reviews").exists());
     }
 
     #[test]

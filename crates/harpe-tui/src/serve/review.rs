@@ -1,16 +1,18 @@
-//! `POST /api/review/ack`: the one write the web shell makes outside `/config`.
+//! `POST /api/review/freeze` and `POST /api/review/ack`: the writes the web
+//! shell makes outside `/config`.
 //!
-//! It is a door to the existing motor: `harpe_review::rdd::ack` validates that
-//! the candidate is still the current one, requires the freeze, filters the
-//! note and writes with guard, backup and atomic rename. Nothing here
-//! reimplements that. The body is closed (`session` and, optionally, the
-//! candidate to confirm); the server resolves the repo, the `.harpe` directory,
-//! the paths and the config, and never accepts them from the page.
+//! They are doors to the existing motor. `harpe_review::rdd::freeze_at` and
+//! `rdd::ack` recompute the candidate, compare it with the one a person saw,
+//! require or write the freeze artifact and write with guard, backup and atomic
+//! rename. Nothing here reimplements that. The bodies are closed (`session` and,
+//! optionally, the candidate to confirm); the server resolves the repo, the
+//! `.harpe` directory, the paths, the config and the checks, and never accepts
+//! them from the page.
 
 use std::path::{Path, PathBuf};
 
-use harpe_receipts::candidate_paths;
-use harpe_review::rdd::{self, Ack, AckRequest, FindingsCount};
+use harpe_receipts::{candidate_paths, ChecksConfig};
+use harpe_review::rdd::{self, Ack, AckRequest, FindingsCount, Freeze, FreezeRequest};
 use harpe_review::{assess, ReviewConfig};
 use harpe_server::session::SessionInfo;
 
@@ -22,6 +24,20 @@ const MAX_SESSION_CHARS: usize = 200;
 const HASH_CHARS: usize = 64;
 const MAX_DETAIL_CHARS: usize = 160;
 
+/// Which review write the shared door handles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Door {
+    Freeze,
+    Ack,
+}
+
+/// A body already parsed for its door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parsed {
+    Freeze(FreezeBody),
+    Ack(AckBody),
+}
+
 /// Closed body: `session` is required, `candidate` is optional and, when
 /// present, must be the current SHA-256. Anything else is a 400.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,41 +48,59 @@ pub struct AckBody {
 
 impl AckBody {
     pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
-        let Some(object) = value.as_object() else {
-            return Err("el cuerpo tiene que ser un objeto".to_owned());
-        };
-        for key in object.keys() {
-            if key != "session" && key != "candidate" {
-                return Err(format!("clave desconocida: {}", bound(key)));
-            }
-        }
-        let session = match object.get("session") {
-            Some(serde_json::Value::String(text)) => text.trim(),
-            Some(_) => return Err("session tiene que ser texto".to_owned()),
-            None => "",
-        };
-        if session.is_empty() {
-            return Err("falta session".to_owned());
-        }
-        if session.chars().count() > MAX_SESSION_CHARS {
-            return Err("session es demasiado larga".to_owned());
-        }
-        let candidate = match object.get("candidate") {
-            None => None,
-            Some(serde_json::Value::String(text)) => {
-                let text = text.trim();
-                if !is_hash(text) {
-                    return Err("candidate no es un sha-256 de 64 hex".to_owned());
-                }
-                Some(text.to_owned())
-            }
-            Some(_) => return Err("candidate tiene que ser texto".to_owned()),
-        };
-        Ok(Self {
-            session: session.to_owned(),
-            candidate,
-        })
+        let (session, candidate) = parse_body(value)?;
+        Ok(Self { session, candidate })
     }
+}
+
+/// The same closed shape for the freeze door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreezeBody {
+    pub session: String,
+    pub candidate: Option<String>,
+}
+
+impl FreezeBody {
+    pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
+        let (session, candidate) = parse_body(value)?;
+        Ok(Self { session, candidate })
+    }
+}
+
+fn parse_body(value: &serde_json::Value) -> Result<(String, Option<String>), String> {
+    let Some(object) = value.as_object() else {
+        return Err("el cuerpo tiene que ser un objeto".to_owned());
+    };
+    for key in object.keys() {
+        if key != "session" && key != "candidate" {
+            return Err(format!("clave desconocida: {}", bound(key)));
+        }
+    }
+    let session = match object.get("session") {
+        Some(serde_json::Value::String(text)) => text.trim(),
+        Some(_) => return Err("session tiene que ser texto".to_owned()),
+        None => "",
+    };
+    if session.is_empty() {
+        return Err("falta session".to_owned());
+    }
+    if session.chars().count() > MAX_SESSION_CHARS {
+        return Err("session es demasiado larga".to_owned());
+    }
+    let candidate = match object.get("candidate") {
+        None => None,
+        Some(serde_json::Value::String(text)) => {
+            let text = text.trim();
+            if !is_hash(text) {
+                return Err("candidate no es un sha-256 de 64 hex".to_owned());
+            }
+            // The hashes on disk are lower case; normalising here keeps the
+            // binding that the motor does from rejecting `CANDIDATE` for case.
+            Some(text.to_ascii_lowercase())
+        }
+        Some(_) => return Err("candidate tiene que ser texto".to_owned()),
+    };
+    Ok((session.to_owned(), candidate))
 }
 
 fn is_hash(text: &str) -> bool {
@@ -87,18 +121,19 @@ fn bound(text: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AckError {
+pub enum ReviewError {
     /// 400: the body is not the closed shape.
     BadBody(String),
     /// 403: the server runs without `--allow-write`.
     Forbidden,
     /// 404: unknown session, repo without a candidate, clean HEAD.
     NotFound(String),
-    /// 409: a stale candidate, a missing freeze, or a git/config failure.
+    /// 409: a stale candidate, a missing freeze/freeze artifact, or a git or
+    /// config failure.
     Conflict(String),
 }
 
-impl AckError {
+impl ReviewError {
     pub fn detail(&self) -> Option<&str> {
         match self {
             Self::BadBody(detail) | Self::NotFound(detail) | Self::Conflict(detail) => Some(detail),
@@ -107,7 +142,7 @@ impl AckError {
     }
 }
 
-/// What the endpoint returns: the stored ack and whether it already existed.
+/// What the ack endpoint returns: the stored ack and whether it already existed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AckOutcome {
     pub ack: Ack,
@@ -120,6 +155,27 @@ impl AckOutcome {
             "candidate": self.ack.candidate,
             "level": self.ack.level,
             "date": self.ack.date,
+            "already": self.already,
+        })
+    }
+}
+
+/// What the freeze endpoint returns: the stored freeze and whether it already
+/// existed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreezeOutcome {
+    pub freeze: Freeze,
+    pub already: bool,
+}
+
+impl FreezeOutcome {
+    pub fn value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "candidate": self.freeze.candidate,
+            "level": self.freeze.level,
+            "lenses": self.freeze.lenses.len(),
+            "files": self.freeze.files,
+            "date": self.freeze.date,
             "already": self.already,
         })
     }
@@ -151,6 +207,51 @@ fn resolve<'a>(sessions: &'a [SessionInfo], needle: &str) -> Result<&'a SessionI
     }
 }
 
+/// Everything the motor needs that the page must not send: the repo to hash
+/// (worktree for a delegated panel, declared repo, then the mux directory), the
+/// paths the candidate covers, the project config and the checks.
+struct Target {
+    repo: PathBuf,
+    paths: Vec<String>,
+    config: ReviewConfig,
+}
+
+impl Target {
+    /// `verb` names the action in the clean-HEAD message, as the CLI does.
+    fn resolve(
+        sessions: &[SessionInfo],
+        cwd: &Path,
+        dir: &Path,
+        session: &str,
+        verb: &str,
+    ) -> Result<Self, ReviewError> {
+        let info = resolve(sessions, session).map_err(ReviewError::NotFound)?;
+        let repo = panel_repo(Some(info), cwd)
+            .ok_or_else(|| ReviewError::NotFound("la sesión no tiene repositorio".to_owned()))?;
+        let paths = candidate_paths(&repo, &[])
+            .map_err(|error| ReviewError::NotFound(bound(&format!("sin candidato: {error:#}"))))?;
+        if paths.is_empty() {
+            return Err(ReviewError::NotFound(format!(
+                "HEAD limpio: no hay candidato que {verb}"
+            )));
+        }
+        let config = ReviewConfig::load(dir)
+            .map_err(|error| ReviewError::Conflict(bound(&format!("configuración: {error:#}"))))?;
+        Ok(Self {
+            repo,
+            paths,
+            config,
+        })
+    }
+
+    /// The candidate on disk right now. The page's hash is never trusted.
+    fn current(&self) -> Result<String, ReviewError> {
+        assess(&self.repo, &self.paths, &self.config)
+            .map(|assessment| assessment.candidate)
+            .map_err(|error| ReviewError::Conflict(bound(&format!("{error:#}"))))
+    }
+}
+
 /// Acknowledge the current candidate of one session.
 ///
 /// `dir` is the project's `.harpe`: the artifact is always written there, even
@@ -162,30 +263,15 @@ pub fn ack_session(
     dir: &Path,
     allow_write: bool,
     body: &AckBody,
-) -> Result<AckOutcome, AckError> {
+) -> Result<AckOutcome, ReviewError> {
     if !allow_write {
-        return Err(AckError::Forbidden);
+        return Err(ReviewError::Forbidden);
     }
-    let info = resolve(sessions, &body.session).map_err(AckError::NotFound)?;
-    let repo: PathBuf = panel_repo(Some(info), cwd)
-        .ok_or_else(|| AckError::NotFound("la sesión no tiene repositorio".to_owned()))?;
-    let paths = candidate_paths(&repo, &[])
-        .map_err(|error| AckError::NotFound(bound(&format!("sin candidato: {error:#}"))))?;
-    if paths.is_empty() {
-        return Err(AckError::NotFound(
-            "HEAD limpio: no hay candidato que acusar".to_owned(),
-        ));
-    }
-    let config = ReviewConfig::load(dir)
-        .map_err(|error| AckError::Conflict(bound(&format!("configuración: {error:#}"))))?;
-    // The page's hash is never trusted: the endpoint recomputes the current
-    // candidate and refuses a different one before calling the motor.
-    let current = assess(&repo, &paths, &config)
-        .map_err(|error| AckError::Conflict(bound(&format!("{error:#}"))))?
-        .candidate;
+    let target = Target::resolve(sessions, cwd, dir, &body.session, "acusar")?;
+    let current = target.current()?;
     if let Some(claimed) = &body.candidate {
         if claimed != &current {
-            return Err(AckError::Conflict(
+            return Err(ReviewError::Conflict(
                 "el candidato cambió: congelá y revisá de nuevo".to_owned(),
             ));
         }
@@ -197,9 +283,9 @@ pub fn ack_session(
         });
     }
     let request = AckRequest {
-        repo,
-        paths,
-        config,
+        repo: target.repo,
+        paths: target.paths,
+        config: target.config,
         candidate: current,
         // The web asks for no counts; this is exactly what the CLI writes when
         // `--findings` is omitted.
@@ -209,15 +295,78 @@ pub fn ack_session(
     let ack = rdd::ack(dir, &request, true).map_err(|error| {
         let text = format!("{error:#}");
         if text.contains("HEAD limpio") {
-            AckError::NotFound(bound(&text))
+            ReviewError::NotFound(bound(&text))
         } else {
-            AckError::Conflict(bound(&text))
+            ReviewError::Conflict(bound(&text))
         }
     })?;
     Ok(AckOutcome {
         ack,
         already: false,
     })
+}
+
+/// Freeze the current candidate of one session. The click is the approval, so
+/// `freeze_at` runs with `approve = true`; the freeze is idempotent by hash.
+pub fn freeze_session(
+    sessions: &[SessionInfo],
+    cwd: &Path,
+    dir: &Path,
+    allow_write: bool,
+    body: &FreezeBody,
+) -> Result<FreezeOutcome, ReviewError> {
+    if !allow_write {
+        return Err(ReviewError::Forbidden);
+    }
+    let target = Target::resolve(sessions, cwd, dir, &body.session, "congelar")?;
+    let current = target.current()?;
+    if let Some(claimed) = &body.candidate {
+        if claimed != &current {
+            return Err(ReviewError::Conflict(
+                "el candidato cambió: recargá y congelá de nuevo".to_owned(),
+            ));
+        }
+    }
+    if let Ok(existing) = rdd::read_freeze(dir, &current) {
+        return Ok(FreezeOutcome {
+            freeze: existing,
+            already: true,
+        });
+    }
+    let checks = checks_for(dir)?;
+    let request = FreezeRequest {
+        repo: target.repo,
+        paths: target.paths,
+        config: target.config,
+        checks,
+    };
+    let freeze = rdd::freeze_at(dir, &request, &current, true).map_err(|error| {
+        let text = format!("{error:#}");
+        if text.contains("HEAD limpio") {
+            ReviewError::NotFound(bound(&text))
+        } else {
+            ReviewError::Conflict(bound(&text))
+        }
+    })?;
+    Ok(FreezeOutcome {
+        freeze,
+        already: false,
+    })
+}
+
+/// Checks of the project: `dir/checks.json`, never the worktree's. A missing
+/// file means no declared checks, like the CLI.
+fn checks_for(dir: &Path) -> Result<ChecksConfig, ReviewError> {
+    let path = dir.join("checks.json");
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => ChecksConfig::parse_text(&raw)
+            .map_err(|error| ReviewError::Conflict(bound(&format!("checks: {error}")))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(ChecksConfig {
+            checks: Vec::new(),
+            findings: Vec::new(),
+        }),
+        Err(error) => Err(ReviewError::Conflict(bound(&format!("checks: {error}")))),
+    }
 }
 
 #[cfg(test)]
@@ -358,9 +507,55 @@ mod tests {
         ] {
             assert!(AckBody::parse(&body).is_err(), "{body}");
         }
-        for key in ["repo", "paths", "findings", "note", "kind"] {
+        for key in ["repo", "paths", "checks", "findings", "note", "kind"] {
             let body = json!({ "session": "s", key: "x" });
-            let error = AckBody::parse(&body).expect_err("clave desconocida");
+            for error in [
+                AckBody::parse(&body).expect_err("clave desconocida"),
+                FreezeBody::parse(&body).expect_err("clave desconocida"),
+            ] {
+                assert!(error.contains(key), "{error}");
+            }
+        }
+        // Upper case input is accepted and normalised: the artifacts on disk are
+        // lower case, so the binding must compare lower case too.
+        assert_eq!(
+            AckBody::parse(&json!({ "session": "s", "candidate": hash().to_uppercase() })),
+            Ok(AckBody {
+                session: "s".to_owned(),
+                candidate: Some(hash())
+            })
+        );
+        assert_eq!(
+            FreezeBody::parse(&json!({ "session": "s", "candidate": hash().to_uppercase() })),
+            Ok(FreezeBody {
+                session: "s".to_owned(),
+                candidate: Some(hash())
+            })
+        );
+    }
+
+    #[test]
+    fn the_freeze_body_is_the_same_closed_shape() {
+        assert_eq!(
+            FreezeBody::parse(&json!({ "session": "s" })),
+            Ok(FreezeBody {
+                session: "s".to_owned(),
+                candidate: None
+            })
+        );
+        for body in [
+            json!({ "candidate": hash() }),
+            json!({ "session": "" }),
+            json!({ "session": "s", "candidate": "a".repeat(63) }),
+            json!({ "session": "s", "approve": true }),
+        ] {
+            assert!(FreezeBody::parse(&body).is_err(), "{body}");
+        }
+        // A body can only name the session and the candidate; it never carries
+        // the repo, the paths, the checks or the config.
+        for key in ["repo", "paths", "checks", "config"] {
+            let body = json!({ "session": "s", key: "x" });
+            let error = FreezeBody::parse(&body).expect_err("clave desconocida");
             assert!(error.contains(key), "{error}");
         }
     }
@@ -393,13 +588,13 @@ mod tests {
         };
         assert!(matches!(
             ack_session(&[], &dir.path, &dir.path, true, &body),
-            Err(AckError::NotFound(_))
+            Err(ReviewError::NotFound(_))
         ));
         // A session whose repo is not a repository has no candidate either.
         let broken = session("b", Some(&dir.path), None);
         assert!(matches!(
             ack_session(&[broken], &dir.path, &dir.path, true, &body.clone()),
-            Err(AckError::NotFound(_))
+            Err(ReviewError::NotFound(_))
         ));
         // A clean tree is a 404 with the CLI's wording.
         let clean_session = session("c", Some(&clean.path), None);
@@ -465,7 +660,7 @@ mod tests {
         };
         assert_eq!(
             ack_session(&[info], &dir.path, &harpe, false, &body),
-            Err(AckError::Forbidden)
+            Err(ReviewError::Forbidden)
         );
         assert!(!harpe.exists(), "sin --allow-write no se crea .harpe");
     }
@@ -490,6 +685,20 @@ mod tests {
         fs::write(worktree.path.join("README.md"), "semilla\nworktree\n").expect("change");
         let candidate = freeze(&harpe, &worktree.path);
         let info = session("d", Some(&project.path), Some(&worktree.path));
+        let freeze_body = FreezeBody {
+            session: "d".to_owned(),
+            candidate: None,
+        };
+        let frozen = freeze_session(
+            std::slice::from_ref(&info),
+            &project.path,
+            &harpe,
+            true,
+            &freeze_body,
+        )
+        .expect("freeze");
+        assert_eq!(frozen.freeze.candidate, candidate);
+        assert!(frozen.already, "el helper ya había congelado ese hash");
         let body = AckBody {
             session: "d".to_owned(),
             candidate: Some(candidate.clone()),
@@ -498,6 +707,10 @@ mod tests {
         assert!(!outcome.already);
         let artifact = harpe.join("reviews").join(format!("{candidate}.ack.json"));
         assert!(artifact.is_file(), "{}", artifact.display());
+        assert!(harpe
+            .join("reviews")
+            .join(format!("{candidate}.json"))
+            .is_file());
         assert!(
             !worktree
                 .path

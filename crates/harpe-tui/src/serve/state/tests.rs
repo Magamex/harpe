@@ -1,7 +1,7 @@
 use super::*;
 use harpe_server::resources::ResourceUsage;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 struct TempDir {
@@ -236,6 +236,19 @@ fn an_unborn_or_non_repo_still_has_a_bounded_diff() {
     assert_eq!(diff.files, 0);
 }
 
+fn git(dir: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn flow(rule: &str, ack: bool) -> Flow {
     Flow {
         state: "working".to_owned(),
@@ -244,6 +257,7 @@ fn flow(rule: &str, ack: bool) -> Flow {
         ack,
         ack_required: true,
         candidate: Some("a".repeat(64)),
+        frozen: false,
     }
 }
 
@@ -369,6 +383,70 @@ fn the_flow_carries_the_candidate_only_when_the_review_is_on() {
     let state = build(&dir, &[session("a", "Working", true)], None);
     let flow = state.loose[0].flow.as_ref().expect("flow");
     assert!(flow.candidate.is_none(), "review off -> no candidate");
+}
+
+#[test]
+fn the_flow_knows_whether_the_candidate_is_frozen() {
+    let dir = TempDir::new("frozen");
+    fs::write(dir.path.join(".gitignore"), "reviews/\n").expect("gitignore");
+    fs::write(dir.path.join("a.txt"), "uno\n").expect("seed");
+    git(&dir.path, &["init", "-q"]);
+    git(&dir.path, &["add", "-A"]);
+    git(
+        &dir.path,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "seed",
+        ],
+    );
+    fs::write(dir.path.join("a.txt"), "uno\ndos\n").expect("change");
+
+    let state = build(&dir, &[session("a", "Working", true)], None);
+    let flow = state.loose[0].flow.as_ref().expect("flow");
+    let candidate = flow.candidate.clone().expect("candidate");
+    assert!(!flow.frozen, "sin congelado la fila ofrece congelar");
+
+    let freeze = serde_json::json!({
+        "schema": "harpe-review-freeze/v1",
+        "candidate": candidate,
+        "level": "medio",
+        "lenses": [],
+        "checks": [],
+        "files": 1,
+        "paths": ["a.txt"],
+        "date": "2026-12-08",
+    });
+    fs::create_dir_all(dir.path.join("reviews")).expect("reviews");
+    fs::write(
+        dir.path.join("reviews").join(format!("{candidate}.json")),
+        freeze.to_string(),
+    )
+    .expect("freeze");
+
+    let state = build(&dir, &[session("a", "Working", true)], None);
+    let flow = state.loose[0].flow.as_ref().expect("flow");
+    assert_eq!(flow.candidate.as_deref(), Some(candidate.as_str()));
+    assert!(flow.frozen, "con congelado la fila ofrece acusar");
+
+    fs::remove_file(dir.path.join("reviews").join(format!("{candidate}.json"))).expect("remove");
+    fs::write(
+        dir.path.join("profile.json"),
+        r#"{"schema":"harpe-profile/v1","project":"minimo","panels":{}}"#,
+    )
+    .expect("profile");
+    let state = build(&dir, &[session("a", "Working", true)], None);
+    let flow = state.loose[0].flow.as_ref().expect("flow");
+    assert!(flow.candidate.is_none(), "{flow:?}");
+    assert!(!flow.frozen, "revisión off nunca está congelada");
+    assert!(!flow.frozen, "revisión off nunca está congelada");
 }
 
 #[test]

@@ -213,10 +213,8 @@ fn the_url_is_always_the_first_line() {
         serve.lines
     );
     assert!(
-        serve
-            .lines
-            .iter()
-            .any(|line| line.contains("escritura habilitada: .harpe/ (configuración y acuses)")),
+        serve.lines.iter().any(|line| line
+            .contains("escritura habilitada: .harpe/ (configuración, congelados y acuses)")),
         "{:?}",
         serve.lines
     );

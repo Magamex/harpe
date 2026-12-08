@@ -277,10 +277,18 @@ impl Harness {
     }
 
     fn post_ack(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        self.post_review("/api/review/ack", body)
+    }
+
+    fn post_freeze(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        self.post_review("/api/review/freeze", body)
+    }
+
+    fn post_review(&self, path: &str, body: &serde_json::Value) -> (u16, serde_json::Value) {
         let origin = format!("http://127.0.0.1:{}", self.port);
         let (status, _, raw) = self.request_with_body(
             "POST",
-            "/api/review/ack",
+            path,
             &[
                 ("Authorization", "Bearer test-token"),
                 ("Origin", origin.as_str()),
@@ -292,6 +300,40 @@ impl Harness {
             status,
             serde_json::from_slice(&raw).unwrap_or(serde_json::json!({})),
         )
+    }
+
+    fn candidate(&self) -> String {
+        self.state()["loose"][0]["flow"]["candidate"]
+            .as_str()
+            .expect("candidate")
+            .to_owned()
+    }
+
+    fn write_receipt(&self, candidate: &str) {
+        let receipts = self.dir.path.join(".harpe").join("receipts");
+        fs::create_dir_all(&receipts).expect("receipts");
+        fs::write(
+            receipts.join("r1.json"),
+            serde_json::to_string(&serde_json::json!({
+                "id": "r1",
+                "date": "2026-12-08",
+                "candidate": candidate,
+                "verdict": "ok",
+                "passed": 1,
+                "failed": 0,
+                "checks": [],
+            }))
+            .expect("receipt"),
+        )
+        .expect("write");
+    }
+
+    fn freeze_path(&self, candidate: &str) -> PathBuf {
+        self.dir
+            .path
+            .join(".harpe")
+            .join("reviews")
+            .join(format!("{candidate}.json"))
     }
 
     fn session_id(&self) -> String {
@@ -1146,6 +1188,116 @@ fn without_allow_write_the_ack_is_forbidden_and_nothing_changes() {
 }
 
 #[test]
+fn a_freeze_writes_the_cli_artifact_and_a_second_is_already() {
+    let mut harness = Harness::start_with("freeze", &["--allow-write"]);
+    harness.prepare_ack_repo();
+    harness.open_session();
+    let candidate = harness.candidate();
+
+    // Upper case is normalised: the artifact and the binding are lower case.
+    let (status, value) = harness.post_freeze(&serde_json::json!({
+        "session": harness.session_id(),
+        "candidate": candidate.to_uppercase(),
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["candidate"], candidate);
+    assert_eq!(value["already"], false);
+    assert_eq!(value["files"], 1, "sólo README.md: {value}");
+    assert!(value["level"].is_string(), "{value}");
+    let path = harness.freeze_path(&candidate);
+    let web = fs::read(&path).expect("freeze file");
+
+    // Same repo, same candidate: the CLI writes byte-identical content.
+    fs::remove_file(&path).expect("remove");
+    let cli = harness.freeze();
+    assert_eq!(cli, candidate);
+    assert_eq!(
+        fs::read(&path).expect("cli file"),
+        web,
+        "el congelado de la web y el de la CLI son idénticos"
+    );
+
+    let (status, value) = harness.post_freeze(&serde_json::json!({
+        "session": harness.session_id(),
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["already"], true);
+    assert_eq!(
+        fs::read(&path).expect("freeze file"),
+        web,
+        "no se reescribe"
+    );
+    harness.stop();
+}
+
+#[test]
+fn a_stale_freeze_candidate_is_a_conflict_and_writes_nothing() {
+    let mut harness = Harness::start_with("freeze-stale", &["--allow-write"]);
+    harness.prepare_ack_repo();
+    harness.open_session();
+    let stale = harness.candidate();
+    fs::write(harness.dir.path.join("OTRO.md"), "más\n").expect("change");
+
+    let (status, value) = harness.post_freeze(&serde_json::json!({
+        "session": harness.session_id(),
+        "candidate": stale,
+    }));
+    assert_eq!(status, 409, "{value}");
+    assert_eq!(
+        value["detail"],
+        "el candidato cambió: recargá y congelá de nuevo"
+    );
+    assert!(!harness.freeze_path(&stale).exists(), "nada se escribió");
+    assert!(
+        !harness.dir.path.join(".harpe").join("reviews").exists(),
+        "ni siquiera el directorio"
+    );
+    harness.stop();
+}
+
+#[test]
+fn freezing_without_allow_write_is_forbidden_and_leaves_the_repo_alone() {
+    let mut harness = Harness::start("freeze-off");
+    harness.open_session();
+    let before = digest(&harness.dir.path);
+
+    let (status, value) = harness.post_freeze(&serde_json::json!({
+        "session": harness.session_id(),
+    }));
+    assert_eq!(status, 403, "{value}");
+    assert_eq!(value["error"], "write disabled");
+    assert_eq!(digest(&harness.dir.path), before, "el repo queda igual");
+    harness.stop();
+}
+
+#[test]
+fn freeze_then_ack_closes_the_ack_step() {
+    let mut harness = Harness::start_with("freeze-ack", &["--allow-write"]);
+    harness.prepare_ack_repo();
+    harness.open_session();
+    let candidate = harness.candidate();
+    harness.write_receipt(&candidate);
+    assert_eq!(harness.state()["loose"][0]["flow"]["rule"], "ack-required");
+    assert_eq!(harness.state()["loose"][0]["flow"]["frozen"], false);
+
+    let (status, value) = harness.post_freeze(&serde_json::json!({
+        "session": harness.session_id(),
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(harness.state()["loose"][0]["flow"]["frozen"], true);
+
+    let (status, value) = harness.post_ack(&serde_json::json!({
+        "session": harness.session_id(),
+        "candidate": candidate,
+    }));
+    assert_eq!(status, 200, "{value}");
+    let state = harness.state();
+    assert_ne!(state["loose"][0]["flow"]["rule"], "ack-required", "{state}");
+    assert_eq!(state["pending"], 0);
+    harness.stop();
+}
+
+#[test]
 fn a_missing_session_or_a_foreign_key_is_refused() {
     let mut harness = Harness::start_with("ack-bad", &["--allow-write"]);
     harness.open_session();
@@ -1159,6 +1311,45 @@ fn a_missing_session_or_a_foreign_key_is_refused() {
     }));
     assert_eq!(status, 400, "{value}");
     assert!(value["detail"].as_str().is_some_and(|d| d.contains("repo")));
+    assert_eq!(
+        harness
+            .post_freeze(&serde_json::json!({ "session": "x", "checks": 1 }))
+            .0,
+        400
+    );
+
+    // Only `application/json`, with optional parameters: look-alike media types
+    // are not the closed bodies these doors accept.
+    let origin = format!("http://127.0.0.1:{}", harness.port);
+    for content_type in [
+        "application/jsonx",
+        "application/json-patch+json",
+        "text/plain",
+        "application/x-json",
+    ] {
+        let (status, _, _) = harness.request_with_body(
+            "POST",
+            "/api/review/freeze",
+            &[
+                ("Authorization", "Bearer test-token"),
+                ("Origin", origin.as_str()),
+                ("Content-Type", content_type),
+            ],
+            r#"{"session":"x"}"#,
+        );
+        assert_eq!(status, 415, "{content_type}");
+    }
+    let (status, _, _) = harness.request_with_body(
+        "POST",
+        "/api/review/ack",
+        &[
+            ("Authorization", "Bearer test-token"),
+            ("Origin", origin.as_str()),
+            ("Content-Type", "application/json; charset=utf-8"),
+        ],
+        r#"{"session":"x"}"#,
+    );
+    assert_eq!(status, 404, "con parámetros sí se acepta");
     harness.stop();
 }
 
@@ -1445,7 +1636,12 @@ fn a_real_session_carries_diff_routing_and_inbox() {
                     }
                 }
             }
-            if let Some(session) = all.into_iter().find(|session| session["diff"].is_object()) {
+            // A busy run can cross the section deadline and omit routing; wait
+            // for a response that carries both instead of failing on the first.
+            if let Some(session) = all
+                .into_iter()
+                .find(|session| session["diff"].is_object() && session["routing"].is_object())
+            {
                 found = Some((value, session));
                 break;
             }

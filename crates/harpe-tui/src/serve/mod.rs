@@ -254,13 +254,14 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
             || (path.starts_with("/api/sessions/") && path.ends_with("/close")));
     let is_bot_start =
         method == Method::POST && path.starts_with("/api/bots/") && path.ends_with("/start");
-    let is_review_ack = method == Method::POST && path == "/api/review/ack";
+    let is_review_write =
+        method == Method::POST && (path == "/api/review/ack" || path == "/api/review/freeze");
     if method == Method::PUT || method == Method::POST {
         if !is_config_put
             && !is_bot_start
             && !is_config_validate
             && !is_session_post
-            && !is_review_ack
+            && !is_review_write
         {
             let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
             security(&mut response, &path);
@@ -935,13 +936,25 @@ async fn api_session_close(
 /// resolves repo, `.harpe` directory and paths, so the page can only confirm a
 /// candidate it was shown. Needs `--allow-write`.
 async fn api_review_ack(State(app): State<Arc<App>>, http: Request) -> Response {
+    review_write(app, http, review::Door::Ack).await
+}
+
+/// `POST /api/review/freeze`: freezes the current candidate of one session
+/// through `harpe_review::rdd::freeze_at`. The click is the approval; needs
+/// `--allow-write` and the same closed body as the ack.
+async fn api_review_freeze(State(app): State<Arc<App>>, http: Request) -> Response {
+    review_write(app, http, review::Door::Freeze).await
+}
+
+/// The shared door of both review writes: media type, closed body, daemon
+/// sessions, and the blocking motor call off the async worker.
+async fn review_write(app: Arc<App>, http: Request, door: review::Door) -> Response {
     let content_type = http
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
         .to_owned();
-    if !content_type.starts_with("application/json") {
+    if !is_json_media_type(content_type) {
         return json(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             &serde_json::json!({ "error": "content-type" }),
@@ -971,8 +984,12 @@ async fn api_review_ack(State(app): State<Arc<App>>, http: Request) -> Response 
             )
         }
     };
-    let body = match review::AckBody::parse(&value) {
-        Ok(body) => body,
+    let parsed = match door {
+        review::Door::Ack => review::AckBody::parse(&value).map(review::Parsed::Ack),
+        review::Door::Freeze => review::FreezeBody::parse(&value).map(review::Parsed::Freeze),
+    };
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
         Err(reason) => {
             return json(
                 StatusCode::BAD_REQUEST,
@@ -994,28 +1011,33 @@ async fn api_review_ack(State(app): State<Arc<App>>, http: Request) -> Response 
     let dir = app.dir.clone();
     let allow_write = app.allow_write;
     let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
-    let outcome = tokio::task::spawn_blocking(move || {
-        review::ack_session(&sessions, &cwd, &dir, allow_write, &body)
+    let outcome = tokio::task::spawn_blocking(move || match parsed {
+        review::Parsed::Ack(body) => review::ack_session(&sessions, &cwd, &dir, allow_write, &body)
+            .map(|outcome| outcome.value()),
+        review::Parsed::Freeze(body) => {
+            review::freeze_session(&sessions, &cwd, &dir, allow_write, &body)
+                .map(|outcome| outcome.value())
+        }
     })
     .await;
     match outcome {
-        Ok(Ok(outcome)) => json(StatusCode::OK, &outcome.value()),
-        Ok(Err(review::AckError::Forbidden)) => json(
+        Ok(Ok(value)) => json(StatusCode::OK, &value),
+        Ok(Err(review::ReviewError::Forbidden)) => json(
             StatusCode::FORBIDDEN,
             &serde_json::json!({
                 "error": "write disabled",
                 "detail": "reiniciá con --allow-write",
             }),
         ),
-        Ok(Err(review::AckError::NotFound(detail))) => json(
+        Ok(Err(review::ReviewError::NotFound(detail))) => json(
             StatusCode::NOT_FOUND,
             &serde_json::json!({ "error": "not found", "detail": short_detail(&detail) }),
         ),
-        Ok(Err(review::AckError::Conflict(detail))) => json(
+        Ok(Err(review::ReviewError::Conflict(detail))) => json(
             StatusCode::CONFLICT,
             &serde_json::json!({ "error": "conflict", "detail": short_detail(&detail) }),
         ),
-        Ok(Err(review::AckError::BadBody(detail))) => json(
+        Ok(Err(review::ReviewError::BadBody(detail))) => json(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "body", "detail": short_detail(&detail) }),
         ),
@@ -1024,6 +1046,16 @@ async fn api_review_ack(State(app): State<Arc<App>>, http: Request) -> Response 
             &serde_json::json!({ "error": "conflict", "detail": "la escritura no se pudo ejecutar" }),
         ),
     }
+}
+
+/// Only `application/json`, with optional parameters. `application/jsonx` and
+/// `application/json-patch+json` are not the closed bodies these routes accept.
+fn is_json_media_type(value: Option<&str>) -> bool {
+    let Some(text) = value else {
+        return false;
+    };
+    let media = text.split(';').next().unwrap_or("").trim();
+    media.eq_ignore_ascii_case("application/json")
 }
 
 async fn bots_list(State(app): State<Arc<App>>) -> Response {
@@ -1204,6 +1236,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/sessions", post(api_session_create))
         .route("/api/sessions/{id}/close", post(api_session_close))
         .route("/api/review/ack", post(api_review_ack))
+        .route("/api/review/freeze", post(api_review_freeze))
         .route("/api/bots", get(bots_list))
         .route("/api/bots/{id}/start", post(bot_start))
         .route("/vendor/xterm.js", get(vendor_xterm_js))
@@ -1297,7 +1330,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         let _ = std::io::stdout().flush();
     }
     if options.allow_write {
-        println!("escritura habilitada: {dir_text}/ (configuración y acuses)");
+        println!("escritura habilitada: {dir_text}/ (configuración, congelados y acuses)");
         use std::io::Write;
         let _ = std::io::stdout().flush();
     }

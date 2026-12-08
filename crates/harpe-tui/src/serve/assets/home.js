@@ -565,6 +565,41 @@ async function ackSession(id) {
   }
 }
 
+/// Freezes the current candidate of a row. The click is the approval; the
+/// dialog names the hash and, when the routing table already knows it, the
+/// level that will be frozen.
+async function freezeSession(id) {
+  if (!caps.write) {
+    setBanner("requiere --allow-write", true);
+    return;
+  }
+  const info = sessions.find((session) => session.id === id);
+  const candidate = info && info.flow && info.flow.candidate;
+  if (!candidate) {
+    setBanner("sin candidato", true);
+    return;
+  }
+  const short = candidate.slice(0, 8);
+  const level = info.routing && info.routing.level;
+  const message = level
+    ? `¿congelar el candidato ${short}?\n\nnivel: ${level}`
+    : `¿congelar el candidato ${short}?`;
+  if (!window.confirm(message)) return;
+  try {
+    const data = await getJSON("/api/review/freeze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session: id, candidate }),
+    });
+    setBanner(data.already ? "congelado · ya estaba" : "congelado", false);
+    await loadState();
+  } catch (error) {
+    if (error.status === 403) setBanner("requiere --allow-write", true);
+    else if (error.status === 404) setBanner("sin candidato", true);
+    else setBanner(error.message, true);
+  }
+}
+
 function renderInbox(state) {
   const daemonDown = Boolean(state.daemon && state.daemon.ok === false);
   const rows = daemonDown ? [] : state.inbox || [];
@@ -594,13 +629,24 @@ function renderInbox(state) {
       copy.type = "button";
       copy.addEventListener("click", () => copyAck(row.id));
       item.appendChild(copy);
-      const ack = el("button", "acusar", "inbox-ack");
-      ack.type = "button";
-      ack.disabled = !caps.write;
-      if (!caps.write) ack.title = "requiere --allow-write";
-      ack.setAttribute("aria-label", `acusar el candidato de ${row.label || row.id8 || row.id}`);
-      ack.addEventListener("click", () => ackSession(row.id));
-      item.appendChild(ack);
+      // Two decisions, two buttons: freeze decides what is reviewed, ack
+      // accepts it. The workflow stays in `ack-required` until the ack.
+      const info = sessions.find((session) => session.id === row.id);
+      const frozen = Boolean(info && info.flow && info.flow.frozen);
+      const action = frozen
+        ? el("button", "acusar", "inbox-ack")
+        : el("button", "congelar", "inbox-freeze");
+      action.type = "button";
+      action.disabled = !caps.write;
+      if (!caps.write) action.title = "requiere --allow-write";
+      action.setAttribute(
+        "aria-label",
+        `${frozen ? "acusar" : "congelar"} el candidato de ${row.label || row.id8 || row.id}`,
+      );
+      action.addEventListener("click", () =>
+        frozen ? ackSession(row.id) : freezeSession(row.id),
+      );
+      item.appendChild(action);
     }
     inboxEl.appendChild(item);
   });

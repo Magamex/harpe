@@ -58,6 +58,9 @@ pub struct Flow {
     pub ack_required: bool,
     /// Full SHA-256 of the review candidate, when the review is on and ready.
     pub candidate: Option<String>,
+    /// True when `.harpe/reviews/<candidate>.json` already exists: the row
+    /// offers `acusar` instead of `congelar`.
+    pub frozen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -216,10 +219,12 @@ fn flow_for(
     inputs.ack_required = workflow.gates.ack_required;
     let mut level = None;
     let mut candidate = None;
+    let mut frozen = false;
     if plan.review_required {
         if let Some(repo) = panel_repo(Some(info), cwd) {
             if let ReviewStatus::Ready(view) = reviews.current(&repo, dir, now, true) {
                 candidate = Some(view.candidate.clone());
+                frozen = harpe_review::rdd::read_freeze(dir, &view.candidate).is_ok();
                 inputs.current_candidate = Some(view.candidate.clone());
                 bind_receipt(&mut inputs, dir, &view.candidate);
                 inputs.ack = harpe_review::rdd::read_ack(dir, &view.candidate).is_some();
@@ -236,6 +241,7 @@ fn flow_for(
             ack: inputs.ack,
             ack_required: workflow.gates.ack_required,
             candidate,
+            frozen,
         },
         level,
     )
