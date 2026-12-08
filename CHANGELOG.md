@@ -5,6 +5,32 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.14.0] - 2026-12-08
+
+### Añadido
+
+- **Sesiones desde la home (0178).** `/home` suma `POST /api/sessions` con un
+  cuerpo cerrado (`{"kind":"shell"}` o `{"kind":"bot","id":…}`): el servidor
+  resuelve el comando y el servidor valida el resto, así que la web no puede
+  inyectar argumentos. `POST /api/sessions/<id>/close` cierra una sesión (la
+  delegada exige su token de panel).
+- **Tres pestañas en la home.** Crear (`+`, shell o un bot), cambiar y quitar
+  (`×`) hasta tres terminales, con una sola conexión viva: la anterior se cierra
+  antes de abrir la siguiente. Cerrar pide confirmación y una sesión cerrada
+  queda marcada, sin reintentar el WebSocket.
+- **Árbol operativo.** Proyecto activo recordado junto con las pestañas y
+  `copiar ruta` en el visor.
+
+### Cambiado
+
+- **`--allow-start`** ahora significa «iniciar y cerrar sesiones y bots»; la
+  ayuda del flag y el README lo dicen. No hay flag nuevo.
+
+### Notas
+
+- Sin cambios en `/config`, `bots.json`, esquemas, daemon ni protocolo; las
+  capas siguen en `/workspace`.
+
 ## [0.13.0] - 2026-12-08
 
 ### Añadido
