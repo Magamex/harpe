@@ -1324,15 +1324,23 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");
+    // Print without panicking: a harness reads the first line and may close the
+    // pipe, and `println!` panics on a broken pipe. The URL line still goes out;
+    // the second one is only informational.
     {
         use std::io::Write;
-        println!("{url}");
-        let _ = std::io::stdout().flush();
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{url}");
+        let _ = out.flush();
     }
     if options.allow_write {
-        println!("escritura habilitada: {dir_text}/ (configuración, congelados y acuses)");
         use std::io::Write;
-        let _ = std::io::stdout().flush();
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(
+            out,
+            "escritura habilitada: {dir_text}/ (configuración, congelados y acuses)"
+        );
+        let _ = out.flush();
     }
     if options.open {
         open_browser(&url);
