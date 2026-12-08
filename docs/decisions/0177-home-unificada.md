@@ -1,7 +1,7 @@
 # 0177 — Home unificada
 
 Fecha: 2026-12-08
-Estado: propuesta (diseño; sin implementar)
+Estado: implementada (0.13.0)
 
 ## Contexto
 
