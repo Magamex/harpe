@@ -125,6 +125,9 @@ enum Command {
         /// <id|id8|label>=<token>, repeatable; resolved on each attach.
         #[arg(long = "panel-token")]
         panel_tokens: Vec<String>,
+        /// Project root to expose in `/projects`; repeatable.
+        #[arg(long)]
+        project: Vec<PathBuf>,
     },
     /// Full-screen multiplexor: one pane per session, prefix-key control.
     Mux {
@@ -1142,6 +1145,7 @@ async fn cli_main() -> Result<()> {
             allow_write,
             allow_start,
             panel_tokens,
+            project,
         } => {
             harpe_tui::serve::run(harpe_tui::serve::ServeOptions {
                 pipe,
@@ -1154,6 +1158,7 @@ async fn cli_main() -> Result<()> {
                 allow_write,
                 allow_start,
                 panel_tokens,
+                projects: project,
             })
             .await
         }

@@ -8,6 +8,7 @@ pub mod bots;
 pub mod browser;
 pub mod config;
 pub mod diff;
+pub mod projects;
 pub mod routing;
 pub mod state;
 pub mod terminal;
@@ -28,7 +29,7 @@ use axum::Router;
 use harpe_client::protocol::PROTOCOL;
 use harpe_server::client::{request, Client};
 use harpe_server::session::SessionInfo;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::providers_detect;
@@ -47,6 +48,7 @@ pub struct ServeOptions {
     pub allow_write: bool,
     pub allow_start: bool,
     pub panel_tokens: Vec<String>,
+    pub projects: Vec<PathBuf>,
 }
 
 pub const SCHEMA: &str = "harpe-web/v1";
@@ -77,6 +79,8 @@ pub(crate) struct App {
     pub(crate) ws: Mutex<ws::WsCounters>,
     pub(crate) caches: Mutex<crate::serve::state::Caches>,
     pub(crate) detect: Arc<DetectCache>,
+    pub(crate) projects: Vec<projects::Project>,
+    pub(crate) warnings: Vec<String>,
 }
 
 /// How long a detection result is served before probing again.
@@ -468,6 +472,136 @@ async fn config_get(
     }
 }
 
+#[derive(Deserialize)]
+struct FilesQuery {
+    project: String,
+    #[serde(default)]
+    path: String,
+}
+
+/// Minimal `application/x-www-form-urlencoded` decoder: the shell's axum build
+/// has no `query` feature, and the shell only needs two short values.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            b'%' => {
+                let hex = text.get(index + 1..index + 3)?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                index += 3;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn query_value(query: &str, name: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode(key).as_deref() == Some(name) {
+            return Some(percent_decode(value).unwrap_or_default());
+        }
+    }
+    None
+}
+
+fn files_query(raw: &str) -> Result<FilesQuery, Response> {
+    let query = raw.to_owned();
+    let project = match query_value(&query, "project") {
+        Some(project) if !project.is_empty() => project,
+        _ => {
+            return Err(json(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "error": "falta project" }),
+            ))
+        }
+    };
+    Ok(FilesQuery {
+        project,
+        path: query_value(&query, "path").unwrap_or_default(),
+    })
+}
+
+/// `GET /api/projects`: the projects of this run, plus invalid `--project`
+/// paths (they never stop the server).
+async fn api_projects(State(app): State<Arc<App>>) -> Response {
+    json(
+        StatusCode::OK,
+        &serde_json::json!({ "projects": app.projects, "warnings": app.warnings }),
+    )
+}
+
+fn project_of<'a>(app: &'a App, id: &str) -> Option<&'a projects::Project> {
+    app.projects.iter().find(|project| project.id == id)
+}
+
+/// Maps a refused path to its status (403/404/413) with a short body.
+fn project_problem(problem: projects::Problem) -> Response {
+    let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::BAD_REQUEST);
+    json(
+        status,
+        &serde_json::json!({ "error": problem.error, "detail": problem.detail }),
+    )
+}
+
+/// `GET /api/files?project=<id>&path=<rel>`: one directory, directories first.
+async fn api_files(State(app): State<Arc<App>>, request: Request) -> Response {
+    let query = match files_query(request.uri().query().unwrap_or("")) {
+        Ok(query) => query,
+        Err(response) => return response,
+    };
+    let Some(project) = project_of(&app, &query.project) else {
+        return json(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({ "error": "proyecto desconocido" }),
+        );
+    };
+    match projects::listing(project, &query.path) {
+        Ok(listing) => json(StatusCode::OK, &listing),
+        Err(problem) => project_problem(problem),
+    }
+}
+
+/// `GET /api/file?project=<id>&path=<rel>`: read-only text or a binary notice.
+async fn api_file(State(app): State<Arc<App>>, request: Request) -> Response {
+    let query = match files_query(request.uri().query().unwrap_or("")) {
+        Ok(query) => query,
+        Err(response) => return response,
+    };
+    let Some(project) = project_of(&app, &query.project) else {
+        return json(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({ "error": "proyecto desconocido" }),
+        );
+    };
+    match projects::file(project, &query.path) {
+        Ok(view) => json(StatusCode::OK, &view),
+        Err(problem) => project_problem(problem),
+    }
+}
+
+async fn projects_page() -> Response {
+    asset(projects::PAGE.to_owned(), "text/html; charset=utf-8")
+}
+
+async fn projects_css() -> Response {
+    asset(projects::CSS.to_owned(), "text/css; charset=utf-8")
+}
+
+async fn projects_js() -> Response {
+    asset(projects::JS.to_owned(), "text/javascript; charset=utf-8")
+}
+
 async fn bots_list(State(app): State<Arc<App>>) -> Response {
     let repo = config::project_root(&app.dir);
     json(StatusCode::OK, &bots::listing(&app.dir, &repo))
@@ -626,6 +760,12 @@ fn router(app: Arc<App>) -> Router {
         .route("/config", get(config_page))
         .route("/config.css", get(config_css))
         .route("/config.js", get(config_js))
+        .route("/projects", get(projects_page))
+        .route("/projects.css", get(projects_css))
+        .route("/projects.js", get(projects_js))
+        .route("/api/projects", get(api_projects))
+        .route("/api/files", get(api_files))
+        .route("/api/file", get(api_file))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
         .route("/browser.js", get(browser::js))
@@ -695,6 +835,14 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
     let port = listener.local_addr()?.port();
     let dir_text = options.dir.display().to_string();
+    // Projects of this run: `--project`, the parent of `--dir` and the repos of
+    // live sessions. A daemon that is down or late only costs the session ones.
+    let (sessions, _) = fetch_sessions(&options.pipe).await;
+    let session_repos: Vec<PathBuf> = sessions
+        .iter()
+        .filter_map(|session| session.repo.clone())
+        .collect();
+    let (projects, warnings) = projects::roots(&options.dir, &options.projects, &session_repos);
     let app = Arc::new(App {
         token: token.clone(),
         dir: options.dir,
@@ -708,6 +856,8 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         ws: Mutex::new(ws::WsCounters::default()),
         caches: Mutex::new(crate::serve::state::Caches::default()),
         detect: DetectCache::new(),
+        projects,
+        warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");
     {

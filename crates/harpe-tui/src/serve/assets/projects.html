@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>harpe · proyectos</title>
+  <link rel="stylesheet" href="/projects.css">
+</head>
+<body>
+  <header class="top">
+    <strong>proyectos</strong>
+    <span id="state" aria-live="polite"></span>
+    <button id="refresh" type="button">refrescar</button>
+    <a href="/">volver al panel</a>
+    <a href="/config">configuración</a>
+  </header>
+  <div id="warnings" class="banner" hidden></div>
+  <div class="layout">
+    <nav id="tree" aria-label="árbol de proyectos"></nav>
+    <main class="viewer">
+      <div class="head">
+        <h1 id="title">sin archivo</h1>
+        <span id="meta" class="status"></span>
+      </div>
+      <div id="lines" class="lines" aria-live="polite"></div>
+    </main>
+  </div>
+  <noscript>necesita JavaScript; los proyectos están en <a href="/api/projects">/api/projects</a></noscript>
+  <script src="/projects.js"></script>
+</body>
+</html>

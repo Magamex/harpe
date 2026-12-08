@@ -48,6 +48,10 @@ struct Harness {
 
 impl Harness {
     fn start(label: &str) -> Self {
+        Self::start_with(label, &[])
+    }
+
+    fn start_with(label: &str, extra: &[&str]) -> Self {
         let dir = TempDir::new(label);
         // Short on purpose: on Unix the pipe maps to `$TMPDIR/harpe-<name>.sock`
         // and `sun_path` is only 104 bytes on macOS.
@@ -62,19 +66,22 @@ impl Harness {
             .expect("daemon");
         wait_for_pipe(&pipe);
 
+        let dir_arg = dir.path.join(".harpe").display().to_string();
+        let mut args = vec![
+            "serve",
+            "--pipe",
+            pipe.as_str(),
+            "--dir",
+            dir_arg.as_str(),
+            "--token",
+            "test-token",
+            "--port",
+            "0",
+        ];
+        args.extend_from_slice(extra);
         let mut serve = harpe()
             .current_dir(&dir.path)
-            .args([
-                "serve",
-                "--pipe",
-                &pipe,
-                "--dir",
-                dir.path.join(".harpe").to_str().expect("dir"),
-                "--token",
-                "test-token",
-                "--port",
-                "0",
-            ])
+            .args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -302,6 +309,267 @@ fn providers_detect_is_read_only_and_needs_the_token() {
     harness.stop();
 }
 
+fn project_id(harness: &Harness) -> String {
+    let (status, body) = harness.get("/api/projects", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    value["projects"][0]["id"]
+        .as_str()
+        .expect("project id")
+        .to_owned()
+}
+
+#[test]
+fn projects_dedupe_and_warn_without_failing() {
+    let base = std::env::temp_dir().join(format!("harpe-projects-base-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).expect("base");
+    let missing =
+        std::env::temp_dir().join(format!("harpe-projects-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&missing);
+    let base_s = base.display().to_string();
+    let missing_s = missing.display().to_string();
+    let extra = [
+        "--project",
+        base_s.as_str(),
+        "--project",
+        base_s.as_str(),
+        "--project",
+        missing_s.as_str(),
+    ];
+    let mut harness = Harness::start_with("projects", &extra);
+
+    let (status, _) = harness.get("/api/projects", None);
+    assert_eq!(status, 401);
+    let (status, body) = harness.get("/api/projects", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let projects = value["projects"].as_array().expect("projects");
+    assert_eq!(projects.len(), 2, "{value}");
+    let canonical = fs::canonicalize(&base).expect("canonical");
+    let hit = projects
+        .iter()
+        .find(|project| {
+            project["root"]
+                .as_str()
+                .and_then(|root| fs::canonicalize(root).ok())
+                .is_some_and(|root| root == canonical)
+        })
+        .expect("project base");
+    assert_eq!(hit["sources"], serde_json::json!(["project"]));
+    assert_eq!(
+        hit["name"],
+        base.file_name().expect("name").to_str().unwrap()
+    );
+    assert_eq!(hit["id"].as_str().map(str::len), Some(12));
+    let dir_project = projects
+        .iter()
+        .find(|project| {
+            project["root"]
+                .as_str()
+                .and_then(|root| fs::canonicalize(root).ok())
+                .is_some_and(|root| root != canonical)
+        })
+        .expect("dir project");
+    assert_eq!(dir_project["sources"], serde_json::json!(["dir"]));
+
+    let warnings = value["warnings"].as_array().expect("warnings");
+    assert!(
+        warnings.iter().any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("harpe-projects-missing")),
+        "{value}"
+    );
+    harness.stop();
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn files_listing_is_safe_and_bounded() {
+    let mut harness = Harness::start("files");
+    let root = harness.dir.path.clone();
+    fs::create_dir_all(root.join("aa")).expect("aa");
+    fs::write(root.join("aa/one.txt"), "uno\n").expect("one");
+    fs::write(root.join("zz.txt"), "zeta\n").expect("zz");
+    fs::create_dir_all(root.join(".git")).expect(".git");
+    fs::write(root.join(".git/config"), "x").expect("config");
+    let id = project_id(&harness);
+
+    let (status, body) = harness.get(
+        &format!("/api/files?project={id}&path="),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["project"], id);
+    assert_eq!(value["path"], "");
+    let names: Vec<&str> = value["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("name"))
+        .collect();
+    let entries = value["entries"].as_array().expect("entries");
+    let first_file = entries
+        .iter()
+        .position(|entry| entry["dir"] == serde_json::json!(false))
+        .expect("a file");
+    assert!(
+        entries[..first_file]
+            .iter()
+            .all(|entry| entry["dir"] == serde_json::json!(true)),
+        "directorios primero: {names:?}"
+    );
+    assert!(
+        names.iter().position(|name| *name == "aa").expect("aa")
+            < names.iter().position(|name| *name == "zz.txt").expect("zz"),
+        "{names:?}"
+    );
+    assert!(names.contains(&"zz.txt"), "{names:?}");
+    assert!(!names.contains(&".git"), "{names:?}");
+
+    let (status, body) = harness.get(
+        &format!("/api/files?project={id}&path=aa"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let entry = &value["entries"][0];
+    assert_eq!(entry["name"], "one.txt");
+    assert_eq!(entry["path"], "aa/one.txt");
+    assert_eq!(entry["dir"], false);
+    assert_eq!(entry["size"], 4);
+
+    for path in ["../../x", r"..\..\x", r"C:\Windows\win.ini", "/etc/passwd"] {
+        let (status, _) = harness.get(
+            &format!("/api/files?project={id}&path={path}"),
+            Some("test-token"),
+        );
+        assert_eq!(status, 403, "{path}");
+    }
+    let (status, _) = harness.get("/api/files?project=nope&path=", Some("test-token"));
+    assert_eq!(status, 404);
+
+    // Symlinks are skipped in listings and refused as paths.
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).expect("outside");
+    fs::write(outside.join("secret.txt"), "x").expect("secret");
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_dir(&outside, root.join("link")).is_ok();
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&outside, root.join("link")).is_ok();
+    if linked {
+        let (status, body) = harness.get(
+            &format!("/api/files?project={id}&path="),
+            Some("test-token"),
+        );
+        assert_eq!(status, 200);
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        let names: Vec<&str> = value["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|entry| entry["name"].as_str().expect("name"))
+            .collect();
+        assert!(!names.contains(&"link"), "{names:?}");
+        let (status, _) = harness.get(
+            &format!("/api/files?project={id}&path=link"),
+            Some("test-token"),
+        );
+        assert_eq!(status, 403);
+    } else {
+        eprintln!("no se pudo crear un symlink en esta máquina; se omite esa parte");
+    }
+
+    fs::create_dir_all(root.join("many")).expect("many");
+    for index in 0..=500 {
+        fs::write(root.join(format!("many/f{index:04}")), b"x").expect("many file");
+    }
+    let (status, _) = harness.get(
+        &format!("/api/files?project={id}&path=many"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 413, "el tope de 500 entradas");
+    harness.stop();
+}
+
+#[test]
+fn file_viewer_reads_text_and_refuses_binary_and_big_files() {
+    let mut harness = Harness::start("file-view");
+    let root = harness.dir.path.clone();
+    fs::create_dir_all(root.join("sub")).expect("sub");
+    fs::write(root.join("nota.txt"), "hola\nmundo\n").expect("nota");
+    fs::write(root.join("big.txt"), vec![b'a'; 256 * 1024 + 1]).expect("big");
+    fs::write(root.join("bin.dat"), b"a\0b").expect("bin");
+    let id = project_id(&harness);
+
+    let (status, body) = harness.get(
+        &format!("/api/file?project={id}&path=nota.txt"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["content"], "hola\nmundo\n");
+    assert_eq!(value["binary"], false);
+    assert_eq!(value["size"], 11);
+    assert_eq!(value["path"], "nota.txt");
+
+    let (status, _) = harness.get(
+        &format!("/api/file?project={id}&path=big.txt"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 413, "más de 256 KiB");
+
+    let (status, body) = harness.get(
+        &format!("/api/file?project={id}&path=bin.dat"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["binary"], true);
+    assert_eq!(value["content"], serde_json::Value::Null);
+
+    let (status, _) = harness.get(
+        &format!("/api/file?project={id}&path=../../x"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 403);
+    let (status, _) = harness.get(
+        &format!("/api/file?project={id}&path=sub"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 404, "un directorio no es un archivo");
+    harness.stop();
+}
+
+#[test]
+fn projects_page_has_the_tree_and_viewer_without_write_controls() {
+    let mut harness = Harness::start("projects-page");
+    let (status, html) = harness.get("/projects", Some("test-token"));
+    assert_eq!(status, 200);
+    let html = String::from_utf8_lossy(&html);
+    assert!(html.contains(r#"id="tree""#), "{html}");
+    assert!(html.contains(r#"id="lines""#), "{html}");
+    assert!(html.contains("/projects.js"), "{html}");
+    assert!(!html.contains("guardar"), "{html}");
+
+    let (status, js) = harness.get("/projects.js", Some("test-token"));
+    assert_eq!(status, 200);
+    let js = String::from_utf8_lossy(&js);
+    assert!(js.contains("/api/files"), "{js}");
+    assert!(js.contains("/api/file?"), "{js}");
+    assert!(!js.contains("innerHTML"), "{js}");
+
+    let (status, index) = harness.get("/", Some("test-token"));
+    assert_eq!(status, 200);
+    assert!(String::from_utf8_lossy(&index).contains("proyectos"));
+    let (status, config) = harness.get("/config", Some("test-token"));
+    assert_eq!(status, 200);
+    assert!(String::from_utf8_lossy(&config).contains("proyectos"));
+    harness.stop();
+}
+
 #[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
@@ -390,6 +658,20 @@ fn the_project_is_not_modified_by_reading() {
     let (status, _) = harness.get("/", Some("test-token"));
     assert_eq!(status, 200);
     let (status, _) = harness.get("/api/providers/detect", Some("test-token"));
+    assert_eq!(status, 200);
+    let (status, body) = harness.get("/api/projects", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let id = value["projects"][0]["id"].as_str().expect("id").to_owned();
+    let (status, _) = harness.get(
+        &format!("/api/files?project={id}&path="),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let (status, _) = harness.get(
+        &format!("/api/file?project={id}&path=memo.txt"),
+        Some("test-token"),
+    );
     assert_eq!(status, 200);
     assert_eq!(
         digest(&harness.dir.path),
