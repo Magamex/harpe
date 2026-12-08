@@ -5,6 +5,33 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.16.0] - 2026-12-08
+
+### Añadido
+
+- **Acusar desde la home (0180).** `POST /api/review/ack` acusa el candidato de
+  revisión de una sesión reusando el mismo motor que `harpe review ack`
+  (recalcula el candidato, exige el congelado y escribe con guard, backup y
+  `tmp`/`rename`). El cuerpo es cerrado (`session` y `candidate` opcional): el
+  servidor resuelve repo, `.harpe` y paths, y no acepta `repo`, `paths`,
+  `findings` ni `note` del cliente.
+- **Botón `acusar` en la bandeja.** Junto a `copiar acuse`, con confirmación,
+  deshabilitado sin `--allow-write`; al acusar, la fila desaparece en el
+  siguiente poll. Un candidato que cambió responde 409 y deja la fila con el
+  motivo.
+- **Idempotente.** Acusar dos veces devuelve `already: true` sin volver a
+  escribir; el acuse de la web es byte a byte el mismo que el de la CLI.
+
+### Cambiado
+
+- `--allow-write` se documenta como escritura de configuración **y acuses**
+  bajo `.harpe/` (sigue sin haber flag nuevo).
+
+### Notas
+
+- Los hallazgos se graban en cero, igual que `ack` sin `--findings`, y el
+  diálogo lo dice. Sin congelado previo, el endpoint responde 409.
+
 ## [0.15.0] - 2026-12-08
 
 ### Añadido
