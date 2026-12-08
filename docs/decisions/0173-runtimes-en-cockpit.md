@@ -53,3 +53,6 @@ Esta pieza agrega esa información en `K`, de sólo lectura y sin bloquear la TU
 - Sólo `K` (TUI); `/config` web y escritura quedan para 0174.
 - La detección puede tardar hasta ~3 s si los tres defaults están caídos; la UI
   muestra `detectando…` mientras tanto.
+- Si `providers.json` es inválido, `detect()` falla, la declaración ya muestra
+  el error y la línea local se queda en `detectando…`; corregir el archivo y
+  `r` reintenta.
