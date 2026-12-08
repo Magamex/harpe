@@ -5,6 +5,41 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.17.0] - 2026-12-08
+
+### Añadido
+
+- **Congelar desde la home (0181).** `POST /api/review/freeze` congela el
+  candidato de revisión de una sesión reusando el motor de `harpe review
+  freeze`, con el mismo guard y el mismo artefacto byte a byte. El cuerpo es
+  cerrado (`session` y `candidate` opcional) y el servidor resuelve repo,
+  `.harpe`, paths, config y los checks del proyecto.
+- **`freeze_at` en el motor.** Calcula el candidato, lo compara con el que la
+  persona confirmó y sólo entonces escribe: si el diff cambió en el medio, no
+  hay archivo.
+- **Botones `congelar` y `acusar` en la bandeja**: la fila `acuse` ofrece
+  congelar mientras no hay congelado y acusar cuando lo hay, con confirmación
+  (incluye el nivel cuando el routing lo trae) y avisos; `Flow.frozen` es
+  aditivo en `/api/state`. El circuito completo de revisión se cierra en la
+  home.
+- **Idempotente**: congelar dos veces devuelve `already: true` sin reescribir.
+
+### Corregido
+
+- El media type de las puertas de review se compara exacto: `application/jsonx`
+  y `application/json-patch+json` responden 415.
+- Un `candidate` en mayúsculas se normaliza y acusa/congela el mismo candidato,
+  en vez de dar un 409 falso.
+- Un test de `/api/state` espera una respuesta con `diff` y `routing` juntos en
+  lugar de cortar en la primera, que fallaba de forma intermitente bajo la
+  suite completa.
+
+### Notas
+
+- `--allow-write` se documenta como escritura de configuración, congelados y
+  acuses bajo `.harpe/`; sin flag nuevo. Sin cambios en `/config`,
+  `bots.json`, esquemas, daemon ni protocolo.
+
 ## [0.16.0] - 2026-12-08
 
 ### Añadido
