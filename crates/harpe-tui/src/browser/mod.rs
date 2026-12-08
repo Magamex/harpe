@@ -83,7 +83,14 @@ pub enum Outcome {
     Unverifiable(String),
 }
 
-/// Discovery order from the design: explicit path, Edge, Chrome, PATH.
+/// PATH candidates, in discovery order. Google Chrome goes before Chromium on
+/// purpose: on Ubuntu `/usr/bin/chromium` is the snap, which starts but never
+/// opens CDP, while `google-chrome` is the real package. `HARPE_BROWSER` still
+/// wins over all of them.
+const PATH_BROWSERS: [&str; 4] = ["msedge", "chrome", "google-chrome", "chromium"];
+
+/// Discovery order: `HARPE_BROWSER`, Edge/Chrome install dirs on Windows, then
+/// `PATH_BROWSERS` in path order.
 pub fn find_browser() -> Result<Browser, String> {
     if let Some(explicit) = std::env::var_os("HARPE_BROWSER") {
         let path = PathBuf::from(explicit);
@@ -107,7 +114,7 @@ pub fn find_browser() -> Result<Browser, String> {
             }
         }
     }
-    for name in ["msedge", "chrome", "chromium", "google-chrome"] {
+    for name in PATH_BROWSERS {
         if let Some(path) = find_in_path(name) {
             return Ok(browser_from_path(path));
         }
@@ -186,6 +193,14 @@ impl BrowserProcess {
         {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Own process group: `kill_tree` takes the zygote/crashpad children
+            // down with the browser instead of leaving them writing to the
+            // temporary profile while it is removed.
+            command.process_group(0);
         }
         let mut child = match command.spawn() {
             Ok(child) => child,
@@ -337,6 +352,17 @@ fn kill_tree(child: &mut Child) {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    }
+    #[cfg(unix)]
+    {
+        let pid = child.id() as i32;
+        // The browser runs in its own group (`process_group(0)`), so the
+        // negative pid reaches the zygote and crashpad children too.
+        // SAFETY: `kill(2)` only takes a pid and a signal; a group that is
+        // already gone just returns ESRCH, which is ignored.
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -1181,6 +1207,18 @@ pub fn stale_warning(candidate: Option<&str>, stale: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_tries_google_chrome_before_the_chromium_snap() {
+        let position = |name: &str| PATH_BROWSERS.iter().position(|entry| *entry == name);
+        let chrome = position("google-chrome").expect("google-chrome");
+        let chromium = position("chromium").expect("chromium");
+        assert!(chrome < chromium, "{PATH_BROWSERS:?}");
+        // Windows keeps Edge first and Chrome next: no reorder there.
+        assert_eq!(PATH_BROWSERS[0], "msedge");
+        assert_eq!(PATH_BROWSERS[1], "chrome");
+        assert_eq!(PATH_BROWSERS.len(), 4, "{PATH_BROWSERS:?}");
+    }
 
     #[test]
     fn devtools_active_port_needs_both_lines() {

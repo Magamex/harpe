@@ -12,11 +12,13 @@ mínimo y evidencia local. No hay web, POST, cockpit ni skill todavía; eso es
 ## Motor
 
 - Descubrimiento: `HARPE_BROWSER` → Edge en Program Files → Chrome en Program
-  Files (x86/x64) → `msedge`/`chrome`/`chromium`/`google-chrome` en PATH. Sin
-  navegador: `navegador no encontrado`, exit 2.
+  Files (x86/x64) → `msedge`/`chrome`/`google-chrome`/`chromium` en PATH. Sin
+  navegador: `navegador no encontrado`, exit 2. La 0171 ajusta el orden final:
+  `google-chrome` antes que `chromium` para no elegir el snap roto de Ubuntu.
 - Un navegador por check, perfil temporal `%TEMP%/harpe-cdp-<uuid>`, sin
   `--no-sandbox`, sin reuso entre checks. Se mata el árbol (`taskkill /F /T`
-  en Windows) en éxito, error, Ctrl+C y timeout; el perfil se borra
+  en Windows; grupo propio y `kill(-pid)` en Unix, ver 0171) en éxito, error,
+  Ctrl+C y timeout; el perfil se borra
   best-effort con reintentos (50/100/200/400/800/1600 ms), limpiando el
   atributo de solo lectura sin shell. `HARPE_PROFILE_ROOT` permite a los tests
   usar una raíz propia y comprobar que queda vacía.

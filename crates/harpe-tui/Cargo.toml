@@ -61,6 +61,10 @@ tokio-tungstenite = "0.29"
 # Stream/sink combinators for the CDP WebSocket (already transitive).
 futures-util = "0.3"
 
+[target.'cfg(unix)'.dependencies]
+# libc 0.2 is MIT OR Apache-2.0; kill(-pid) for the browser process group.
+libc = "0.2"
+
 [dev-dependencies]
 # SHA-256 for the vendored asset integrity test (MIT OR Apache-2.0); already in
 # the workspace as a transitive dependency, only tests use it here.

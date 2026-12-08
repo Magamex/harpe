@@ -5,6 +5,17 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.7.1] - 2026-12-07
+
+### Corregido
+
+- **Descubrimiento de navegador en Linux.** `google-chrome` pasa antes que
+  `chromium` en PATH para no elegir el snap de Ubuntu, que arranca pero no abre
+  CDP. `HARPE_BROWSER` sigue teniendo prioridad.
+- **Limpieza del navegador en Unix.** Chrome se lanza en su propio grupo de
+  procesos y se mata el grupo completo (`kill(-pid, SIGKILL)`) además del
+  padre, para que zygote/crashpad no dejen el perfil temporal ocupado.
+
 ## [0.7.0] - 2026-12-07
 
 ### Añadido
