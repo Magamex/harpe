@@ -5,6 +5,34 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.15.0] - 2026-12-08
+
+### Añadido
+
+- **Bandeja operativa en la home (0179).** La columna derecha de `/home` ahora
+  muestra lo que espera a una persona con motivo, sesión y edad, ordenado por
+  prioridad (`permiso`, `error`, `acuse`, `cerrado`) y por antigüedad. La fila
+  entera salta a la pestaña de esa sesión (o la agrega, hasta tres).
+- **Motivo `acuse` y comando listo.** Un panel con el paso `ack-required`
+  aparece como `acuse`; `copiar acuse` deja en el portapapeles
+  `harpe review ack --candidate <sha> --approve` con el SHA completo, sin
+  ejecutar nada.
+- **Edad honesta por motivo.** La edad de una fila se reinicia cuando cambia el
+  motivo (estado, decisión, regla o acuse), no cuando se recarga la página.
+- **Cuarta pestaña en móvil.** A ≤720 px la barra suma `bandeja`, la misma lista
+  de la columna derecha; `evidencia` y `diff` siguen en su pestaña.
+
+### Cambiado
+
+- `flow.candidate` se suma a `/api/state` (aditivo): el SHA-256 completo del
+  candidato de revisión, sólo cuando hay revisión lista.
+
+### Notas
+
+- Sin endpoints nuevos, sin flags nuevos, sin escritura: acusar y mover tareas
+  siguen siendo de la CLI. Con el daemon caído la bandeja queda vacía y avisa
+  `daemon no responde`.
+
 ## [0.14.0] - 2026-12-08
 
 ### Añadido
