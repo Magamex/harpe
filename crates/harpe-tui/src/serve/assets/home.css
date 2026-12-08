@@ -191,6 +191,31 @@ body {
 #new-bots { display: flex; flex-direction: column; gap: 4px; }
 #term { flex: 1 1 auto; min-height: 120px; padding: 4px; background: #000; }
 
+#inbox li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 0; }
+.inbox-go {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 6px;
+  background: none;
+  color: var(--ink);
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+.inbox-go:hover { background: #212734; }
+.inbox-copy {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+.inbox-more { color: var(--muted); }
+
 .modal {
   position: fixed;
   inset: 0;
@@ -257,8 +282,14 @@ body {
   #app[data-tab="center"] #left,
   #app[data-tab="center"] #right,
   #app[data-tab="right"] #left,
-  #app[data-tab="right"] #center { display: none; }
+  #app[data-tab="right"] #center,
+  #app[data-tab="inbox"] #left,
+  #app[data-tab="inbox"] #center { display: none; }
   #app[data-tab="left"] #left,
   #app[data-tab="center"] #center,
-  #app[data-tab="right"] #right { display: flex; flex-direction: column; }
+  #app[data-tab="right"] #right,
+  #app[data-tab="inbox"] #right { display: flex; flex-direction: column; }
+  #app[data-tab="inbox"] #evidence-block,
+  #app[data-tab="inbox"] #diff-block { display: none; }
+  #app[data-tab="right"] #inbox-block { display: none; }
 }

@@ -130,6 +130,86 @@ impl Sandbox {
             ))
             .expect("new session");
     }
+
+    fn git(&self, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&self.root)
+            .output()
+            .expect("git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A repo with an uncommitted change and `.harpe` ignored, so the review
+    /// candidate is stable while the state keeps polling.
+    fn prepare_ack_repo(&self) {
+        fs::write(self.root.join(".gitignore"), ".harpe/\n").expect("gitignore");
+        fs::write(self.root.join("README.md"), "semilla\n").expect("seed");
+        self.git(&["init", "-q"]);
+        self.git(&["add", "-A"]);
+        self.git(&[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "seed",
+        ]);
+        fs::write(self.root.join("README.md"), "semilla\ncambio\n").expect("change");
+    }
+
+    fn http(&self, path: &str) -> serde_json::Value {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).expect("connect");
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n",
+            self.port
+        );
+        stream.write_all(request.as_bytes()).expect("write");
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).expect("read");
+        let split = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|index| index + 4)
+            .unwrap_or(raw.len());
+        serde_json::from_slice(&raw[split..]).expect("JSON")
+    }
+
+    fn candidate(&self) -> String {
+        let state = self.http("/api/state");
+        state["loose"][0]["flow"]["candidate"]
+            .as_str()
+            .expect("candidate")
+            .to_owned()
+    }
+
+    fn write_receipt(&self, candidate: &str) {
+        let receipts = self.root.join(".harpe").join("receipts");
+        fs::create_dir_all(&receipts).expect("receipts");
+        fs::write(
+            receipts.join("r1.json"),
+            serde_json::to_string(&serde_json::json!({
+                "id": "r1",
+                "date": "2026-12-08",
+                "candidate": candidate,
+                "verdict": "ok",
+                "passed": 1,
+                "failed": 0,
+                "checks": [],
+            }))
+            .expect("receipt"),
+        )
+        .expect("write");
+    }
 }
 
 impl Drop for Sandbox {
@@ -245,6 +325,93 @@ fn home_without_flags_is_read_only_and_bots_are_disabled() {
         "#bots-list button[disabled]",
         "--expect-selector",
         "#term textarea[readonly]",
+    ]);
+    assert_ok(&output);
+}
+
+#[test]
+fn home_inbox_shows_a_row_with_age_and_the_ack_copy() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("inbox", true, &[]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-text",
+        "acuse",
+        "--expect-text",
+        "sin edad",
+        "--expect-selector",
+        ".inbox-go",
+        "--expect-selector",
+        ".inbox-copy",
+        "--expect-selector",
+        "#tabs button[data-tab=inbox]",
+    ]);
+    assert_ok(&output);
+}
+
+#[test]
+fn home_inbox_without_pendings_says_so() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("inbox-empty", true, &[]);
+    sandbox.open_session();
+    let output = sandbox.check(&[
+        "--wait-text",
+        "bandeja (0)",
+        "--expect-text",
+        "sin pendientes",
+        "--expect-selector",
+        "#tabs button[data-tab=inbox]",
+    ]);
+    assert_ok(&output);
+}
+
+/// The `bandeja` tab is the same right-column section, not a second list. At
+/// 390 px `browser check` cannot click, so this fixes the structure the tab and
+/// the `ir` jump rely on: the tab exists and the only list, with its copy
+/// button, stays inside `#right`.
+#[test]
+fn home_bandeja_tab_reuses_the_right_column_list_at_390() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("inbox-mobile", true, &[]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        // The right pane is hidden until the tab is chosen, so the row is
+        // awaited by selector: `innerText` would not see it.
+        "--wait-selector",
+        "#inbox .inbox-go",
+        "--expect-selector",
+        "#tabs button[data-tab=inbox]",
+        "--expect-selector",
+        "#right #inbox-block li .inbox-go",
+        "--expect-selector",
+        "#right #inbox-block li .inbox-copy",
     ]);
     assert_ok(&output);
 }

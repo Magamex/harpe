@@ -235,3 +235,147 @@ fn an_unborn_or_non_repo_still_has_a_bounded_diff() {
     assert!(diff.error.is_some());
     assert_eq!(diff.files, 0);
 }
+
+fn flow(rule: &str, ack: bool) -> Flow {
+    Flow {
+        state: "working".to_owned(),
+        rule: rule.to_owned(),
+        next: "entregar".to_owned(),
+        ack,
+        ack_required: true,
+        candidate: Some("a".repeat(64)),
+    }
+}
+
+fn view(id: &str, state_name: &str, flow: Option<Flow>) -> Session {
+    Session {
+        id: id.to_owned(),
+        id8: id.chars().take(8).collect(),
+        label: id.to_owned(),
+        alive: true,
+        state: state_name.to_owned(),
+        needs_decision: state_name == "WaitingPermission",
+        delegated: false,
+        resources: Resources {
+            memory_bytes: 0,
+            cpu_percent: 0.0,
+            children: 0,
+        },
+        flow,
+        diff: None,
+        routing: None,
+    }
+}
+
+#[test]
+fn reasons_add_acuse_once_without_duplicating_permiso() {
+    let ack = view("a", "Working", Some(flow("ack-required", false)));
+    assert_eq!(reasons_for(&ack), vec!["acuse".to_owned()]);
+
+    let both = view("b", "WaitingPermission", Some(flow("ack-required", true)));
+    assert_eq!(
+        reasons_for(&both),
+        vec!["permiso".to_owned(), "acuse".to_owned()],
+        "una sesión sigue siendo una fila con dos motivos"
+    );
+
+    let working = view("c", "Working", Some(flow("working", false)));
+    assert!(reasons_for(&working).is_empty());
+}
+
+fn item(id: &str, reason: &str, age: Option<u64>) -> InboxItem {
+    InboxItem {
+        id: id.to_owned(),
+        id8: id.chars().take(8).collect(),
+        label: id.to_owned(),
+        reasons: vec![reason.to_owned()],
+        workspace: None,
+        tab: None,
+        age_ms: age,
+    }
+}
+
+#[test]
+fn inbox_sorts_by_reason_then_oldest_then_id() {
+    let mut inbox = vec![
+        item("cleanup", "cerrado", Some(9_000)),
+        item("ack", "acuse", Some(1_000)),
+        item("permiso-new", "permiso", Some(500)),
+        item("error", "error", Some(2_000)),
+        item("permiso-old", "permiso", Some(5_000)),
+        item("permiso-same", "permiso", Some(500)),
+    ];
+    sort_inbox(&mut inbox);
+    let ids: Vec<&str> = inbox.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "permiso-old",
+            "permiso-new",
+            "permiso-same",
+            "error",
+            "ack",
+            "cleanup"
+        ],
+        "prioridad y después la más vieja; el id desempata"
+    );
+}
+
+#[test]
+fn ages_include_the_rule_and_the_ack() {
+    let now = Instant::now();
+    let mut ages = Ages::default();
+    let mut session = view("a", "Working", Some(flow("working", false)));
+    assert_eq!(ages.observe(&[&session], now).get("a"), Some(&None));
+    assert_eq!(
+        ages.observe(&[&session], now + Duration::from_secs(2))
+            .get("a"),
+        Some(&Some(2_000))
+    );
+    // The same condition keeps the clock.
+    assert_eq!(
+        ages.observe(&[&session], now + Duration::from_secs(3))
+            .get("a"),
+        Some(&Some(3_000))
+    );
+    // A new rule resets it: the acuse must not inherit the old age.
+    session.flow = Some(flow("ack-required", false));
+    assert_eq!(
+        ages.observe(&[&session], now + Duration::from_secs(4))
+            .get("a"),
+        Some(&None)
+    );
+    // The ack flips the key too.
+    session.flow = Some(flow("ack-required", true));
+    assert_eq!(
+        ages.observe(&[&session], now + Duration::from_secs(5))
+            .get("a"),
+        Some(&None)
+    );
+}
+
+#[test]
+fn the_flow_carries_the_candidate_only_when_the_review_is_on() {
+    let with = flow("ack-required", false);
+    let value = serde_json::to_value(&with).expect("json");
+    assert_eq!(value["candidate"].as_str().map(str::len), Some(64));
+
+    let dir = TempDir::new("candidate");
+    fs::write(
+        dir.path.join("profile.json"),
+        r#"{"schema":"harpe-profile/v1","project":"minimal","panels":{}}"#,
+    )
+    .expect("profile");
+    let state = build(&dir, &[session("a", "Working", true)], None);
+    let flow = state.loose[0].flow.as_ref().expect("flow");
+    assert!(flow.candidate.is_none(), "review off -> no candidate");
+}
+
+#[test]
+fn an_empty_daemon_leaves_the_inbox_empty() {
+    let dir = TempDir::new("empty");
+    let state = build(&dir, &[], Some("daemon no responde".to_owned()));
+    assert!(!state.daemon.ok);
+    assert!(state.inbox.is_empty());
+    assert_eq!(state.pending, 0);
+}

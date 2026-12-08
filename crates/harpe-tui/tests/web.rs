@@ -357,11 +357,31 @@ fn shared_caches_keep_the_diff_inside_the_ttl() {
     assert_ne!(third_diff.added, first_diff.added, "TTL expired");
 }
 
+fn view(id: &str, state_name: &str) -> state::Session {
+    state::Session {
+        id: id.to_owned(),
+        id8: id.chars().take(8).collect(),
+        label: id.to_owned(),
+        alive: true,
+        state: state_name.to_owned(),
+        needs_decision: state_name == "WaitingPermission",
+        delegated: false,
+        resources: state::Resources {
+            memory_bytes: 0,
+            cpu_percent: 0.0,
+            children: 0,
+        },
+        flow: None,
+        diff: None,
+        routing: None,
+    }
+}
+
 #[test]
 fn inbox_ages_start_unknown_then_count_and_reset() {
     let now = Instant::now();
     let mut ages = Ages::default();
-    let mut session = session("a", "WaitingPermission");
+    let mut session = view("a", "WaitingPermission");
 
     let first = ages.observe(&[&session], now);
     assert_eq!(first.get("a"), Some(&None));

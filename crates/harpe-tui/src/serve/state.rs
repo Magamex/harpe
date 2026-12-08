@@ -2,8 +2,8 @@
 //!
 //! It joins `session.list` with the project profile, the O3 review binding, the
 //! saved layout, a bounded git summary and the routing suggestion. Nothing here
-//! writes, executes a step or exposes paths. The inbox keeps only the three
-//! reasons that need a person (`permiso`, `error`, `cerrado`); queues and last
+//! writes, executes a step or exposes paths. The inbox keeps only the reasons
+//! that need a person (`permiso`, `error`, `acuse`, `cerrado`); queues and last
 //! lines are mux state and stay out of the web.
 
 use std::collections::{HashMap, HashSet};
@@ -56,6 +56,8 @@ pub struct Flow {
     pub ack: bool,
     /// False when `workflow.json` stopped requiring the explicit ack.
     pub ack_required: bool,
+    /// Full SHA-256 of the review candidate, when the review is on and ready.
+    pub candidate: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -213,9 +215,11 @@ fn flow_for(
     inputs.review_on = plan.review_required;
     inputs.ack_required = workflow.gates.ack_required;
     let mut level = None;
+    let mut candidate = None;
     if plan.review_required {
         if let Some(repo) = panel_repo(Some(info), cwd) {
             if let ReviewStatus::Ready(view) = reviews.current(&repo, dir, now, true) {
+                candidate = Some(view.candidate.clone());
                 inputs.current_candidate = Some(view.candidate.clone());
                 bind_receipt(&mut inputs, dir, &view.candidate);
                 inputs.ack = harpe_review::rdd::read_ack(dir, &view.candidate).is_some();
@@ -231,6 +235,7 @@ fn flow_for(
             next: step.label.clone(),
             ack: inputs.ack,
             ack_required: workflow.gates.ack_required,
+            candidate,
         },
         level,
     )
@@ -269,10 +274,39 @@ fn reasons_for(session: &Session) -> Vec<String> {
     if session.state == "Error" {
         reasons.push("error".to_owned());
     }
+    // RDD: a candidate waiting for the explicit ack is work for a person.
+    if session
+        .flow
+        .as_ref()
+        .is_some_and(|flow| flow.rule == "ack-required")
+    {
+        reasons.push("acuse".to_owned());
+    }
     if session.state == "Closed" && session.delegated {
         reasons.push("cerrado".to_owned());
     }
     reasons
+}
+
+/// Inbox priority: a blocker first, then an error, then an ack, then cleanup.
+fn reason_priority(reasons: &[String]) -> usize {
+    match reasons.first().map(String::as_str) {
+        Some("permiso") => 0,
+        Some("error") => 1,
+        Some("acuse") => 2,
+        Some("cerrado") => 3,
+        _ => 4,
+    }
+}
+
+/// One row per session: priority first, then the oldest condition, then id.
+fn sort_inbox(inbox: &mut [InboxItem]) {
+    inbox.sort_by(|left, right| {
+        reason_priority(&left.reasons)
+            .cmp(&reason_priority(&right.reasons))
+            .then_with(|| right.age_ms.unwrap_or(0).cmp(&left.age_ms.unwrap_or(0)))
+            .then_with(|| left.id.cmp(&right.id))
+    });
 }
 
 fn clear_routing(state: &mut State) -> bool {
@@ -311,41 +345,45 @@ fn clear_diff(state: &mut State) -> bool {
     false
 }
 
-/// Condition ages for the inbox: one entry per live session. A change in
-/// `state|needs_decision` resets the clock; the first observation has no age.
+/// Condition ages for the inbox: one entry per live session. The key includes
+/// the state, the decision flag, the workflow rule and the ack, so a new reason
+/// (an `acuse`) does not inherit the age of the previous condition.
 #[derive(Debug, Default)]
 pub struct Ages {
     seen: HashMap<String, (String, Instant)>,
 }
 
 impl Ages {
-    pub fn observe(
-        &mut self,
-        sessions: &[&SessionInfo],
-        now: Instant,
-    ) -> HashMap<String, Option<u64>> {
-        let live: HashSet<&str> = sessions
+    pub fn observe(&mut self, views: &[&Session], now: Instant) -> HashMap<String, Option<u64>> {
+        let live: HashSet<&str> = views
             .iter()
-            .filter(|info| info.alive)
-            .map(|info| info.id.as_str())
+            .filter(|view| view.alive)
+            .map(|view| view.id.as_str())
             .collect();
         self.seen.retain(|id, _| live.contains(id.as_str()));
         let mut ages = HashMap::new();
-        for info in sessions {
-            if !info.alive {
+        for view in views {
+            if !view.alive {
                 continue;
             }
-            let condition = format!("{}|{}", info.state, info.needs_decision);
-            match self.seen.get(&info.id) {
+            let flow = view.flow.as_ref();
+            let condition = format!(
+                "{}|{}|{}|{}",
+                view.state,
+                view.needs_decision,
+                flow.map(|flow| flow.rule.as_str()).unwrap_or(""),
+                flow.map(|flow| flow.ack).unwrap_or(false),
+            );
+            match self.seen.get(&view.id) {
                 Some((stored, since)) if stored == &condition => {
                     ages.insert(
-                        info.id.clone(),
+                        view.id.clone(),
                         Some(now.saturating_duration_since(*since).as_millis() as u64),
                     );
                 }
                 _ => {
-                    self.seen.insert(info.id.clone(), (condition, now));
-                    ages.insert(info.id.clone(), None);
+                    self.seen.insert(view.id.clone(), (condition, now));
+                    ages.insert(view.id.clone(), None);
                 }
             }
         }
@@ -406,7 +444,6 @@ pub fn build_with(
         .map(|info| info.id.clone())
         .collect();
     let (places, layout_tree) = place_map(dir, &live);
-    let ages = caches.ages.observe(&listed, now);
 
     let mut partial = false;
     let mut partial_reason = None;
@@ -468,6 +505,9 @@ pub fn build_with(
         partial = true;
         partial_reason = Some("tiempo".to_owned());
     }
+    let ages = caches
+        .ages
+        .observe(&views.iter().collect::<Vec<&Session>>(), now);
 
     let mut used: HashSet<String> = HashSet::new();
     let mut workspaces = Vec::new();
@@ -505,7 +545,7 @@ pub fn build_with(
         .filter(|session| !used.contains(&session.id))
         .collect();
 
-    let inbox: Vec<InboxItem> = loose
+    let mut inbox: Vec<InboxItem> = loose
         .iter()
         .chain(
             workspaces
@@ -530,6 +570,7 @@ pub fn build_with(
             })
         })
         .collect();
+    sort_inbox(&mut inbox);
     let pending = inbox.len();
     let (command_views, commands_error) = match commands::load(dir) {
         Ok(doc) => (

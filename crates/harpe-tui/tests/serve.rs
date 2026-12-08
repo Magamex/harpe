@@ -52,19 +52,31 @@ impl Harness {
     }
 
     fn start_with(label: &str, extra: &[&str]) -> Self {
+        Self::start_inner(label, extra, true)
+    }
+
+    fn start_without_daemon(label: &str) -> Self {
+        Self::start_inner(label, &[], false)
+    }
+
+    fn start_inner(label: &str, extra: &[&str], with_daemon: bool) -> Self {
         let dir = TempDir::new(label);
         // Short on purpose: on Unix the pipe maps to `$TMPDIR/harpe-<name>.sock`
         // and `sun_path` is only 104 bytes on macOS.
         static NEXT_PIPE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let id = NEXT_PIPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let pipe = format!(r"\\.\pipe\harpe-sv{}-{id}", std::process::id());
-        let daemon = harpe()
-            .args(["server", "serve", "--pipe", &pipe])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("daemon");
-        wait_for_pipe(&pipe);
+        let daemon = with_daemon.then(|| {
+            harpe()
+                .args(["server", "serve", "--pipe", &pipe])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("daemon")
+        });
+        if with_daemon {
+            wait_for_pipe(&pipe);
+        }
 
         let dir_arg = dir.path.join(".harpe").display().to_string();
         let mut args = vec![
@@ -105,7 +117,7 @@ impl Harness {
             .unwrap_or_else(|| panic!("unexpected URL: {line:?}"));
         Self {
             dir,
-            daemon: Some(daemon),
+            daemon,
             serve: Some(serve),
             pipe,
             port,
@@ -888,6 +900,84 @@ fn sessions_are_created_and_closed_behind_the_start_flag() {
     let (status, _, _) =
         harness.request_with_body("POST", "/api/sessions/nope/close", &headers, "{}");
     assert_eq!(status, 404);
+    harness.stop();
+}
+
+#[test]
+fn state_carries_the_ack_reason_and_the_candidate() {
+    let mut harness = Harness::start("inbox-ack");
+    let dir = harness.dir.path.clone();
+    fs::write(dir.join(".gitignore"), ".harpe/\n").expect("gitignore");
+    fs::write(dir.join("README.md"), "semilla\n").expect("seed");
+    git_in(&dir, &["init", "-q"]);
+    git_in(&dir, &["add", "-A"]);
+    git_in(
+        &dir,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "seed",
+        ],
+    );
+    fs::write(dir.join("README.md"), "semilla\ncambio\n").expect("change");
+    harness.open_session();
+
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let candidate = value["loose"][0]["flow"]["candidate"]
+        .as_str()
+        .expect("candidate")
+        .to_owned();
+    assert_eq!(candidate.len(), 64, "el SHA completo viaja al estado");
+
+    let receipts = dir.join(".harpe").join("receipts");
+    fs::create_dir_all(&receipts).expect("receipts");
+    fs::write(
+        receipts.join("r1.json"),
+        serde_json::to_string(&serde_json::json!({
+            "id": "r1",
+            "date": "2026-12-08",
+            "candidate": candidate,
+            "verdict": "ok",
+            "passed": 1,
+            "failed": 0,
+            "checks": [],
+        }))
+        .expect("receipt"),
+    )
+    .expect("write");
+
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["loose"][0]["flow"]["rule"], "ack-required");
+    assert_eq!(value["loose"][0]["flow"]["candidate"], candidate);
+    let inbox = value["inbox"].as_array().expect("inbox");
+    assert_eq!(inbox.len(), 1, "{value}");
+    assert_eq!(inbox[0]["reasons"], serde_json::json!(["acuse"]));
+    assert!(inbox[0].get("age_ms").is_some());
+
+    let (status, _) = harness.get("/api/state", None);
+    assert_eq!(status, 401);
+    harness.stop();
+}
+
+#[test]
+fn state_without_a_daemon_has_an_empty_inbox() {
+    let mut harness = Harness::start_without_daemon("inbox-down");
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["daemon"]["ok"], false);
+    assert_eq!(value["inbox"], serde_json::json!([]));
     harness.stop();
 }
 

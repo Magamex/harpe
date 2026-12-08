@@ -35,6 +35,7 @@ const evidenceEmpty = document.getElementById("evidence-empty");
 const diffEl = document.getElementById("diff");
 const inboxEl = document.getElementById("inbox");
 const inboxEmpty = document.getElementById("inbox-empty");
+const inboxTitle = document.getElementById("inbox-title");
 const fileView = document.getElementById("file-view");
 const fileTitle = document.getElementById("file-title");
 const fileLines = document.getElementById("file-lines");
@@ -489,16 +490,78 @@ function renderDiff() {
   diffEl.textContent = parts.join(" · ");
 }
 
+function formatAge(ms) {
+  if (ms === null || ms === undefined) return "sin edad";
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `hace ${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `hace ${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `hace ${hours}h`;
+  return `hace ${Math.floor(hours / 24)}d`;
+}
+
+function goToSession(id) {
+  const info = sessions.find((session) => session.id === id);
+  if (!info || !info.alive) {
+    setBanner("sesión cerrada", true);
+    return;
+  }
+  addTab(id);
+}
+
+async function copyAck(id) {
+  const info = sessions.find((session) => session.id === id);
+  const candidate = info && info.flow && info.flow.candidate;
+  if (!candidate) {
+    setBanner("sin candidato para acusar", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(
+      `harpe review ack --candidate ${candidate} --approve`,
+    );
+    setBanner("copiado", false);
+  } catch (_) {
+    setBanner("no se pudo copiar", true);
+  }
+}
+
 function renderInbox(state) {
-  const rows = state.inbox || [];
+  const daemonDown = Boolean(state.daemon && state.daemon.ok === false);
+  const rows = daemonDown ? [] : state.inbox || [];
+  inboxTitle.textContent = `bandeja (${rows.length})`;
   inboxEl.textContent = "";
+  if (daemonDown) {
+    inboxEmpty.hidden = false;
+    inboxEmpty.textContent = "daemon no responde";
+    return;
+  }
+  inboxEmpty.textContent = "sin pendientes";
   inboxEmpty.hidden = rows.length > 0;
-  rows.slice(0, 6).forEach((row) => {
+  rows.slice(0, 8).forEach((row) => {
     const item = el("li");
-    const reasons = (row.reasons || []).join(", ");
-    item.appendChild(el("span", `${row.label || row.id8 || "?"}${reasons ? ` · ${reasons}` : ""}`));
+    const reason = (row.reasons || []).join(", ");
+    const go = el(
+      "button",
+      `${row.label || row.id8 || "?"} · ${reason} · ${formatAge(row.age_ms)}`,
+      "inbox-go",
+    );
+    go.type = "button";
+    go.setAttribute("aria-label", `ir a ${row.label || row.id8 || row.id}`);
+    go.addEventListener("click", () => goToSession(row.id));
+    item.appendChild(go);
+    if ((row.reasons || []).includes("acuse")) {
+      const copy = el("button", "copiar acuse", "inbox-copy");
+      copy.type = "button";
+      copy.addEventListener("click", () => copyAck(row.id));
+      item.appendChild(copy);
+    }
     inboxEl.appendChild(item);
   });
+  if (rows.length > 8) {
+    inboxEl.appendChild(el("li", `+${rows.length - 8}`, "inbox-more"));
+  }
 }
 
 function applyLayout() {

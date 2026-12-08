@@ -23,6 +23,7 @@
   <div id="tabs" class="tabs">
     <button type="button" data-tab="left" class="active">proyectos</button>
     <button type="button" data-tab="center">terminal</button>
+    <button type="button" data-tab="inbox">bandeja</button>
     <button type="button" data-tab="right">evidencia</button>
   </div>
   <main id="app" data-tab="left">
@@ -64,17 +65,17 @@
       <p id="terminal-empty" class="empty" hidden>sin sesiones · creá una con <code>harpe server new</code></p>
     </section>
     <section id="right" class="pane right" aria-label="evidencia">
-      <div class="block">
+      <div id="evidence-block" class="block">
         <h2>evidencia</h2>
         <ul id="evidence"></ul>
         <p id="evidence-empty" class="empty">sin evidencia</p>
       </div>
-      <div class="block">
+      <div id="diff-block" class="block">
         <h2>diff</h2>
         <div id="diff" class="empty">sin diff</div>
       </div>
-      <div class="block">
-        <h2>pendientes</h2>
+      <div id="inbox-block" class="block">
+        <h2 id="inbox-title">bandeja (0)</h2>
         <ul id="inbox"></ul>
         <p id="inbox-empty" class="empty">sin pendientes</p>
       </div>
