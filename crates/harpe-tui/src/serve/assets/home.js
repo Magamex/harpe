@@ -125,6 +125,7 @@ function ensureTerminal() {
       termBanner.textContent = text || "";
     },
   });
+  if (!caps.input) terminal.setReadOnly(true);
   return terminal;
 }
 
@@ -195,7 +196,8 @@ function renderSessions() {
 async function loadState() {
   try {
     const data = await getJSON("/api/state");
-    sessions = flattenSessions(data);
+    // 0177: the list is live sessions; closed ones are not offered.
+    sessions = flattenSessions(data).filter((session) => session.alive);
     sessionsEmpty.hidden = sessions.length > 0;
     renderSessions();
     renderDiff();

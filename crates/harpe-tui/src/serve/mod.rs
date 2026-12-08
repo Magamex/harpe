@@ -224,8 +224,11 @@ fn security(response: &mut Response, path: &str) {
     }
 }
 
-fn redirect_with_cookie(token: &str, location: &'static str) -> Response {
-    let mut response = (StatusCode::FOUND, [(header::LOCATION, location)], "").into_response();
+fn redirect_with_cookie(token: &str, location: &str) -> Response {
+    let mut response = (StatusCode::FOUND, "").into_response();
+    if let Ok(value) = HeaderValue::from_str(location) {
+        response.headers_mut().insert(header::LOCATION, value);
+    }
     if let Ok(cookie) = HeaderValue::from_str(&format!(
         "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/"
     )) {
@@ -299,8 +302,22 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
         .as_deref()
         .is_some_and(|token| token_eq(token.as_bytes(), app.token.as_bytes()))
     {
-        let target = if path == "/home" { "/home" } else { "/" };
-        let mut response = redirect_with_cookie(&app.token, target);
+        // `/` comes back without the token; `/home` keeps a safe `session`
+        // (ids are `[A-Za-z0-9_-]`) and drops every other parameter, `t`
+        // included.
+        let target = if path == "/home" {
+            let mut target = String::from("/home");
+            if let Some(session) = query_value(&query, "session") {
+                if safe_session_id(&session) {
+                    target.push_str("?session=");
+                    target.push_str(&session);
+                }
+            }
+            target
+        } else {
+            "/".to_owned()
+        };
+        let mut response = redirect_with_cookie(&app.token, &target);
         security(&mut response, &path);
         return response;
     }
@@ -624,6 +641,15 @@ fn query_value(query: &str, name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Session ids are `[A-Za-z0-9_-]` (UUIDs from the daemon); only a bounded,
+/// plain id may travel back in the `Location` of `/home`.
+fn safe_session_id(value: &str) -> bool {
+    (1..=64).contains(&value.chars().count())
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
 fn files_query(raw: &str) -> Result<FilesQuery, Response> {

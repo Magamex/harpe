@@ -123,11 +123,7 @@ impl Sandbox {
         runtime
             .block_on(harpe_server::client::new(
                 &self.pipe,
-                &[
-                    "cmd.exe".to_owned(),
-                    "/k".to_owned(),
-                    "echo HOME_OK".to_owned(),
-                ],
+                &shell(),
                 None,
                 None,
                 Some(&self.root),
@@ -152,6 +148,22 @@ impl Drop for Sandbox {
 
 fn harpe() -> Command {
     Command::new(env!("CARGO_BIN_EXE_harpe"))
+}
+
+/// Same rule as `serve_ws.rs`: a shell that exists on the host.
+fn shell() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec![
+            "cmd.exe".to_owned(),
+            "/k".to_owned(),
+            "echo HOME_OK".to_owned(),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/bin/sh".to_owned()]
+    }
 }
 
 fn wait_for_pipe(pipe: &str) {
@@ -218,16 +230,21 @@ fn home_without_flags_is_read_only_and_bots_are_disabled() {
     if skip_without_browser() {
         return;
     }
-    let sandbox = Sandbox::start("readonly", false, &[]);
+    let sandbox = Sandbox::start("readonly", true, &[]);
+    sandbox.open_session();
     let output = sandbox.check(&[
+        "--wait-text",
+        "sólo lectura",
         "--wait-selector",
         "#bots-list li",
-        "--expect-text",
-        "sólo lectura",
+        "--wait-selector",
+        "#term textarea",
         "--expect-text",
         "iniciar requiere --allow-start",
         "--expect-selector",
         "#bots-list button[disabled]",
+        "--expect-selector",
+        "#term textarea[readonly]",
     ]);
     assert_ok(&output);
 }
@@ -249,6 +266,8 @@ fn home_with_flags_attaches_the_terminal_and_enables_start() {
         "conectado",
         "--expect-selector",
         ".xterm",
+        "--expect-selector",
+        "#term textarea:not([readonly])",
         "--expect-selector",
         "#bots-list button:not([disabled])",
     ]);

@@ -79,6 +79,23 @@
       this.connect();
     }
 
+    /// Opt-in read-only: xterm's `disableStdin` leaves the helper textarea
+    /// focusable; this page wants it not focusable nor editable. `/terminal`
+    /// and `/workspace` do not call it.
+    setReadOnly(readOnly) {
+      const textarea =
+        this.term.textarea || this.container.querySelector(".xterm-helper-textarea");
+      if (!textarea) return;
+      textarea.readOnly = Boolean(readOnly);
+      textarea.tabIndex = readOnly ? -1 : 0;
+      if (readOnly) {
+        textarea.setAttribute("readonly", "");
+        try { textarea.blur(); } catch (_) {}
+      } else {
+        textarea.removeAttribute("readonly");
+      }
+    }
+
     connect() {
       if (!this.session) {
         this.status("sin sesión");
@@ -89,8 +106,11 @@
         this.retry = null;
       }
       if (this.socket) {
-        try { this.socket.close(); } catch (_) {}
+        // Drop the old socket before the new one exists: its close handler
+        // sees `this.socket !== socket` and must not schedule a reconnect.
+        const previous = this.socket;
         this.socket = null;
+        try { previous.close(); } catch (_) {}
       }
       this.closedByUser = false;
       this.term.reset();
@@ -122,7 +142,10 @@
       };
 
       socket.onclose = (event) => {
-        if (this.socket === socket) this.socket = null;
+        // A socket that is no longer the current one was replaced on purpose;
+        // never reconnect on its behalf.
+        if (this.socket !== socket) return;
+        this.socket = null;
         if (event.code === 1008) {
           this.banner(
             event.reason === "read-only"

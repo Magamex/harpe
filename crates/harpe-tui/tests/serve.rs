@@ -787,6 +787,26 @@ fn home_is_authenticated_with_a_strict_csp() {
     assert_eq!(status, 200);
     assert!(String::from_utf8_lossy(&index).contains("/home"));
 
+    // `?t=` on /home sets the cookie and keeps a safe session, nothing else.
+    let (status, head, _) = harness.request("GET", "/home?t=test-token&session=s2&other=1", &[]);
+    assert_eq!(status, 302);
+    let location = head
+        .lines()
+        .find(|line| line.starts_with("location:"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    assert_eq!(location, "location: /home?session=s2", "{head}");
+    let (status, head, _) = harness.request("GET", "/home?t=test-token&session=s2%26x%3D1", &[]);
+    assert_eq!(status, 302);
+    let location = head
+        .lines()
+        .find(|line| line.starts_with("location:"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    assert_eq!(location, "location: /home", "{head}");
+
     let (status, body) = harness.get("/api/state", Some("test-token"));
     assert_eq!(status, 200);
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");

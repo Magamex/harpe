@@ -158,6 +158,23 @@ body {
 }
 
 @media (max-width: 720px) {
+  .top {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 6px 8px;
+  }
+  .top strong { min-width: 0; }
+  #status {
+    order: 3;
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .top nav { order: 4; flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
+  .top nav a { white-space: nowrap; }
+  #toggle-right { order: 2; }
   #app { grid-template-columns: 1fr; }
   #app.right-hidden { grid-template-columns: 1fr; }
   .tabs { display: flex; }
