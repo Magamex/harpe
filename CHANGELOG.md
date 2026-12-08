@@ -5,6 +5,18 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.10.0] - 2026-12-07
+
+### Añadido
+
+- **Modelos locales en `/config` (0174).** `GET /api/providers/detect` (token,
+  sólo loopback, caché de 30 s, `spawn_blocking`) y un panel que lista los
+  runtimes y modelos detectados. Los botones default/worker/reviewer **sólo
+  editan el textarea** de `providers.json` (compositor que conserva el
+  documento y marca el editor como sucio); el guardado sigue por el botón
+  existente, con guard/backup/validación. Sin `--allow-write`, los botones están
+  deshabilitados. Sólo lectura desde el endpoint: no escribe archivos.
+
 ## [0.9.0] - 2026-12-07
 
 ### Añadido
