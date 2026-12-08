@@ -29,6 +29,7 @@ const tabsList = document.getElementById("tabs-list");
 const newButton = document.getElementById("new-session");
 const closeButton = document.getElementById("close-session");
 const newMenu = document.getElementById("new-menu");
+const newShells = document.getElementById("new-shells");
 const newBots = document.getElementById("new-bots");
 const evidenceEl = document.getElementById("evidence");
 const evidenceEmpty = document.getElementById("evidence-empty");
@@ -202,7 +203,8 @@ function renderTabs() {
   tabsList.textContent = "";
   tabs.forEach((id) => {
     const info = sessions.find((session) => session.id === id);
-    const name = info ? `${info.label} · ${info.id8}` : id.slice(0, 8);
+    const base = info ? `${info.label} · ${info.id8}` : id.slice(0, 8);
+    const name = info ? `${base} · ${projectLabel(info)}` : base;
     const item = el("span", undefined, id === current ? "tab active" : "tab");
     const open = el("button", info && info.alive ? name : `${name} · cerrada`, "tab-open");
     open.type = "button";
@@ -231,6 +233,7 @@ function renderSessions() {
     const marks = [];
     marks.push(session.label || session.id8 || session.id);
     marks.push(session.state || "?");
+    marks.push(projectLabel(session));
     if (session.needs_decision) marks.push("decidir");
     button.textContent = marks.join(" · ");
     button.setAttribute("aria-label", `abrir sesión ${session.id8 || session.id}`);
@@ -311,11 +314,12 @@ async function startBot(id, button) {
   button.disabled = !caps.start;
 }
 
-async function createSession(kind, botId) {
+async function createSession(kind, botId, projectId) {
   if (!caps.start) return;
   newMenu.hidden = true;
   try {
     const body = kind === "bot" ? { kind, id: botId } : { kind };
+    if (kind === "shell" && projectId) body.project = projectId;
     const data = await getJSON("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -356,6 +360,58 @@ function childList(item) {
   return list;
 }
 
+/// Projects a shell may be opened in: declared with `--project` or the root of
+/// `--dir`. A project that only a delegated session knows is not a target.
+function creableProjects() {
+  return projects.filter((project) =>
+    (project.sources || []).some(
+      (source) => source === "project" || source === "dir",
+    ),
+  );
+}
+
+function projectName(id) {
+  const project = projects.find((entry) => entry.id === id);
+  return project ? project.name : id;
+}
+
+function projectLabel(session) {
+  return session.project
+    ? `proyecto: ${projectName(session.project)}`
+    : "sin proyecto";
+}
+
+/// One `shell en <project>` per creable project, the active one first. With no
+/// projects the plain `shell` keeps the server root.
+function renderNewShells() {
+  newShells.textContent = "";
+  const creable = creableProjects();
+  if (!creable.length) {
+    const button = el("button", "shell");
+    button.type = "button";
+    button.setAttribute("aria-label", "shell en el root del servidor");
+    button.disabled = !caps.start;
+    button.addEventListener("click", () => createSession("shell", null, null));
+    newShells.appendChild(button);
+    return;
+  }
+  const active = creable.find((project) => project.id === store.project);
+  const ordered = active
+    ? [active].concat(creable.filter((project) => project.id !== active.id))
+    : creable;
+  ordered.forEach((project) => {
+    const button = el("button", `shell en ${project.name}`);
+    button.type = "button";
+    button.setAttribute("aria-label", `shell en ${project.name}`);
+    button.title = project.root;
+    button.disabled = !caps.start;
+    button.addEventListener("click", () =>
+      createSession("shell", null, project.id),
+    );
+    newShells.appendChild(button);
+  });
+}
+
 async function loadProjects() {
   try {
     const data = await getJSON("/api/projects");
@@ -373,6 +429,7 @@ async function loadProjects() {
         sub.hidden = !open;
         store.project = open ? project.id : null;
         saveStore();
+        renderNewShells();
         if (open && !sub.childElementCount) await loadDir(project, "", sub);
       });
       item.appendChild(button);
@@ -380,6 +437,7 @@ async function loadProjects() {
     });
     if (!projects.length) list.appendChild(el("li", "sin proyectos", "empty"));
     treeEl.appendChild(list);
+    renderNewShells();
   } catch (error) {
     treeEl.textContent = "";
     treeEl.appendChild(el("p", error.message, "empty"));
@@ -725,7 +783,6 @@ function bind() {
     if (!caps.start) return;
     newMenu.hidden = !newMenu.hidden;
   });
-  newMenu.querySelector("[data-kind=shell]").addEventListener("click", () => createSession("shell"));
   closeButton.addEventListener("click", () => closeActive());
 }
 

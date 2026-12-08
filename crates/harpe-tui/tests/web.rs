@@ -363,6 +363,7 @@ fn view(id: &str, state_name: &str) -> state::Session {
         id8: id.chars().take(8).collect(),
         label: id.to_owned(),
         alive: true,
+        project: None,
         state: state_name.to_owned(),
         needs_decision: state_name == "WaitingPermission",
         delegated: false,

@@ -189,6 +189,7 @@ body {
 }
 .new-menu[hidden] { display: none; }
 #new-bots { display: flex; flex-direction: column; gap: 4px; }
+#new-shells { display: flex; flex-direction: column; gap: 4px; }
 #term { flex: 1 1 auto; min-height: 120px; padding: 4px; background: #000; }
 
 #inbox li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 0; }

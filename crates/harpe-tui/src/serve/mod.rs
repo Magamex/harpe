@@ -18,6 +18,7 @@ pub mod vendor;
 pub mod workspace;
 pub mod ws;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -82,6 +83,10 @@ pub(crate) struct App {
     pub(crate) caches: Mutex<crate::serve::state::Caches>,
     pub(crate) detect: Arc<DetectCache>,
     pub(crate) projects: Vec<projects::Project>,
+    /// `session id -> project id` for what this run created from the page. The
+    /// daemon does not publish a human session's cwd, so this is the only
+    /// attribution for them; it dies with the process.
+    pub(crate) created: Mutex<HashMap<String, String>>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -417,13 +422,21 @@ async fn api_state(State(app): State<Arc<App>>) -> Response {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let cwd = std::env::current_dir().unwrap_or_else(|_| app.dir.clone());
-    let built = state::build(
+    let created = app
+        .created
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let attribution = state::Attribution::new(created, &app.projects);
+    let built = state::build_with_attribution(
         &app.dir,
         &cwd,
         &sessions,
         error,
+        &attribution,
         &mut caches,
         Instant::now(),
+        state::Deadline::now(),
     );
     // Additive: the four flags so a page can disable controls. The server keeps
     // being the authority; nothing else in the state changes.
@@ -810,7 +823,9 @@ async fn api_session_create(State(app): State<Arc<App>>, http: Request) -> Respo
         }
     };
     let repo = config::project_root(&app.dir);
-    let (command, cwd) = match home::command_for(&kind, &app.dir, &repo) {
+    let project = kind.project().map(str::to_owned);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| repo.clone());
+    let (command, cwd) = match home::command_for(&kind, &app.dir, &repo, &cwd, &app.projects) {
         Ok(pair) => pair,
         Err(home::CommandError::NotFound) => {
             return json(
@@ -840,7 +855,18 @@ async fn api_session_create(State(app): State<Arc<App>>, http: Request) -> Respo
         anyhow::Ok(info.id)
     };
     match tokio::time::timeout(std::time::Duration::from_secs(5), attempt).await {
-        Ok(Ok(id)) => json(StatusCode::OK, &serde_json::json!({ "id": id })),
+        Ok(Ok(id)) => {
+            if let Some(project) = &project {
+                app.created
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(id.clone(), project.clone());
+            }
+            json(
+                StatusCode::OK,
+                &serde_json::json!({ "id": id, "project": project }),
+            )
+        }
         Ok(Err(error)) => json(
             StatusCode::CONFLICT,
             &serde_json::json!({ "error": "daemon", "detail": short_detail(&format!("{error:#}")) }),
@@ -1321,6 +1347,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         caches: Mutex::new(crate::serve::state::Caches::default()),
         detect: DetectCache::new(),
         projects,
+        created: Mutex::new(HashMap::new()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");

@@ -9,6 +9,7 @@ use harpe_server::session::SessionInfo;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::serve::projects::Project;
 use crate::serve::ServeOptions;
 
 pub const PAGE: &str = include_str!("assets/home.html");
@@ -108,10 +109,11 @@ pub fn page(caps: Capabilities, sessions: &[SessionInfo], requested: Option<&str
 }
 
 /// What the page may ask to create. The body is closed: no command, no cwd, no
-/// argv ever comes from the web.
+/// argv ever comes from the web. A shell may name a declared project by its
+/// stable id; a bot never does, because its cwd is its own declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionKind {
-    Shell,
+    Shell { project: Option<String> },
     Bot(String),
 }
 
@@ -121,7 +123,7 @@ impl SessionKind {
             return Err("el cuerpo no es un objeto".to_owned());
         };
         for key in object.keys() {
-            if key != "kind" && key != "id" {
+            if key != "kind" && key != "id" && key != "project" {
                 return Err(format!("campo no permitido: {key}"));
             }
         }
@@ -130,15 +132,70 @@ impl SessionKind {
                 if object.contains_key("id") {
                     return Err("shell no lleva id".to_owned());
                 }
-                Ok(Self::Shell)
+                let project = match object.get("project") {
+                    None => None,
+                    Some(Value::String(text)) if !text.trim().is_empty() => {
+                        Some(text.trim().to_owned())
+                    }
+                    Some(Value::String(_)) => return Err("project vacío".to_owned()),
+                    Some(_) => return Err("project tiene que ser texto".to_owned()),
+                };
+                Ok(Self::Shell { project })
             }
-            Some("bot") => match object.get("id").and_then(Value::as_str) {
-                Some(id) if !id.trim().is_empty() => Ok(Self::Bot(id.to_owned())),
-                _ => Err("bot sin id".to_owned()),
-            },
+            Some("bot") => {
+                if object.contains_key("project") {
+                    return Err("project no se combina con bot".to_owned());
+                }
+                match object.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => Ok(Self::Bot(id.to_owned())),
+                    _ => Err("bot sin id".to_owned()),
+                }
+            }
             Some(other) => Err(format!("kind inválido: {other}")),
             None => Err("falta kind".to_owned()),
         }
+    }
+
+    /// The project the caller asked for, if any: only a shell carries one.
+    pub fn project(&self) -> Option<&str> {
+        match self {
+            Self::Shell { project } => project.as_deref(),
+            Self::Bot(_) => None,
+        }
+    }
+}
+
+/// What a `project` id means against the projects of this run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectChoice {
+    /// No `project` in the body: the session keeps the server's cwd.
+    None,
+    /// A declared project (`--project` or the root of `--dir`).
+    Root(PathBuf),
+    /// Only known through a delegated session: not a place to open a shell.
+    NoCreable(String),
+    /// Not among the projects of this run.
+    Unknown(String),
+}
+
+/// Validates the id against the projects the server was declared with. A id
+/// that only exists because a delegated session uses it is not a creation
+/// target: two agents in one worktree is the case the design rules out.
+pub fn resolve_project(id: Option<&str>, projects: &[Project]) -> ProjectChoice {
+    let Some(id) = id else {
+        return ProjectChoice::None;
+    };
+    let Some(project) = projects.iter().find(|project| project.id == id) else {
+        return ProjectChoice::Unknown(id.to_owned());
+    };
+    let creable = project
+        .sources
+        .iter()
+        .any(|source| source == "project" || source == "dir");
+    if creable {
+        ProjectChoice::Root(project.root.clone())
+    } else {
+        ProjectChoice::NoCreable(id.to_owned())
     }
 }
 
@@ -165,15 +222,29 @@ pub fn shell_command() -> Vec<String> {
 }
 
 /// Resolves the argv (and optional cwd) for a declared kind. `shell` uses the
-/// host default; `bot` uses the declaration in `bots.json`, with the same
-/// checks as `POST /api/bots/<id>/start`.
+/// host default and runs in the project root when the body named one, or in the
+/// server's own cwd otherwise; `bot` uses the declaration in `bots.json`, with
+/// the same checks as `POST /api/bots/<id>/start`.
 pub fn command_for(
     kind: &SessionKind,
     dir: &Path,
     repo: &Path,
+    cwd: &Path,
+    projects: &[Project],
 ) -> Result<(Vec<String>, Option<PathBuf>), CommandError> {
     match kind {
-        SessionKind::Shell => Ok((shell_command(), None)),
+        SessionKind::Shell { project } => match resolve_project(project.as_deref(), projects) {
+            // The daemon would fall back to the user's home when `cwd` is
+            // absent, which is not "the server's working directory".
+            ProjectChoice::None => Ok((shell_command(), Some(cwd.to_path_buf()))),
+            ProjectChoice::Root(root) => Ok((shell_command(), Some(root))),
+            ProjectChoice::NoCreable(_) => Err(CommandError::Rejected(
+                "proyecto no creable: sólo existe por una sesión".to_owned(),
+            )),
+            ProjectChoice::Unknown(_) => {
+                Err(CommandError::Rejected("proyecto desconocido".to_owned()))
+            }
+        },
         SessionKind::Bot(id) => {
             let config = crate::bots::BotsConfig::load(dir).map_err(CommandError::Rejected)?;
             let bot = config.find(id).ok_or(CommandError::NotFound)?;
@@ -234,7 +305,13 @@ mod tests {
     fn session_kind_is_a_closed_body() {
         assert_eq!(
             SessionKind::parse(&json!({"kind": "shell"})),
-            Ok(SessionKind::Shell)
+            Ok(SessionKind::Shell { project: None })
+        );
+        assert_eq!(
+            SessionKind::parse(&json!({"kind": "shell", "project": " abc "})),
+            Ok(SessionKind::Shell {
+                project: Some("abc".to_owned())
+            })
         );
         assert_eq!(
             SessionKind::parse(&json!({"kind": "bot", "id": "reviewer"})),
@@ -243,6 +320,9 @@ mod tests {
         for body in [
             json!({"kind": "bot"}),
             json!({"kind": "bot", "id": ""}),
+            json!({"kind": "bot", "id": "a", "project": "abc"}),
+            json!({"kind": "shell", "project": ""}),
+            json!({"kind": "shell", "project": 7}),
             json!({"kind": "shell", "command": "calc"}),
             json!({"kind": "bot", "id": "a", "cwd": "x"}),
             json!({"kind": "bot", "id": "a", "argv": []}),
@@ -251,8 +331,137 @@ mod tests {
             json!({}),
             json!([]),
         ] {
-            assert!(SessionKind::parse(&body).is_err(), "{body}");
+            let error = SessionKind::parse(&body).expect_err("cuerpo cerrado");
+            assert!(!error.is_empty(), "{body}");
         }
+    }
+
+    fn project(id: &str, root: &str, sources: &[&str]) -> Project {
+        Project {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            root: PathBuf::from(root),
+            sources: sources.iter().map(|source| (*source).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn resolve_project_accepts_declared_roots_only() {
+        let projects = vec![
+            project("aaaa", "C:/repoA", &["project"]),
+            project("bbbb", "C:/repoB", &["dir"]),
+            project("cccc", "C:/worktree", &["session"]),
+        ];
+        assert_eq!(resolve_project(None, &projects), ProjectChoice::None);
+        assert_eq!(
+            resolve_project(Some("aaaa"), &projects),
+            ProjectChoice::Root(PathBuf::from("C:/repoA"))
+        );
+        assert_eq!(
+            resolve_project(Some("bbbb"), &projects),
+            ProjectChoice::Root(PathBuf::from("C:/repoB"))
+        );
+        assert_eq!(
+            resolve_project(Some("cccc"), &projects),
+            ProjectChoice::NoCreable("cccc".to_owned())
+        );
+        assert_eq!(
+            resolve_project(Some("C:/repoA"), &projects),
+            ProjectChoice::Unknown("C:/repoA".to_owned())
+        );
+        assert_eq!(
+            resolve_project(Some(".."), &projects),
+            ProjectChoice::Unknown("..".to_owned())
+        );
+    }
+
+    #[test]
+    fn command_for_shells_into_the_declared_project() {
+        let bucket = std::env::temp_dir().join(format!(
+            "harpe-home-project-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let harpe = bucket.join(".harpe");
+        std::fs::create_dir_all(&harpe).expect("temp");
+        let projects = vec![
+            project("a1", bucket.to_str().expect("utf8"), &["project", "dir"]),
+            project("b2", "otro-root-que-no-se-usa", &["session"]),
+        ];
+
+        let kind = SessionKind::Shell {
+            project: Some("a1".to_owned()),
+        };
+        let (command, cwd) =
+            command_for(&kind, &harpe, &bucket, &bucket, &projects).expect("shell");
+        assert_eq!(command, shell_command());
+        assert_eq!(cwd.as_deref(), Some(bucket.as_path()));
+
+        let kind = SessionKind::Shell { project: None };
+        let (_, cwd) = command_for(&kind, &harpe, &bucket, &bucket, &projects).expect("shell");
+        assert_eq!(
+            cwd.as_deref(),
+            Some(bucket.as_path()),
+            "sin project sigue el cwd del servidor"
+        );
+
+        let kind = SessionKind::Shell {
+            project: Some("b2".to_owned()),
+        };
+        assert!(matches!(
+            command_for(&kind, &harpe, &bucket, &bucket, &projects),
+            Err(CommandError::Rejected(reason)) if reason.contains("no creable")
+        ));
+        let kind = SessionKind::Shell {
+            project: Some("nope".to_owned()),
+        };
+        assert!(matches!(
+            command_for(&kind, &harpe, &bucket, &bucket, &projects),
+            Err(CommandError::Rejected(reason)) if reason.contains("desconocido")
+        ));
+        let _ = std::fs::remove_dir_all(&bucket);
+    }
+
+    #[test]
+    fn the_run_projects_are_the_declared_ones() {
+        let root = std::env::temp_dir().join(format!(
+            "harpe-home-roots-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).expect("temp");
+        let harpe = root.join(".harpe");
+        std::fs::create_dir_all(&harpe).expect("dir");
+        let declared = vec![root.clone()];
+        let (projects, warnings) = crate::serve::projects::roots(&harpe, &declared, &[]);
+        assert!(warnings.is_empty() || warnings.iter().all(|w| w.contains("ignorado")));
+        assert_eq!(projects.len(), 1, "{projects:?}");
+        assert!(projects[0].sources.contains(&"project".to_owned()));
+        assert!(projects[0].sources.contains(&"dir".to_owned()));
+        assert_eq!(
+            resolve_project(Some(&projects[0].id), &projects),
+            ProjectChoice::Root(projects[0].root.clone())
+        );
+        // A project that only a session knows is listed but not creable.
+        let worktree = root.join("wt");
+        std::fs::create_dir_all(&worktree).expect("wt");
+        let (projects, _) = crate::serve::projects::roots(&harpe, &[], &[worktree]);
+        assert_eq!(projects.len(), 2, "{projects:?}");
+        let only_session = projects
+            .iter()
+            .find(|project| project.sources == vec!["session".to_owned()])
+            .expect("session project");
+        assert_eq!(
+            resolve_project(Some(&only_session.id), &projects),
+            ProjectChoice::NoCreable(only_session.id.clone())
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -274,29 +483,54 @@ mod tests {
         )
         .expect("bots.json");
 
-        let (command, cwd) = command_for(&SessionKind::Shell, &harpe, &bucket).expect("shell");
+        let (command, cwd) = command_for(
+            &SessionKind::Shell { project: None },
+            &harpe,
+            &bucket,
+            &bucket,
+            &[],
+        )
+        .expect("shell");
         assert_eq!(command, shell_command());
-        assert!(cwd.is_none());
+        assert_eq!(cwd.as_deref(), Some(bucket.as_path()));
         #[cfg(windows)]
         assert_eq!(command, vec!["cmd.exe".to_owned(), "/K".to_owned()]);
         #[cfg(not(windows))]
         assert_eq!(command.len(), 1);
 
-        let (command, cwd) =
-            command_for(&SessionKind::Bot("b".to_owned()), &harpe, &bucket).expect("bot");
+        let (command, cwd) = command_for(
+            &SessionKind::Bot("b".to_owned()),
+            &harpe,
+            &bucket,
+            &bucket,
+            &[],
+        )
+        .expect("bot");
         assert_eq!(command, vec!["opencode".to_owned()]);
         let cwd = cwd.expect("bot cwd");
         assert!(cwd.is_dir());
         assert_eq!(cwd.file_name(), bucket.file_name());
 
         assert_eq!(
-            command_for(&SessionKind::Bot("missing".to_owned()), &harpe, &bucket),
+            command_for(
+                &SessionKind::Bot("missing".to_owned()),
+                &harpe,
+                &bucket,
+                &bucket,
+                &[]
+            ),
             Err(CommandError::NotFound)
         );
         // A broken declaration rejects every bot instead of guessing.
         std::fs::write(harpe.join("bots.json"), "{ no soy json").expect("broken");
         assert!(matches!(
-            command_for(&SessionKind::Bot("b".to_owned()), &harpe, &bucket),
+            command_for(
+                &SessionKind::Bot("b".to_owned()),
+                &harpe,
+                &bucket,
+                &bucket,
+                &[]
+            ),
             Err(CommandError::Rejected(_))
         ));
         let _ = std::fs::remove_dir_all(&bucket);

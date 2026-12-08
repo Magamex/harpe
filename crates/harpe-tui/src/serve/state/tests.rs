@@ -267,6 +267,7 @@ fn view(id: &str, state_name: &str, flow: Option<Flow>) -> Session {
         id8: id.chars().take(8).collect(),
         label: id.to_owned(),
         alive: true,
+        project: None,
         state: state_name.to_owned(),
         needs_decision: state_name == "WaitingPermission",
         delegated: false,
@@ -447,6 +448,41 @@ fn the_flow_knows_whether_the_candidate_is_frozen() {
     assert!(flow.candidate.is_none(), "{flow:?}");
     assert!(!flow.frozen, "revisión off nunca está congelada");
     assert!(!flow.frozen, "revisión off nunca está congelada");
+}
+
+#[test]
+fn the_attribution_knows_the_map_and_the_delegated_repo() {
+    let root = TempDir::new("attrib");
+    let other = TempDir::new("attrib-other");
+    let declared = crate::serve::projects::Project {
+        id: "aaaa".to_owned(),
+        name: "A".to_owned(),
+        root: root.path.clone(),
+        sources: vec!["project".to_owned()],
+    };
+    let attribution = Attribution::new(
+        HashMap::from([("s1".to_owned(), "aaaa".to_owned())]),
+        std::slice::from_ref(&declared),
+    );
+
+    // What the page created is known by the run's map, even with another repo.
+    let mut created = session("s1", "Working", true);
+    created.repo = Some(other.path.clone());
+    assert_eq!(attribution.project_for(&created), Some("aaaa".to_owned()));
+
+    // A delegated panel is known by its repository.
+    let mut delegated = session("s2", "Working", true);
+    delegated.repo = Some(root.path.clone());
+    assert_eq!(attribution.project_for(&delegated), Some("aaaa".to_owned()));
+
+    // Anything else is honestly unknown.
+    let mut stranger = session("s3", "Working", true);
+    stranger.repo = Some(other.path.clone());
+    assert_eq!(attribution.project_for(&stranger), None);
+    assert_eq!(
+        attribution.project_for(&session("s4", "Working", true)),
+        None
+    );
 }
 
 #[test]

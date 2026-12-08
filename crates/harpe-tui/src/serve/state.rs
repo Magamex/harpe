@@ -7,7 +7,7 @@
 //! lines are mux state and stay out of the web.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use harpe_profile::ProfileConfig;
@@ -69,6 +69,9 @@ pub struct Session {
     pub id8: String,
     pub label: String,
     pub alive: bool,
+    /// Project id when this run knows it: the map of what the page created, or
+    /// the `repo` of a delegated panel. `None` means "no data", never a guess.
+    pub project: Option<String>,
     pub state: String,
     pub needs_decision: bool,
     pub delegated: bool,
@@ -427,6 +430,45 @@ pub fn build(
     )
 }
 
+/// Who knows the project of a session. The daemon does not publish a human
+/// session's cwd, so this run only knows what the page created (`created`) and,
+/// for delegated panels, the declared repository (`repo`).
+#[derive(Debug, Default)]
+pub struct Attribution {
+    created: HashMap<String, String>,
+    /// Canonical root of each project of the run, with its stable id.
+    projects: Vec<(PathBuf, String)>,
+}
+
+impl Attribution {
+    pub fn new(
+        created: HashMap<String, String>,
+        projects: &[crate::serve::projects::Project],
+    ) -> Self {
+        let projects = projects
+            .iter()
+            .map(|project| {
+                let root =
+                    std::fs::canonicalize(&project.root).unwrap_or_else(|_| project.root.clone());
+                (root, project.id.clone())
+            })
+            .collect();
+        Self { created, projects }
+    }
+
+    pub fn project_for(&self, info: &SessionInfo) -> Option<String> {
+        if let Some(project) = self.created.get(&info.id) {
+            return Some(project.clone());
+        }
+        let repo = info.repo.as_deref()?;
+        let canonical = std::fs::canonicalize(repo).ok()?;
+        self.projects
+            .iter()
+            .find(|(root, _)| root == &canonical)
+            .map(|(_, id)| id.clone())
+    }
+}
+
 /// Same as `build`, with an explicit deadline for tests.
 #[allow(clippy::too_many_arguments)]
 pub fn build_with(
@@ -434,6 +476,30 @@ pub fn build_with(
     cwd: &Path,
     sessions: &[SessionInfo],
     daemon_error: Option<String>,
+    caches: &mut Caches,
+    now: Instant,
+    deadline: Deadline,
+) -> State {
+    build_with_attribution(
+        dir,
+        cwd,
+        sessions,
+        daemon_error,
+        &Attribution::default(),
+        caches,
+        now,
+        deadline,
+    )
+}
+
+/// `build_with` plus what this run knows about the project of each session.
+#[allow(clippy::too_many_arguments)]
+pub fn build_with_attribution(
+    dir: &Path,
+    cwd: &Path,
+    sessions: &[SessionInfo],
+    daemon_error: Option<String>,
+    attribution: &Attribution,
     caches: &mut Caches,
     now: Instant,
     deadline: Deadline,
@@ -494,6 +560,7 @@ pub fn build_with(
             id8: info.id.chars().take(8).collect(),
             label: safe_label(info),
             alive: info.alive,
+            project: attribution.project_for(info),
             state: info.state.clone(),
             needs_decision: info.needs_decision,
             delegated: info.delegated,

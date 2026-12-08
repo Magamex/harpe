@@ -39,6 +39,7 @@ impl Env {
         let pipe = format!(r"\\.\pipe\harpe-ho{}-{id}", std::process::id());
         let daemon = harpe()
             .args(["server", "serve", "--pipe", &pipe])
+            .current_dir(&root)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -404,6 +405,104 @@ fn create_delegated(root: &Path, pipe: &str) -> (String, String) {
             .to_owned();
         (id, token)
     })
+}
+
+/// The shell created with `project` runs in that root, not in the server's.
+#[test]
+fn a_shell_opens_in_the_project_chosen() {
+    let mut env = Env::new("project");
+    let project = env.root.join("proyecto-b");
+    fs::create_dir_all(&project).expect("project");
+    let port = env.serve(&[
+        "--allow-input".to_owned(),
+        "--allow-start".to_owned(),
+        "--project".to_owned(),
+        project.display().to_string(),
+    ]);
+    let (status, body) = env.http(port, "GET", "/api/projects", None);
+    assert_eq!(status, 200);
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    let project = value["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .find(|project| {
+            project["sources"]
+                .as_array()
+                .is_some_and(|sources| sources.iter().any(|source| source == "project"))
+        })
+        .expect("declared project");
+    let id = project["id"].as_str().expect("id").to_owned();
+    let root = project["root"].as_str().expect("root").to_owned();
+
+    let (status, body) = env.http(
+        port,
+        "POST",
+        "/api/sessions",
+        Some(&json!({"kind": "shell", "project": id}).to_string()),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["project"], id);
+    let session = value["id"].as_str().expect("id").to_owned();
+
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let mut socket = connect(&env.ws_url(port, &session)).await;
+        let command = if cfg!(windows) { "cd\r" } else { "pwd\r" };
+        socket
+            .send(Message::Text(
+                json!({"type": "input", "data": b64_encode(command.as_bytes())})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .expect("input");
+        assert!(
+            output_contains(&mut socket, &root, Duration::from_secs(10)).await,
+            "la shell abrió en {root}"
+        );
+        let _ = socket.close(None).await;
+    });
+    let (status, _) = env.http(
+        port,
+        "POST",
+        &format!("/api/sessions/{session}/close"),
+        Some("{}"),
+    );
+    assert_eq!(status, 200);
+}
+
+/// Without `project` the shell keeps the server root (0178's behaviour).
+#[test]
+fn a_shell_without_project_stays_in_the_server_root() {
+    let mut env = Env::new("project-root");
+    let port = env.serve(&["--allow-input".to_owned(), "--allow-start".to_owned()]);
+    let (status, body) = env.http(port, "POST", "/api/sessions", Some(r#"{"kind":"shell"}"#));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    assert!(value["project"].is_null(), "{value}");
+    let session = value["id"].as_str().expect("id").to_owned();
+
+    let root = env.root.display().to_string();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let mut socket = connect(&env.ws_url(port, &session)).await;
+        let command = if cfg!(windows) { "cd\r" } else { "pwd\r" };
+        socket
+            .send(Message::Text(
+                json!({"type": "input", "data": b64_encode(command.as_bytes())})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .expect("input");
+        assert!(
+            output_contains(&mut socket, &root, Duration::from_secs(10)).await,
+            "la shell quedó en {root}"
+        );
+        let _ = socket.close(None).await;
+    });
 }
 
 #[test]

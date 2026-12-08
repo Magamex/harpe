@@ -109,7 +109,9 @@ impl Sandbox {
             "--dir",
             dir.to_str().expect("dir"),
             "--timeout",
-            "25",
+            // Edge can take a while under the full suite; the wait-text of the
+            // bandeja ran out at 25 once.
+            "45",
             "--json",
         ];
         args.extend_from_slice(extra);
@@ -192,6 +194,10 @@ impl Sandbox {
 
     fn post_freeze(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
         self.post_review("/api/review/freeze", body)
+    }
+
+    fn post_session(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        self.post_review("/api/sessions", body)
     }
 
     fn post_review(&self, path: &str, body: &serde_json::Value) -> (u16, serde_json::Value) {
@@ -682,6 +688,91 @@ fn home_bandeja_keeps_the_row_when_the_freeze_candidate_changed() {
         "--expect-selector",
         ".inbox-freeze:not([disabled])",
     ]);
+    assert_ok(&output);
+}
+
+/// With several projects the menu offers a shell in each, and a session created
+/// in one shows its project.
+#[test]
+fn home_menu_offers_a_shell_in_each_project() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = std::env::temp_dir().join(format!(
+        "harpe-home-projects-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let a = bucket.join("a");
+    let b = bucket.join("b");
+    fs::create_dir_all(&a).expect("a");
+    fs::create_dir_all(&b).expect("b");
+    let a_arg = a.to_string_lossy().to_string();
+    let b_arg = b.to_string_lossy().to_string();
+
+    let sandbox = Sandbox::start(
+        "projects",
+        true,
+        &[
+            "--allow-start",
+            "--project",
+            a_arg.as_str(),
+            "--project",
+            b_arg.as_str(),
+        ],
+    );
+    let projects = sandbox.http("/api/projects");
+    let project = |name: &str| {
+        projects["projects"]
+            .as_array()
+            .expect("projects")
+            .iter()
+            .find(|project| project["name"] == name)
+            .and_then(|project| project["id"].as_str())
+            .unwrap_or_else(|| panic!("project {name}"))
+            .to_owned()
+    };
+    let b_id = project("b");
+
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#new-shells button",
+        "--expect-selector",
+        "#new-shells button[aria-label=\"shell en a\"]",
+        "--expect-selector",
+        "#new-shells button[aria-label=\"shell en b\"]",
+    ]);
+    assert_ok(&output);
+
+    let (status, value) = sandbox.post_session(&serde_json::json!({
+        "kind": "shell",
+        "project": b_id,
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["project"], b_id);
+    let output = sandbox.check(&["--wait-text", "proyecto: b"]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// A session created outside the page is honestly labelled `sin proyecto`.
+#[test]
+fn home_labels_a_session_created_outside_as_sin_proyecto() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("unlabelled", true, &["--allow-start"]);
+    sandbox.open_session();
+    let output = sandbox.check(&["--wait-text", "sin proyecto"]);
     assert_ok(&output);
 }
 

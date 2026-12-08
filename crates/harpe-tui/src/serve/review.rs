@@ -173,7 +173,9 @@ impl FreezeOutcome {
         serde_json::json!({
             "candidate": self.freeze.candidate,
             "level": self.freeze.level,
-            "lenses": self.freeze.lenses.len(),
+            // The array, exactly as the artifact stores it: the page shows the
+            // lens names, not only how many fired.
+            "lenses": self.freeze.lenses,
             "files": self.freeze.files,
             "date": self.freeze.date,
             "already": self.already,

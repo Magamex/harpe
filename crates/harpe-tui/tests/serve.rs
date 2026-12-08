@@ -228,6 +228,46 @@ impl Harness {
         serde_json::from_slice(&body).expect("state JSON")
     }
 
+    fn projects(&self) -> serde_json::Value {
+        let (status, body) = self.get("/api/projects", Some("test-token"));
+        assert_eq!(status, 200);
+        serde_json::from_slice(&body).expect("projects JSON")
+    }
+
+    /// A declared project id by where it came from (`project` or `dir`).
+    fn project_id(&self, source: &str) -> String {
+        self.projects()["projects"]
+            .as_array()
+            .expect("projects")
+            .iter()
+            .find(|project| {
+                project["sources"]
+                    .as_array()
+                    .is_some_and(|sources| sources.iter().any(|entry| entry == source))
+            })
+            .and_then(|project| project["id"].as_str())
+            .unwrap_or_else(|| panic!("project with source {source}"))
+            .to_owned()
+    }
+
+    fn post_session(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
+        let origin = format!("http://127.0.0.1:{}", self.port);
+        let (status, _, raw) = self.request_with_body(
+            "POST",
+            "/api/sessions",
+            &[
+                ("Authorization", "Bearer test-token"),
+                ("Origin", origin.as_str()),
+                ("Content-Type", "application/json"),
+            ],
+            &body.to_string(),
+        );
+        (
+            status,
+            serde_json::from_slice(&raw).unwrap_or(serde_json::json!({})),
+        )
+    }
+
     /// A repo with one commit, `.harpe/` ignored and one uncommitted change.
     fn prepare_ack_repo(&self) {
         let root = &self.dir.path;
@@ -1204,6 +1244,10 @@ fn a_freeze_writes_the_cli_artifact_and_a_second_is_already() {
     assert_eq!(value["already"], false);
     assert_eq!(value["files"], 1, "sólo README.md: {value}");
     assert!(value["level"].is_string(), "{value}");
+    assert!(
+        value["lenses"].is_array(),
+        "las lentes van como arreglo, igual que el artefacto: {value}"
+    );
     let path = harness.freeze_path(&candidate);
     let web = fs::read(&path).expect("freeze file");
 
@@ -1350,6 +1394,95 @@ fn a_missing_session_or_a_foreign_key_is_refused() {
         r#"{"session":"x"}"#,
     );
     assert_eq!(status, 404, "con parámetros sí se acepta");
+    harness.stop();
+}
+
+#[test]
+fn a_shell_opens_in_a_declared_project_and_the_state_labels_it() {
+    let bucket = TempDir::new("project-roots");
+    let project_b = bucket.path.join("proyecto-b");
+    fs::create_dir_all(&project_b).expect("project");
+    let project_b_arg = project_b.to_string_lossy().to_string();
+
+    let mut harness =
+        Harness::start_with("project", &["--allow-start", "--project", &project_b_arg]);
+    // A session created outside the page: no attribution, honestly null.
+    harness.open_session();
+    let outside = harness.session_id();
+    let id = harness.project_id("project");
+    let (status, value) = harness.post_session(&serde_json::json!({
+        "kind": "shell",
+        "project": id,
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["project"], id);
+    let created = value["id"].as_str().expect("id").to_owned();
+
+    let state = harness.state();
+    let sessions = state["loose"].as_array().expect("loose");
+    let found = sessions
+        .iter()
+        .find(|session| session["id"] == created)
+        .expect("created session");
+    assert_eq!(found["project"], id);
+    let other = sessions
+        .iter()
+        .find(|session| session["id"] == outside)
+        .expect("outside session");
+    assert!(other["project"].is_null(), "{other}");
+    harness.stop();
+}
+
+#[test]
+fn an_unknown_project_or_one_with_a_bot_is_refused() {
+    let mut harness = Harness::start_with("project-bad", &["--allow-start"]);
+    harness.open_session();
+    let before = harness.state()["loose"].as_array().map_or(0, Vec::len);
+
+    let (status, value) = harness.post_session(&serde_json::json!({
+        "kind": "shell",
+        "project": "no-existe",
+    }));
+    assert_eq!(status, 400, "{value}");
+    assert!(value["detail"]
+        .as_str()
+        .is_some_and(|detail| detail.contains("desconocido")));
+
+    let (status, value) = harness.post_session(&serde_json::json!({
+        "kind": "shell",
+        "project": "../otro",
+    }));
+    assert_eq!(status, 400, "{value}");
+
+    let declared = harness.project_id("dir");
+    let (status, value) = harness.post_session(&serde_json::json!({
+        "kind": "bot",
+        "id": "a",
+        "project": declared,
+    }));
+    assert_eq!(status, 400, "{value}");
+    assert!(value["detail"]
+        .as_str()
+        .is_some_and(|detail| detail.contains("bot")));
+    assert_eq!(
+        harness.state()["loose"].as_array().map_or(0, Vec::len),
+        before,
+        "no se creó ninguna sesión"
+    );
+    harness.stop();
+}
+
+#[test]
+fn without_allow_start_a_project_shell_is_forbidden() {
+    let mut harness = Harness::start("project-off");
+    harness.open_session();
+    let declared = harness.project_id("dir");
+    let (status, value) = harness.post_session(&serde_json::json!({
+        "kind": "shell",
+        "project": declared,
+    }));
+    assert_eq!(status, 403, "{value}");
+    assert_eq!(value["error"], "start disabled");
     harness.stop();
 }
 
