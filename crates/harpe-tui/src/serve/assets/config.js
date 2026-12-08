@@ -169,22 +169,48 @@ function removeBot(text, id) {
   return doc;
 }
 
-function applyBot() {
+async function validateBots(text) {
+  const response = await fetch("/api/config/bots/validate", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: text,
+  });
+  if (!response.ok) throw new Error(`no se pudo validar: ${response.status}`);
+  return response.json();
+}
+
+async function applyBot() {
   if (!allowWrite) return;
+  let entry;
+  let doc;
   try {
-    const entry = botFromForm();
-    const doc =
+    entry = botFromForm();
+    doc =
       editingBot === null
         ? composeBot(content.value, entry)
         : editBot(content.value, editingBot, entry);
-    content.value = JSON.stringify(doc, null, 2) + "\n";
-    editingBot = entry.id;
-    setDirty(true);
-    setBotFormResult("revisá y guardá");
-    setResult("revisá y guardá");
   } catch (error) {
     setBotFormResult(error.message, true);
+    return;
   }
+  const text = JSON.stringify(doc, null, 2) + "\n";
+  let result;
+  try {
+    result = await validateBots(text);
+  } catch (error) {
+    setBotFormResult(error.message, true);
+    return;
+  }
+  if (!result.ok) {
+    setBotFormResult(result.error || "el documento no es válido", true);
+    return;
+  }
+  content.value = text;
+  editingBot = entry.id;
+  setDirty(true);
+  setBotFormResult("revisá y guardá");
+  setResult("revisá y guardá");
 }
 
 function loadBotIntoForm(id) {
@@ -211,17 +237,31 @@ function clearBotForm() {
   setBotFormResult("");
 }
 
-function removeBotFromText(id) {
+async function removeBotFromText(id) {
   if (!allowWrite) return;
+  let doc;
   try {
-    const doc = removeBot(content.value, id);
-    content.value = JSON.stringify(doc, null, 2) + "\n";
-    if (editingBot === id) clearBotForm();
-    setDirty(true);
-    setResult("revisá y guardá");
+    doc = removeBot(content.value, id);
   } catch (error) {
     setBotFormResult(error.message, true);
+    return;
   }
+  const text = JSON.stringify(doc, null, 2) + "\n";
+  let result;
+  try {
+    result = await validateBots(text);
+  } catch (error) {
+    setBotFormResult(error.message, true);
+    return;
+  }
+  if (!result.ok) {
+    setBotFormResult(result.error || "el documento no es válido", true);
+    return;
+  }
+  content.value = text;
+  if (editingBot === id) clearBotForm();
+  setDirty(true);
+  setResult("revisá y guardá");
 }
 
 function renderBots(bots, error) {
@@ -555,6 +595,9 @@ botClear.addEventListener("click", clearBotForm);
 if (!allowWrite) {
   botApply.disabled = true;
   botClear.disabled = true;
+  [botId, botName, botRole, botCommand, botCwd, botProvider, botMemory].forEach((field) => {
+    field.disabled = true;
+  });
 }
 
 renderNav();

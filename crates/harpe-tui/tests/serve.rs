@@ -142,6 +142,26 @@ impl Harness {
         path: &str,
         headers: &[(&str, &str)],
     ) -> (u16, String, Vec<u8>) {
+        self.request_body(method, path, headers, None)
+    }
+
+    fn request_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (u16, String, Vec<u8>) {
+        self.request_body(method, path, headers, Some(body))
+    }
+
+    fn request_body(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> (u16, String, Vec<u8>) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("connect");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -153,7 +173,13 @@ impl Harness {
         for (name, value) in headers {
             request.push_str(&format!("{name}: {value}\r\n"));
         }
+        if let Some(body) = body {
+            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        }
         request.push_str("\r\n");
+        if let Some(body) = body {
+            request.push_str(body);
+        }
         stream.write_all(request.as_bytes()).expect("write");
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).expect("read");
@@ -653,6 +679,77 @@ fn config_has_the_bot_form_and_the_composer() {
         assert!(js.contains(needle), "falta {needle}");
     }
     assert!(!js.contains("innerHTML"), "{js}");
+    harness.stop();
+}
+
+#[test]
+fn config_validate_answers_without_writing() {
+    let mut harness = Harness::start("config-validate");
+    let dir = harness.dir.path.join(".harpe");
+    let original = r#"{"schema":"harpe-bots/v1","bots":[]}"#;
+    fs::write(dir.join("bots.json"), original).expect("bots");
+    let origin = format!("http://127.0.0.1:{}", harness.port);
+    let headers = [
+        ("Authorization", "Bearer test-token"),
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+
+    let valid = r#"{"schema":"harpe-bots/v1","bots":[{"id":"a","name":"A","role":"reviewer","command":"opencode"}]}"#;
+    let (status, _, body) =
+        harness.request_with_body("POST", "/api/config/bots/validate", &headers, valid);
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["ok"], true, "{value}");
+
+    let invalid = r#"{"schema":"harpe-bots/v1","bots":[{"id":"zz","name":"A","role":"reviewer","command":""}]}"#;
+    let (status, _, body) =
+        harness.request_with_body("POST", "/api/config/bots/validate", &headers, invalid);
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["ok"], false, "{value}");
+    let error = value["error"].as_str().expect("error");
+    assert!(error.contains("command"), "{error}");
+    assert!(!error.contains("zz"), "no debe repetir valores: {error}");
+
+    let bad_id = r#"{"schema":"harpe-bots/v1","bots":[{"id":"BAD","name":"A","role":"reviewer","command":"opencode"}]}"#;
+    let (status, _, body) =
+        harness.request_with_body("POST", "/api/config/bots/validate", &headers, bad_id);
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["ok"], false, "{value}");
+    assert_eq!(value["error"], "id inválido");
+
+    let (status, _, body) = harness.request_with_body(
+        "POST",
+        "/api/config/profile/validate",
+        &headers,
+        "no soy json",
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["error"], "JSON inválido");
+
+    let (status, _, _) =
+        harness.request_with_body("POST", "/api/config/nope/validate", &headers, "{}");
+    assert_eq!(status, 404);
+
+    let without_token = [
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, _, _) =
+        harness.request_with_body("POST", "/api/config/bots/validate", &without_token, valid);
+    assert_eq!(status, 401);
+
+    let big = "a".repeat(harpe_tui::serve::config::MAX_BODY + 1);
+    let (status, _, _) =
+        harness.request_with_body("POST", "/api/config/bots/validate", &headers, &big);
+    assert_eq!(status, 413);
+
+    let after = fs::read(dir.join("bots.json")).expect("read");
+    assert_eq!(after, original.as_bytes(), "validar no escribe");
     harness.stop();
 }
 

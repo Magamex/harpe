@@ -12,7 +12,7 @@ configurar o crear uno nuevo" de forma cómoda; editar JSON a mano no lo es.
 ## Decisión
 
 1. **Formulario guiado en el panel de bots**, sin un camino de escritura nuevo:
-   - Campos: `id`, `name`, `role` (planner/implementer/reviewer/browser-tester),
+   - Campos: `id`, `name`, `role` (planner/implementer/reviewer/tester),
      `command`, `cwd` (opcional), `provider` (opcional), `memory` (booleano).
    - "agregar al editor" compone/actualiza `bots.json` en el textarea (conserva
      los bots existentes, valida id único y límites), lo pretty-printea, marca

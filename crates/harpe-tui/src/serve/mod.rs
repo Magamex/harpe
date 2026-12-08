@@ -242,10 +242,12 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     }
     let method = request.method().clone();
     let is_config_put = method == Method::PUT && path.starts_with("/api/config/");
+    let is_config_validate =
+        method == Method::POST && path.starts_with("/api/config/") && path.ends_with("/validate");
     let is_bot_start =
         method == Method::POST && path.starts_with("/api/bots/") && path.ends_with("/start");
     if method == Method::PUT || method == Method::POST {
-        if !is_config_put && !is_bot_start {
+        if !is_config_put && !is_bot_start && !is_config_validate {
             let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method");
             security(&mut response, &path);
             return response;
@@ -469,6 +471,75 @@ async fn config_get(
     match config::read(&app.dir, &name) {
         Ok(read) => json(StatusCode::OK, &read),
         Err(error) => config_failure(error),
+    }
+}
+
+/// `POST /api/config/<name>/validate`: runs the same validator as the save,
+/// read-only, and answers `{ok:true}` or `{ok:false, error}`. The message is
+/// bounded and strips the value after a colon, so nothing typed is echoed.
+async fn config_validate(
+    axum::extract::Path(name): axum::extract::Path<String>,
+    request: Request,
+) -> Response {
+    if config::allowed(&name).is_none() {
+        return json(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({ "error": "archivo desconocido" }),
+        );
+    }
+    let bytes = match axum::body::to_bytes(request.into_body(), config::MAX_BODY + 1).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &serde_json::json!({ "error": "body" }),
+            )
+        }
+    };
+    if bytes.len() > config::MAX_BODY {
+        return json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &serde_json::json!({ "error": "body", "detail": "el cuerpo supera 64 KB" }),
+        );
+    }
+    let text = match String::from_utf8(bytes.to_vec()) {
+        Ok(text) => text,
+        Err(_) => {
+            return json(
+                StatusCode::OK,
+                &serde_json::json!({ "ok": false, "error": "el cuerpo no es UTF-8" }),
+            )
+        }
+    };
+    match config::validate_text(&name, &text) {
+        Ok(_) => json(StatusCode::OK, &serde_json::json!({ "ok": true })),
+        Err(problem) => json(
+            StatusCode::OK,
+            &serde_json::json!({ "ok": false, "error": validate_message(problem) }),
+        ),
+    }
+}
+
+/// Short reason for the form: fixed text for JSON/secrets, and the reason part
+/// of a domain message (`id inválido: x` becomes `id inválido`).
+fn validate_message(problem: config::Problem) -> String {
+    use config::Problem;
+    let reason = match problem {
+        Problem::Json(_) => "JSON inválido".to_owned(),
+        Problem::Secret => "el documento contiene un secreto".to_owned(),
+        Problem::Domain(message) => message
+            .split(':')
+            .next()
+            .unwrap_or("documento inválido")
+            .trim()
+            .to_owned(),
+    };
+    if reason.chars().count() > 120 {
+        let mut short: String = reason.chars().take(119).collect();
+        short.push('…');
+        short
+    } else {
+        reason
     }
 }
 
@@ -772,6 +843,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/browser", get(browser::api))
         .route("/evidence/browser/{name}", get(browser::evidence_file))
         .route("/api/config/{name}", get(config_get).put(config_put))
+        .route("/api/config/{name}/validate", post(config_validate))
         .route("/api/providers/detect", get(api_providers_detect))
         .route("/api/bots", get(bots_list))
         .route("/api/bots/{id}/start", post(bot_start))
