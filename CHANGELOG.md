@@ -5,6 +5,17 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.8.0] - 2026-12-07
+
+### Añadido
+
+- **`harpe providers detect` (O2b).** Lista los runtimes de modelos locales que
+  responden en loopback (Ollama en 11434, LM Studio en 1234, llama.cpp en 8080)
+  y los modelos que exponen, con `--json` (`harpe-providers-detect/v1`). Sólo
+  lectura: no descarga, no ejecuta prompts y no toca endpoints LAN/remotos; los
+  declarados en `.harpe/providers.json` sólo se suman si son loopback. Sin
+  dependencias nuevas (HTTP/1.1 mínimo sobre `TcpStream`).
+
 ## [0.7.1] - 2026-12-07
 
 ### Corregido

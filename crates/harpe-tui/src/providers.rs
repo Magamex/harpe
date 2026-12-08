@@ -100,6 +100,29 @@ impl Providers {
         Self::default()
     }
 
+    /// Every valid declaration, in file order: default, panels, roles. Used by
+    /// the loopback detection to find declared endpoints.
+    pub fn declarations(&self) -> Vec<&Declaration> {
+        let mut out = Vec::new();
+        if let Some(EntryState::Declared(declaration)) = &self.default {
+            out.push(declaration);
+        }
+        for state in self.panels.values() {
+            if let EntryState::Declared(declaration) = state {
+                out.push(declaration);
+            }
+        }
+        for state in [&self.roles.worker, &self.roles.reviewer]
+            .into_iter()
+            .flatten()
+        {
+            if let EntryState::Declared(declaration) = state {
+                out.push(declaration);
+            }
+        }
+        out
+    }
+
     /// Resolve one panel. A full id wins over an id8; a single id8 inherits its
     /// entry state (valid or invalid). Two id8 keys are ambiguous: a valid
     /// default wins, otherwise the panel is invalid.

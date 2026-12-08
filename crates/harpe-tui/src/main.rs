@@ -298,6 +298,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Detecta runtimes de modelos locales en loopback; sólo lectura.
+    Providers {
+        #[command(subcommand)]
+        command: ProvidersCommand,
+    },
     /// Control the persistent session daemon.
     Server {
         #[command(subcommand)]
@@ -910,6 +915,19 @@ enum ProfileCommand {
     },
     /// Print the read-only cost counter without changing the profile.
     Cost,
+}
+
+#[derive(Subcommand, Debug)]
+enum ProvidersCommand {
+    /// Lista los runtimes alcanzables y sus modelos; no descarga ni ejecuta prompts.
+    Detect {
+        /// Directorio con `providers.json`; si falta, sólo se prueban los defaults.
+        #[arg(long, default_value = ".harpe")]
+        dir: PathBuf,
+        /// Reporte `harpe-providers-detect/v1` en JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -2420,6 +2438,26 @@ async fn cli_main() -> Result<()> {
                 }
             }
         }
+        Command::Providers { command } => match command {
+            ProvidersCommand::Detect { dir, json } => {
+                match harpe_tui::providers_detect::detect(&dir) {
+                    Ok(report) => {
+                        if json {
+                            println!("{}", serde_json::to_string_pretty(&report)?);
+                        } else {
+                            print!("{}", report.text());
+                        }
+                        std::io::stdout().flush()?;
+                        Ok(())
+                    }
+                    Err(reason) => {
+                        // Only a declared but invalid providers.json lands here.
+                        eprintln!("{reason}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+        },
         Command::Server { command } => match command {
             ServerCommand::Serve { pipe } => daemon::run(&pipe).await,
             ServerCommand::List { pipe } => client::list(&pipe).await,
