@@ -1,12 +1,14 @@
 "use strict";
 
-// Unified cockpit: composition over the existing APIs. One terminal, one
-// WebSocket (HarpeTerminal reconnects by closing the previous socket), and
-// every other panel is read-only.
+// Unified cockpit over the existing APIs: projects, sessions, bots, up to
+// three internal tabs with a single live WebSocket, evidence and a file
+// viewer. Creating and closing sessions is the only write, gated by
+// `--allow-start` on the server; the web never sends a command.
 
 const boot = readBoot();
 const caps = boot.capabilities || { input: false, resize: false, start: false, write: false };
 const STORE_KEY = "harpe.home.v1";
+const MAX_TABS = 3;
 const params = new URLSearchParams(window.location.search);
 
 const app = document.getElementById("app");
@@ -23,6 +25,11 @@ const termStatus = document.getElementById("terminal-status");
 const termBanner = document.getElementById("terminal-banner");
 const termEmpty = document.getElementById("terminal-empty");
 const sessionLabel = document.getElementById("session-label");
+const tabsList = document.getElementById("tabs-list");
+const newButton = document.getElementById("new-session");
+const closeButton = document.getElementById("close-session");
+const newMenu = document.getElementById("new-menu");
+const newBots = document.getElementById("new-bots");
 const evidenceEl = document.getElementById("evidence");
 const evidenceEmpty = document.getElementById("evidence-empty");
 const diffEl = document.getElementById("diff");
@@ -31,14 +38,17 @@ const inboxEmpty = document.getElementById("inbox-empty");
 const fileView = document.getElementById("file-view");
 const fileTitle = document.getElementById("file-title");
 const fileLines = document.getElementById("file-lines");
+const fileCopy = document.getElementById("file-copy");
 const toggleRight = document.getElementById("toggle-right");
 
 let store = loadStore();
 let sessions = [];
+let tabs = [];
 let current = null;
 let terminal = null;
 let tick = 0;
 let projects = [];
+let fileContext = null;
 
 function readBoot() {
   try {
@@ -66,25 +76,35 @@ function setStatus(text) {
 }
 
 function loadStore() {
+  let value = null;
   try {
-    const value = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
-    if (value && value.schema === "harpe.home.v1") {
-      return {
-        schema: "harpe.home.v1",
-        session: value.session || null,
-        project: value.project || null,
-        right: value.right !== false,
-        tab: value.tab || "left",
-      };
-    }
+    value = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
   } catch (_) {
-    // A broken store starts from the defaults.
+    value = null;
   }
-  return { schema: "harpe.home.v1", session: null, project: null, right: true, tab: "left" };
+  if (!value || value.schema !== "harpe.home.v1") {
+    return { schema: "harpe.home.v1", tabs: [], active: null, project: null, right: true, tab: "left" };
+  }
+  // 0.13 stored a single `session`; migrate it to a tab.
+  const tabs = Array.isArray(value.tabs)
+    ? value.tabs.filter((id) => typeof id === "string")
+    : value.session
+      ? [value.session]
+      : [];
+  return {
+    schema: "harpe.home.v1",
+    tabs,
+    active: typeof value.active === "string" ? value.active : value.session || null,
+    project: value.project || null,
+    right: value.right !== false,
+    tab: value.tab || "left",
+  };
 }
 
 function saveStore() {
   try {
+    store.tabs = tabs;
+    store.active = current;
     localStorage.setItem(STORE_KEY, JSON.stringify(store));
   } catch (_) {
     // Private mode without storage: the page still works.
@@ -129,49 +149,71 @@ function ensureTerminal() {
   return terminal;
 }
 
-function selectSession(id) {
-  const next = id || null;
-  current = next;
+/// Activates one tab: a live session attaches (closing the previous socket
+/// first); a closed one detaches and never reconnects.
+function activateTab(id) {
+  current = id && tabs.includes(id) ? id : null;
   const info = sessions.find((session) => session.id === current);
+  const alive = Boolean(info && info.alive);
   sessionLabel.textContent = info ? `${info.label} · ${info.id8}` : "sin sesión";
   termEmpty.hidden = Boolean(current);
-  if (current) {
+  if (current && alive) {
     ensureTerminal().setSession(current);
-    store.session = current;
+    setBanner("", false);
   } else {
     if (terminal) terminal.detach();
-    store.session = null;
+    if (current) setBanner("sesión cerrada · quitá la pestaña o abrí otra", true);
+    else setBanner("", false);
   }
   saveStore();
+  renderTabs();
   renderSessions();
   renderDiff();
 }
 
-function chooseSession() {
-  const live = sessions.filter((session) => session.alive);
-  const requested = params.get("session");
-  const stored = store.session;
-  if (requested) {
-    const hit = live.find((session) => session.id === requested);
-    if (hit) return hit.id;
-    const fallback = live[0] || null;
-    setBanner(
-      fallback
-        ? "la sesión pedida no está viva; abriendo otra"
-        : "la sesión pedida no está viva",
-      true,
-    );
-    return fallback ? fallback.id : null;
+function addTab(id) {
+  if (!id) return false;
+  if (tabs.includes(id)) {
+    activateTab(id);
+    return true;
   }
-  if (stored) {
-    const hit = live.find((session) => session.id === stored);
-    if (hit) return hit.id;
+  if (tabs.length >= MAX_TABS) {
+    setBanner("3 pestañas: cerrá una para verla", true);
+    return false;
   }
-  if (boot.session) {
-    const hit = live.find((session) => session.id === boot.session);
-    if (hit) return hit.id;
-  }
-  return live[0] ? live[0].id : null;
+  tabs.push(id);
+  activateTab(id);
+  return true;
+}
+
+function removeTab(id) {
+  tabs = tabs.filter((tab) => tab !== id);
+  const next = current === id ? tabs[tabs.length - 1] || null : current;
+  current = null;
+  activateTab(next);
+}
+
+function renderTabs() {
+  tabsList.textContent = "";
+  tabs.forEach((id) => {
+    const info = sessions.find((session) => session.id === id);
+    const name = info ? `${info.label} · ${info.id8}` : id.slice(0, 8);
+    const item = el("span", undefined, id === current ? "tab active" : "tab");
+    const open = el("button", info && info.alive ? name : `${name} · cerrada`, "tab-open");
+    open.type = "button";
+    open.setAttribute("aria-label", `abrir pestaña ${name}`);
+    open.addEventListener("click", () => activateTab(id));
+    item.appendChild(open);
+    const close = el("button", "×", "tab-close");
+    close.type = "button";
+    close.setAttribute("aria-label", `quitar pestaña ${name}`);
+    close.addEventListener("click", () => removeTab(id));
+    item.appendChild(close);
+    tabsList.appendChild(item);
+  });
+  newButton.disabled = !caps.start;
+  const active = sessions.find((session) => session.id === current);
+  closeButton.disabled = !caps.start || !active || !active.alive;
 }
 
 function renderSessions() {
@@ -187,7 +229,7 @@ function renderSessions() {
     if (session.needs_decision) marks.push("decidir");
     button.textContent = marks.join(" · ");
     button.setAttribute("aria-label", `abrir sesión ${session.id8 || session.id}`);
-    button.addEventListener("click", () => selectSession(session.id));
+    button.addEventListener("click", () => addTab(session.id));
     item.appendChild(button);
     sessionsEl.appendChild(item);
   });
@@ -196,10 +238,10 @@ function renderSessions() {
 async function loadState() {
   try {
     const data = await getJSON("/api/state");
-    // 0177: the list is live sessions; closed ones are not offered.
     sessions = flattenSessions(data).filter((session) => session.alive);
     sessionsEmpty.hidden = sessions.length > 0;
     renderSessions();
+    renderTabs();
     renderDiff();
     renderInbox(data);
     setStatus(data.daemon && data.daemon.ok === false ? "daemon no responde" : "");
@@ -207,6 +249,7 @@ async function loadState() {
     sessions = [];
     sessionsEmpty.hidden = false;
     renderSessions();
+    renderTabs();
     renderDiff();
     setStatus(error.message);
   }
@@ -217,6 +260,7 @@ async function loadBots() {
     const data = await getJSON("/api/bots");
     const bots = data.bots || [];
     botsEl.textContent = "";
+    newBots.textContent = "";
     botsEmpty.hidden = bots.length > 0;
     botsNote.hidden = caps.start;
     bots.forEach((bot) => {
@@ -229,6 +273,12 @@ async function loadBots() {
       button.addEventListener("click", () => startBot(bot.id, button));
       item.appendChild(button);
       botsEl.appendChild(item);
+
+      const entry = el("button", `bot: ${bot.name || bot.id}`);
+      entry.type = "button";
+      entry.disabled = !caps.start;
+      entry.addEventListener("click", () => createSession("bot", bot.id));
+      newBots.appendChild(entry);
     });
   } catch (error) {
     botsEl.textContent = "";
@@ -242,17 +292,54 @@ async function startBot(id, button) {
   if (!caps.start) return;
   button.disabled = true;
   try {
-    await getJSON(`/api/bots/${encodeURIComponent(id)}/start`, {
+    const data = await getJSON(`/api/bots/${encodeURIComponent(id)}/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
+    await loadState();
+    if (data.id) addTab(data.id);
     setBanner(`bot iniciado: ${id}`, false);
   } catch (error) {
     setBanner(`no se inició: ${error.message}`, true);
   }
   button.disabled = !caps.start;
-  window.setTimeout(poll, 600);
+}
+
+async function createSession(kind, botId) {
+  if (!caps.start) return;
+  newMenu.hidden = true;
+  try {
+    const body = kind === "bot" ? { kind, id: botId } : { kind };
+    const data = await getJSON("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    await loadState();
+    if (data.id) addTab(data.id);
+  } catch (error) {
+    setBanner(`no se creó: ${error.message}`, true);
+  }
+}
+
+async function closeActive() {
+  if (!caps.start || !current) return;
+  const info = sessions.find((session) => session.id === current);
+  const label = info ? info.label : current.slice(0, 8);
+  if (!window.confirm(`¿cerrar ${label}?`)) return;
+  try {
+    await getJSON(`/api/sessions/${encodeURIComponent(current)}/close`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (terminal) terminal.detach();
+    setBanner("sesión cerrada", false);
+  } catch (error) {
+    setBanner(`no se cerró: ${error.message}`, true);
+  }
+  await loadState();
 }
 
 function childList(item) {
@@ -328,9 +415,11 @@ function renderEntries(project, entries, list) {
 }
 
 async function openFile(project, path) {
+  fileContext = { root: project.root, path };
   fileTitle.textContent = path;
   fileLines.textContent = "";
   fileView.hidden = false;
+  fileCopy.textContent = "copiar ruta";
   try {
     const query = `project=${encodeURIComponent(project.id)}&path=${encodeURIComponent(path)}`;
     const data = await getJSON(`/api/file?${query}`);
@@ -349,6 +438,17 @@ async function openFile(project, path) {
     if (!lines.length) fileLines.appendChild(el("div", "(vacío)", "empty"));
   } catch (error) {
     fileLines.appendChild(el("div", error.message, "empty"));
+  }
+}
+
+async function copyPath() {
+  if (!fileContext) return;
+  const full = `${fileContext.root.replace(/[\\/]+$/, "")}/${fileContext.path}`;
+  try {
+    await navigator.clipboard.writeText(full);
+    fileCopy.textContent = "copiada";
+  } catch (_) {
+    fileCopy.textContent = "no se pudo copiar";
   }
 }
 
@@ -422,12 +522,14 @@ function setTab(tab) {
 
 async function poll() {
   await loadState();
-  const live = sessions.find((session) => session.alive);
-  if (current && !sessions.some((session) => session.id === current && session.alive)) {
-    setBanner("la sesión se cerró; abriendo la primera viva", true);
-    selectSession(live ? live.id : null);
-  } else if (!current && live) {
-    selectSession(live.id);
+  if (current) {
+    const info = sessions.find((session) => session.id === current);
+    if (!info || !info.alive) {
+      if (terminal && terminal.socket) {
+        terminal.detach();
+        setBanner("la sesión se cerró", true);
+      }
+    }
   }
   tick += 1;
   if (tick % 2 === 0) await loadEvidence();
@@ -437,11 +539,20 @@ function bind() {
   document.getElementById("file-close").addEventListener("click", () => {
     fileView.hidden = true;
   });
+  fileCopy.addEventListener("click", () => copyPath());
   fileView.addEventListener("click", (event) => {
     if (event.target === fileView) fileView.hidden = true;
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !fileView.hidden) fileView.hidden = true;
+    if (event.key === "Escape") {
+      if (!fileView.hidden) fileView.hidden = true;
+      else if (!newMenu.hidden) newMenu.hidden = true;
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (newMenu.hidden) return;
+    if (newMenu.contains(event.target) || event.target === newButton) return;
+    newMenu.hidden = true;
   });
   toggleRight.addEventListener("click", () => {
     if (window.matchMedia("(max-width: 720px)").matches) {
@@ -456,6 +567,12 @@ function bind() {
   document.querySelectorAll("#tabs button").forEach((button) => {
     button.addEventListener("click", () => setTab(button.dataset.tab));
   });
+  newButton.addEventListener("click", () => {
+    if (!caps.start) return;
+    newMenu.hidden = !newMenu.hidden;
+  });
+  newMenu.querySelector("[data-kind=shell]").addEventListener("click", () => createSession("shell"));
+  closeButton.addEventListener("click", () => closeActive());
 }
 
 async function init() {
@@ -467,25 +584,43 @@ async function init() {
   bind();
   await Promise.all([loadProjects(), loadBots(), loadEvidence()]);
   await loadState();
-  const chosen = chooseSession();
-  if (chosen) {
-    selectSession(chosen);
+  tabs = tabsFromStore();
+  const requested = params.get("session");
+  if (requested) {
+    if (tabs.includes(requested)) {
+      current = requested;
+    } else if (tabs.length < MAX_TABS) {
+      tabs.push(requested);
+      current = requested;
+    }
+  }
+  if (!current) {
+    current = tabs.includes(store.active) ? store.active : tabs[0] || null;
+  }
+  if (current) {
+    activateTab(current);
     if (store.project) {
       const project = projects.find((entry) => entry.id === store.project);
       if (project) {
-        const item = [...treeEl.querySelectorAll("li")].find((node) => {
-          const button = node.querySelector("button.dir");
-          return button && button.textContent === project.name;
-        });
-        const button = item && item.querySelector("button.dir");
+        const button = [...treeEl.querySelectorAll("button.dir")].find(
+          (node) => node.textContent === project.name,
+        );
         if (button) button.click();
       }
     }
   } else {
-    selectSession(null);
+    activateTab(null);
     termEmpty.hidden = false;
   }
   window.setInterval(poll, 5000);
+}
+
+/// Tabs from the store (migrated) or, on a first visit, the boot session.
+function tabsFromStore() {
+  const saved = store.tabs.filter((id) => typeof id === "string");
+  if (saved.length) return saved.slice(0, MAX_TABS);
+  if (boot.session) return [boot.session];
+  return [];
 }
 
 init();

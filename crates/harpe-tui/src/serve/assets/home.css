@@ -117,6 +117,78 @@ body {
   flex: 0 0 auto;
 }
 .term-head .status { color: var(--muted); }
+
+.session-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+  position: relative;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.tabs-list {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+  scrollbar-width: thin;
+}
+.tab {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  white-space: nowrap;
+}
+.tab.active { border-color: var(--accent); }
+.tab-open {
+  padding: 2px 6px;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font: inherit;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab.active .tab-open { color: var(--accent); }
+.tab-close {
+  padding: 0 5px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+}
+.tab-close:hover { color: var(--bad); }
+.tab-actions { display: flex; gap: 4px; flex: 0 0 auto; }
+.tab-actions button, .new-menu button {
+  padding: 2px 8px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.tab-actions button:disabled, .new-menu button:disabled { opacity: 0.45; }
+.new-menu {
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.new-menu[hidden] { display: none; }
+#new-bots { display: flex; flex-direction: column; gap: 4px; }
 #term { flex: 1 1 auto; min-height: 120px; padding: 4px; background: #000; }
 
 .modal {
@@ -147,6 +219,7 @@ body {
   border-bottom: 1px solid var(--line);
 }
 .modal-head h2 { margin: 0; font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; }
+.modal-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 .file-lines { overflow: auto; padding: 8px 0; }
 .file-lines .line { display: flex; gap: 12px; white-space: pre; }
 .file-lines .num {

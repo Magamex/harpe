@@ -3,8 +3,11 @@
 //! already expose. Nothing here writes: the page only reads APIs and, with
 //! `--allow-input`/`--allow-start`, drives the terminal and the bot start.
 
+use std::path::{Path, PathBuf};
+
 use harpe_server::session::SessionInfo;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::serve::ServeOptions;
 
@@ -104,6 +107,92 @@ pub fn page(caps: Capabilities, sessions: &[SessionInfo], requested: Option<&str
     PAGE.replace("__HOME_BOOT__", &boot)
 }
 
+/// What the page may ask to create. The body is closed: no command, no cwd, no
+/// argv ever comes from the web.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionKind {
+    Shell,
+    Bot(String),
+}
+
+impl SessionKind {
+    pub fn parse(value: &Value) -> Result<Self, String> {
+        let Some(object) = value.as_object() else {
+            return Err("el cuerpo no es un objeto".to_owned());
+        };
+        for key in object.keys() {
+            if key != "kind" && key != "id" {
+                return Err(format!("campo no permitido: {key}"));
+            }
+        }
+        match object.get("kind").and_then(Value::as_str) {
+            Some("shell") => {
+                if object.contains_key("id") {
+                    return Err("shell no lleva id".to_owned());
+                }
+                Ok(Self::Shell)
+            }
+            Some("bot") => match object.get("id").and_then(Value::as_str) {
+                Some(id) if !id.trim().is_empty() => Ok(Self::Bot(id.to_owned())),
+                _ => Err("bot sin id".to_owned()),
+            },
+            Some(other) => Err(format!("kind inválido: {other}")),
+            None => Err("falta kind".to_owned()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    NotFound,
+    Rejected(String),
+}
+
+/// Host shell: `cmd.exe /K` on Windows, `$SHELL` or `/bin/sh` elsewhere.
+pub fn shell_command() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec!["cmd.exe".to_owned(), "/K".to_owned()]
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "/bin/sh".to_owned());
+        vec![shell]
+    }
+}
+
+/// Resolves the argv (and optional cwd) for a declared kind. `shell` uses the
+/// host default; `bot` uses the declaration in `bots.json`, with the same
+/// checks as `POST /api/bots/<id>/start`.
+pub fn command_for(
+    kind: &SessionKind,
+    dir: &Path,
+    repo: &Path,
+) -> Result<(Vec<String>, Option<PathBuf>), CommandError> {
+    match kind {
+        SessionKind::Shell => Ok((shell_command(), None)),
+        SessionKind::Bot(id) => {
+            let config = crate::bots::BotsConfig::load(dir).map_err(CommandError::Rejected)?;
+            let bot = config.find(id).ok_or(CommandError::NotFound)?;
+            if let Some(reason) = config.context_error(dir, repo, bot) {
+                return Err(CommandError::Rejected(reason.to_owned()));
+            }
+            let cwd = config.cwd_for(bot, repo).map_err(CommandError::Rejected)?;
+            let mut command = bot.argv().map_err(CommandError::Rejected)?;
+            if bot.memory {
+                command = crate::memory::with_memory(command, Some(&dir.join("memory")), 10, 4_000)
+                    .map_err(|_| {
+                        CommandError::Rejected("no se pudo inyectar la memoria".to_owned())
+                    })?;
+            }
+            Ok((command, Some(cwd)))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +228,78 @@ mod tests {
             "limit_lines": 1000,
         }))
         .expect("session")
+    }
+
+    #[test]
+    fn session_kind_is_a_closed_body() {
+        assert_eq!(
+            SessionKind::parse(&json!({"kind": "shell"})),
+            Ok(SessionKind::Shell)
+        );
+        assert_eq!(
+            SessionKind::parse(&json!({"kind": "bot", "id": "reviewer"})),
+            Ok(SessionKind::Bot("reviewer".to_owned()))
+        );
+        for body in [
+            json!({"kind": "bot"}),
+            json!({"kind": "bot", "id": ""}),
+            json!({"kind": "shell", "command": "calc"}),
+            json!({"kind": "bot", "id": "a", "cwd": "x"}),
+            json!({"kind": "bot", "id": "a", "argv": []}),
+            json!({"kind": "shell", "id": "x"}),
+            json!({"kind": "nope"}),
+            json!({}),
+            json!([]),
+        ] {
+            assert!(SessionKind::parse(&body).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn command_for_resolves_shell_and_bot() {
+        let bucket = std::env::temp_dir().join(format!(
+            "harpe-home-command-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let harpe = bucket.join(".harpe");
+        std::fs::create_dir_all(&harpe).expect("temp");
+        std::fs::write(
+            harpe.join("bots.json"),
+            r#"{"schema":"harpe-bots/v1","bots":[
+                {"id":"b","name":"B","role":"tester","command":"opencode"}]}"#,
+        )
+        .expect("bots.json");
+
+        let (command, cwd) = command_for(&SessionKind::Shell, &harpe, &bucket).expect("shell");
+        assert_eq!(command, shell_command());
+        assert!(cwd.is_none());
+        #[cfg(windows)]
+        assert_eq!(command, vec!["cmd.exe".to_owned(), "/K".to_owned()]);
+        #[cfg(not(windows))]
+        assert_eq!(command.len(), 1);
+
+        let (command, cwd) =
+            command_for(&SessionKind::Bot("b".to_owned()), &harpe, &bucket).expect("bot");
+        assert_eq!(command, vec!["opencode".to_owned()]);
+        let cwd = cwd.expect("bot cwd");
+        assert!(cwd.is_dir());
+        assert_eq!(cwd.file_name(), bucket.file_name());
+
+        assert_eq!(
+            command_for(&SessionKind::Bot("missing".to_owned()), &harpe, &bucket),
+            Err(CommandError::NotFound)
+        );
+        // A broken declaration rejects every bot instead of guessing.
+        std::fs::write(harpe.join("bots.json"), "{ no soy json").expect("broken");
+        assert!(matches!(
+            command_for(&SessionKind::Bot("b".to_owned()), &harpe, &bucket),
+            Err(CommandError::Rejected(_))
+        ));
+        let _ = std::fs::remove_dir_all(&bucket);
     }
 
     #[test]

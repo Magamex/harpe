@@ -250,6 +250,41 @@ fn home_without_flags_is_read_only_and_bots_are_disabled() {
 }
 
 #[test]
+fn home_session_tabs_and_controls_follow_the_start_flag() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    // With the flag: one tab for the live session and both controls enabled.
+    let sandbox = Sandbox::start("tabs", true, &["--allow-start"]);
+    sandbox.open_session();
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#session-tabs .tab",
+        "--expect-selector",
+        "#new-session:not([disabled])",
+        "--expect-selector",
+        "#close-session:not([disabled])",
+    ]);
+    assert_ok(&output);
+
+    // Without it: the same tab strip, both session controls disabled.
+    let sandbox = Sandbox::start("tabs-off", true, &[]);
+    sandbox.open_session();
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#session-tabs .tab",
+        "--expect-selector",
+        "#new-session[disabled]",
+        "--expect-selector",
+        "#close-session[disabled]",
+    ]);
+    assert_ok(&output);
+}
+
+#[test]
 fn home_with_flags_attaches_the_terminal_and_enables_start() {
     let _guard = SERIAL
         .lock()

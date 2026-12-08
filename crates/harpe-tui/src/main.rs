@@ -119,7 +119,7 @@ enum Command {
         /// Allow `/config` to write the seven declared files; off by default.
         #[arg(long)]
         allow_write: bool,
-        /// Allow `/config` to start a declared bot; off by default.
+        /// Allow `/config` and `/home` to start and close sessions and bots; off by default.
         #[arg(long)]
         allow_start: bool,
         /// <id|id8|label>=<token>, repeatable; resolved on each attach.

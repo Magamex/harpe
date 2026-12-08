@@ -44,6 +44,17 @@
       </div>
     </section>
     <section id="center" class="pane center" aria-label="terminal">
+      <div id="session-tabs" class="session-tabs" aria-label="pestañas de sesión">
+        <div id="tabs-list" class="tabs-list"></div>
+        <div class="tab-actions">
+          <button id="new-session" type="button" title="nueva sesión">+</button>
+          <button id="close-session" type="button">cerrar</button>
+        </div>
+        <div id="new-menu" class="new-menu" hidden>
+          <button type="button" data-kind="shell">shell</button>
+          <div id="new-bots"></div>
+        </div>
+      </div>
       <div class="term-head">
         <span id="session-label">sin sesión</span>
         <span id="terminal-status" class="status" aria-live="polite"></span>
@@ -73,7 +84,10 @@
     <div class="modal-box">
       <div class="modal-head">
         <h2 id="file-title">archivo</h2>
-        <button id="file-close" type="button">cerrar</button>
+        <div class="modal-actions">
+          <button id="file-copy" type="button">copiar ruta</button>
+          <button id="file-close" type="button">cerrar</button>
+        </div>
       </div>
       <div id="file-lines" class="file-lines"></div>
     </div>

@@ -463,6 +463,14 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 - `--panel-token <id|id8|label>=<token>` permite adjuntar un panel delegado; el
   token se resuelve contra `session.list` en cada attach y nunca sale del
   proceso.
+- `--allow-start` habilita iniciar bots desde `/config` y, en `/home`, **crear y
+  cerrar** sesiones (shell del sistema o un bot declarado). Sin el flag esos
+  controles quedan deshabilitados y el POST responde 403.
+- `/home` es el cockpit: árbol de proyectos con visor, sesiones, bots y hasta
+  tres pestañas de terminal con una sola conexión viva (la oculta no reconecta;
+  el contenido vuelve por snapshot). Crear no acepta texto libre: el cuerpo es
+  `{kind:"shell"}` o `{kind:"bot", id}` y el servidor resuelve el comando; un
+  panel delegado se cierra con su `--panel-token`.
 
 Cada fila del panel tiene un enlace `abrir terminal`. La página `/terminal`
 usa xterm.js vendorizado, se conecta por WebSocket al PTY, reconecta con

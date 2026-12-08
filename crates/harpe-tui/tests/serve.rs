@@ -818,6 +818,80 @@ fn home_is_authenticated_with_a_strict_csp() {
 }
 
 #[test]
+fn sessions_are_created_and_closed_behind_the_start_flag() {
+    let mut harness = Harness::start("session-gate");
+    let origin = format!("http://127.0.0.1:{}", harness.port);
+    let headers = [
+        ("Authorization", "Bearer test-token"),
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, _, _) =
+        harness.request_with_body("POST", "/api/sessions", &headers, r#"{"kind":"shell"}"#);
+    assert_eq!(status, 403, "sin --allow-start");
+    let (status, _, _) =
+        harness.request_with_body("POST", "/api/sessions/nope/close", &headers, "{}");
+    assert_eq!(status, 403, "el gate va antes del 404");
+    harness.stop();
+
+    let mut harness = Harness::start_with("session-create", &["--allow-start"]);
+    let origin = format!("http://127.0.0.1:{}", harness.port);
+    let headers = [
+        ("Authorization", "Bearer test-token"),
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, _, body) =
+        harness.request_with_body("POST", "/api/sessions", &headers, r#"{"kind":"shell"}"#);
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let id = value["id"].as_str().expect("id").to_owned();
+
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let mut ids = Vec::new();
+    for workspace in value["workspaces"].as_array().expect("workspaces") {
+        for tab in workspace["tabs"].as_array().expect("tabs") {
+            for session in tab["sessions"].as_array().expect("sessions") {
+                ids.push(session["id"].as_str().unwrap_or_default().to_owned());
+            }
+        }
+    }
+    for session in value["loose"].as_array().expect("loose") {
+        ids.push(session["id"].as_str().unwrap_or_default().to_owned());
+    }
+    assert!(ids.contains(&id), "la sesión nueva aparece en /api/state");
+
+    for body in [
+        r#"{"kind":"shell","command":"calc"}"#,
+        r#"{"kind":"shell","cwd":"C:\\"}"#,
+        r#"{"kind":"nope"}"#,
+        r#"{"kind":"bot"}"#,
+    ] {
+        let (status, _, _) = harness.request_with_body("POST", "/api/sessions", &headers, body);
+        assert_eq!(status, 400, "{body}");
+    }
+    let (status, _, _) = harness.request_with_body(
+        "POST",
+        "/api/sessions",
+        &headers,
+        r#"{"kind":"bot","id":"nope"}"#,
+    );
+    assert_eq!(status, 404);
+
+    let close = format!("/api/sessions/{id}/close");
+    let (status, _, _) = harness.request_with_body("POST", &close, &headers, "{}");
+    assert_eq!(status, 200);
+    let (status, _, _) = harness.request_with_body("POST", &close, &headers, "{}");
+    assert_eq!(status, 404, "ya no está viva");
+    let (status, _, _) =
+        harness.request_with_body("POST", "/api/sessions/nope/close", &headers, "{}");
+    assert_eq!(status, 404);
+    harness.stop();
+}
+
+#[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
     let (status, body) = harness.get("/api/state", None);
