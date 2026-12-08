@@ -98,6 +98,14 @@ textarea {
 .bots li a { color: var(--accent); }
 .bots button { padding: 3px 8px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
 .bots button:disabled { opacity: 0.45; }
+.detect { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.detect h2 { margin: 0 0 6px; font-size: 0.95rem; }
+.detect ul { list-style: none; margin: 0; padding: 0; }
+.detect li { padding: 4px 0; }
+.detect .runtime { display: block; color: var(--muted); }
+.detect .model { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 2px 12px; }
+.detect button { padding: 3px 8px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+.detect button:disabled { opacity: 0.45; }
 .result.bad { color: var(--bad); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 

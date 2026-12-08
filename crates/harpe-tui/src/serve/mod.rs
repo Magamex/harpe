@@ -31,6 +31,8 @@ use harpe_server::session::SessionInfo;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::providers_detect;
+
 pub use state::State as WebState;
 
 /// Options of `harpe serve`.
@@ -74,6 +76,36 @@ pub(crate) struct App {
     pub(crate) panel_tokens: Vec<(String, String)>,
     pub(crate) ws: Mutex<ws::WsCounters>,
     pub(crate) caches: Mutex<crate::serve::state::Caches>,
+    pub(crate) detect: Arc<DetectCache>,
+}
+
+/// How long a detection result is served before probing again.
+const DETECT_TTL: Duration = Duration::from_secs(30);
+
+/// Read-only loopback detection cache for `/api/providers/detect`. The probe
+/// takes up to ~1 s per endpoint, so the result is kept for `DETECT_TTL` and
+/// the HTTP poll does not open sockets.
+pub(crate) struct DetectCache {
+    entry: tokio::sync::Mutex<Option<(Instant, providers_detect::Report)>>,
+}
+
+impl DetectCache {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            entry: tokio::sync::Mutex::new(None),
+        })
+    }
+
+    async fn get(&self) -> Option<providers_detect::Report> {
+        let guard = self.entry.lock().await;
+        guard
+            .as_ref()
+            .and_then(|(at, report)| (at.elapsed() < DETECT_TTL).then(|| report.clone()))
+    }
+
+    async fn store(&self, report: &providers_detect::Report) {
+        *self.entry.lock().await = Some((Instant::now(), report.clone()));
+    }
 }
 
 /// Constant-time byte comparison used for every token check.
@@ -441,6 +473,47 @@ async fn bots_list(State(app): State<Arc<App>>) -> Response {
     json(StatusCode::OK, &bots::listing(&app.dir, &repo))
 }
 
+/// `GET /api/providers/detect`: cached loopback detection, read-only. Only
+/// GET is routed; a POST or PUT is refused by the guard with 405.
+async fn api_providers_detect(State(app): State<Arc<App>>) -> Response {
+    if let Some(report) = app.detect.get().await {
+        return json(StatusCode::OK, &report);
+    }
+    let dir = app.dir.clone();
+    // The probe opens sockets and waits up to 1 s per endpoint: it runs off the
+    // async worker and the finished report is cached for `DETECT_TTL`.
+    let probed = tokio::task::spawn_blocking(move || providers_detect::detect(&dir)).await;
+    match probed {
+        Ok(Ok(report)) => {
+            app.detect.store(&report).await;
+            json(StatusCode::OK, &report)
+        }
+        Ok(Err(reason)) => json(StatusCode::OK, &detect_error(&reason)),
+        Err(_) => json(
+            StatusCode::OK,
+            &detect_error("la detección no se pudo ejecutar"),
+        ),
+    }
+}
+
+/// Body for a failed probe: same schema, empty list and a bounded error, so the
+/// panel can show it instead of a 500.
+fn detect_error(reason: &str) -> serde_json::Value {
+    let mut text: String = reason
+        .chars()
+        .take(providers_detect::MAX_ERROR_CHARS)
+        .collect();
+    if reason.chars().count() > providers_detect::MAX_ERROR_CHARS {
+        text.pop();
+        text.push('…');
+    }
+    serde_json::json!({
+        "schema": providers_detect::SCHEMA,
+        "runtimes": [],
+        "error": text,
+    })
+}
+
 async fn bot_start(
     State(app): State<Arc<App>>,
     axum::extract::Path(id): axum::extract::Path<String>,
@@ -559,6 +632,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/browser", get(browser::api))
         .route("/evidence/browser/{name}", get(browser::evidence_file))
         .route("/api/config/{name}", get(config_get).put(config_put))
+        .route("/api/providers/detect", get(api_providers_detect))
         .route("/api/bots", get(bots_list))
         .route("/api/bots/{id}/start", post(bot_start))
         .route("/vendor/xterm.js", get(vendor_xterm_js))
@@ -633,6 +707,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         panel_tokens: ws::parse_panel_tokens(&options.panel_tokens)?,
         ws: Mutex::new(ws::WsCounters::default()),
         caches: Mutex::new(crate::serve::state::Caches::default()),
+        detect: DetectCache::new(),
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");
     {
@@ -714,5 +789,47 @@ mod tests {
             let parts = opener("http://x").expect("windows opener");
             assert_eq!(parts.first().map(String::as_str), Some("cmd"));
         }
+    }
+
+    #[tokio::test]
+    async fn detect_cache_reuses_a_fresh_report_and_expires() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = DetectCache::new();
+        let calls = AtomicUsize::new(0);
+        let probe = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            providers_detect::Report {
+                schema: providers_detect::SCHEMA,
+                runtimes: Vec::new(),
+            }
+        };
+        let first = match cache.get().await {
+            Some(report) => report,
+            None => {
+                let report = probe();
+                cache.store(&report).await;
+                report
+            }
+        };
+        let second = match cache.get().await {
+            Some(report) => report,
+            None => {
+                let report = probe();
+                cache.store(&report).await;
+                report
+            }
+        };
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "la caché no sondeó dos veces"
+        );
+        assert_eq!(first, second);
+
+        // Older than the TTL: the next request probes again.
+        *cache.entry.lock().await =
+            Some((Instant::now() - DETECT_TTL - Duration::from_secs(1), first));
+        assert!(cache.get().await.is_none());
     }
 }

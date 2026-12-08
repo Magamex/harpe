@@ -265,6 +265,44 @@ fn state_is_json_with_the_real_daemon() {
 }
 
 #[test]
+fn providers_detect_is_read_only_and_needs_the_token() {
+    let mut harness = Harness::start("detect");
+    let (status, _) = harness.get("/api/providers/detect", None);
+    assert_eq!(status, 401);
+
+    let (status, body) = harness.get("/api/providers/detect", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["schema"], "harpe-providers-detect/v1");
+    assert!(value["runtimes"].is_array());
+    // A failed probe is 200 with the error, never a 500.
+    if let Some(error) = value.get("error") {
+        assert!(error.is_string());
+        assert!(value["runtimes"].as_array().expect("array").is_empty());
+    }
+
+    let (status, _, _) = harness.request(
+        "POST",
+        "/api/providers/detect",
+        &[("Authorization", "Bearer test-token")],
+    );
+    assert_eq!(status, 405, "la ruta sólo lee");
+
+    let (status, html) = harness.get("/config", Some("test-token"));
+    assert_eq!(status, 200);
+    let html = String::from_utf8_lossy(&html);
+    assert!(html.contains("detect-panel"), "{html}");
+    assert!(html.contains("modelos locales detectados"), "{html}");
+
+    let (status, js) = harness.get("/config.js", Some("test-token"));
+    assert_eq!(status, 200);
+    let js = String::from_utf8_lossy(&js);
+    assert!(js.contains("/api/providers/detect"), "{js}");
+    assert!(js.contains("composeProvider"), "{js}");
+    harness.stop();
+}
+
+#[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
     let (status, body) = harness.get("/api/state", None);
@@ -350,6 +388,8 @@ fn the_project_is_not_modified_by_reading() {
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert!(value["loose"].is_array());
     let (status, _) = harness.get("/", Some("test-token"));
+    assert_eq!(status, 200);
+    let (status, _) = harness.get("/api/providers/detect", Some("test-token"));
     assert_eq!(status, 200);
     assert_eq!(
         digest(&harness.dir.path),

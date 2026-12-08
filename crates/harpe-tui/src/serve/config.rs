@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::commands::Doc;
-use crate::providers::Providers;
+use crate::providers::{Providers, SCHEMA_V2};
 
 pub const ALLOWED: [&str; 7] = [
     "profile",
@@ -303,6 +303,43 @@ pub const PAGE: &str = include_str!("assets/config.html");
 pub const CSS: &str = include_str!("assets/config.css");
 pub const JS: &str = include_str!("assets/config.js");
 
+/// Contract of the `/config` provider composer, mirrored by `composeProvider`
+/// in `config.js`: the document is kept as-is (panels, roles, extra keys) and
+/// only `default` or `roles.<role>` is set; unparsable text (or a non-object)
+/// falls back to the v2 template. Pretty JSON with a trailing newline, ready
+/// for the textarea.
+pub fn compose_provider(raw: &str, role: &str, kind: &str, model: &str, endpoint: &str) -> String {
+    let template = || {
+        serde_json::json!({
+            "schema": SCHEMA_V2,
+            "default": null,
+            "panels": {},
+            "roles": {},
+        })
+    };
+    let mut value: Value = serde_json::from_str(raw)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(template);
+    let entry = serde_json::json!({ "kind": kind, "model": model, "endpoint": endpoint });
+    let object = value.as_object_mut().expect("checked object");
+    if role == "default" {
+        object.insert("default".to_owned(), entry);
+    } else {
+        let roles = object
+            .entry("roles")
+            .or_insert_with(|| serde_json::json!({}));
+        if !roles.is_object() {
+            *roles = serde_json::json!({});
+        }
+        roles
+            .as_object_mut()
+            .expect("checked object")
+            .insert(role.to_owned(), entry);
+    }
+    format!("{}\n", serde_json::to_string_pretty(&value).expect("json"))
+}
+
 /// Page with the flags baked into data attributes (no inline script).
 pub fn page(allow_write: bool, allow_start: bool) -> String {
     PAGE.replace(
@@ -455,5 +492,48 @@ mod tests {
         let body = "x".repeat(MAX_BODY + 1);
         assert_eq!(write(&root, "profile", &body).unwrap_err().status, 413);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn provider_composer_keeps_the_document_and_sets_the_role() {
+        let raw = r#"{
+            "schema": "harpe-providers/v2",
+            "default": {"kind": "vllm", "model": "v", "endpoint": "127.0.0.1:9000"},
+            "panels": {"x": {"kind": "ollama", "model": "p", "endpoint": "127.0.0.1:11434"}},
+            "roles": {"reviewer": {"kind": "llama.cpp", "model": "r", "endpoint": "127.0.0.1:8080"}}
+        }"#;
+        let out = compose_provider(raw, "reviewer", "ollama", "m", "127.0.0.1:11434");
+        let value: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(value["schema"], "harpe-providers/v2");
+        assert_eq!(value["default"]["model"], "v");
+        assert_eq!(value["panels"]["x"]["model"], "p");
+        assert_eq!(value["roles"]["reviewer"]["kind"], "ollama");
+        assert_eq!(value["roles"]["reviewer"]["model"], "m");
+        assert_eq!(value["roles"]["reviewer"]["endpoint"], "127.0.0.1:11434");
+        assert!(validate_text("providers", &out).is_ok(), "{out}");
+
+        let out = compose_provider(raw, "default", "llamacpp", "d", "127.0.0.1:8080");
+        let value: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(value["default"]["kind"], "llamacpp");
+        assert_eq!(value["default"]["model"], "d");
+        assert_eq!(value["roles"]["reviewer"]["model"], "r");
+        assert!(validate_text("providers", &out).is_ok(), "{out}");
+    }
+
+    #[test]
+    fn provider_composer_falls_back_to_the_v2_template() {
+        let entry = compose_provider("no soy json", "worker", "ollama", "w", "127.0.0.1:11434");
+        let value: Value = serde_json::from_str(&entry).expect("JSON");
+        assert_eq!(value["schema"], "harpe-providers/v2");
+        assert_eq!(value["default"], Value::Null);
+        assert_eq!(value["panels"], serde_json::json!({}));
+        assert_eq!(value["roles"]["worker"]["model"], "w");
+        assert!(validate_text("providers", &entry).is_ok(), "{entry}");
+
+        // An array is not a provider document either.
+        let entry = compose_provider("[1,2]", "default", "ollama", "a", "127.0.0.1:11434");
+        let value: Value = serde_json::from_str(&entry).expect("JSON");
+        assert_eq!(value["schema"], "harpe-providers/v2");
+        assert_eq!(value["default"]["model"], "a");
     }
 }

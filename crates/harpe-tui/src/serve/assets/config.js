@@ -16,6 +16,10 @@ const note = document.getElementById("note");
 const botsPanel = document.getElementById("bots-panel");
 const botsList = document.getElementById("bots-list");
 const botsResult = document.getElementById("bots-result");
+const detectPanel = document.getElementById("detect-panel");
+const detectList = document.getElementById("detect-list");
+const detectResult = document.getElementById("detect-result");
+const detectNote = document.getElementById("detect-note");
 
 const TEMPLATES = {
   profile: { schema: "harpe-profile/v1", project: "equilibrado", panels: {} },
@@ -157,6 +161,110 @@ async function startBot(id, button) {
   }
 }
 
+function providerTemplate() {
+  return { schema: "harpe-providers/v2", default: null, panels: {}, roles: {} };
+}
+
+// Mirrors compose_provider in serve/config.rs: keep the document and set
+// `default` or `roles.<role>`; an unparsable textarea starts from the template.
+function composeProvider(text, role, entry) {
+  let doc = null;
+  try {
+    doc = JSON.parse(text);
+  } catch (_) {
+    doc = null;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) doc = providerTemplate();
+  if (!doc.roles || typeof doc.roles !== "object" || Array.isArray(doc.roles)) doc.roles = {};
+  if (!doc.panels || typeof doc.panels !== "object" || Array.isArray(doc.panels)) doc.panels = {};
+  const value = { kind: entry.runtime, model: entry.model, endpoint: entry.endpoint };
+  if (role === "default") {
+    doc.default = value;
+  } else {
+    doc.roles[role] = value;
+  }
+  return doc;
+}
+
+function applyProvider(role, entry) {
+  if (!allowWrite) return;
+  content.value = JSON.stringify(composeProvider(content.value, role, entry), null, 2) + "\n";
+  updateWorkflowNote(content.value);
+  setDirty(true);
+  setResult(`revisá y guardá: ${role} = ${entry.model}`);
+}
+
+function setDetectResult(text, bad) {
+  detectResult.textContent = text || "";
+  detectResult.classList.toggle("bad", Boolean(bad));
+}
+
+function detectButton(label, role, entry) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.disabled = !allowWrite;
+  button.setAttribute("aria-label", `usar ${entry.model} como ${role}`);
+  button.addEventListener("click", () => applyProvider(role, entry));
+  return button;
+}
+
+function renderDetect(data, error) {
+  detectList.textContent = "";
+  if (error) {
+    setDetectResult(error, true);
+    return;
+  }
+  const runtimes = (data.runtimes || []).filter((item) => item.reachable);
+  if (!runtimes.length) {
+    setDetectResult("sin runtimes locales");
+    return;
+  }
+  runtimes.forEach((runtime) => {
+    const item = document.createElement("li");
+    const head = document.createElement("span");
+    head.className = "runtime";
+    const models = runtime.models || [];
+    head.textContent = `${runtime.runtime} ${runtime.endpoint} · ${models.length} modelo${models.length === 1 ? "" : "s"}`;
+    item.appendChild(head);
+    models.forEach((model) => {
+      const row = document.createElement("div");
+      row.className = "model";
+      const name = document.createElement("span");
+      name.textContent = model;
+      row.appendChild(name);
+      ["default", "worker", "reviewer"].forEach((role) => {
+        const entry = { runtime: runtime.runtime, model, endpoint: runtime.endpoint };
+        row.appendChild(detectButton(role, role, entry));
+      });
+      item.appendChild(row);
+    });
+    detectList.appendChild(item);
+  });
+  setDetectResult("");
+}
+
+async function loadDetect() {
+  detectNote.hidden = allowWrite;
+  detectList.textContent = "";
+  setDetectResult("detectando…");
+  try {
+    const response = await fetch("/api/providers/detect", { credentials: "same-origin" });
+    if (response.status === 401) {
+      renderDetect({}, "sin token: abrí la URL impresa");
+      return;
+    }
+    if (!response.ok) {
+      renderDetect({}, `no se pudo detectar: ${response.status}`);
+      return;
+    }
+    const data = await response.json();
+    renderDetect(data, data.error || "");
+  } catch (_) {
+    renderDetect({}, "no se pudo leer /api/providers/detect");
+  }
+}
+
 function renderNav() {
   nav.textContent = "";
   NAMES.forEach((name) => {
@@ -194,6 +302,7 @@ async function select(name) {
   if (!confirmDiscard()) return;
   current = name;
   botsPanel.hidden = name !== "bots";
+  detectPanel.hidden = name !== "providers";
   loading = true;
   title.textContent = `${name}.json`;
   status.textContent = "";
@@ -218,6 +327,7 @@ async function select(name) {
     updateWorkflowNote(content.value);
     botsPanel.hidden = current !== "bots";
     if (current === "bots") loadBots();
+    if (current === "providers") loadDetect();
     status.textContent = !data.exists ? "no existe" : data.valid ? "válido" : "inválido";
     status.classList.toggle("bad", data.exists && !data.valid);
     templateButton.disabled = data.exists;
