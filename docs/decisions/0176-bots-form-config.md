@@ -1,7 +1,7 @@
 # 0176 - Crear y editar bots desde `/config` (0.12)
 
 Fecha: 2026-12-08
-Estado: **decidida**; en implementación para 0.12.0
+Estado: **implementada** (0.12.0)
 
 ## Contexto
 

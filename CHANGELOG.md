@@ -5,6 +5,31 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.12.0] - 2026-12-08
+
+### Añadido
+
+- **Crear y editar bots desde `/config` (0176).** El panel de bots suma un
+  formulario guiado (`id`, `name`, `role`, `command`, `cwd`, `provider`,
+  `memory`) que compone o actualiza `bots.json` en el editor existente:
+  conserva los demás bots, comprueba id único y topes, y marca el editor como
+  sucio sin tocar el archivo. «editar» carga un bot en el formulario y «quitar»
+  lo saca del editor. El guardado sigue por el `PUT /api/config/bots` de
+  siempre, con validación, guard y backup.
+- **Un solo validador.** `POST /api/config/<name>/validate` (de sólo lectura,
+  con token y Origin, cuerpo acotado a 64 KiB) corre el mismo
+  `validate_text` del guardado. El formulario valida contra él antes de tocar
+  el editor: si el documento no es válido, muestra el motivo (sin repetir
+  valores) y deja el textarea intacto.
+- Sin `--allow-write`, el formulario y sus botones quedan deshabilitados.
+
+### Corregido
+
+- El compositor del formulario de bots ya no puede insertar un documento que el
+  servidor rechazaría (antes, con el formulario vacío, insertaba un bot con
+  `id`/`name`/`command` vacíos).
+- El rol documentado es `tester` (el schema nunca aceptó `browser-tester`).
+
 ## [0.11.0] - 2026-12-07
 
 ### Añadido
