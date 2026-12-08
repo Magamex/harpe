@@ -371,8 +371,8 @@ fn kill_tree(child: &mut Child) {
 fn page_ws(port: u16) -> Result<String, String> {
     // Chrome publishes DevToolsActivePort slightly before its HTTP endpoint
     // answers; retry briefly instead of failing the whole check on a half-open
-    // connection.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // connection. CI runners can take a few seconds under load.
+    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match page_ws_once(port) {
             Ok(ws) => return Ok(ws),

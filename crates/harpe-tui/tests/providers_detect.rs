@@ -442,6 +442,12 @@ fn snapshot(root: &std::path::Path) -> Vec<(String, u64)> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            // Git's background maintenance creates and removes its own lock
+            // files; this check is about the project files the command could
+            // write, not about `.git` churn.
+            if path.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
             let rel = path
                 .strip_prefix(base)
                 .unwrap_or(&path)
