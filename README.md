@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.10.0` (2026-12-07), **publicada**: el instalador per-user y el
+Versión `v0.11.0` (2026-12-07), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.10.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.11.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.10.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.11.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.10.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.10.0](https://github.com/Magamex/harpe/releases/tag/v0.10.0).
+`harpe-v0.11.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.11.0](https://github.com/Magamex/harpe/releases/tag/v0.11.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.10.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.11.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.10.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.11.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.10.0 · última 0.11.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.11.0 · última 0.12.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -101,6 +101,19 @@ La detección corre en segundo plano, así que `K` no se bloquea. En `/config`,
 al editar `providers`, el panel *modelos locales detectados* lista los runtimes
 y modelos y ofrece botones default/worker/reviewer que completan el JSON (sin
 escribirlo): revisá y guardá con el botón existente; requiere `--allow-write`.
+
+### Proyectos, árbol y visor
+
+`harpe serve --project <ruta>` (repetible) suma proyectos a la corrida; también
+se incluyen el proyecto de `--dir` y los de las sesiones vivas. Abrí
+`/projects` para ver el árbol de cada proyecto y un visor de archivos de sólo
+lectura con números de línea:
+
+- `.git` y sus alias de Windows (`.GIT`, `.git.`) no se listan ni se abren;
+  symlinks y `..` se rechazan.
+- Máximo 500 entradas por directorio y 256 KiB por archivo; los binarios se
+  avisan sin mostrar contenido.
+- No edita, no crea y no borra archivos.
 
 En una terminal, iniciar el daemon; en otra, crear una sesión y adjuntar:
 

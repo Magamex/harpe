@@ -180,6 +180,22 @@ fn short_id(root: &Path) -> String {
     format!("{:012x}", hash & 0x0000_ffff_ffff_ffff)
 }
 
+/// Windows ignores trailing dots/spaces and case, so `.GIT`, `.git.` and
+/// `.git..` all resolve to `.git`. The comparison is lexical first; the
+/// canonical check in `resolve`/`listing` covers 8.3 aliases too.
+fn is_git_component(name: &str) -> bool {
+    name.trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".git")
+}
+
+/// Canonical `.git` of the project, when it exists: belt and braces for any
+/// name Windows resolves to that same directory (`GIT~1`, `.git.`, `.GIT`).
+fn git_root(project: &Project) -> Option<PathBuf> {
+    fs::canonicalize(project.root.join(".git"))
+        .ok()
+        .map(share_path)
+}
+
 /// Lists one directory of the project: directories first, then by name.
 pub fn listing(project: &Project, rel: &str) -> Result<Listing, Problem> {
     let path = resolve(project, rel)?;
@@ -187,11 +203,12 @@ pub fn listing(project: &Project, rel: &str) -> Result<Listing, Problem> {
     if !meta.is_dir() {
         return Err(Problem::not_found("no es un directorio"));
     }
+    let git = git_root(project);
     let mut entries = Vec::new();
     let read = fs::read_dir(&path).map_err(|_| Problem::not_found("no se pudo leer"))?;
     for item in read.flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
-        if name == ".git" {
+        if is_git_component(&name) {
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(item.path()) else {
@@ -199,6 +216,19 @@ pub fn listing(project: &Project, rel: &str) -> Result<Listing, Problem> {
         };
         if meta.file_type().is_symlink() {
             continue;
+        }
+        // A short-name alias (`GIT~1`) does not match the name rule: compare
+        // the canonical directory with the canonical `.git`.
+        if meta.is_dir() {
+            if let Some(git) = &git {
+                let Ok(canonical) = fs::canonicalize(item.path()) else {
+                    continue;
+                };
+                let canonical = share_path(canonical);
+                if canonical == *git || canonical.starts_with(git) {
+                    continue;
+                }
+            }
         }
         entries.push(Entry {
             path: join_rel(rel, &name),
@@ -296,7 +326,7 @@ fn resolve(project: &Project, rel: &str) -> Result<PathBuf, Problem> {
         if part.contains(':') {
             return Err(Problem::forbidden("componente de ruta inválido"));
         }
-        if part == ".git" {
+        if is_git_component(part) {
             return Err(Problem::forbidden("`.git` no se expone"));
         }
         parts.push(part);
@@ -314,6 +344,13 @@ fn resolve(project: &Project, rel: &str) -> Result<PathBuf, Problem> {
     let canonical = share_path(canonical);
     if !canonical.starts_with(&project.root) {
         return Err(Problem::forbidden("la ruta sale del proyecto"));
+    }
+    // Belt and braces: any alias that resolves inside the canonical `.git`
+    // (`GIT~1`, a case variant) is refused even if its name looks harmless.
+    if let Some(git) = git_root(project) {
+        if canonical.starts_with(&git) {
+            return Err(Problem::forbidden("`.git` no se expone"));
+        }
     }
     Ok(canonical)
 }
@@ -351,6 +388,18 @@ mod tests {
             name: "test".to_owned(),
             root: share_path(fs::canonicalize(root).expect("canonical")),
             sources: vec!["project".to_owned()],
+        }
+    }
+
+    #[test]
+    fn git_names_are_recognized_through_windows_aliases() {
+        for name in [
+            ".git", ".GIT", ".git.", ".git..", ".git ", ".GIT.", ".git...", ".git .",
+        ] {
+            assert!(is_git_component(name), "{name}");
+        }
+        for name in [".github", ".gitfoo", "git", "..git", ".gitx", "", "git."] {
+            assert!(!is_git_component(name), "{name}");
         }
     }
 

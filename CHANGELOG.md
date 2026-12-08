@@ -5,6 +5,20 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.11.0] - 2026-12-07
+
+### Añadido
+
+- **Proyectos, árbol y visor (0175).** `harpe serve --project <ruta>` (repetible)
+  suma proyectos a la corrida (también el de `--dir` y los de sesiones vivas).
+  API de sólo lectura: `GET /api/projects`, `/api/files` (árbol acotado a 500
+  entradas, `.git` oculto, symlinks saltados) y `/api/file` (texto ≤256 KiB,
+  binarios detectados). La página `/projects` muestra árbol y visor con números
+  de línea, sin escritura.
+- **Seguridad del visor:** `.git` se oculta y rechaza también por sus alias de
+  Windows (`.GIT`, `.git.`, `GIT~1`), comparando el nombre normalizado y el path
+  canónico contra la raíz canónica de `.git`.
+
 ## [0.10.0] - 2026-12-07
 
 ### Añadido

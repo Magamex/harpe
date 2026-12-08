@@ -3,21 +3,21 @@
 Recorrido corto para pasar de un repo recién clonado a delegar un trabajo real
 desde el mux. Son ocho pasos; los cinco primeros son el camino mínimo.
 
-Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.10.0`
+Harpe está en MVP fase 1 y **no es apto para producción**. La versión `0.11.0`
 incorpora un instalador per-user para Windows y mantiene el zip portable; los
 artefactos y su `.sha256` están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.10.0); verificalos con
+[release](https://github.com/Magamex/harpe/releases/tag/v0.11.0); verificalos con
 `Get-FileHash`. Compilar desde el código sigue siendo el camino verificado.
 
 ### Instalador per-user (recomendado)
 
-`harpe-v0.10.0-windows-x86_64-setup.exe` no pide administrador: instala en
+`harpe-v0.11.0-windows-x86_64-setup.exe` no pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos. Windows puede mostrar SmartScreen porque no está
 firmado; el checksum protege la integridad, no la autenticidad.
 
-El zip `harpe-v0.10.0-windows-x86_64.zip` sigue siendo la vía portable: descomprimí
+El zip `harpe-v0.11.0-windows-x86_64.zip` sigue siendo la vía portable: descomprimí
 y ejecutá `harpe.exe`; para el PATH manual, agregá la carpeta al PATH del usuario.
 
 ## 1. Antes de empezar
@@ -140,6 +140,10 @@ harpe keys --view mux
   sólo lectura.
 - `.harpe/providers.json` declara proveedor/modelo/endpoint por panel; `e` y `K`
   lo muestran como `declarado` y no se llama al endpoint.
+- `harpe serve --project <ruta>` (repetible) y `/projects`: árbol de cada
+  proyecto y visor de archivos read-only con números de línea; `.git` y sus
+  alias no se exponen, symlinks/`..` se rechazan, 500 entradas y 256 KiB por
+  archivo. No escribe.
 - `harpe providers detect` (CLI, sin daemon) lista Ollama/LM Studio/llama.cpp en
   loopback y sus modelos; sólo lectura, sin ejecutar prompts. `--json` emite
   `harpe-providers-detect/v1`. En `K`, una línea `local: …` muestra los

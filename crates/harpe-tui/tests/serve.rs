@@ -544,6 +544,62 @@ fn file_viewer_reads_text_and_refuses_binary_and_big_files() {
 }
 
 #[test]
+fn git_aliases_are_hidden_and_refused() {
+    let mut harness = Harness::start("git-alias");
+    let root = harness.dir.path.clone();
+    // On Windows `.GIT` and `.git.` resolve to the same directory as `.git`;
+    // on Unix they are distinct names, and the lexical rule still hides both.
+    fs::create_dir_all(root.join(".GIT")).expect(".GIT");
+    fs::write(root.join(".GIT/config"), "[core]\n").expect("config");
+    fs::create_dir_all(root.join(".git.")).expect(".git.");
+    fs::write(root.join(".git./config"), "[core]\n").expect("config alias");
+    fs::write(root.join("README.md"), "hola\n").expect("readme");
+    let id = project_id(&harness);
+
+    let (status, body) = harness.get(
+        &format!("/api/files?project={id}&path="),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let names: Vec<&str> = value["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("name"))
+        .collect();
+    for name in &names {
+        let trimmed = name.trim_end_matches(['.', ' ']);
+        assert!(
+            !trimmed.eq_ignore_ascii_case(".git"),
+            "alias de .git listado: {names:?}"
+        );
+    }
+    assert!(names.contains(&"README.md"), "{names:?}");
+
+    for path in [".git/config", ".GIT/config", ".git./config", ".GIT"] {
+        let (status, _) = harness.get(
+            &format!("/api/file?project={id}&path={path}"),
+            Some("test-token"),
+        );
+        assert_eq!(status, 403, "{path}");
+    }
+    for path in [".GIT", ".git.", ".git"] {
+        let (status, _) = harness.get(
+            &format!("/api/files?project={id}&path={path}"),
+            Some("test-token"),
+        );
+        assert_eq!(status, 403, "{path}");
+    }
+    let (status, _) = harness.get(
+        &format!("/api/file?project={id}&path=README.md"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    harness.stop();
+}
+
+#[test]
 fn projects_page_has_the_tree_and_viewer_without_write_controls() {
     let mut harness = Harness::start("projects-page");
     let (status, html) = harness.get("/projects", Some("test-token"));
