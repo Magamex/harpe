@@ -376,6 +376,9 @@ struct DetectCache {
     report: Option<providers_detect::Report>,
     started: Option<Instant>,
     running: bool,
+    /// Bumped whenever a finished probe changes the cache, so the open `K`
+    /// overlay can refresh its `local:` lines without another `r`.
+    revision: u64,
 }
 
 type DetectHandle = Arc<Mutex<DetectCache>>;
@@ -388,7 +391,26 @@ fn new_detect_cache() -> DetectHandle {
         report: None,
         started: None,
         running: false,
+        revision: 0,
     }))
+}
+
+/// Stores a finished probe and bumps the revision. A failed probe keeps the
+/// previous report (and still wakes the overlay); without a previous report it
+/// leaves the cache untouched.
+fn store_report(state: &mut DetectCache, report: Option<providers_detect::Report>) -> bool {
+    match report {
+        Some(report) => {
+            state.report = Some(report);
+            state.revision += 1;
+            true
+        }
+        None if state.report.is_some() => {
+            state.revision += 1;
+            true
+        }
+        None => false,
+    }
 }
 
 /// Whether a probe is worth starting: nothing cached, older than `DETECT_TTL`
@@ -425,38 +447,34 @@ fn refresh_detect(cache: &DetectHandle, dir: &Path) {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // An invalid providers.json keeps the last good report instead of
         // blanking the panel; `r` retries on demand.
-        if let Some(report) = report {
-            state.report = Some(report);
-        }
+        store_report(&mut state, report);
         state.started = Some(Instant::now());
         state.running = false;
     });
 }
 
-/// `local:` lines for `K`: cached report or the waiting notice, never a probe.
-fn detect_lines(cache: &DetectHandle, width: usize) -> Vec<String> {
-    let report = {
-        let state = cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.report.clone()
-    };
-    match report {
-        Some(report) => providers_detect::capability_lines(&report, width),
+/// Cached `local:` lines plus the revision they belong to, read under one short
+/// lock. Never probes: the overlay only renders what the worker stored.
+fn detect_view(cache: &DetectHandle, width: usize) -> (u64, Vec<String>) {
+    let state = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lines = match &state.report {
+        Some(report) => providers_detect::capability_lines(report, width),
         None => vec!["local: detectando…".to_owned()],
-    }
+    };
+    (state.revision, lines)
 }
 
 /// Re-read one panel's capabilities. `r` calls this again so the modes come
-/// from the attached pane, never from a stale copy.
-#[allow(clippy::too_many_arguments)]
+/// from the attached pane, never from a stale copy. Returns the declaration
+/// lines only; the caller appends the `local:` block from the detection cache.
 fn capabilities_snapshot(
     tree: &Workspaces,
     infos: &HashMap<String, SessionInfo>,
     tokens: &Tokens,
     panes: &[Pane],
     providers: &Result<Providers, String>,
-    detect: &DetectHandle,
     id: &str,
     width: usize,
 ) -> (
@@ -466,9 +484,7 @@ fn capabilities_snapshot(
     Vec<String>,
     Option<String>,
 ) {
-    let mut declaration =
-        capabilities::declaration_lines(&providers::status_of(providers, id), width);
-    declaration.extend(detect_lines(detect, width));
+    let declaration = capabilities::declaration_lines(&providers::status_of(providers, id), width);
     let fallback_label: String = id.chars().take(8).collect();
     let Some(index) = tree.tab().state.panes.iter().position(|meta| meta.id == id) else {
         return (
@@ -1388,8 +1404,32 @@ struct CapabilitiesUi {
     label: String,
     header: String,
     rows: Vec<CapabilityRow>,
+    /// Declaration plus `local:` lines, ready to draw.
     declaration: Vec<String>,
+    /// Declaration without `local:` lines; the overlay rebuilds from here.
+    base: Vec<String>,
+    /// Width the lines were built for.
+    width: usize,
+    /// Last detection revision drawn; a newer one refreshes without `r`.
+    seen_revision: u64,
     notice: Option<String>,
+}
+
+impl CapabilitiesUi {
+    /// Rebuilds the `local:` lines when the background probe stored a new
+    /// report. One short lock, no I/O and no join: the render never waits.
+    /// Returns whether the drawn lines changed.
+    fn refresh_detection(&mut self, cache: &DetectHandle) -> bool {
+        let (revision, local) = detect_view(cache, self.width);
+        if revision == self.seen_revision {
+            return false;
+        }
+        let mut declaration = self.base.clone();
+        declaration.extend(local);
+        self.declaration = declaration;
+        self.seen_revision = revision;
+        true
+    }
 }
 
 /// Lines visible at once in the output filter; independent of the terminal
@@ -3261,26 +3301,25 @@ pub async fn run_mux(
                                     // `r` also re-probes if the result is older
                                     // than 30 s; the call never blocks.
                                     refresh_detect(&detect_cache, &profile_dir);
-                                    let (label, header, rows, declaration, notice) =
-                                        capabilities_snapshot(
-                                            &tree,
-                                            &infos,
-                                            tokens,
-                                            &panes,
-                                            &providers,
-                                            &detect_cache,
-                                            id,
-                                            width,
-                                        );
+                                    let (label, header, rows, base, notice) = capabilities_snapshot(
+                                        &tree, &infos, tokens, &panes, &providers, id, width,
+                                    );
+                                    let (revision, local) = detect_view(&detect_cache, width);
+                                    let mut declaration = base.clone();
+                                    declaration.extend(local);
                                     ui.label = label;
                                     ui.header = header;
                                     ui.rows = rows;
                                     ui.declaration = declaration;
+                                    ui.base = base;
+                                    ui.width = width;
+                                    ui.seen_revision = revision;
                                     ui.notice = notice;
                                 }
                                 None => {
                                     ui.rows.clear();
                                     ui.declaration.clear();
+                                    ui.base.clear();
                                     ui.header.clear();
                                     ui.notice = Some("sin panel".to_owned());
                                 }
@@ -6097,7 +6136,7 @@ pub async fn run_mux(
                                 .get(focused)
                                 .map(|meta| meta.id.clone());
                             let width = usize::from(cols.min(64).saturating_sub(2));
-                            let (label, header, rows, declaration, notice) = match id.as_deref() {
+                            let (label, header, rows, base, notice) = match id.as_deref() {
                                 None => (
                                     "sin panel".to_owned(),
                                     String::new(),
@@ -6106,22 +6145,21 @@ pub async fn run_mux(
                                     Some("sin panel".to_owned()),
                                 ),
                                 Some(id) => capabilities_snapshot(
-                                    &tree,
-                                    &infos,
-                                    tokens,
-                                    &panes,
-                                    &providers,
-                                    &detect_cache,
-                                    id,
-                                    width,
+                                    &tree, &infos, tokens, &panes, &providers, id, width,
                                 ),
                             };
+                            let (seen_revision, local) = detect_view(&detect_cache, width);
+                            let mut declaration = base.clone();
+                            declaration.extend(local);
                             capabilities_ui = Some(CapabilitiesUi {
                                 id,
                                 label,
                                 header,
                                 rows,
                                 declaration,
+                                base,
+                                width,
+                                seen_revision,
                                 notice,
                             });
                             continue;
@@ -8728,6 +8766,11 @@ pub async fn run_mux(
                     }
                 }
 
+                // The probe finishes in its own thread: pick the new lines up
+                // here so `K` updates without a second `r`.
+                if let Some(ui) = capabilities_ui.as_mut() {
+                    ui.refresh_detection(&detect_cache);
+                }
                 if let Some(ui) = &capabilities_ui {
                     let count = if ui.notice.is_some() {
                         1
@@ -9869,13 +9912,13 @@ mod tests {
         let tree = Workspaces::from_specs(vec![parse_tab_spec("repo/tab1:aaa", 1).unwrap()])
             .expect("tree");
         let providers: Result<Providers, String> = Err("json".to_owned());
-        let (label, header, rows, declaration, notice) = capabilities_snapshot(
+        let cache = new_detect_cache();
+        let (label, header, rows, base, notice) = capabilities_snapshot(
             &tree,
             &HashMap::new(),
             &Tokens::new(),
             &[],
             &providers,
-            &new_detect_cache(),
             "aaa",
             62,
         );
@@ -9883,13 +9926,10 @@ mod tests {
         assert_eq!(header, "sin panel");
         assert!(notice.is_none());
         assert!(rows.is_empty());
-        assert_eq!(
-            declaration,
-            vec![
-                "proveedor inválido: json".to_owned(),
-                "local: detectando…".to_owned()
-            ]
-        );
+        assert_eq!(base, vec!["proveedor inválido: json".to_owned()]);
+        let (revision, local) = detect_view(&cache, 62);
+        assert_eq!(revision, 0);
+        assert_eq!(local, vec!["local: detectando…".to_owned()]);
     }
 
     #[test]
@@ -9900,35 +9940,112 @@ mod tests {
         let cache = new_detect_cache();
         {
             let mut state = cache.lock().expect("cache");
-            state.report = Some(providers_detect::Report {
-                schema: providers_detect::SCHEMA,
-                runtimes: vec![providers_detect::RuntimeReport {
-                    runtime: "ollama".to_owned(),
-                    endpoint: "127.0.0.1:11434".to_owned(),
-                    reachable: true,
-                    models: vec!["llama3.1:8b".to_owned(), "qwen2.5:7b".to_owned()],
-                    error: None,
-                }],
-            });
+            store_report(
+                &mut state,
+                Some(providers_detect::Report {
+                    schema: providers_detect::SCHEMA,
+                    runtimes: vec![providers_detect::RuntimeReport {
+                        runtime: "ollama".to_owned(),
+                        endpoint: "127.0.0.1:11434".to_owned(),
+                        reachable: true,
+                        models: vec!["llama3.1:8b".to_owned(), "qwen2.5:7b".to_owned()],
+                        error: None,
+                    }],
+                }),
+            );
             state.started = Some(Instant::now());
         }
-        let (_, _, _, declaration, _) = capabilities_snapshot(
+        let (_, _, _, base, _) = capabilities_snapshot(
             &tree,
             &HashMap::new(),
             &Tokens::new(),
             &[],
             &providers,
-            &cache,
             "aaa",
             62,
         );
+        assert_eq!(base, vec!["proveedor: sin declarar".to_owned()]);
+        let (revision, local) = detect_view(&cache, 62);
+        assert_eq!(revision, 1);
         assert_eq!(
-            declaration,
+            local,
+            vec!["local: ollama 127.0.0.1:11434 · 2 modelos".to_owned()]
+        );
+    }
+
+    #[test]
+    fn capabilities_overlay_refreshes_when_the_probe_finishes() {
+        let cache = new_detect_cache();
+        let mut ui = CapabilitiesUi {
+            id: None,
+            label: String::new(),
+            header: String::new(),
+            rows: Vec::new(),
+            declaration: vec![
+                "proveedor: sin declarar".to_owned(),
+                "local: detectando…".to_owned(),
+            ],
+            base: vec!["proveedor: sin declarar".to_owned()],
+            width: 62,
+            seen_revision: 0,
+            notice: None,
+        };
+        assert!(!ui.refresh_detection(&cache), "no hay revisión nueva");
+        {
+            let mut state = cache.lock().expect("cache");
+            store_report(
+                &mut state,
+                Some(providers_detect::Report {
+                    schema: providers_detect::SCHEMA,
+                    runtimes: Vec::new(),
+                }),
+            );
+            state.started = Some(Instant::now());
+        }
+        assert!(
+            ui.refresh_detection(&cache),
+            "la revisión nueva despierta K"
+        );
+        assert_eq!(
+            ui.declaration,
             vec![
                 "proveedor: sin declarar".to_owned(),
-                "local: ollama 127.0.0.1:11434 · 2 modelos".to_owned()
+                "local: sin runtimes".to_owned()
             ]
         );
+        assert_eq!(ui.seen_revision, 1);
+        let drawn = ui.declaration.clone();
+        assert!(
+            !ui.refresh_detection(&cache),
+            "la misma revisión no redibuja"
+        );
+        assert_eq!(ui.declaration, drawn);
+    }
+
+    #[test]
+    fn store_report_bumps_the_revision() {
+        let mut state = DetectCache {
+            report: None,
+            started: None,
+            running: false,
+            revision: 0,
+        };
+        assert!(!store_report(&mut state, None), "error sin reporte previo");
+        assert_eq!(state.revision, 0);
+        let report = || providers_detect::Report {
+            schema: providers_detect::SCHEMA,
+            runtimes: Vec::new(),
+        };
+        assert!(store_report(&mut state, Some(report())));
+        assert_eq!(state.revision, 1);
+        assert!(store_report(&mut state, Some(report())));
+        assert_eq!(state.revision, 2);
+        assert!(
+            store_report(&mut state, None),
+            "un error con reporte previo también avisa"
+        );
+        assert_eq!(state.revision, 3);
+        assert!(state.report.is_some(), "conserva el último reporte bueno");
     }
 
     #[test]
@@ -9937,6 +10054,7 @@ mod tests {
             report: None,
             started: None,
             running: false,
+            revision: 0,
         };
         assert!(detect_due(&state), "sin reporte");
         state.running = true;
