@@ -50,6 +50,8 @@ fn session(id: &str, state: &str, alive: bool) -> SessionInfo {
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 
@@ -266,6 +268,7 @@ fn view(id: &str, state_name: &str, flow: Option<Flow>) -> Session {
         id: id.to_owned(),
         id8: id.chars().take(8).collect(),
         label: id.to_owned(),
+        title: None,
         alive: true,
         project: None,
         state: state_name.to_owned(),
@@ -519,6 +522,110 @@ fn the_task_link_map_uses_only_what_routing_knows() {
         .collect();
     let links = crate::serve::tasks::link_map(&many);
     assert_eq!(links["t2"].len(), crate::serve::tasks::MAX_LINKS);
+}
+
+#[test]
+fn the_project_survives_a_restarted_serve_by_cwd() {
+    let root = TempDir::new("attrib-cwd");
+    let project = crate::serve::projects::Project {
+        id: "bbbb".to_owned(),
+        name: "B".to_owned(),
+        root: root.path.clone(),
+        sources: vec!["project".to_owned()],
+    };
+    // No created map: this is a second `serve` over the same daemon.
+    let attribution = Attribution::new(HashMap::new(), std::slice::from_ref(&project));
+    let mut info = session("s1", "Working", true);
+    info.cwd = Some(root.path.clone());
+    assert_eq!(attribution.project_for(&info), Some("bbbb".to_owned()));
+
+    info.cwd = Some(root.path.join("no-existe"));
+    assert_eq!(attribution.project_for(&info), None, "cwd inexistente");
+    info.cwd = Some(std::path::PathBuf::from("."));
+    assert_eq!(attribution.project_for(&info), None, "cwd relativo");
+}
+
+#[test]
+fn nested_roots_pick_the_most_specific() {
+    let base = TempDir::new("attrib-base");
+    let repo = base.path.join("repo");
+    let nested = repo.join("sub");
+    let repo2 = base.path.join("repo2");
+    std::fs::create_dir_all(&nested).expect("nested");
+    std::fs::create_dir_all(&repo2).expect("repo2");
+    let outside = TempDir::new("attrib-outside");
+    let projects = vec![
+        crate::serve::projects::Project {
+            id: "repo".to_owned(),
+            name: "repo".to_owned(),
+            root: repo.clone(),
+            sources: vec!["project".to_owned()],
+        },
+        crate::serve::projects::Project {
+            id: "sub".to_owned(),
+            name: "sub".to_owned(),
+            root: nested.clone(),
+            sources: vec!["project".to_owned()],
+        },
+        crate::serve::projects::Project {
+            id: "repo2".to_owned(),
+            name: "repo2".to_owned(),
+            root: repo2.clone(),
+            sources: vec!["project".to_owned()],
+        },
+    ];
+    let attribution = Attribution::new(HashMap::new(), &projects);
+    let mut info = session("s1", "Working", true);
+
+    info.cwd = Some(nested.clone());
+    assert_eq!(attribution.project_for(&info), Some("sub".to_owned()));
+    info.cwd = Some(repo.clone());
+    assert_eq!(attribution.project_for(&info), Some("repo".to_owned()));
+    info.cwd = Some(repo2.clone());
+    assert_eq!(
+        attribution.project_for(&info),
+        Some("repo2".to_owned()),
+        "repo2 no cae en repo"
+    );
+    info.cwd = Some(outside.path.clone());
+    assert_eq!(attribution.project_for(&info), None, "fuera de todo root");
+    assert_eq!(
+        attribution.project_for(&session("s2", "Working", true)),
+        None,
+        "sin cwd ni repo"
+    );
+}
+
+#[test]
+fn a_delegated_panel_falls_back_to_its_repo() {
+    let root = TempDir::new("attrib-repo");
+    let worktree = TempDir::new("attrib-wt");
+    let project = crate::serve::projects::Project {
+        id: "aaaa".to_owned(),
+        name: "A".to_owned(),
+        root: root.path.clone(),
+        sources: vec!["project".to_owned()],
+    };
+    let attribution = Attribution::new(HashMap::new(), std::slice::from_ref(&project));
+    let mut info = session("d1", "Working", true);
+    info.cwd = Some(worktree.path.clone());
+    info.repo = Some(root.path.clone());
+    assert_eq!(attribution.project_for(&info), Some("aaaa".to_owned()));
+}
+
+#[test]
+fn the_view_carries_a_clean_title() {
+    assert_eq!(
+        safe_title(Some("  shell \u{1b}[31m ·  repo  ")),
+        Some("shell [31m · repo".to_owned())
+    );
+    assert_eq!(safe_title(Some("   ")), None);
+    assert_eq!(safe_title(None), None);
+    let long = "x".repeat(80);
+    assert_eq!(
+        safe_title(Some(&long)).map(|title| title.chars().count()),
+        Some(48)
+    );
 }
 
 #[test]

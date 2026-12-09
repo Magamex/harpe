@@ -825,8 +825,9 @@ async fn api_session_create(State(app): State<Arc<App>>, http: Request) -> Respo
     };
     let repo = config::project_root(&app.dir);
     let project = kind.project().map(str::to_owned);
-    let cwd = std::env::current_dir().unwrap_or_else(|_| repo.clone());
-    let (command, cwd) = match home::command_for(&kind, &app.dir, &repo, &cwd, &app.projects) {
+    let server_cwd = std::env::current_dir().unwrap_or_else(|_| repo.clone());
+    let (command, cwd) = match home::command_for(&kind, &app.dir, &repo, &server_cwd, &app.projects)
+    {
         Ok(pair) => pair,
         Err(home::CommandError::NotFound) => {
             return json(
@@ -841,6 +842,10 @@ async fn api_session_create(State(app): State<Arc<App>>, http: Request) -> Respo
             )
         }
     };
+    // The name is derived here, from the kind and the resolved directory; the
+    // body never carries text. The response echoes the daemon's copy so an
+    // older daemon (which drops it) keeps the page consistent.
+    let title = home::title_for(&kind, &app.projects, cwd.as_deref().unwrap_or(&server_cwd));
     let mut params = serde_json::json!({
         "command": command,
         "cols": 120,
@@ -849,23 +854,32 @@ async fn api_session_create(State(app): State<Arc<App>>, http: Request) -> Respo
     if let Some(cwd) = cwd {
         params["cwd"] = serde_json::json!(cwd.to_string_lossy());
     }
+    if let Some(title) = &title {
+        params["title"] = serde_json::json!(title);
+    }
     let attempt = async {
         let mut client = Client::open_retry(&app.pipe, 3).await?;
         let response = client.request(request("session.create", params)).await?;
         let info: SessionInfo = serde_json::from_value(response)?;
-        anyhow::Ok(info.id)
+        anyhow::Ok(info)
     };
     match tokio::time::timeout(std::time::Duration::from_secs(5), attempt).await {
-        Ok(Ok(id)) => {
+        Ok(Ok(info)) => {
             if let Some(project) = &project {
                 app.created
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(id.clone(), project.clone());
+                    .insert(info.id.clone(), project.clone());
             }
+            // `title` is the daemon's copy: with an older daemon it is `null`,
+            // exactly like the next `/api/state`.
             json(
                 StatusCode::OK,
-                &serde_json::json!({ "id": id, "project": project }),
+                &serde_json::json!({
+                    "id": info.id,
+                    "project": project,
+                    "title": info.title,
+                }),
             )
         }
         Ok(Err(error)) => json(

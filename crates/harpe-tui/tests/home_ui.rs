@@ -133,6 +133,21 @@ impl Sandbox {
             .expect("new session");
     }
 
+    /// A session created straight on the daemon with its own cwd: the CLI path,
+    /// no title.
+    fn open_session_at(&self, cwd: &std::path::Path) {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        runtime
+            .block_on(harpe_server::client::new(
+                &self.pipe,
+                &shell(),
+                None,
+                None,
+                Some(cwd),
+            ))
+            .expect("new session");
+    }
+
     fn git(&self, args: &[&str]) {
         let output = Command::new("git")
             .args(args)
@@ -774,24 +789,57 @@ fn home_menu_offers_a_shell_in_each_project() {
     }));
     assert_eq!(status, 200, "{value}");
     assert_eq!(value["project"], b_id);
-    let output = sandbox.check(&["--wait-text", "proyecto: b"]);
+    assert_eq!(value["title"], "shell · b");
+    let output = sandbox.check(&["--wait-text", "proyecto: b", "--expect-text", "shell · b"]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);
 }
 
-/// A session created outside the page is honestly labelled `sin proyecto`.
+/// A session created by the CLI in the project root is now attributed by its
+/// `cwd`; one outside every project stays `sin proyecto` and shows the command
+/// as its name.
 #[test]
-fn home_labels_a_session_created_outside_as_sin_proyecto() {
+fn home_cli_sessions_are_attributed_by_their_cwd() {
     let _guard = SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if skip_without_browser() {
         return;
     }
-    let sandbox = Sandbox::start("unlabelled", true, &["--allow-start"]);
+    let sandbox = Sandbox::start("cli-cwd", true, &[]);
+    // In the project root: the `dir` project.
     sandbox.open_session();
-    let output = sandbox.check(&["--wait-text", "sin proyecto"]);
+    let outside = std::env::temp_dir().join(format!(
+        "harpe-home-outside-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&outside).expect("outside");
+    sandbox.open_session_at(&outside);
+    // With no title, the row falls back to the label derived from the command.
+    let state = sandbox.http("/api/state");
+    let label = state["loose"]
+        .as_array()
+        .expect("loose")
+        .iter()
+        .find(|session| session["project"].is_null())
+        .and_then(|session| session["label"].as_str())
+        .expect("outside label")
+        .to_owned();
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "proyecto: harpe-home-ui-",
+        "--expect-text",
+        "sin proyecto",
+        "--expect-text",
+        label.as_str(),
+    ]);
     assert_ok(&output);
+    let _ = fs::remove_dir_all(&outside);
 }
 
 /// The tasks section counts open and closed tasks and jumps to the linked one.

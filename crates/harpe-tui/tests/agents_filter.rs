@@ -33,6 +33,8 @@ fn info(id: &str, command: &[&str], state: &str) -> SessionInfo {
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 

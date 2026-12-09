@@ -171,7 +171,14 @@ function activateTab(id) {
   current = id && tabs.includes(id) ? id : null;
   const info = sessions.find((session) => session.id === current);
   const alive = Boolean(info && info.alive);
-  sessionLabel.textContent = info ? `${info.label} · ${info.id8}` : "sin sesión";
+  sessionLabel.textContent = info
+    ? [
+        sessionName(info),
+        ...(info.label && info.label !== sessionName(info) ? [info.label] : []),
+        projectLabel(info),
+        info.id8,
+      ].join(" · ")
+    : "sin sesión";
   termEmpty.hidden = Boolean(current);
   if (current && alive) {
     ensureTerminal().setSession(current);
@@ -213,8 +220,10 @@ function renderTabs() {
   tabsList.textContent = "";
   tabs.forEach((id) => {
     const info = sessions.find((session) => session.id === id);
-    const base = info ? `${info.label} · ${info.id8}` : id.slice(0, 8);
-    const name = info ? `${base} · ${projectLabel(info)}` : base;
+    const fallback = id.slice(0, 8);
+    const name = info
+      ? `${sessionName(info)} · ${info.id8} · ${projectLabel(info)}`
+      : fallback;
     const item = el("span", undefined, id === current ? "tab active" : "tab");
     const open = el("button", info && info.alive ? name : `${name} · cerrada`, "tab-open");
     open.type = "button";
@@ -241,7 +250,7 @@ function renderSessions() {
     const button = el("button", undefined, session.id === current ? "active" : "");
     button.type = "button";
     const marks = [];
-    marks.push(session.label || session.id8 || session.id);
+    marks.push(sessionName(session));
     marks.push(session.state || "?");
     marks.push(projectLabel(session));
     if (session.needs_decision) marks.push("decidir");
@@ -391,6 +400,13 @@ function projectLabel(session) {
   return session.project
     ? `proyecto: ${projectName(session.project)}`
     : "sin proyecto";
+}
+
+/// Name shown to a person: the daemon's title when present, else the label the
+/// page already derived from the command. Never `null` on screen.
+function sessionName(info) {
+  if (!info) return "?";
+  return info.title || info.label || info.id8 || info.id;
 }
 
 /// One `shell en <project>` per creable project, the active one first. With no

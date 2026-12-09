@@ -199,6 +199,64 @@ pub fn resolve_project(id: Option<&str>, projects: &[Project]) -> ProjectChoice 
     }
 }
 
+/// Longest session name the server accepts, in characters.
+pub const MAX_TITLE_CHARS: usize = 48;
+
+/// Server-derived name: `shell · <project>`, `shell · <folder>` or `bot <id>`.
+/// The browser never sends a title; a name is text for a person, so control
+/// characters are dropped, spaces collapsed and the result bounded.
+pub fn title_for(kind: &SessionKind, projects: &[Project], cwd: &Path) -> Option<String> {
+    let folder = || {
+        cwd.file_name()
+            .and_then(|name| name.to_str())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
+    let raw = match kind {
+        SessionKind::Shell { project: Some(id) } => {
+            let name = projects
+                .iter()
+                .find(|project| &project.id == id)
+                .map(|project| project.name.clone())
+                .or_else(folder);
+            match name {
+                Some(name) => format!("shell · {name}"),
+                None => "shell".to_owned(),
+            }
+        }
+        SessionKind::Shell { project: None } => match folder() {
+            Some(name) => format!("shell · {name}"),
+            None => "shell".to_owned(),
+        },
+        SessionKind::Bot(id) => format!("bot {id}"),
+    };
+    normalize_title(&raw)
+}
+
+/// One pass of the name rules: no control characters, single spaces, trimmed
+/// and bounded. An empty result is no name at all.
+pub fn normalize_title(raw: &str) -> Option<String> {
+    let without_controls: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let collapsed = without_controls
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let bounded: String = collapsed.chars().take(MAX_TITLE_CHARS).collect();
+    let trimmed = bounded.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandError {
     NotFound,
@@ -323,6 +381,7 @@ mod tests {
             json!({"kind": "bot", "id": "a", "project": "abc"}),
             json!({"kind": "shell", "project": ""}),
             json!({"kind": "shell", "project": 7}),
+            json!({"kind": "shell", "title": "nombre libre"}),
             json!({"kind": "shell", "command": "calc"}),
             json!({"kind": "bot", "id": "a", "cwd": "x"}),
             json!({"kind": "bot", "id": "a", "argv": []}),
@@ -373,6 +432,73 @@ mod tests {
             resolve_project(Some(".."), &projects),
             ProjectChoice::Unknown("..".to_owned())
         );
+    }
+
+    #[test]
+    fn titles_come_from_the_kind_and_the_project() {
+        let mut projects = vec![
+            project("aaaa", "C:/repoA", &["project"]),
+            project("bbbb", "C:/repoB", &["dir"]),
+        ];
+        projects[0].name = "repoA".to_owned();
+        projects[1].name = "repoB".to_owned();
+        let cwd = std::path::Path::new("C:/repoB");
+        assert_eq!(
+            title_for(
+                &SessionKind::Shell {
+                    project: Some("bbbb".to_owned())
+                },
+                &projects,
+                cwd
+            ),
+            Some("shell · repoB".to_owned())
+        );
+        assert_eq!(
+            title_for(&SessionKind::Shell { project: None }, &projects, cwd),
+            Some("shell · repoB".to_owned())
+        );
+        assert_eq!(
+            title_for(
+                &SessionKind::Shell { project: None },
+                &projects,
+                std::path::Path::new("")
+            ),
+            Some("shell".to_owned()),
+            "sin carpeta queda el nombre base"
+        );
+        assert_eq!(
+            title_for(&SessionKind::Bot("reviewer".to_owned()), &projects, cwd),
+            Some("bot reviewer".to_owned())
+        );
+        // The name is the project's name, never its id or its path.
+        let title = title_for(
+            &SessionKind::Shell {
+                project: Some("aaaa".to_owned()),
+            },
+            &projects,
+            cwd,
+        )
+        .expect("title");
+        assert!(title.contains("repoA"), "{title}");
+        assert!(!title.contains("aaaa"), "{title}");
+        assert!(!title.contains("C:/"), "{title}");
+    }
+
+    #[test]
+    fn titles_are_normalized_once() {
+        assert_eq!(
+            normalize_title("  shell   ·\t repoB \n"),
+            Some("shell · repoB".to_owned())
+        );
+        assert_eq!(
+            normalize_title("shell\u{1b}[31m"),
+            Some("shell [31m".to_owned())
+        );
+        let long = format!("shell · {}", "x".repeat(80));
+        let title = normalize_title(&long).expect("title");
+        assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(normalize_title("   "), None);
+        assert_eq!(normalize_title("\u{7}\u{1b}"), None);
     }
 
     #[test]

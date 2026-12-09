@@ -202,6 +202,8 @@ mod tests {
             delegated,
             worktree: delegated.then(|| std::path::PathBuf::from("C:/repo-fan1")),
             repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
+            cwd: None,
+            title: None,
         }
     }
 

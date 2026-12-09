@@ -68,6 +68,8 @@ pub struct Session {
     pub id: String,
     pub id8: String,
     pub label: String,
+    /// Server-derived name; `None` with an older daemon or for delegates.
+    pub title: Option<String>,
     pub alive: bool,
     /// Project id when this run knows it: the map of what the page created, or
     /// the `repo` of a delegated panel. `None` means "no data", never a guess.
@@ -206,6 +208,12 @@ pub(crate) fn safe_label(info: &SessionInfo) -> String {
     } else {
         clean
     }
+}
+
+/// The name shown to a person: the daemon's `title` when it is sane, cleaned
+/// again here because it ends in a browser. `None` means "use the label".
+pub fn safe_title(raw: Option<&str>) -> Option<String> {
+    crate::serve::home::normalize_title(raw?)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -462,15 +470,35 @@ impl Attribution {
         Self { created, projects }
     }
 
+    /// Who owns a session: what this run created (older daemons and removed
+    /// roots), then the daemon's `cwd`, then a delegated panel's `repo`.
+    /// Only the project id leaves this module; the path never reaches the page.
     pub fn project_for(&self, info: &SessionInfo) -> Option<String> {
         if let Some(project) = self.created.get(&info.id) {
             return Some(project.clone());
         }
+        if let Some(cwd) = info.cwd.as_deref() {
+            // A relative cwd was resolved by the daemon against its own
+            // directory; canonicalizing it here would be guessing.
+            if cwd.is_absolute() {
+                if let Some(project) = self.containing(cwd) {
+                    return Some(project);
+                }
+            }
+        }
         let repo = info.repo.as_deref()?;
-        let canonical = std::fs::canonicalize(repo).ok()?;
+        self.containing(repo)
+    }
+
+    /// The most specific project root that contains `path`, by components:
+    /// `C:\repo\sub` wins over `C:\repo`, and `C:\repo2` is not inside
+    /// `C:\repo`.
+    fn containing(&self, path: &Path) -> Option<String> {
+        let canonical = std::fs::canonicalize(path).ok()?;
         self.projects
             .iter()
-            .find(|(root, _)| root == &canonical)
+            .filter(|(root, _)| canonical.starts_with(root))
+            .max_by_key(|(root, _)| root.components().count())
             .map(|(_, id)| id.clone())
     }
 }
@@ -565,6 +593,7 @@ pub fn build_with_attribution(
             id: info.id.clone(),
             id8: info.id.chars().take(8).collect(),
             label: safe_label(info),
+            title: safe_title(info.title.as_deref()),
             alive: info.alive,
             project: attribution.project_for(info),
             state: info.state.clone(),

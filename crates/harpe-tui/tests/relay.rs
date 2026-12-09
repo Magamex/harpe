@@ -95,6 +95,8 @@ fn info(root: &Path, delegated: bool) -> SessionInfo {
         delegated,
         worktree: delegated.then(|| root.to_path_buf()),
         repo: Some(root.to_path_buf()),
+        cwd: None,
+        title: None,
     }
 }
 

@@ -34,6 +34,8 @@ fn info(id: &str, command: &[&str], state: &str, needs_decision: bool) -> Sessio
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 

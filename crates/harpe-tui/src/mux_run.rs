@@ -5468,6 +5468,8 @@ pub async fn run_mux(
                                                 delegated: true,
                                                 worktree: Some(sibling.worktree.clone()),
                                                 repo: Some(repo.clone()),
+                                                cwd: None,
+                                                title: None,
                                             },
                                         );
                                         states.insert(id.clone(), "Unknown".to_owned());
@@ -9850,6 +9852,8 @@ mod tests {
             delegated,
             worktree: delegated.then(|| PathBuf::from("C:/repo-harpe-t1")),
             repo: delegated.then(|| PathBuf::from("C:/repo")),
+            cwd: None,
+            title: None,
         }
     }
 

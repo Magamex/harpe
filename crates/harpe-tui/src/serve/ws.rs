@@ -509,6 +509,8 @@ mod tests {
             delegated,
             worktree: None,
             repo: None,
+            cwd: None,
+            title: None,
         }
     }
 

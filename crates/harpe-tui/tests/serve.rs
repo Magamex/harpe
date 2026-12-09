@@ -125,6 +125,12 @@ impl Harness {
     }
 
     fn open_session(&self) {
+        self.open_session_at(&self.dir.path);
+    }
+
+    /// A session created straight on the daemon (the CLI path), with its own
+    /// cwd and no title.
+    fn open_session_at(&self, cwd: &Path) {
         #[cfg(windows)]
         let command = vec![
             "cmd.exe".to_owned(),
@@ -143,7 +149,7 @@ impl Harness {
                 &command,
                 None,
                 None,
-                Some(&self.dir.path),
+                Some(cwd),
             ))
             .expect("new session");
     }
@@ -1418,8 +1424,9 @@ fn a_shell_opens_in_a_declared_project_and_the_state_labels_it() {
 
     let mut harness =
         Harness::start_with("project", &["--allow-start", "--project", &project_b_arg]);
-    // A session created outside the page: no attribution, honestly null.
-    harness.open_session();
+    // A session created outside every project: no attribution, honestly null.
+    let elsewhere = TempDir::new("project-elsewhere");
+    harness.open_session_at(&elsewhere.path);
     let outside = harness.session_id();
     let id = harness.project_id("project");
     let (status, value) = harness.post_session(&serde_json::json!({
@@ -1441,6 +1448,46 @@ fn a_shell_opens_in_a_declared_project_and_the_state_labels_it() {
         .iter()
         .find(|session| session["id"] == outside)
         .expect("outside session");
+    assert!(other["project"].is_null(), "{other}");
+    harness.stop();
+}
+
+#[test]
+fn a_created_shell_carries_its_title_and_the_others_do_not() {
+    let bucket = TempDir::new("title-roots");
+    let project_b = bucket.path.join("b");
+    fs::create_dir_all(&project_b).expect("project");
+    let project_b_arg = project_b.to_string_lossy().to_string();
+
+    let mut harness = Harness::start_with("title", &["--allow-start", "--project", &project_b_arg]);
+    // Created directly on the daemon, outside every declared project: no title
+    // and no project.
+    let outside_dir = TempDir::new("title-outside");
+    harness.open_session_at(&outside_dir.path);
+    let outside = harness.session_id();
+    let id = harness.project_id("project");
+    let (status, value) = harness.post_session(&serde_json::json!({
+        "kind": "shell",
+        "project": id,
+    }));
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["project"], id);
+    assert_eq!(value["title"], "shell · b");
+    let created = value["id"].as_str().expect("id").to_owned();
+
+    let state = harness.state();
+    let sessions = state["loose"].as_array().expect("loose");
+    let mine = sessions
+        .iter()
+        .find(|session| session["id"] == created)
+        .expect("created session");
+    assert_eq!(mine["title"], "shell · b");
+    assert_eq!(mine["project"], id);
+    let other = sessions
+        .iter()
+        .find(|session| session["id"] == outside)
+        .expect("outside session");
+    assert!(other["title"].is_null(), "{other}");
     assert!(other["project"].is_null(), "{other}");
     harness.stop();
 }

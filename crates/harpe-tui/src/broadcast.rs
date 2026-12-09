@@ -89,6 +89,8 @@ mod tests {
             delegated,
             worktree: worktree.map(std::path::PathBuf::from),
             repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
+            cwd: None,
+            title: None,
         }
     }
 

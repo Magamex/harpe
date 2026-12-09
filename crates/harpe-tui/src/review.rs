@@ -270,6 +270,8 @@ mod tests {
             delegated: worktree.is_some(),
             worktree: worktree.map(PathBuf::from),
             repo: repo.map(PathBuf::from),
+            cwd: None,
+            title: None,
         }
     }
 

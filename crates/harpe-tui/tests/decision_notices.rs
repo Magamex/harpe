@@ -42,6 +42,8 @@ fn info(id: &str, needs_decision: bool, alive: bool) -> SessionInfo {
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 

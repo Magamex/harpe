@@ -111,6 +111,8 @@ fn session(id: &str, state: &str) -> SessionInfo {
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 
@@ -362,6 +364,7 @@ fn view(id: &str, state_name: &str) -> state::Session {
         id: id.to_owned(),
         id8: id.chars().take(8).collect(),
         label: id.to_owned(),
+        title: None,
         alive: true,
         project: None,
         state: state_name.to_owned(),

@@ -102,6 +102,8 @@ fn info(id: &str, command: Vec<&str>) -> SessionInfo {
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 

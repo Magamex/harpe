@@ -53,6 +53,8 @@ fn info(id: &str) -> SessionInfo {
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 

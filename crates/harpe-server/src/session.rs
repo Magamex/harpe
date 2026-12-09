@@ -101,6 +101,10 @@ struct SessionInner {
     pid: Option<u32>,
     /// Latest sample from `resources::spawn_sampler`, not read on demand.
     usage: ResourceUsage,
+    /// Directory the PTY was started in, as given by the client.
+    cwd: Option<PathBuf>,
+    /// Name derived by the caller; the daemon only transports it.
+    title: Option<String>,
 }
 
 /// A PTY plus the state shared by all of its attached clients.
@@ -143,6 +147,15 @@ pub struct SessionInfo {
     /// verdict in `<repo>/.harpe`; human sessions keep it null.
     #[serde(default)]
     pub repo: Option<PathBuf>,
+    /// Working directory the PTY was started in. Relative paths are published
+    /// as-is but clients never use them to attribute a project. Older daemons
+    /// omit it.
+    #[serde(default)]
+    pub cwd: Option<PathBuf>,
+    /// Server-derived session name. Never text from a browser; delegated panels
+    /// have none. Older daemons omit it.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -167,7 +180,7 @@ pub struct Retired {
 impl Session {
     /// Starts the child PTY, a worker thread and the async output forwarder.
     pub fn spawn(id: &str, command: Vec<String>, cols: u16, rows: u16) -> Result<Self> {
-        Self::spawn_in(id, command, cols, rows, None)
+        Self::spawn_in(id, command, cols, rows, None, None)
     }
 
     /// Starts the child PTY in an isolated directory for a delegated panel.
@@ -177,6 +190,7 @@ impl Session {
         cols: u16,
         rows: u16,
         cwd: Option<&Path>,
+        title: Option<&str>,
     ) -> Result<Self> {
         let pty = PtySession::spawn_with(&command, cols, rows, cwd).context("spawn PTY")?;
         let pid = pty.process_id();
@@ -204,6 +218,8 @@ impl Session {
                 state: AgentState::Unknown,
                 pid,
                 usage: ResourceUsage::default(),
+                cwd: cwd.map(Path::to_path_buf),
+                title: title.map(str::to_owned),
             })),
             alive,
         };
@@ -285,6 +301,8 @@ impl Session {
             delegated: false,
             worktree: None,
             repo: None,
+            cwd: inner.cwd.clone(),
+            title: inner.title.clone(),
         }
     }
 
@@ -431,7 +449,7 @@ pub struct SessionManager {
 
 impl SessionManager {
     pub fn create(&self, command: Vec<String>, cols: u16, rows: u16) -> Result<SessionInfo> {
-        self.create_in(command, cols, rows, None)
+        self.create_in(command, cols, rows, None, None)
     }
 
     pub fn create_in(
@@ -440,10 +458,11 @@ impl SessionManager {
         cols: u16,
         rows: u16,
         cwd: Option<&Path>,
+        title: Option<&str>,
     ) -> Result<SessionInfo> {
         anyhow::ensure!(!command.is_empty(), "command must not be empty");
         let id = uuid::Uuid::new_v4().to_string();
-        let session = Session::spawn_in(&id, command.clone(), cols, rows, cwd)?;
+        let session = Session::spawn_in(&id, command.clone(), cols, rows, cwd, title)?;
         let info = session.info(&id);
         lock(&self.sessions).insert(id, session);
         Ok(info)
@@ -492,6 +511,7 @@ impl SessionManager {
             request.cols,
             request.rows,
             Some(&request.worktree),
+            None,
         )?;
         let entry = Delegation {
             token: delegation::new_token(),
@@ -628,6 +648,109 @@ impl SessionManager {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    fn echo_command() -> Vec<String> {
+        vec!["cmd.exe".to_owned(), "/c".to_owned(), "echo".to_owned()]
+    }
+
+    #[cfg(not(windows))]
+    fn echo_command() -> Vec<String> {
+        vec!["/bin/true".to_owned()]
+    }
+
+    #[test]
+    fn create_publishes_the_cwd_and_the_title() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        runtime.block_on(async {
+            let manager = SessionManager::default();
+            let cwd = std::env::temp_dir();
+            let info = manager
+                .create_in(echo_command(), 80, 24, Some(&cwd), Some("shell · proyecto"))
+                .expect("create");
+            assert_eq!(info.cwd.as_deref(), Some(cwd.as_path()));
+            assert_eq!(info.title.as_deref(), Some("shell · proyecto"));
+            manager.close(&info.id);
+
+            // Without them, both are absent: no invented values.
+            let plain = manager.create(echo_command(), 80, 24).expect("create");
+            assert!(plain.cwd.is_none(), "{plain:?}");
+            assert!(plain.title.is_none(), "{plain:?}");
+            manager.close(&plain.id);
+        });
+    }
+
+    #[test]
+    fn old_json_without_cwd_or_title_deserializes() {
+        let old = serde_json::json!({
+            "id": "s1",
+            "command": ["cmd.exe"],
+            "alive": true,
+            "cols": 80,
+            "rows": 24,
+            "state": "Unknown",
+            "needs_decision": false,
+            "lines": 0,
+            "bytes": 0,
+            "limit_lines": 1000,
+        });
+        let info: SessionInfo = serde_json::from_value(old).expect("old JSON");
+        assert!(info.cwd.is_none());
+        assert!(info.title.is_none());
+
+        let mut new = info.clone();
+        new.cwd = Some(PathBuf::from("C:/repo"));
+        new.title = Some("shell · repo".to_owned());
+        let value = serde_json::to_value(&new).expect("JSON");
+        let back: SessionInfo = serde_json::from_value(value).expect("round trip");
+        assert_eq!(back.cwd, new.cwd);
+        assert_eq!(back.title, new.title);
+    }
+
+    #[test]
+    fn a_legacy_reader_ignores_the_new_fields() {
+        /// The old shape: no `cwd`, no `title`, no `delegated`/`worktree`/`repo`.
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct LegacyInfo {
+            id: String,
+            command: Vec<String>,
+            alive: bool,
+            cols: u16,
+            rows: u16,
+            state: String,
+            needs_decision: bool,
+            lines: usize,
+            bytes: usize,
+            limit_lines: usize,
+        }
+
+        let info = SessionInfo {
+            id: "s1".to_owned(),
+            command: vec!["cmd.exe".to_owned()],
+            alive: true,
+            cols: 80,
+            rows: 24,
+            state: "Unknown".to_owned(),
+            needs_decision: false,
+            lines: 0,
+            bytes: 0,
+            limit_lines: 1000,
+            pid: None,
+            usage: ResourceUsage::default(),
+            delegated: false,
+            worktree: None,
+            repo: None,
+            cwd: Some(PathBuf::from("C:/repo")),
+            title: Some("shell · repo".to_owned()),
+        };
+        let value = serde_json::to_value(&info).expect("JSON");
+        let legacy: LegacyInfo =
+            serde_json::from_value(value.clone()).expect("legacy reader ignores unknowns");
+        assert_eq!(legacy.id, "s1");
+        assert_eq!(legacy.command, vec!["cmd.exe".to_owned()]);
+        assert_eq!(legacy.limit_lines, 1000);
+    }
+
     #[test]
     fn scrollback_trims_complete_lines() {
         let mut scrollback = Scrollback::default();
@@ -672,6 +795,8 @@ mod tests {
             state: AgentState::Unknown,
             pid: Some(1),
             usage: ResourceUsage::default(),
+            cwd: None,
+            title: None,
         };
 
         assert_eq!(inner.state, AgentState::Unknown);

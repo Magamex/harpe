@@ -29,6 +29,8 @@ fn info(id: &str, state: &str, delegated: bool, needs_decision: bool) -> Session
         delegated,
         worktree: delegated.then(|| std::path::PathBuf::from("C:/repo-fan1")),
         repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
+        cwd: None,
+        title: None,
     }
 }
 

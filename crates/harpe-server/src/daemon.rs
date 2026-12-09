@@ -410,7 +410,10 @@ fn dispatch(message: &Value, manager: &SessionManager) -> Result<Dispatch> {
                 .and_then(Value::as_str)
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from);
-            let info = manager.create_in(command, cols, rows, cwd.as_deref())?;
+            // Optional and additive: an older client sends no `title` and the
+            // session simply has none.
+            let title = optional_string(&params, "title");
+            let info = manager.create_in(command, cols, rows, cwd.as_deref(), title.as_deref())?;
             Ok(Dispatch::Response(serde_json::to_value(info)?))
         }
         "session.attach" => {

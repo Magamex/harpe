@@ -536,6 +536,8 @@ mod tests {
             delegated: false,
             worktree: None,
             repo: None,
+            cwd: None,
+            title: None,
         }
     }
 

@@ -28,6 +28,8 @@ fn info(id: &str, command: &str, alive: bool) -> SessionInfo {
         delegated: false,
         worktree: None,
         repo: None,
+        cwd: None,
+        title: None,
     }
 }
 

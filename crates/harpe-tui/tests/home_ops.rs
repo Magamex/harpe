@@ -505,6 +505,65 @@ fn a_shell_without_project_stays_in_the_server_root() {
     });
 }
 
+/// A second `serve` over the same daemon has an empty map: the project comes
+/// from the `cwd` the daemon publishes. This is the acid test of 0184.
+#[test]
+fn a_second_serve_attributes_the_session_by_its_cwd() {
+    let mut env = Env::new("second-serve");
+    let project = env.root.join("proyecto-b");
+    fs::create_dir_all(&project).expect("project");
+    let args = [
+        "--allow-input".to_owned(),
+        "--allow-start".to_owned(),
+        "--project".to_owned(),
+        project.display().to_string(),
+    ];
+    let first = env.serve(&args);
+    let (status, body) = env.http(first, "GET", "/api/projects", None);
+    assert_eq!(status, 200);
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    let declared = value["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .find(|project| {
+            project["sources"]
+                .as_array()
+                .is_some_and(|sources| sources.iter().any(|source| source == "project"))
+        })
+        .expect("declared project");
+    let id = declared["id"].as_str().expect("id").to_owned();
+    let (status, body) = env.http(
+        first,
+        "POST",
+        "/api/sessions",
+        Some(&json!({"kind": "shell", "project": id}).to_string()),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["title"], "shell · proyecto-b");
+    let session = value["id"].as_str().expect("id").to_owned();
+
+    let second = env.serve(&args);
+    let (status, body) = env.http(second, "GET", "/api/state", None);
+    assert_eq!(status, 200);
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    let found = value["loose"]
+        .as_array()
+        .expect("loose")
+        .iter()
+        .find(|row| row["id"] == session)
+        .expect("session in the second serve");
+    assert_eq!(found["project"], id, "atribuido por cwd, sin mapa");
+    assert_eq!(found["title"], "shell · proyecto-b");
+    let _ = env.http(
+        second,
+        "POST",
+        &format!("/api/sessions/{session}/close"),
+        Some("{}"),
+    );
+}
+
 #[test]
 fn a_delegated_panel_is_closed_only_with_its_panel_token() {
     let mut env = Env::new("delegated");
@@ -518,6 +577,26 @@ fn a_delegated_panel_is_closed_only_with_its_panel_token() {
     );
 
     let without = env.serve(&["--allow-start".to_owned()]);
+    // The delegated panel is attributed by its `repo`, and it has no title.
+    let (status, body) = env.http(without, "GET", "/api/state", None);
+    assert_eq!(status, 200);
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    let panel = value["loose"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(
+            value["workspaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|workspace| workspace["tabs"].as_array().into_iter().flatten())
+                .flat_map(|tab| tab["sessions"].as_array().into_iter().flatten()),
+        )
+        .find(|row| row["id"] == id)
+        .expect("delegated panel in the state");
+    assert!(panel["title"].is_null(), "{panel}");
+    assert!(panel["project"].is_string(), "{panel}");
     let (status, body) = env.http(
         without,
         "POST",
