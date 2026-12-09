@@ -864,14 +864,16 @@ fn home_tasks_section_lists_counts_and_links() {
     let output = sandbox.check(&[
         "--wait-text",
         "1 abierta",
+        // The link is derived from routing, which a busy build can omit for a
+        // poll: wait for it instead of checking it once.
+        "--wait-selector",
+        "#tasks .task-go",
         "--expect-text",
         "1 cerrada",
         "--expect-text",
         "3 pendientes",
         "--expect-text",
         "hace",
-        "--expect-selector",
-        "#tasks .task-go",
         "--expect-selector",
         "#tasks-filter button[data-filter=cerradas]",
         "--expect-selector",
