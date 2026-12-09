@@ -5,6 +5,48 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.24.0] - 2026-12-09
+
+### Añadido
+
+- **El recibo de checks en la home (0188).** La columna derecha gana el bloque
+  `verificación`: el último recibo con su veredicto, el conteo `passed/total` y
+  la edad; la fila del candidato de la sesión activa se marca `vigente` y las
+  demás `de otro candidato` (sin candidato, `sin candidato`). Al pulsar una fila
+  se abre el detalle por check —`ok`/`fallo`, `exit`, duración, comando,
+  hallazgos y la salida en un `<pre>` con scroll— y `Esc`, el botón o el fondo lo
+  cierran. `recargar` vuelve a pedir; el poll de 5 s nunca pide ni repinta la
+  lista, así no borra el overlay ni pierde el foco de la fila.
+- **`GET /api/receipts` (`harpe-receipts/v1`) y `GET /api/receipts/{id}`
+  (`harpe-receipt/v1`), sólo lectura y bajo demanda.** El listado escanea por la
+  fecha del nombre (200 archivos, el día más nuevo completo), ordena por mtime y
+  devuelve 5 filas con `truncated`/`skipped`; un archivo roto se omite y se
+  cuenta. Caché propia de 5 s en mutex aparte: listar no frena `/api/state`. El
+  detalle va con topes por check (20 checks, 4.000 caracteres de salida, 20×200
+  de hallazgos, 8×120 de comando) y la respuesta serializada no pasa de 96 KB,
+  con `truncated` y el recorte dicho. Los ids son `[A-Za-z0-9_-]{1,128}` y se
+  validan antes de tocar el disco: `../`, barras o vacío son 404. Sin token 401
+  y `POST` 405.
+
+### Cambiado
+
+- El bloque de verificación está oculto en `bandeja` y en `tareas` a 390 px,
+  como el resto de los bloques de la columna derecha; la pestaña `evidencia` lo
+  muestra.
+- `harpe browser check` suma `--expect-visible` y `--expect-hidden`: el
+  verificador distingue un bloque que existe de uno que la página esconde.
+
+### Corregido
+
+- **El flake de la CI de Windows:** una evaluación CDP lenta ya no aborta la
+  espera de un check; se reintenta hasta el plazo del check y sólo entonces se
+  devuelve el último error.
+- El detalle del recibo se mide sobre el cuerpo serializado, no sobre los campos
+  crudos: con 25 checks grandes la respuesta queda por debajo de 96 KB y lo
+  recortado se avisa con `truncated`.
+- Las flechas del árbol se guardan en UTF-8 (`▸`/`▾`) y un test de la lib falla
+  si un asset vuelve a re-guardarse con otra codificación.
+
 ## [0.23.0] - 2026-12-09
 
 ### Añadido
