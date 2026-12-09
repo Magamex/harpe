@@ -5,6 +5,34 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.21.0] - 2026-12-09
+
+### Añadido
+
+- **Estado git por proyecto en la home (0185).** `GET /api/git`
+  (`harpe-git/v1`) devuelve, por proyecto y en el orden del árbol, la rama, si
+  hay cambios, cuántos (`1/2/u` más los no seguidos) y cuántos commits por
+  delante y por detrás del upstream. Sólo lectura: `git status --porcelain=v2`
+  con `--no-optional-locks` y `GIT_OPTIONAL_LOCKS=0`, sin `fetch`, `pull` ni
+  `checkout`.
+- **Presupuesto y caché propios.** 1200 ms en total y 800 ms por repo (el que
+  no entra sale con `deadline` y la respuesta marca `partial`, sin cortar el
+  JSON), caché de 5 s en un mutex separado: un repo lento no toca el poll de
+  `/api/state`.
+- **En el árbol y la cabecera.** `rama · limpio` o `rama · N cambios`, con
+  `· ↑2 ↓1` cuando corresponde; el proyecto activo repite la línea en la
+  cabecera `proyectos` y sobrevive a la recarga. Se pide al cargar y cada 15 s.
+  Sin pestaña móvil nueva.
+
+### Notas
+
+- Sin rutas, remotos, upstream ni `stderr` en la respuesta: sólo rama, conteos
+  y un error fijo (`no repo`, `sin git`, `git`, `deadline`). Tope de 8
+  proyectos por respuesta con `truncated`, y de 999 cambios por fila.
+- `ahead`/`behind` reflejan lo último que sabe el repo: no hay `fetch`.
+- `/api/state` sigue igual (sin clave `git`); `/config`, `bots.json`, los
+  esquemas, el daemon y el protocolo no cambian. Sin dependencias nuevas.
+
 ## [0.20.0] - 2026-12-09
 
 ### Añadido
