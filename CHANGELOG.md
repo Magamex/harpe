@@ -5,6 +5,34 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.18.0] - 2026-12-08
+
+### Añadido
+
+- **Sesiones en el proyecto elegido (0182).** `POST /api/sessions` acepta
+  `"project"` y crea la shell en la raíz de ese proyecto. El id se valida
+  contra los proyectos declarados al servidor (nunca una ruta), así que la web
+  no puede pedir un directorio arbitrario. Sin `project`, la shell arranca en
+  el directorio donde corre `harpe serve`.
+- **Menú por proyecto.** El `+` de la home ofrece `shell en <proyecto>` por
+  cada proyecto creable, con el proyecto activo del árbol primero, y la
+  pestaña/fila muestra `proyecto: <nombre>` o `sin proyecto`.
+- **Atribución honesta.** `/api/state` suma `session.project` desde un mapa de
+  la corrida y desde el `repo` de los delegados; una sesión creada por la CLI
+  o en otra corrida del servidor queda sin proyecto, en vez de adivinar.
+
+### Corregido
+
+- El 200 de congelado devuelve `lenses` como arreglo de lentes, igual que el
+  artefacto, en lugar de la cantidad.
+- Los proyectos que sólo existen por una sesión delegada no se ofrecen para
+  crear sesiones humanas.
+
+### Notas
+
+- `project` no se combina con `kind:"bot"`: el `cwd` del bot está declarado en
+  `bots.json`. Sin flags nuevos; daemon, protocolo y esquemas iguales.
+
 ## [0.17.0] - 2026-12-08
 
 ### Añadido

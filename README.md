@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.17.0` (2026-12-08), **publicada**: el instalador per-user y el
+Versión `v0.18.0` (2026-12-08), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.17.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.18.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.17.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.18.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.17.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.17.0](https://github.com/Magamex/harpe/releases/tag/v0.17.0).
+`harpe-v0.18.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.18.0](https://github.com/Magamex/harpe/releases/tag/v0.18.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.17.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.18.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.17.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.18.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.16.0 · última 0.17.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.17.0 · última 0.18.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
