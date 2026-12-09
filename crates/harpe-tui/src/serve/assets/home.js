@@ -524,10 +524,16 @@ function openMenu() {
     newMenu.hidden = false;
   }
   focusMenu();
-  // xterm can focus itself a moment later when it attaches; keep the menu.
-  window.setTimeout(() => {
-    if (!newMenu.hidden) focusMenu();
-  }, 200);
+  // xterm can focus itself a moment later when it attaches; keep the menu for
+  // a bounded window, without a timer that could outlive it.
+  guardMenuFocus(40);
+}
+
+function guardMenuFocus(frames) {
+  if (newMenu.hidden || frames <= 0) return;
+  const first = newMenu.querySelector("button");
+  if (first && !newMenu.contains(document.activeElement)) first.focus();
+  requestAnimationFrame(() => guardMenuFocus(frames - 1));
 }
 
 function closeMenu() {
@@ -841,6 +847,11 @@ function renderDiff() {
   if (!diff.available) {
     diffSummary.className = "";
     diffSummary.textContent = diff.error || "no disponible";
+    // The reason can be retried (and left) from the viewer.
+    const open = el("button", "ver diff");
+    open.type = "button";
+    open.addEventListener("click", () => openDiff());
+    diffSummary.appendChild(open);
     return;
   }
   const changed = diff.files > 0 || diff.added > 0 || diff.removed > 0;
@@ -879,10 +890,7 @@ async function openDiff() {
 
 function paintDiff(data) {
   diffView.textContent = "";
-  if (!data.available) {
-    diffView.appendChild(el("p", data.reason || "no disponible", "empty"));
-    return;
-  }
+  // The bar comes first: a failed read must still be refreshable and closable.
   const bar = el("div", null, "diff-bar");
   const refresh = el("button", "refrescar");
   refresh.type = "button";
@@ -893,6 +901,10 @@ function paintDiff(data) {
   bar.appendChild(refresh);
   bar.appendChild(close);
   diffView.appendChild(bar);
+  if (!data.available) {
+    diffView.appendChild(el("p", data.reason || "no disponible", "empty"));
+    return;
+  }
 
   const files = data.files || [];
   if (!files.length) diffView.appendChild(el("p", "sin cambios", "empty"));

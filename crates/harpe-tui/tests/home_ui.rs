@@ -1468,3 +1468,35 @@ fn seed_dirty_repo(sandbox: &Sandbox) {
     ]);
     fs::write(sandbox.root.join("a.txt"), "dos\n").expect("change");
 }
+
+/// A session outside any repository: the summary says why, and the viewer keeps
+/// its `refrescar`/`cerrar` bar with the same reason.
+#[test]
+fn home_diff_viewer_keeps_its_bar_when_the_directory_fails() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("diff-norepo", true, &[]);
+    let outside = std::env::temp_dir().join(format!("harpe-diff-norepo-{}", std::process::id()));
+    fs::create_dir_all(&outside).expect("outside");
+    sandbox.open_session_at(&outside);
+    let output = sandbox.check(&[
+        "--wait-text",
+        "no es un repositorio git",
+        "--click",
+        "#diff-summary button",
+        "--wait-ms",
+        "800",
+        "--expect-selector",
+        "#diff-view:not([hidden])",
+        "--expect-selector",
+        "#diff-view .diff-bar button",
+        "--expect-text",
+        "no es un repositorio git",
+    ]);
+    let _ = fs::remove_dir_all(&outside);
+    assert_ok(&output);
+}

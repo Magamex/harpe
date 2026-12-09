@@ -176,10 +176,55 @@ fn push_note(notes: &mut Vec<String>, note: &str) {
     }
 }
 
+/// `+A/-R` per file from `numstat HEAD`: the exact measure of what was cut,
+/// including the files `collect` already truncated.
+fn numstat(dir: &Path) -> HashMap<String, (usize, usize)> {
+    let mut counts = HashMap::new();
+    let output = std::process::Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["--no-optional-locks", "-C"])
+        .arg(dir)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--numstat",
+            "HEAD",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--",
+        ])
+        .output();
+    let Ok(output) = output else {
+        return counts;
+    };
+    if !output.status.success() {
+        return counts;
+    }
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.split('\t');
+        let added = parts.next().unwrap_or("");
+        let removed = parts.next().unwrap_or("");
+        let path = parts.next().unwrap_or("");
+        if path.is_empty() {
+            continue;
+        }
+        let added = added.parse::<usize>().unwrap_or(0);
+        let removed = removed.parse::<usize>().unwrap_or(0);
+        counts.insert(path.to_owned(), (added, removed));
+    }
+    counts
+}
+
 /// Trim a collected view to the web caps. A file that loses rows ends with one
-/// `… recortado` row, and the note says how many lines were cut and where the
-/// rest can be read.
+/// `… recortado` row, and a note always says how many lines were cut (by
+/// `collect` and by these caps together) and where the rest can be read.
 pub fn trim(view: &diff::DiffView) -> Patch {
+    trim_with(view, None)
+}
+
+pub fn trim_with(view: &diff::DiffView, counts: Option<&HashMap<String, (usize, usize)>>) -> Patch {
     if let Some(reason) = reason(view) {
         return Patch {
             files: Vec::new(),
@@ -188,21 +233,15 @@ pub fn trim(view: &diff::DiffView) -> Patch {
             reason: Some(reason),
         };
     }
-    let mut notes: Vec<String> = Vec::new();
-    for note in &view.notes {
-        push_note(&mut notes, note);
-    }
     let mut files: Vec<FileView> = Vec::new();
     let mut rows = 0usize;
     let mut bytes = 0usize;
     let mut cut = 0usize;
+    let mut cut_files = 0usize;
     let mut truncated = view.truncated;
+    let mut seen: Vec<String> = Vec::new();
     for file in &view.files {
-        if files.len() >= MAX_FILES {
-            cut += file.lines.len();
-            truncated = true;
-            continue;
-        }
+        seen.push(file.path.clone());
         let mut out = FileView {
             path: shorten(&clean(&file.path), MAX_PATH_CHARS),
             status: status_name(file.status),
@@ -210,23 +249,47 @@ pub fn trim(view: &diff::DiffView) -> Patch {
             removed: file.removed,
             lines: Vec::new(),
         };
+        if files.len() >= MAX_FILES {
+            let expected = counts
+                .and_then(|counts| counts.get(&file.path).copied())
+                .unwrap_or((file.added, file.removed));
+            let file_cut = expected.0 + expected.1;
+            if file_cut > 0 {
+                cut += file_cut;
+                cut_files += 1;
+            }
+            truncated = true;
+            continue;
+        }
+        let mut kept_add = 0usize;
+        let mut kept_del = 0usize;
         let mut file_cut = false;
         for row in &file.lines {
             let text = shorten(&clean(&row.text), MAX_ROW_CHARS);
             if rows >= MAX_ROWS || bytes.saturating_add(text.len()) > MAX_TEXT_BYTES {
-                cut += 1;
                 file_cut = true;
                 continue;
             }
             rows += 1;
             bytes += text.len();
+            if row.kind == DiffLine::Add {
+                kept_add += 1;
+            } else if row.kind == DiffLine::Del {
+                kept_del += 1;
+            }
             out.lines.push(Row {
                 kind: kind_name(row.kind),
                 text,
                 line: row.line,
             });
         }
-        if file_cut {
+        let expected = counts
+            .and_then(|counts| counts.get(&file.path).copied())
+            .unwrap_or((file.added, file.removed));
+        let missing = expected.0.saturating_sub(kept_add) + expected.1.saturating_sub(kept_del);
+        if missing > 0 || file_cut {
+            cut += missing;
+            cut_files += 1;
             out.lines.push(Row {
                 kind: "meta",
                 text: "… recortado".to_owned(),
@@ -236,12 +299,41 @@ pub fn trim(view: &diff::DiffView) -> Patch {
         }
         files.push(out);
     }
+    if let Some(counts) = counts {
+        for (path, (added, removed)) in counts {
+            if seen.iter().any(|kept| kept == path) || is_operational(path) {
+                continue;
+            }
+            if added + removed > 0 {
+                cut += added + removed;
+                cut_files += 1;
+                truncated = true;
+            }
+        }
+    }
+    let mut notes: Vec<String> = Vec::new();
     if cut > 0 {
-        push_note(&mut notes, &format!("recortado: {cut} líneas"));
-        push_note(
-            &mut notes,
-            "el resto se ve en el panel (Prefijo+G) o en la terminal",
-        );
+        let where_to = "el resto en Prefijo+G o en la terminal";
+        let note = if cut_files == 1 {
+            match files
+                .iter()
+                .find(|file| file.lines.iter().any(|row| row.text == "… recortado"))
+            {
+                Some(file) => format!("recortado: {cut} líneas en {}; {where_to}", file.path),
+                None => format!("recortado: {cut} líneas en 1 archivo; {where_to}"),
+            }
+        } else {
+            format!("recortado: {cut} líneas en {cut_files} archivos; {where_to}")
+        };
+        push_note(&mut notes, &note);
+    }
+    for note in &view.notes {
+        // Our total already covers what `collect` cut; its own count is a
+        // subset and would read as a second, smaller cut.
+        if cut > 0 && note.starts_with("recortado:") {
+            continue;
+        }
+        push_note(&mut notes, note);
     }
     Patch {
         files,
@@ -251,6 +343,11 @@ pub fn trim(view: &diff::DiffView) -> Patch {
     }
 }
 
+/// Harpe's own operational paths never count as cut content.
+fn is_operational(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    normalized.starts_with(".harpe/") || normalized == ".harpe"
+}
 /// Why a collected view cannot be shown, if it cannot.
 pub fn reason(view: &diff::DiffView) -> Option<&'static str> {
     if !view
@@ -316,7 +413,9 @@ impl Cache {
         {
             self.runs += 1;
         }
-        let patch = trim(&diff::collect(dir));
+        let view = diff::collect(dir);
+        let counts = numstat(dir);
+        let patch = trim_with(&view, Some(&counts));
         if self
             .entries
             .insert(dir.to_path_buf(), (now, patch.clone()))
@@ -505,6 +604,88 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    fn rows_of(count: usize, text: &str) -> Vec<diff::DiffRow> {
+        (0..count)
+            .map(|index| {
+                row(
+                    DiffLine::Add,
+                    &format!("{text} {index}"),
+                    Some(index as u32 + 1),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_file_cut_by_the_collector_still_gets_the_note() {
+        // `collect` kept 1.500 of 1.600 lines; the web cap adds nothing here.
+        let mut only = file("a.txt", rows_of(1_500, "x"));
+        only.added = 1_600;
+        let trimmed = trim(&view(vec![only], &[]));
+        assert!(trimmed.truncated);
+        assert_eq!(trimmed.notes.len(), 1);
+        assert_eq!(
+            trimmed.notes[0],
+            "recortado: 100 líneas en a.txt; el resto en Prefijo+G o en la terminal"
+        );
+    }
+
+    #[test]
+    fn the_note_sums_the_collector_and_the_web_cut() {
+        // A cut by the collector (1.600 → 1.500), B and C whole, and the web
+        // row cap taking the last 200 from C: 100 + 200.
+        let mut a = file("a.txt", rows_of(1_500, "a"));
+        a.added = 1_600;
+        let b = file("b.txt", rows_of(900, "b"));
+        let c = file("c.txt", rows_of(900, "c"));
+        let mut counts = HashMap::new();
+        counts.insert("a.txt".to_owned(), (1_600, 0));
+        counts.insert("b.txt".to_owned(), (900, 0));
+        counts.insert("c.txt".to_owned(), (900, 0));
+        let trimmed = trim_with(&view(vec![a, b, c], &[]), Some(&counts));
+        assert!(trimmed.truncated);
+        let total: usize = trimmed.files.iter().map(|file| file.lines.len()).sum();
+        assert_eq!(total, MAX_ROWS + 2);
+        // 100 cut by the collector (1.600 -> 1.500) and 800 by the row cap.
+        assert_eq!(
+            trimmed.notes[0],
+            "recortado: 900 líneas en 2 archivos; el resto en Prefijo+G o en la terminal"
+        );
+    }
+
+    #[test]
+    fn the_byte_cap_cuts_and_says_so() {
+        let long = "y".repeat(MAX_ROW_CHARS);
+        let a = file("a.txt", rows_of(800, &long));
+        let b = file("b.txt", rows_of(800, &long));
+        let trimmed = trim(&view(vec![a, b], &[]));
+        assert!(trimmed.truncated);
+        let note = &trimmed.notes[0];
+        assert!(note.starts_with("recortado: "), "{note}");
+        assert!(note.contains(" en 2 archivos;"), "{note}");
+        assert!(
+            note.contains("Prefijo+G") && note.contains("terminal"),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn files_dropped_by_the_file_cap_count_with_numstat() {
+        let mut files = Vec::new();
+        let mut counts = HashMap::new();
+        for index in 0..(MAX_FILES + 2) {
+            let path = format!("f{index}.txt");
+            files.push(file(&path, rows_of(1, "z")));
+            counts.insert(path, (1, 0));
+        }
+        let trimmed = trim_with(&view(files, &[]), Some(&counts));
+        assert_eq!(trimmed.files.len(), MAX_FILES);
+        assert!(
+            trimmed.notes[0].starts_with("recortado: 2 líneas en 2 archivos"),
+            "{:?}",
+            trimmed.notes
+        );
+    }
     fn info_with(worktree: Option<&str>, repo: Option<&str>, cwd: Option<&str>) -> SessionInfo {
         serde_json::from_value(serde_json::json!({
             "id": "s0",
