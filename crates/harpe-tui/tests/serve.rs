@@ -1641,6 +1641,92 @@ fn a_corrupt_task_file_does_not_break_the_state() {
 }
 
 #[test]
+fn git_state_is_read_only_per_project_and_needs_the_token() {
+    let repo = TempDir::new("git-repo");
+    let plain = TempDir::new("git-plain");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&repo.path)
+            .output()
+            .expect("git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "trunk"]);
+    fs::write(repo.path.join("uno.txt"), "uno\n").expect("file");
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@e",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "seed",
+    ]);
+    fs::write(repo.path.join("uno.txt"), "uno\ndos\n").expect("change");
+    let repo_arg = repo.path.to_string_lossy().to_string();
+    let plain_arg = plain.path.to_string_lossy().to_string();
+
+    let mut harness =
+        Harness::start_with("git", &["--project", &repo_arg, "--project", &plain_arg]);
+    let (status, _) = harness.get("/api/git", None);
+    assert_eq!(status, 401);
+
+    let (status, body) = harness.get("/api/git", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["schema"], "harpe-git/v1");
+    assert!(value["generated_at"].as_u64().unwrap_or(0) > 0);
+    let rows = value["projects"].as_array().expect("projects");
+    assert_eq!(
+        rows.len(),
+        3,
+        "repo, carpeta común y el root de --dir: {value}"
+    );
+    let dirty = rows
+        .iter()
+        .find(|row| row["branch"] == "trunk")
+        .expect("repo row");
+    assert_eq!(dirty["dirty"], true);
+    assert_eq!(dirty["changed"], 1);
+    assert!(dirty["error"].is_null(), "{dirty}");
+    let plain_row = rows
+        .iter()
+        .find(|row| row["error"] == "no repo")
+        .expect("no repo row");
+    assert!(plain_row["branch"].is_null(), "{plain_row}");
+    assert_eq!(plain_row["changed"], 0);
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains(&repo_arg), "sin rutas: {text}");
+    assert!(!text.contains("test-token"), "sin token: {text}");
+    assert!(!text.contains("origin"), "sin remotos: {text}");
+
+    let (status, _, _) = harness.request(
+        "POST",
+        "/api/git",
+        &[("Authorization", "Bearer test-token")],
+    );
+    assert_eq!(status, 405, "sólo lectura");
+
+    // `/api/state` keeps its shape and never grows a `git` key.
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let state: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert!(state.get("git").is_none(), "{state}");
+    assert!(state["tasks"].is_array());
+    assert!(state["capabilities"].is_object());
+    harness.stop();
+}
+
+#[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
     let (status, body) = harness.get("/api/state", None);

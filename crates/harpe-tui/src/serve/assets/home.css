@@ -221,6 +221,20 @@ body {
 .inbox-freeze:disabled { color: var(--muted); }
 .inbox-more { color: var(--muted); }
 
+#tree .git {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.git-head {
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .tasks-filter { display: flex; gap: 4px; padding: 2px 0 4px; }
 .tasks-filter button {
   padding: 1px 6px;

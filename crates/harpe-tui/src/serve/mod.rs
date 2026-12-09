@@ -8,6 +8,7 @@ pub mod bots;
 pub mod browser;
 pub mod config;
 pub mod diff;
+pub mod git;
 pub mod home;
 pub mod projects;
 pub mod review;
@@ -88,6 +89,9 @@ pub(crate) struct App {
     /// daemon does not publish a human session's cwd, so this is the only
     /// attribution for them; it dies with the process.
     pub(crate) created: Mutex<HashMap<String, String>>,
+    /// Git state has its own cache and lock: a slow `/api/git` must not block
+    /// the `/api/state` poll.
+    pub(crate) git: Mutex<git::Cache>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -414,6 +418,18 @@ async fn fetch_sessions(pipe: &str) -> (Vec<SessionInfo>, Option<String>) {
             Some("el daemon no respondió a tiempo".to_owned()),
         ),
     }
+}
+
+/// `GET /api/git`: branch and change count per project, read-only. It has its
+/// own cache and mutex: a slow repository must not block `/api/state`.
+async fn api_git(State(app): State<Arc<App>>) -> Response {
+    let now = Instant::now();
+    let mut cache = app
+        .git
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let report = git::report(&app.projects, &mut cache, now);
+    json(StatusCode::OK, &report)
 }
 
 async fn api_state(State(app): State<Arc<App>>) -> Response {
@@ -1287,6 +1303,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/vendor/LICENSE-addon-fit", get(license_addon_fit))
         .route("/ws/terminal", get(ws::upgrade))
         .route("/api/state", get(api_state))
+        .route("/api/git", get(api_git))
         .route("/api/health", get(health))
         .route("/favicon.ico", get(favicon))
         .fallback(not_found)
@@ -1363,6 +1380,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         detect: DetectCache::new(),
         projects,
         created: Mutex::new(HashMap::new()),
+        git: Mutex::new(git::Cache::default()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");

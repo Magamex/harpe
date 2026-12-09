@@ -47,6 +47,8 @@ const fileTitle = document.getElementById("file-title");
 const fileLines = document.getElementById("file-lines");
 const fileCopy = document.getElementById("file-copy");
 const toggleRight = document.getElementById("toggle-right");
+const projectsGit = document.getElementById("projects-git");
+const gitNote = document.getElementById("git-note");
 
 let store = loadStore();
 let sessions = [];
@@ -56,6 +58,7 @@ let terminal = null;
 let tick = 0;
 let projects = [];
 let taskRows = [];
+let gitRows = new Map();
 let fileContext = null;
 
 function readBoot() {
@@ -372,6 +375,75 @@ async function closeActive() {
   await loadState();
 }
 
+/// One line of git state for a project, or empty when there is nothing to say
+/// (`no repo` stays quiet; `sin git` and `sin dato` are shown).
+function formatGit(row) {
+  if (!row) return "";
+  const error = row.error || null;
+  if (error === "no repo") return "";
+  if (error === "sin git") return "sin git";
+  if (error) return "sin dato";
+  const branch = row.branch || "detached";
+  const parts = [branch];
+  if (row.dirty) {
+    const count = row.truncated ? `${row.changed}+` : `${row.changed}`;
+    parts.push(`${count} ${row.changed === 1 && !row.truncated ? "cambio" : "cambios"}`);
+  } else {
+    parts.push("limpio");
+  }
+  const distance = [];
+  if (row.ahead) distance.push(`↑${row.ahead}`);
+  if (row.behind) distance.push(`↓${row.behind}`);
+  if (distance.length) parts.push(distance.join(" "));
+  return parts.join(" · ");
+}
+
+function gitTitle(row) {
+  if (!row || row.error) return "";
+  const words = [];
+  if (row.ahead) words.push(`${row.ahead} por delante`);
+  if (row.behind) words.push(`${row.behind} por detrás`);
+  return words.join(", ");
+}
+
+/// Paints the git line inside each project button and repeats the active one in
+/// the column header. It never re-renders the tree, so open folders stay open.
+function applyGit() {
+  treeEl.querySelectorAll("button[data-project]").forEach((button) => {
+    const id = button.dataset.project;
+    const row = gitRows.get(id);
+    let span = button.querySelector(".git");
+    const text = formatGit(row);
+    if (!text) {
+      if (span) span.textContent = "";
+      return;
+    }
+    if (!span) {
+      span = el("span", undefined, "git");
+      button.appendChild(span);
+    }
+    span.textContent = text;
+    span.title = gitTitle(row);
+    span.hidden = false;
+  });
+  const active = store.project ? gitRows.get(store.project) : null;
+  const head = formatGit(active);
+  projectsGit.textContent = head;
+  projectsGit.hidden = !head;
+}
+
+async function loadGit() {
+  try {
+    const data = await getJSON("/api/git");
+    gitRows = new Map((data.projects || []).map((row) => [row.id, row]));
+    gitNote.hidden = !data.truncated;
+    gitNote.textContent = data.truncated ? "estado git: primeros 8 proyectos" : "";
+    applyGit();
+  } catch (_) {
+    // Keep the last known line: a failed poll is not "clean".
+  }
+}
+
 function childList(item) {
   let list = item.querySelector("ul");
   if (!list) {
@@ -451,6 +523,7 @@ async function loadProjects() {
       const button = el("button", project.name, "dir");
       button.type = "button";
       button.title = project.root;
+      button.dataset.project = project.id;
       button.addEventListener("click", async () => {
         const open = button.classList.toggle("open");
         const sub = childList(item);
@@ -458,6 +531,7 @@ async function loadProjects() {
         store.project = open ? project.id : null;
         saveStore();
         renderNewShells();
+        applyGit();
         if (open && !sub.childElementCount) await loadDir(project, "", sub);
       });
       item.appendChild(button);
@@ -820,6 +894,7 @@ async function poll() {
   }
   tick += 1;
   if (tick % 2 === 0) await loadEvidence();
+  if (tick % 3 === 0) await loadGit();
 }
 
 function bind() {
@@ -876,6 +951,7 @@ async function init() {
   }
   bind();
   await Promise.all([loadProjects(), loadBots(), loadEvidence()]);
+  await loadGit();
   await loadState();
   tabs = tabsFromStore();
   const requested = params.get("session");
@@ -893,18 +969,16 @@ async function init() {
   if (current) {
     activateTab(current);
     if (store.project) {
-      const project = projects.find((entry) => entry.id === store.project);
-      if (project) {
-        const button = [...treeEl.querySelectorAll("button.dir")].find(
-          (node) => node.textContent === project.name,
-        );
-        if (button) button.click();
-      }
+      const button = treeEl.querySelector(
+        `button[data-project="${store.project}"]`,
+      );
+      if (button) button.click();
     }
   } else {
     activateTab(null);
     termEmpty.hidden = false;
   }
+  applyGit();
   window.setInterval(poll, 5000);
 }
 

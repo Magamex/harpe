@@ -936,6 +936,135 @@ fn home_tasks_survive_without_a_daemon() {
     assert_ok(&output);
 }
 
+fn git_init(repo: &std::path::Path) {
+    let run = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .expect("git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    fs::create_dir_all(repo).expect("repo");
+    run(&["init", "-q", "-b", "trunk"]);
+    fs::write(repo.join("uno.txt"), "uno\n").expect("file");
+    run(&["add", "-A"]);
+    run(&[
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@e",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "seed",
+    ]);
+}
+
+fn git_bucket(label: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "harpe-home-git-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&path).expect("bucket");
+    path
+}
+
+/// The tree shows branch and changes for a repo and nothing for a plain folder.
+#[test]
+fn home_tree_shows_the_git_line_per_project() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("dirty");
+    let repo = bucket.join("repo");
+    let plain = bucket.join("plain");
+    git_init(&repo);
+    fs::write(repo.join("uno.txt"), "uno\ndos\n").expect("change");
+    fs::create_dir_all(&plain).expect("plain");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let plain_arg = plain.to_string_lossy().to_string();
+
+    let sandbox = Sandbox::start(
+        "git",
+        false,
+        &["--project", &repo_arg, "--project", &plain_arg],
+    );
+    let projects = sandbox.http("/api/projects");
+    let id_of = |name: &str| {
+        projects["projects"]
+            .as_array()
+            .expect("projects")
+            .iter()
+            .find(|project| project["name"] == name)
+            .and_then(|project| project["id"].as_str())
+            .unwrap_or_else(|| panic!("project {name}"))
+            .to_owned()
+    };
+    let repo_id = id_of("repo");
+    let plain_id = id_of("plain");
+    let repo_selector = format!("button[data-project=\"{repo_id}\"] .git");
+    let plain_selector = format!("button[data-project=\"{plain_id}\"]:not(:has(.git))");
+    let output = sandbox.check(&[
+        "--wait-text",
+        "trunk · 1 cambio",
+        "--expect-selector",
+        repo_selector.as_str(),
+        "--expect-selector",
+        plain_selector.as_str(),
+    ]);
+    assert_ok(&output);
+
+    // The same line at 390 px (the check also proves there is no page error).
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#tree .git",
+        "--expect-text",
+        "trunk · 1 cambio",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// A clean repository says `limpio`, not a count.
+#[test]
+fn home_tree_says_limpio_for_a_clean_repo() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("clean");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    let repo_arg = repo.to_string_lossy().to_string();
+    let sandbox = Sandbox::start("git-clean", false, &["--project", &repo_arg]);
+    let output = sandbox.check(&[
+        "--wait-text",
+        "trunk · limpio",
+        "--expect-selector",
+        "#tree .git",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
 #[test]
 fn home_session_tabs_and_controls_follow_the_start_flag() {
     let _guard = SERIAL
