@@ -1065,6 +1065,35 @@ fn home_tree_says_limpio_for_a_clean_repo() {
     let _ = fs::remove_dir_all(&bucket);
 }
 
+/// `c` on a freshly loaded home opens the menu and focuses its first button,
+/// even when the shell list is filled after the key and xterm has the focus.
+#[test]
+fn home_c_opens_the_menu_with_focus() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("keys-new", true, &["--allow-start"]);
+    sandbox.open_session();
+    for _ in 0..2 {
+        let output = sandbox.check(&[
+            "--wait-selector",
+            "#tree",
+            "--click",
+            "#tree",
+            "--press",
+            "c",
+            "--expect-selector",
+            "#new-menu:not([hidden])",
+            "--expect-selector",
+            "#new-shells button:focus",
+        ]);
+        assert_ok(&output);
+    }
+}
+
 /// `1..5` pick a section on a narrow viewport, where the tabs are visible.
 #[test]
 fn home_digits_change_the_section_at_390() {
@@ -1160,43 +1189,40 @@ fn home_r_refreshes_and_stamps_the_status() {
     assert_ok(&output);
 }
 
-/// Inside the terminal every key belongs to the PTY: `4`, `2`, `r`, `b` and `?`
-/// do not fire the page shortcuts, and `mkdir hq42` really runs.
-#[test]
-fn home_terminal_keeps_its_keys() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if skip_without_browser() {
-        return;
-    }
-    let sandbox = Sandbox::start("keys-term", true, &["--allow-input"]);
-    sandbox.open_session();
-    let mut args = vec![
-        "--wait-selector".to_owned(),
-        "#term textarea".to_owned(),
-        "--click".to_owned(),
-        "#term".to_owned(),
-    ];
-    // The command goes first: `b` and `?` are also typed into the PTY, so they
-    // would corrupt the line if they came before Enter.
-    for key in [
-        "m", "k", "d", "i", "r", "Space", "h", "q", "4", "2", "Enter", "b", "?",
-    ] {
+/// Types `mkdir <folder>` in the terminal, then keys that are also shortcuts,
+/// and proves the command ran while the page did not react. `focus` holds the
+/// steps that put the focus in the terminal: a click, or `Tab`.
+fn type_mkdir_in_terminal(sandbox: &Sandbox, focus: &[&str], folder: &str) {
+    let mut args: Vec<String> = focus.iter().map(|value| (*value).to_owned()).collect();
+    // The command goes first: `b`, `?`, `4` and `c` are also typed into the PTY,
+    // so they would corrupt the line if they came before Enter.
+    let mut keys: Vec<String> = ["m", "k", "d", "i", "r", "Space"]
+        .iter()
+        .map(|key| (*key).to_owned())
+        .collect();
+    keys.extend(folder.chars().map(String::from));
+    // `Tab` after `Enter`, not before: at the prompt `cmd.exe` uses it for
+    // completion and would corrupt the line. Here it only has to prove that it
+    // does not take the focus from the terminal.
+    keys.extend(["Enter", "Tab", "1", "4", "b", "?", "c"].map(String::from));
+    for key in &keys {
         args.push("--press".to_owned());
-        args.push(key.to_owned());
+        args.push(key.clone());
+    }
+    // The digits and the letters went to the PTY, not to the page, and `Tab`
+    // left the focus where it was.
+    for selector in [
+        "#term textarea:focus",
+        "#app[data-tab=left]",
+        "#help-view[hidden]",
+        "#new-menu[hidden]",
+    ] {
+        args.push("--expect-selector".to_owned());
+        args.push(selector.to_owned());
     }
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
     let output = sandbox.check(&borrowed);
     assert_ok(&output);
-    // The digits and `r` went to the PTY, not to the page.
-    let after = sandbox.check(&[
-        "--expect-selector",
-        "#app[data-tab=left]",
-        "--expect-selector",
-        "#help-view[hidden]",
-    ]);
-    assert_ok(&after);
 
     let projects = sandbox.http("/api/projects");
     let id = projects["projects"]
@@ -1217,13 +1243,47 @@ fn home_terminal_keeps_its_keys() {
         let listing = sandbox.http(&format!("/api/files?project={id}&path="));
         found = listing["entries"]
             .as_array()
-            .is_some_and(|entries| entries.iter().any(|entry| entry["name"] == "hq42"));
+            .is_some_and(|entries| entries.iter().any(|entry| entry["name"] == folder));
         if found {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    assert!(found, "mkdir hq42 llegó al PTY");
+    assert!(found, "mkdir {folder} llegó al PTY");
+}
+
+/// Inside the terminal every key belongs to the PTY: `4`, `2`, `r`, `b` and `?`
+/// do not fire the page shortcuts, and `mkdir hq42` really runs.
+#[test]
+fn home_terminal_keeps_its_keys() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("keys-term", true, &["--allow-input"]);
+    sandbox.open_session();
+    type_mkdir_in_terminal(
+        &sandbox,
+        &["--wait-selector", "#term textarea", "--click", "#term"],
+        "hq42",
+    );
+}
+
+/// With the focus in the terminal and no click at all, its keys are the PTY's:
+/// no shortcut fires and `Tab` does not take the focus away.
+#[test]
+fn home_terminal_keeps_its_keys_without_a_click() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("keys-tab", true, &["--allow-input", "--allow-start"]);
+    sandbox.open_session();
+    type_mkdir_in_terminal(&sandbox, &["--wait-text", "conectado"], "hq43");
 }
 
 #[test]

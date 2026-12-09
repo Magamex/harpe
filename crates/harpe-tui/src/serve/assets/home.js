@@ -359,7 +359,7 @@ async function startBot(id, button) {
 
 async function createSession(kind, botId, projectId) {
   if (!caps.start) return;
-  newMenu.hidden = true;
+  closeMenu();
   try {
     const body = kind === "bot" ? { kind, id: botId } : { kind };
     if (kind === "shell" && projectId) body.project = projectId;
@@ -498,6 +498,45 @@ function paintHelp() {
 
 let helpReturn = null;
 
+/// The new-session menu focuses its first button, even when `loadState` has not
+/// filled `#new-shells` yet. The retry is bounded: no endless timer.
+let menuReturn = null;
+let menuFrames = 0;
+
+function focusMenu() {
+  if (newMenu.hidden) return;
+  const first = newMenu.querySelector("button");
+  if (first) {
+    if (document.activeElement !== first) first.focus();
+    return;
+  }
+  if (menuFrames >= 40) return;
+  menuFrames += 1;
+  requestAnimationFrame(focusMenu);
+}
+
+function openMenu() {
+  if (!caps.start) return;
+  if (newMenu.hidden) {
+    menuReturn = document.activeElement;
+    menuFrames = 0;
+    newMenu.hidden = false;
+  }
+  focusMenu();
+  // xterm can focus itself a moment later when it attaches; keep the menu.
+  window.setTimeout(() => {
+    if (!newMenu.hidden) focusMenu();
+  }, 200);
+}
+
+function closeMenu() {
+  if (newMenu.hidden) return;
+  newMenu.hidden = true;
+  menuFrames = 40;
+  if (menuReturn && menuReturn.isConnected) menuReturn.focus();
+  menuReturn = null;
+}
+
 function toggleHelp(open) {
   const show = open ?? helpView.hidden;
   if (show) {
@@ -523,8 +562,7 @@ function runShortcut(action) {
         setStatus("crear requiere --allow-start");
         return;
       }
-      newButton.click();
-      newMenu.querySelector("button")?.focus();
+      openMenu();
       break;
     case "close":
       closeButton.click();
@@ -552,8 +590,11 @@ function onKeydown(event) {
     Boolean(
       node &&
         node.closest &&
-        node.closest(".xterm, textarea, input, select, [contenteditable='true']"),
+        node.closest(
+          "#term, .xterm, textarea, input, select, [contenteditable='true']",
+        ),
     );
+  // With the focus in the terminal no shortcut fires: its keys are the PTY's.
   if (field(event.target) || field(document.activeElement)) return;
 
   const helpOpen = !helpView.hidden;
@@ -561,7 +602,7 @@ function onKeydown(event) {
     if (event.key === "Escape") {
       if (helpOpen) toggleHelp(false);
       else if (!fileView.hidden) fileView.hidden = true;
-      else newMenu.hidden = true;
+      else closeMenu();
       event.preventDefault();
       return;
     }
@@ -674,6 +715,7 @@ async function loadProjects() {
     if (!projects.length) list.appendChild(el("li", "sin proyectos", "empty"));
     treeEl.appendChild(list);
     renderNewShells();
+    if (!newMenu.hidden) focusMenu();
   } catch (error) {
     treeEl.textContent = "";
     treeEl.appendChild(el("p", error.message, "empty"));
@@ -1039,12 +1081,16 @@ function bind() {
   fileView.addEventListener("click", (event) => {
     if (event.target === fileView) fileView.hidden = true;
   });
+  // Bubble, so the terminal and the fields see their own keys first.
   document.addEventListener("keydown", onKeydown);
   helpClose.addEventListener("click", () => toggleHelp(false));
-  document.addEventListener("click", (event) => {
+  // A press outside closes the menu. It listens for the press starting, not for
+  // the click that ends it: a click the page queued before the menu opened is
+  // not a click away from it.
+  document.addEventListener("pointerdown", (event) => {
     if (newMenu.hidden) return;
     if (newMenu.contains(event.target) || event.target === newButton) return;
-    newMenu.hidden = true;
+    closeMenu();
   });
   toggleRight.addEventListener("click", () => {
     if (window.matchMedia("(max-width: 720px)").matches) {
@@ -1068,7 +1114,16 @@ function bind() {
   });
   newButton.addEventListener("click", () => {
     if (!caps.start) return;
-    newMenu.hidden = !newMenu.hidden;
+    if (newMenu.hidden) openMenu();
+    else closeMenu();
+  });
+  // xterm focuses itself when it attaches, and that focus is the terminal's:
+  // the shortcuts step aside for it. While the menu is open the menu keeps the
+  // focus, so a late auto-focus cannot leave it on the PTY.
+  document.addEventListener("focusin", (event) => {
+    const target = event.target;
+    if (!target || !target.closest || !target.closest("#term")) return;
+    if (!newMenu.hidden) focusMenu();
   });
   closeButton.addEventListener("click", () => closeActive());
 }

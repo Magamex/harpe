@@ -54,7 +54,7 @@ Un único `keydown` en `document`, que **primero** decide si la tecla le corresp
 - `home.html` suma un modal `#help-view` (`role="dialog" aria-modal="true"`, oculto) con `#help-keys` (una `<dl>`) y `#help-close`; reusa las clases `.modal`/`.modal-box` del visor de archivo.
 - El **mapa vive en Rust** (`serve/home.rs`): `pub const SHORTCUTS: &[Shortcut]` con `{key, label, action}`. `Startup` lo publica como `shortcuts` en `__HOME_BOOT__` (aditivo; hoy son `session` y `capabilities`). La ayuda se pinta desde ese dato y el despacho busca por `event.key` → `action` → tabla de acciones en `home.js`. Así no puede haber deriva entre lo que la ayuda dice y lo que la tecla hace; es el mismo criterio que el registro de `MuxAction` en la TUI.
 - Al abrir, se guarda `document.activeElement` y se enfoca `#help-close`; al cerrar (`Escape`, `?` o el botón) se restaura si sigue en el documento. Sin trampa de foco: el resto de la página queda detrás, como el visor de archivo; el orden de tabulación no cambia.
-- El contenido: la tabla del punto 1, una línea «funciona con el foco fuera del terminal y de los campos; dentro del terminal las teclas van al PTY (Tab o clic para salir)» y «Esc cierra».
+- El contenido: la tabla del punto 1, una línea «funciona con el foco fuera del terminal y de los campos; dentro del terminal las teclas van al PTY (un clic fuera del terminal para salir)» y «Esc cierra».
 
 ### 4. Herramienta de verificación: `--press` y `--click` en `harpe browser check`
 
