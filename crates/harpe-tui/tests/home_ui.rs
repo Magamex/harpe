@@ -1088,6 +1088,8 @@ fn home_c_opens_the_menu_with_focus() {
             "--expect-selector",
             "#new-menu:not([hidden])",
             "--expect-selector",
+            "#new-shells button",
+            "--expect-selector",
             "#new-shells button:focus",
         ]);
         assert_ok(&output);
