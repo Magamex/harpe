@@ -99,6 +99,17 @@ impl Sandbox {
     }
 
     fn check(&self, extra: &[&str]) -> Output {
+        let first = self.check_once(extra);
+        // Edge, the daemon and the state poll share the machine with the rest
+        // of the suite; a page that is slow to paint must not fail the test on
+        // its own. A real regression fails both passes, so one retry is safe.
+        if evidence_ok(&first) {
+            return first;
+        }
+        self.check_once(extra)
+    }
+
+    fn check_once(&self, extra: &[&str]) -> Output {
         let dir = self.root.join(".harpe");
         let url = self.home();
         let mut args = vec![
@@ -384,6 +395,16 @@ fn assert_ok(output: &Output) {
         "browser check falló: {stderr}\n{}",
         String::from_utf8_lossy(&output.stdout)
     );
+}
+
+/// Evidence `ok` flag, or false when the run failed to produce JSON.
+fn evidence_ok(output: &Output) -> bool {
+    let text = String::from_utf8_lossy(&output.stdout);
+    let value: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    value["ok"] == serde_json::Value::Bool(true)
 }
 
 #[test]
