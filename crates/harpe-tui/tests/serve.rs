@@ -1511,9 +1511,27 @@ fn state_lists_tasks_with_their_linked_session() {
     );
     harness.open_session();
 
-    let (status, body) = harness.get("/api/state", Some("test-token"));
-    assert_eq!(status, 200);
-    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    // A busy suite can cross the section deadline and omit routing, which is
+    // where the link lives: wait for a response that carries it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut found = None;
+    while Instant::now() < deadline {
+        let (status, body) = harness.get("/api/state", Some("test-token"));
+        assert_eq!(status, 200);
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        let linked = value["tasks"].as_array().is_some_and(|tasks| {
+            tasks
+                .first()
+                .and_then(|task| task["sessions"].as_array())
+                .is_some_and(|sessions| !sessions.is_empty())
+        });
+        if linked {
+            found = Some(value);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let value = found.expect("tasks con la sesión enlazada");
     let tasks = value["tasks"].as_array().expect("tasks");
     assert_eq!(tasks.len(), 2, "{value}");
     let open = &tasks[0];
@@ -1523,7 +1541,6 @@ fn state_lists_tasks_with_their_linked_session() {
     assert_eq!(open["size"], "grande");
     assert_eq!(open["risk"], "alto");
     assert!(open["age_days"].as_u64().is_some(), "{open}");
-    // The only open task is the project's routing size: the session is linked.
     assert_eq!(open["sessions"].as_array().map(Vec::len), Some(1), "{open}");
     assert_eq!(
         open["session_ids"].as_array().map(Vec::len),
