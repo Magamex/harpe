@@ -23,8 +23,9 @@
   <div id="tabs" class="tabs">
     <button type="button" data-tab="left" class="active">proyectos</button>
     <button type="button" data-tab="center">terminal</button>
-    <button type="button" data-tab="inbox">bandeja</button>
     <button type="button" data-tab="right">evidencia</button>
+    <button type="button" data-tab="inbox">bandeja</button>
+    <button type="button" data-tab="tasks">tareas</button>
   </div>
   <main id="app" data-tab="left">
     <section id="left" class="pane left" aria-label="proyectos y sesiones">
@@ -78,6 +79,18 @@
         <h2 id="inbox-title">bandeja (0)</h2>
         <ul id="inbox"></ul>
         <p id="inbox-empty" class="empty">sin pendientes</p>
+      </div>
+      <div id="tasks-block" class="block">
+        <h2>tareas</h2>
+        <div id="tasks-filter" class="tasks-filter" role="group" aria-label="filtro de tareas">
+          <button type="button" data-filter="abiertas" class="active">abiertas</button>
+          <button type="button" data-filter="cerradas">cerradas</button>
+          <button type="button" data-filter="todas">todas</button>
+        </div>
+        <p id="tasks-count" class="tasks-count">0 abiertas · 0 cerradas</p>
+        <ul id="tasks"></ul>
+        <p id="tasks-empty" class="empty">sin tareas</p>
+        <p id="tasks-hint" class="empty">se crean con <code>harpe tasks plan</code></p>
       </div>
     </section>
   </main>

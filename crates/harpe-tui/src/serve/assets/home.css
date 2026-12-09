@@ -221,6 +221,29 @@ body {
 .inbox-freeze:disabled { color: var(--muted); }
 .inbox-more { color: var(--muted); }
 
+.tasks-filter { display: flex; gap: 4px; padding: 2px 0 4px; }
+.tasks-filter button {
+  padding: 1px 6px;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+.tasks-filter button.active { color: var(--accent); border-color: var(--accent); }
+.tasks-count { color: var(--muted); padding: 0 0 2px; }
+#tasks li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 0; }
+.task-text { flex: 1 1 auto; min-width: 0; white-space: normal; }
+.task-go {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+
 .modal {
   position: fixed;
   inset: 0;
@@ -280,7 +303,8 @@ body {
   #toggle-right { order: 2; }
   #app { grid-template-columns: 1fr; }
   #app.right-hidden { grid-template-columns: 1fr; }
-  .tabs { display: flex; }
+  .tabs { display: flex; gap: 2px; padding: 6px 4px; }
+  .tabs button { padding: 2px 5px; font-size: 0.85rem; }
   .pane { border: 0; }
   #app[data-tab="left"] #center,
   #app[data-tab="left"] #right,
@@ -289,12 +313,19 @@ body {
   #app[data-tab="right"] #left,
   #app[data-tab="right"] #center,
   #app[data-tab="inbox"] #left,
-  #app[data-tab="inbox"] #center { display: none; }
+  #app[data-tab="inbox"] #center,
+  #app[data-tab="tasks"] #left,
+  #app[data-tab="tasks"] #center { display: none; }
   #app[data-tab="left"] #left,
   #app[data-tab="center"] #center,
   #app[data-tab="right"] #right,
-  #app[data-tab="inbox"] #right { display: flex; flex-direction: column; }
+  #app[data-tab="inbox"] #right,
+  #app[data-tab="tasks"] #right { display: flex; flex-direction: column; }
   #app[data-tab="inbox"] #evidence-block,
-  #app[data-tab="inbox"] #diff-block { display: none; }
-  #app[data-tab="right"] #inbox-block { display: none; }
+  #app[data-tab="inbox"] #diff-block,
+  #app[data-tab="inbox"] #tasks-block { display: none; }
+  #app[data-tab="tasks"] #evidence-block,
+  #app[data-tab="tasks"] #diff-block,
+  #app[data-tab="tasks"] #inbox-block { display: none; }
+  #app[data-tab="right"] #tasks-block { display: none; }
 }

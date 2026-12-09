@@ -37,6 +37,11 @@ const diffEl = document.getElementById("diff");
 const inboxEl = document.getElementById("inbox");
 const inboxEmpty = document.getElementById("inbox-empty");
 const inboxTitle = document.getElementById("inbox-title");
+const tasksEl = document.getElementById("tasks");
+const tasksEmpty = document.getElementById("tasks-empty");
+const tasksHint = document.getElementById("tasks-hint");
+const tasksCount = document.getElementById("tasks-count");
+const tasksFilter = document.getElementById("tasks-filter");
 const fileView = document.getElementById("file-view");
 const fileTitle = document.getElementById("file-title");
 const fileLines = document.getElementById("file-lines");
@@ -50,6 +55,7 @@ let current = null;
 let terminal = null;
 let tick = 0;
 let projects = [];
+let taskRows = [];
 let fileContext = null;
 
 function readBoot() {
@@ -85,7 +91,7 @@ function loadStore() {
     value = null;
   }
   if (!value || value.schema !== "harpe.home.v1") {
-    return { schema: "harpe.home.v1", tabs: [], active: null, project: null, right: true, tab: "left" };
+    return { schema: "harpe.home.v1", tabs: [], active: null, project: null, right: true, tab: "left", tasks: "abiertas" };
   }
   // 0.13 stored a single `session`; migrate it to a tab.
   const tabs = Array.isArray(value.tabs)
@@ -100,6 +106,10 @@ function loadStore() {
     project: value.project || null,
     right: value.right !== false,
     tab: value.tab || "left",
+    tasks:
+      value.tasks === "cerradas" || value.tasks === "todas"
+        ? value.tasks
+        : "abiertas",
   };
 }
 
@@ -252,6 +262,7 @@ async function loadState() {
     renderTabs();
     renderDiff();
     renderInbox(data);
+    renderTasks(data);
     setStatus(data.daemon && data.daemon.ok === false ? "daemon no responde" : "");
   } catch (error) {
     sessions = [];
@@ -259,6 +270,7 @@ async function loadState() {
     renderSessions();
     renderTabs();
     renderDiff();
+    renderTasks({ tasks: [] });
     setStatus(error.message);
   }
 }
@@ -713,6 +725,53 @@ function renderInbox(state) {
   }
 }
 
+function taskCount(count, one, many) {
+  return count === 1 ? `1 ${one}` : `${count} ${many}`;
+}
+
+function paintTasks() {
+  const open = taskRows.filter((row) => row.open).length;
+  const closed = taskRows.length - open;
+  tasksCount.textContent = `${taskCount(open, "abierta", "abiertas")} · ${taskCount(
+    closed,
+    "cerrada",
+    "cerradas",
+  )}`;
+  tasksFilter.querySelectorAll("button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.filter === store.tasks);
+  });
+  const visible = taskRows.filter((row) => {
+    if (store.tasks === "todas") return true;
+    return store.tasks === "abiertas" ? row.open : !row.open;
+  });
+  tasksEl.textContent = "";
+  tasksEmpty.hidden = visible.length > 0;
+  tasksHint.hidden = taskRows.length > 0;
+  visible.forEach((row) => {
+    const item = el("li");
+    const parts = [row.title || row.id, row.open ? "abierta" : "cerrada"];
+    parts.push(row.age_days === null || row.age_days === undefined ? "sin fecha" : `hace ${row.age_days}d`);
+    if (row.open) parts.push(row.pending === 1 ? "1 pendiente" : `${row.pending} pendientes`);
+    parts.push(row.sessions && row.sessions.length ? row.sessions.join(", ") : "sin sesión");
+    item.appendChild(el("span", parts.join(" · "), "task-text"));
+    const ids = row.session_ids || [];
+    const labels = row.sessions || [];
+    ids.forEach((id, index) => {
+      const button = el("button", "ir", "task-go");
+      button.type = "button";
+      button.setAttribute("aria-label", `ir a ${labels[index] || id}`);
+      button.addEventListener("click", () => goToSession(id));
+      item.appendChild(button);
+    });
+    tasksEl.appendChild(item);
+  });
+}
+
+function renderTasks(state) {
+  taskRows = Array.isArray(state.tasks) ? state.tasks : [];
+  paintTasks();
+}
+
 function applyLayout() {
   app.classList.toggle("right-hidden", !store.right);
   toggleRight.setAttribute("aria-expanded", String(Boolean(store.right)));
@@ -778,6 +837,13 @@ function bind() {
   });
   document.querySelectorAll("#tabs button").forEach((button) => {
     button.addEventListener("click", () => setTab(button.dataset.tab));
+  });
+  tasksFilter.querySelectorAll("button").forEach((button) => {
+    button.addEventListener("click", () => {
+      store.tasks = button.dataset.filter;
+      saveStore();
+      paintTasks();
+    });
   });
   newButton.addEventListener("click", () => {
     if (!caps.start) return;

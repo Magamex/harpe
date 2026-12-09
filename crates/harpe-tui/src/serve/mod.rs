@@ -13,6 +13,7 @@ pub mod projects;
 pub mod review;
 pub mod routing;
 pub mod state;
+pub mod tasks;
 pub mod terminal;
 pub mod vendor;
 pub mod workspace;

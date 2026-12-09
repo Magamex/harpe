@@ -26,6 +26,11 @@ pub struct View {
     pub provider: Option<ProviderView>,
     pub level: Option<String>,
     pub size: Option<String>,
+    /// Task the size came from, when routing knows one: the audit task of a
+    /// delegated worktree or the only open task of the project.
+    pub task: Option<String>,
+    /// Where that task came from (`proyecto` or `delegación`).
+    pub source: Option<String>,
     pub same_model: bool,
     pub note: Option<String>,
 }
@@ -102,6 +107,12 @@ pub fn view(
             None
         }
     };
+    // The link already existed inside `Size::Known`; the page needs it to jump
+    // from a task to its session.
+    let (task, source) = match &plan.size {
+        Size::Known { task, source, .. } => (Some(task.clone()), Some((*source).to_owned())),
+        Size::Unknown { .. } => (None, None),
+    };
     if plan.same_model {
         note = Some("mismo modelo que el worker".to_owned());
     }
@@ -110,6 +121,8 @@ pub fn view(
         provider,
         level: level.map(|level| level.label().to_owned()),
         size: size_text,
+        task,
+        source,
         same_model: plan.same_model,
         note,
     }

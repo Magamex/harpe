@@ -316,6 +316,18 @@ impl Harness {
         value["candidate"].as_str().expect("candidate").to_owned()
     }
 
+    fn task_doc(title: &str, date: &str, pending: &str) -> String {
+        format!(
+            "# {title}\n\n- fecha: {date}\n- tamaño: grande\n- riesgo: alto\n- comprensión: clara\n- retomable: no\n\n## Especificación\n\nspec\n\n## Avance\n\n- avancé\n\n## Pendiente\n\n{pending}\n"
+        )
+    }
+
+    fn write_task(&self, id: &str, text: &str) {
+        let tasks = self.dir.path.join(".harpe").join("tasks");
+        fs::create_dir_all(&tasks).expect("tasks");
+        fs::write(tasks.join(format!("{id}.md")), text).expect("task");
+    }
+
     fn post_ack(&self, body: &serde_json::Value) -> (u16, serde_json::Value) {
         self.post_review("/api/review/ack", body)
     }
@@ -1483,6 +1495,84 @@ fn without_allow_start_a_project_shell_is_forbidden() {
     }));
     assert_eq!(status, 403, "{value}");
     assert_eq!(value["error"], "start disabled");
+    harness.stop();
+}
+
+#[test]
+fn state_lists_tasks_with_their_linked_session() {
+    let mut harness = Harness::start("tasks");
+    harness.write_task(
+        "abierta",
+        &Harness::task_doc("Corregir el parser", "2026-12-06", "- uno\n- dos\n- tres"),
+    );
+    harness.write_task(
+        "cerrada",
+        &Harness::task_doc("Otra cosa", "2026-12-07", "- (sin pendiente)"),
+    );
+    harness.open_session();
+
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let tasks = value["tasks"].as_array().expect("tasks");
+    assert_eq!(tasks.len(), 2, "{value}");
+    let open = &tasks[0];
+    assert_eq!(open["id"], "abierta");
+    assert_eq!(open["open"], true);
+    assert_eq!(open["pending"], 3);
+    assert_eq!(open["size"], "grande");
+    assert_eq!(open["risk"], "alto");
+    assert!(open["age_days"].as_u64().is_some(), "{open}");
+    // The only open task is the project's routing size: the session is linked.
+    assert_eq!(open["sessions"].as_array().map(Vec::len), Some(1), "{open}");
+    assert_eq!(
+        open["session_ids"].as_array().map(Vec::len),
+        Some(1),
+        "{open}"
+    );
+    let closed = &tasks[1];
+    assert_eq!(closed["open"], false);
+    assert_eq!(closed["sessions"].as_array().map(Vec::len), Some(0));
+
+    let (status, _) = harness.get("/api/state", None);
+    assert_eq!(status, 401);
+    harness.stop();
+}
+
+#[test]
+fn tasks_are_listed_when_the_daemon_is_down() {
+    let mut harness = Harness::start_without_daemon("tasks-down");
+    harness.write_task(
+        "abierta",
+        &Harness::task_doc("Sigue viva", "2026-12-06", "- uno"),
+    );
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["daemon"]["ok"], false);
+    let tasks = value["tasks"].as_array().expect("tasks");
+    assert_eq!(tasks.len(), 1, "las tareas son archivos: {value}");
+    assert_eq!(tasks[0]["id"], "abierta");
+    harness.stop();
+}
+
+#[test]
+fn a_corrupt_task_file_does_not_break_the_state() {
+    let mut harness = Harness::start("tasks-corrupt");
+    harness.write_task("buena", &Harness::task_doc("Buena", "2026-12-06", "- uno"));
+    harness.write_task("rota", "esto no es una tarea");
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let tasks = value["tasks"].as_array().expect("tasks");
+    assert_eq!(tasks.len(), 1, "{value}");
+    assert_eq!(tasks[0]["id"], "buena");
+    let reason = value["partial_reason"].as_str().expect("reason");
+    assert!(reason.contains("rota"), "{reason}");
+    assert!(
+        !reason.contains(harness.dir.path.to_string_lossy().as_ref()),
+        "sin rutas en el estado: {reason}"
+    );
     harness.stop();
 }
 

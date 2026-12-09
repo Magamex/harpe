@@ -248,6 +248,24 @@ impl Sandbox {
 
     /// `harpe review freeze --approve` from the repository root, the human step
     /// that precedes any ack.
+    fn write_task(&self, id: &str, title: &str, date: &str, pending: &[&str]) {
+        let tasks = self.root.join(".harpe").join("tasks");
+        fs::create_dir_all(&tasks).expect("tasks");
+        let pending = if pending.is_empty() {
+            "- (sin pendiente)".to_owned()
+        } else {
+            pending
+                .iter()
+                .map(|line| format!("- {line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let text = format!(
+            "# {title}\n\n- fecha: {date}\n- tamaño: grande\n- riesgo: alto\n- comprensión: clara\n- retomable: no\n\n## Especificación\n\nspec\n\n## Avance\n\n- avancé\n\n## Pendiente\n\n{pending}\n"
+        );
+        fs::write(tasks.join(format!("{id}.md")), text).expect("task");
+    }
+
     fn freeze(&self) {
         let output = harpe()
             .args([
@@ -773,6 +791,98 @@ fn home_labels_a_session_created_outside_as_sin_proyecto() {
     let sandbox = Sandbox::start("unlabelled", true, &["--allow-start"]);
     sandbox.open_session();
     let output = sandbox.check(&["--wait-text", "sin proyecto"]);
+    assert_ok(&output);
+}
+
+/// The tasks section counts open and closed tasks and jumps to the linked one.
+#[test]
+fn home_tasks_section_lists_counts_and_links() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("tasks", true, &[]);
+    sandbox.write_task(
+        "abierta",
+        "Corregir el parser",
+        "2026-12-06",
+        &["uno", "dos", "tres"],
+    );
+    sandbox.write_task("cerrada", "Otra cosa", "2026-12-07", &[]);
+    sandbox.open_session();
+
+    let output = sandbox.check(&[
+        "--wait-text",
+        "1 abierta",
+        "--expect-text",
+        "1 cerrada",
+        "--expect-text",
+        "3 pendientes",
+        "--expect-text",
+        "hace",
+        "--expect-selector",
+        "#tasks .task-go",
+        "--expect-selector",
+        "#tasks-filter button[data-filter=cerradas]",
+        "--expect-selector",
+        "#tabs button[data-tab=tasks]",
+    ]);
+    assert_ok(&output);
+
+    // At 390 px the fifth tab exists and the section is in the same document.
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#tasks li",
+        "--expect-selector",
+        "#tabs button[data-tab=tasks]",
+    ]);
+    assert_ok(&output);
+}
+
+/// Without task files the section says how they are created, by CLI.
+#[test]
+fn home_tasks_empty_says_how_to_create_them() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("tasks-empty", true, &[]);
+    let output = sandbox.check(&[
+        "--wait-text",
+        "sin tareas",
+        "--expect-text",
+        "se crean con",
+        "--expect-selector",
+        "#tasks-hint code",
+    ]);
+    assert_ok(&output);
+}
+
+/// Tasks are files: a daemon that is down does not empty the section.
+#[test]
+fn home_tasks_survive_without_a_daemon() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("tasks-down", false, &[]);
+    sandbox.write_task("abierta", "Sigue viva", "2026-12-06", &["uno"]);
+    let output = sandbox.check(&[
+        "--wait-text",
+        "daemon no responde",
+        "--expect-text",
+        "Sigue viva",
+        "--expect-text",
+        "1 abierta",
+    ]);
     assert_ok(&output);
 }
 

@@ -486,6 +486,42 @@ fn the_attribution_knows_the_map_and_the_delegated_repo() {
 }
 
 #[test]
+fn the_task_link_map_uses_only_what_routing_knows() {
+    fn routed(id: &str, task: Option<&str>) -> Session {
+        let mut session = view(id, "Working", None);
+        session.routing = Some(crate::serve::routing::View {
+            role: "worker".to_owned(),
+            provider: None,
+            level: None,
+            size: None,
+            task: task.map(str::to_owned),
+            source: task.map(|_| "proyecto".to_owned()),
+            same_model: false,
+            note: None,
+        });
+        session
+    }
+
+    let views = vec![
+        routed("delegada", Some("t1")),
+        routed("humana", Some("t1")),
+        routed("suelta", None),
+    ];
+    let links = crate::serve::tasks::link_map(&views);
+    let linked = links.get("t1").expect("t1");
+    assert_eq!(linked.len(), 2);
+    assert_eq!(linked[0].label, "delegada delegada");
+    assert_eq!(linked[1].id, "humana");
+    assert!(links.len() == 1, "sin vínculo no hay entrada");
+
+    let many: Vec<Session> = (0..6)
+        .map(|index| routed(&format!("s{index}"), Some("t2")))
+        .collect();
+    let links = crate::serve::tasks::link_map(&many);
+    assert_eq!(links["t2"].len(), crate::serve::tasks::MAX_LINKS);
+}
+
+#[test]
 fn an_empty_daemon_leaves_the_inbox_empty() {
     let dir = TempDir::new("empty");
     let state = build(&dir, &[], Some("daemon no responde".to_owned()));

@@ -138,6 +138,10 @@ pub struct State {
     /// Bounded reason when `workflow.json` was rejected; the default config is
     /// used instead.
     pub workflow_error: Option<String>,
+    /// Task index from `.harpe/tasks`, oldest first, bounded to 50.
+    pub tasks: Vec<super::tasks::TaskRow>,
+    /// True when there were more than 50 task files.
+    pub tasks_truncated: bool,
     pub pending: usize,
 }
 
@@ -400,13 +404,15 @@ impl Ages {
     }
 }
 
-/// Caches shared by every request: review, diff, routing size and inbox ages.
+/// Caches shared by every request: review, diff, routing size, inbox ages and
+/// the task index.
 #[derive(Default)]
 pub struct Caches {
     pub reviews: PanelReview,
     pub diffs: PanelDiff,
     pub sizes: SizeCache,
     pub ages: Ages,
+    pub tasks: super::tasks::TaskCache,
 }
 
 /// Build the JSON-ready state. `daemon_error` is bounded here.
@@ -581,6 +587,17 @@ pub fn build_with_attribution(
     let ages = caches
         .ages
         .observe(&views.iter().collect::<Vec<&Session>>(), now);
+    // Tasks are files: they are listed even when the daemon is down, and a
+    // broken one is skipped with a bounded reason instead of failing the JSON.
+    let links = super::tasks::link_map(&views);
+    let (task_rows, tasks_truncated, tasks_error) =
+        super::tasks::list(&mut caches.tasks, dir, now, &links);
+    if let Some(error) = tasks_error {
+        if partial_reason.is_none() {
+            partial = true;
+            partial_reason = Some(error);
+        }
+    }
 
     let mut used: HashSet<String> = HashSet::new();
     let mut workspaces = Vec::new();
@@ -687,6 +704,8 @@ pub fn build_with_attribution(
         commands_error,
         config: super::config::statuses(dir),
         workflow_error: workflow_error.map(|error| bounded(&error)),
+        tasks: task_rows,
+        tasks_truncated,
         pending,
     };
     while serde_json::to_vec(&state).map_or(0, |bytes| bytes.len()) > MAX_BYTES {
