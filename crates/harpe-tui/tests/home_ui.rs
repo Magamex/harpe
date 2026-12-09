@@ -1065,6 +1065,167 @@ fn home_tree_says_limpio_for_a_clean_repo() {
     let _ = fs::remove_dir_all(&bucket);
 }
 
+/// `1..5` pick a section on a narrow viewport, where the tabs are visible.
+#[test]
+fn home_digits_change_the_section_at_390() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("keys-section", true, &[]);
+    // The terminal focuses itself when it attaches: leave it before using the
+    // page shortcuts, which is what a person does with a click or Tab.
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--click",
+        "#tree",
+        "--press",
+        "4",
+        "--expect-selector",
+        "#app[data-tab=inbox]",
+        "--expect-selector",
+        "#tabs button[data-tab=inbox].active",
+    ]);
+    assert_ok(&output);
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--click",
+        "#tree",
+        "--press",
+        "1",
+        "--expect-selector",
+        "#app[data-tab=left]",
+    ]);
+    assert_ok(&output);
+}
+
+/// `?` opens the help and `Escape` closes it; the content comes from the map.
+#[test]
+fn home_help_opens_with_question_mark_and_closes_with_escape() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("keys-help", true, &[]);
+    let output = sandbox.check(&[
+        "--click",
+        "#tree",
+        "--press",
+        "?",
+        "--expect-selector",
+        "#help-view:not([hidden])",
+        "--expect-text",
+        "cerrar la pestaña activa",
+        "--expect-text",
+        "Esc cierra",
+    ]);
+    assert_ok(&output);
+    let output = sandbox.check(&[
+        "--click",
+        "#tree",
+        "--press",
+        "?",
+        "--press",
+        "Escape",
+        "--expect-selector",
+        "#help-view[hidden]",
+    ]);
+    assert_ok(&output);
+}
+
+/// `r` refreshes and leaves the time in the status line.
+#[test]
+fn home_r_refreshes_and_stamps_the_status() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("keys-refresh", true, &[]);
+    let output = sandbox.check(&[
+        "--click",
+        "#tree",
+        "--press",
+        "r",
+        "--expect-text",
+        "actualizado",
+    ]);
+    assert_ok(&output);
+}
+
+/// Inside the terminal every key belongs to the PTY: `4`, `2`, `r`, `b` and `?`
+/// do not fire the page shortcuts, and `mkdir hq42` really runs.
+#[test]
+fn home_terminal_keeps_its_keys() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("keys-term", true, &["--allow-input"]);
+    sandbox.open_session();
+    let mut args = vec![
+        "--wait-selector".to_owned(),
+        "#term textarea".to_owned(),
+        "--click".to_owned(),
+        "#term".to_owned(),
+    ];
+    // The command goes first: `b` and `?` are also typed into the PTY, so they
+    // would corrupt the line if they came before Enter.
+    for key in [
+        "m", "k", "d", "i", "r", "Space", "h", "q", "4", "2", "Enter", "b", "?",
+    ] {
+        args.push("--press".to_owned());
+        args.push(key.to_owned());
+    }
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = sandbox.check(&borrowed);
+    assert_ok(&output);
+    // The digits and `r` went to the PTY, not to the page.
+    let after = sandbox.check(&[
+        "--expect-selector",
+        "#app[data-tab=left]",
+        "--expect-selector",
+        "#help-view[hidden]",
+    ]);
+    assert_ok(&after);
+
+    let projects = sandbox.http("/api/projects");
+    let id = projects["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .find(|project| {
+            project["sources"]
+                .as_array()
+                .is_some_and(|sources| sources.iter().any(|source| source == "dir"))
+        })
+        .and_then(|project| project["id"].as_str())
+        .expect("dir project")
+        .to_owned();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut found = false;
+    while std::time::Instant::now() < deadline {
+        let listing = sandbox.http(&format!("/api/files?project={id}&path="));
+        found = listing["entries"]
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|entry| entry["name"] == "hq42"));
+        if found {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(found, "mkdir hq42 llegó al PTY");
+}
+
 #[test]
 fn home_session_tabs_and_controls_follow_the_start_flag() {
     let _guard = SERIAL

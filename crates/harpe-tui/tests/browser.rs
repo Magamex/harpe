@@ -124,6 +124,7 @@ fn handle_connection(mut stream: TcpStream) {
         "/" => (200, main_page()),
         "/clean" => (200, clean_page()),
         "/slow" => (200, slow_page()),
+        "/keys" => (200, keys_page()),
         "/redirect" => (302, String::new()),
         "/final" => (200, clean_page()),
         "/status500" => (500, "<html><body>error</body></html>".to_owned()),
@@ -173,6 +174,19 @@ fn slow_page() -> String {
      <div id=\"start\">start</div>\
      <script>setTimeout(function(){var d=document.createElement('div');d.id='late';d.textContent='late';document.body.appendChild(d);},300);</script>\
      </body></html>"
+        .to_owned()
+}
+
+fn keys_page() -> String {
+    "<!doctype html><html><head><title>Keys</title></head><body>\
+     <input id=\"focus\" aria-label=\"foco\">\
+     <div id=\"keys\"></div>\
+     <script>\
+     document.addEventListener('keydown', function (event) {\
+       var box = document.getElementById('keys');\
+       box.textContent += event.key === 'Enter' ? 'Enter' : event.key;\
+     });\
+     </script></body></html>"
         .to_owned()
 }
 
@@ -506,4 +520,119 @@ fn a_missing_browser_is_exit_two_and_list_skips_broken_files() {
     let value: Value = serde_json::from_slice(&output.stdout).expect("list JSON");
     assert_eq!(value.as_array().map(Vec::len), Some(1));
     assert_eq!(value[0]["ok"], true);
+}
+
+#[test]
+fn click_and_press_deliver_real_input() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !browser_available() {
+        eprintln!("sin navegador: test omitido");
+        return;
+    }
+    let server = LocalServer::start();
+    let temp = TempDir::new("input");
+    let url = server.url("/keys");
+    let output = harpe(&[
+        "browser",
+        "check",
+        "--url",
+        url.as_str(),
+        "--dir",
+        temp.dir().to_str().expect("dir"),
+        "--click",
+        "#focus",
+        "--press",
+        "a",
+        "--press",
+        "Enter",
+        "--expect-selector",
+        "#focus:focus",
+        "--expect-text",
+        "aEnter",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let value = evidence(&output);
+    assert_eq!(value["ok"], true, "{value}");
+    let kinds: Vec<&str> = value["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .filter_map(|row| row["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"click"), "{kinds:?}");
+    assert!(kinds.contains(&"press"), "{kinds:?}");
+}
+
+#[test]
+fn press_accepts_symbols_and_specials_and_refuses_unknown_keys() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !browser_available() {
+        eprintln!("sin navegador: test omitido");
+        return;
+    }
+    let server = LocalServer::start();
+    let temp = TempDir::new("input-special");
+    let url = server.url("/keys");
+    let output = harpe(&[
+        "browser",
+        "check",
+        "--url",
+        url.as_str(),
+        "--dir",
+        temp.dir().to_str().expect("dir"),
+        "--press",
+        "?",
+        "--press",
+        "Escape",
+        "--press",
+        "Tab",
+        "--expect-text",
+        "?EscapeTab",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    // An unknown key is a usage error before the browser starts.
+    let output = harpe(&[
+        "browser",
+        "check",
+        "--url",
+        url.as_str(),
+        "--dir",
+        temp.dir().to_str().expect("dir"),
+        "--press",
+        "F13",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("tecla desconocida"), "{stderr}");
+    assert!(stderr.chars().count() < 200, "{stderr}");
+
+    // A missing selector fails the check with evidence, without hanging.
+    let output = harpe(&[
+        "browser",
+        "check",
+        "--url",
+        url.as_str(),
+        "--dir",
+        temp.dir().to_str().expect("dir"),
+        "--click",
+        "#no-existe",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let value = evidence(&output);
+    assert_eq!(value["ok"], false);
+    assert!(
+        value["problems"].as_array().is_some_and(|problems| problems
+            .iter()
+            .any(|problem| problem.as_str().is_some_and(|text| text.contains("clic")))),
+        "{value}"
+    );
 }

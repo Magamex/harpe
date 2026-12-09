@@ -833,6 +833,9 @@ enum WorkflowCommand {
     },
 }
 
+// Check carries the CLI's flags and stays one variant: the enum is only a
+// clap argument tree, never stored.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand, Debug)]
 enum BrowserCommand {
     /// Headless check with CDP; prints the evidence path unless --json.
@@ -852,6 +855,12 @@ enum BrowserCommand {
         /// Text that must exist at the end; repeatable.
         #[arg(long = "expect-text")]
         expect_text: Vec<String>,
+        /// CSS selector to click with real pointer input, after the waits; repeatable.
+        #[arg(long = "click")]
+        click: Vec<String>,
+        /// Key to press with real input (a letter, `?`, `Enter`, `Escape`, `Tab`…); repeatable.
+        #[arg(long = "press")]
+        press: Vec<String>,
         /// Expected status of the final document.
         #[arg(long)]
         status: Option<u16>,
@@ -2207,6 +2216,8 @@ async fn cli_main() -> Result<()> {
                 wait_text,
                 expect_selector,
                 expect_text,
+                click,
+                press,
                 status,
                 viewport,
                 screenshot,
@@ -2253,10 +2264,22 @@ async fn cli_main() -> Result<()> {
                         .into_iter()
                         .map(harpe_tui::browser::Expect::Text),
                 );
+                let mut presses = Vec::new();
+                for raw in press {
+                    match harpe_tui::browser::Key::parse(&raw) {
+                        Ok(key) => presses.push(key),
+                        Err(reason) => {
+                            eprintln!("{reason}");
+                            std::process::exit(2);
+                        }
+                    }
+                }
                 let options = harpe_tui::browser::CheckOptions {
                     url,
                     waits,
                     expects,
+                    clicks: click,
+                    presses,
                     status,
                     viewport,
                     screenshot,

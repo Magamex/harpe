@@ -7,6 +7,9 @@
 
 const boot = readBoot();
 const caps = boot.capabilities || { input: false, resize: false, start: false, write: false };
+// The page dispatches and paints the help from the same server table.
+const shortcuts = Array.isArray(boot.shortcuts) ? boot.shortcuts : [];
+const shortcutActions = new Map(shortcuts.map((row) => [row.key, row.action]));
 const STORE_KEY = "harpe.home.v1";
 const MAX_TABS = 3;
 const params = new URLSearchParams(window.location.search);
@@ -46,6 +49,9 @@ const fileView = document.getElementById("file-view");
 const fileTitle = document.getElementById("file-title");
 const fileLines = document.getElementById("file-lines");
 const fileCopy = document.getElementById("file-copy");
+const helpView = document.getElementById("help-view");
+const helpKeys = document.getElementById("help-keys");
+const helpClose = document.getElementById("help-close");
 const toggleRight = document.getElementById("toggle-right");
 const projectsGit = document.getElementById("projects-git");
 const gitNote = document.getElementById("git-note");
@@ -82,8 +88,21 @@ function setBanner(text, bad) {
   banner.classList.toggle("bad", Boolean(bad));
 }
 
+/// The status line clears on every poll; a manual refresh stamp survives one
+/// poll cycle so a person can see that `r` did something.
+let statusStamp = 0;
+
 function setStatus(text) {
+  const current = statusEl.textContent || "";
+  if (
+    !text &&
+    current.startsWith("actualizado") &&
+    Date.now() - statusStamp < 6000
+  ) {
+    return;
+  }
   statusEl.textContent = text || "";
+  if ((text || "").startsWith("actualizado")) statusStamp = Date.now();
 }
 
 function loadStore() {
@@ -442,6 +461,121 @@ async function loadGit() {
   } catch (_) {
     // Keep the last known line: a failed poll is not "clean".
   }
+}
+
+/// `1..5`: pick a section like the tab button, and bring its pane into view.
+/// On desktop the tabs are hidden but the column still scrolls to the section.
+function focusSection(tab) {
+  setTab(tab);
+  const target =
+    tab === "inbox"
+      ? document.getElementById("inbox-block")
+      : tab === "tasks"
+        ? document.getElementById("tasks-block")
+        : document.getElementById(tab);
+  if (target) target.scrollIntoView({ block: "nearest" });
+}
+
+/// `r`: reload the read-only sections; the project tree keeps its open folders.
+async function refreshAll() {
+  const now = new Date();
+  const stamp = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((value) => String(value).padStart(2, "0"))
+    .join(":");
+  setStatus(`actualizado ${stamp}`);
+  await Promise.all([loadState(), loadEvidence(), loadGit()]);
+}
+
+/// The help overlay is painted from `boot.shortcuts`: what it says is what the
+/// page dispatches.
+function paintHelp() {
+  helpKeys.textContent = "";
+  shortcuts.forEach((row) => {
+    helpKeys.appendChild(el("dt", row.key));
+    helpKeys.appendChild(el("dd", row.label));
+  });
+}
+
+let helpReturn = null;
+
+function toggleHelp(open) {
+  const show = open ?? helpView.hidden;
+  if (show) {
+    helpReturn = document.activeElement;
+    paintHelp();
+    helpView.hidden = false;
+    helpClose.focus();
+  } else {
+    helpView.hidden = true;
+    if (helpReturn && helpReturn.isConnected) helpReturn.focus();
+    helpReturn = null;
+  }
+}
+
+function runShortcut(action) {
+  if (action.startsWith("section:")) {
+    focusSection(action.slice("section:".length));
+    return;
+  }
+  switch (action) {
+    case "new":
+      if (newButton.disabled) {
+        setStatus("crear requiere --allow-start");
+        return;
+      }
+      newButton.click();
+      newMenu.querySelector("button")?.focus();
+      break;
+    case "close":
+      closeButton.click();
+      break;
+    case "right":
+      toggleRight.click();
+      break;
+    case "refresh":
+      refreshAll();
+      break;
+    case "help":
+      toggleHelp();
+      break;
+    default:
+      break;
+  }
+}
+
+/// One keydown for the whole page. It steps aside for the terminal, fields,
+/// modifiers, IME and repeats, so the PTY keeps every key it needs.
+function onKeydown(event) {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const field = (node) =>
+    Boolean(
+      node &&
+        node.closest &&
+        node.closest(".xterm, textarea, input, select, [contenteditable='true']"),
+    );
+  if (field(event.target) || field(document.activeElement)) return;
+
+  const helpOpen = !helpView.hidden;
+  if (helpOpen || !fileView.hidden || !newMenu.hidden) {
+    if (event.key === "Escape") {
+      if (helpOpen) toggleHelp(false);
+      else if (!fileView.hidden) fileView.hidden = true;
+      else newMenu.hidden = true;
+      event.preventDefault();
+      return;
+    }
+    if (helpOpen && event.key === "?") {
+      toggleHelp(false);
+      event.preventDefault();
+    }
+    return;
+  }
+
+  const action = shortcutActions.get(event.key);
+  if (!action) return;
+  event.preventDefault();
+  runShortcut(action);
 }
 
 function childList(item) {
@@ -905,12 +1039,8 @@ function bind() {
   fileView.addEventListener("click", (event) => {
     if (event.target === fileView) fileView.hidden = true;
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      if (!fileView.hidden) fileView.hidden = true;
-      else if (!newMenu.hidden) newMenu.hidden = true;
-    }
-  });
+  document.addEventListener("keydown", onKeydown);
+  helpClose.addEventListener("click", () => toggleHelp(false));
   document.addEventListener("click", (event) => {
     if (newMenu.hidden) return;
     if (newMenu.contains(event.target) || event.target === newButton) return;

@@ -46,12 +46,93 @@ pub fn capabilities(options: &ServeOptions) -> Capabilities {
     )
 }
 
+/// One keyboard shortcut of `/home`. The help overlay is painted from this same
+/// table, so it cannot drift from what the page dispatches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Shortcut {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub action: &'static str,
+}
+
+/// Every action the page knows how to run; a shortcut must point at one.
+pub const ACTIONS: &[&str] = &[
+    "section:left",
+    "section:center",
+    "section:right",
+    "section:inbox",
+    "section:tasks",
+    "new",
+    "close",
+    "right",
+    "refresh",
+    "help",
+];
+
+/// Mirrors the TUI where it can: `c` creates, `x` closes, `r` refreshes, `?`
+/// opens help, digits pick a section. `n` and `R` stay free (next panel and
+/// rename in the TUI).
+pub const SHORTCUTS: &[Shortcut] = &[
+    Shortcut {
+        key: "1",
+        label: "proyectos",
+        action: "section:left",
+    },
+    Shortcut {
+        key: "2",
+        label: "terminal",
+        action: "section:center",
+    },
+    Shortcut {
+        key: "3",
+        label: "evidencia",
+        action: "section:right",
+    },
+    Shortcut {
+        key: "4",
+        label: "bandeja",
+        action: "section:inbox",
+    },
+    Shortcut {
+        key: "5",
+        label: "tareas",
+        action: "section:tasks",
+    },
+    Shortcut {
+        key: "c",
+        label: "nueva sesión",
+        action: "new",
+    },
+    Shortcut {
+        key: "x",
+        label: "cerrar la pestaña activa",
+        action: "close",
+    },
+    Shortcut {
+        key: "b",
+        label: "mostrar u ocultar la columna derecha",
+        action: "right",
+    },
+    Shortcut {
+        key: "r",
+        label: "refrescar estado, evidencia y git",
+        action: "refresh",
+    },
+    Shortcut {
+        key: "?",
+        label: "esta ayuda",
+        action: "help",
+    },
+];
+
 /// Boot payload injected as `<script type="application/json">`: only the chosen
 /// session and the four flags, never a token, a pipe or a path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Startup {
     pub session: Option<String>,
     pub capabilities: Capabilities,
+    /// The same table the page dispatches and paints the help from.
+    pub shortcuts: &'static [Shortcut],
 }
 
 /// Server-side choice of the initial session.
@@ -99,6 +180,7 @@ pub fn page(caps: Capabilities, sessions: &[SessionInfo], requested: Option<&str
     let startup = Startup {
         session: initial.session,
         capabilities: caps,
+        shortcuts: SHORTCUTS,
     };
     let boot = serde_json::to_string(&startup)
         .unwrap_or_else(|_| "{\"session\":null}".to_owned())
@@ -725,12 +807,55 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&rest[..end]).expect("JSON");
         let object = value.as_object().expect("object");
         let keys: Vec<&str> = object.keys().map(String::as_str).collect();
-        assert_eq!(keys.len(), 2, "{value}");
+        assert_eq!(keys.len(), 3, "{value}");
+        assert!(keys.contains(&"shortcuts"), "{keys:?}");
         assert_eq!(value["session"], "s1");
         assert_eq!(
             value["capabilities"],
             json!({"input": true, "resize": false, "start": true, "write": false})
         );
+        let shortcuts = value["shortcuts"].as_array().expect("shortcuts");
+        assert_eq!(shortcuts.len(), SHORTCUTS.len());
+        assert_eq!(shortcuts[0]["key"], "1");
+        assert_eq!(shortcuts[0]["action"], "section:left");
+        assert!(
+            shortcuts.iter().any(|row| row["key"] == "?"),
+            "{shortcuts:?}"
+        );
         assert!(!html.contains("token"), "el HTML no lleva token");
+    }
+
+    #[test]
+    fn shortcuts_are_one_declared_table() {
+        assert_eq!(SHORTCUTS.len(), 10);
+        let keys: Vec<&str> = SHORTCUTS.iter().map(|row| row.key).collect();
+        let expected = ["1", "2", "3", "4", "5", "c", "x", "b", "r", "?"];
+        assert_eq!(keys, expected);
+        for row in SHORTCUTS {
+            assert!(ACTIONS.contains(&row.action), "{row:?}");
+            assert!(!row.label.trim().is_empty(), "{row:?}");
+            assert!(row.label.chars().count() <= 40, "{row:?}");
+        }
+        // No action is reachable from two keys.
+        let mut actions: Vec<&str> = SHORTCUTS.iter().map(|row| row.action).collect();
+        actions.sort_unstable();
+        let unique = actions.len();
+        actions.dedup();
+        assert_eq!(actions.len(), unique);
+    }
+
+    #[test]
+    fn shortcuts_are_exact_and_leave_the_tui_ones_free() {
+        assert!(SHORTCUTS.iter().any(|row| row.key == "?"));
+        assert!(SHORTCUTS.iter().any(|row| row.key == "r"));
+        assert!(
+            !SHORTCUTS.iter().any(|row| row.key == "R"),
+            "R es de la TUI"
+        );
+        assert!(
+            !SHORTCUTS.iter().any(|row| row.key == "n"),
+            "n es de la TUI"
+        );
+        assert!(!SHORTCUTS.iter().any(|row| row.label.contains("Prefijo")));
     }
 }

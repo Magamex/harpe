@@ -107,6 +107,19 @@
       <div id="file-lines" class="file-lines"></div>
     </div>
   </div>
+  <div id="help-view" class="modal" role="dialog" aria-modal="true" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2>atajos</h2>
+        <div class="modal-actions">
+          <button id="help-close" type="button">cerrar</button>
+        </div>
+      </div>
+      <dl id="help-keys"></dl>
+      <p class="empty">funciona con el foco fuera del terminal y de los campos; dentro del terminal las teclas van al PTY (Tab o clic para salir)</p>
+      <p class="empty">Esc cierra</p>
+    </div>
+  </div>
   <script type="application/json" id="home-boot">__HOME_BOOT__</script>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>

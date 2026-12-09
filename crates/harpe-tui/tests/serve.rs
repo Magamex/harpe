@@ -1727,6 +1727,34 @@ fn git_state_is_read_only_per_project_and_needs_the_token() {
 }
 
 #[test]
+fn home_carries_the_shortcuts_help_and_the_boot_table() {
+    let mut harness = Harness::start("shortcuts");
+    let (status, head, body) =
+        harness.request("GET", "/home", &[("Authorization", "Bearer test-token")]);
+    assert_eq!(status, 200);
+    assert!(head.contains("script-src 'self'"), "{head}");
+    assert!(!head.contains("unsafe-inline"), "{head}");
+    let html = String::from_utf8_lossy(&body);
+    for id in ["help-view", "help-keys", "help-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "falta {id}");
+    }
+    let marker = r#"<script type="application/json" id="home-boot">"#;
+    let at = html.find(marker).expect("boot") + marker.len();
+    let rest = &html[at..];
+    let end = rest.find("</script>").expect("close");
+    let boot: serde_json::Value = serde_json::from_str(&rest[..end]).expect("boot JSON");
+    let shortcuts = boot["shortcuts"].as_array().expect("shortcuts");
+    assert!(shortcuts.iter().any(|row| row["key"] == "?"), "{boot}");
+
+    let (status, js) = harness.get("/home.js", Some("test-token"));
+    assert_eq!(status, 200);
+    let js = String::from_utf8_lossy(&js);
+    assert!(!js.contains("innerHTML"), "sin innerHTML");
+    assert!(js.contains("boot.shortcuts"), "la ayuda sale del boot");
+    harness.stop();
+}
+
+#[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
     let (status, body) = harness.get("/api/state", None);

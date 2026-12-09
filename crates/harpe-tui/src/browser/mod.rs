@@ -54,6 +54,10 @@ pub struct CheckOptions {
     pub url: ParsedUrl,
     pub waits: Vec<Wait>,
     pub expects: Vec<Expect>,
+    /// Real pointer clicks on these selectors, in order, after the waits.
+    pub clicks: Vec<String>,
+    /// Real key presses, in order, after the clicks.
+    pub presses: Vec<Key>,
     pub status: Option<u16>,
     pub viewport: Viewport,
     pub screenshot: bool,
@@ -63,6 +67,169 @@ pub struct CheckOptions {
     pub ignore_console: bool,
 }
 
+/// One `--press`. The CDP fields are precomputed so the check never parses
+/// while the browser runs, and an invalid key is a usage error before launch.
+/// One `--press`. The CDP fields are precomputed so the check never parses
+/// while the browser runs, and an invalid key is a usage error before launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    /// What the user typed, for the evidence row.
+    pub name: String,
+    key: String,
+    code: String,
+    text: Option<String>,
+    vk: u32,
+    modifiers: u32,
+}
+
+impl Key {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let name = raw.trim();
+        let named = match name {
+            "Enter" | "enter" => Some(("Enter", "Enter", 13, Some("\r".to_owned()), 0)),
+            "Escape" | "escape" | "Esc" | "esc" => Some(("Escape", "Escape", 27, None, 0)),
+            "Tab" | "tab" => Some(("Tab", "Tab", 9, None, 0)),
+            "Space" | "space" => Some((" ", "Space", 32, Some(" ".to_owned()), 0)),
+            "Backspace" | "backspace" => Some(("Backspace", "Backspace", 8, None, 0)),
+            "ArrowUp" => Some(("ArrowUp", "ArrowUp", 38, None, 0)),
+            "ArrowDown" => Some(("ArrowDown", "ArrowDown", 40, None, 0)),
+            "ArrowLeft" => Some(("ArrowLeft", "ArrowLeft", 37, None, 0)),
+            "ArrowRight" => Some(("ArrowRight", "ArrowRight", 39, None, 0)),
+            _ => None,
+        };
+        if let Some((key, code, vk, text, modifiers)) = named {
+            return Ok(Self {
+                name: name.to_owned(),
+                key: key.to_owned(),
+                code: code.to_owned(),
+                text,
+                vk,
+                modifiers,
+            });
+        }
+        let mut chars = name.chars();
+        let (Some(ch), None) = (chars.next(), chars.next()) else {
+            return Err(format!("tecla desconocida: {}", bounded_text(name, 40)));
+        };
+        let (code, vk, shifted) = printable(ch)
+            .ok_or_else(|| format!("tecla desconocida: {}", bounded_text(name, 40)))?;
+        Ok(Self {
+            name: name.to_owned(),
+            key: ch.to_string(),
+            code: code.to_owned(),
+            text: Some(ch.to_string()),
+            vk,
+            modifiers: if shifted { 8 } else { 0 },
+        })
+    }
+
+    fn down_params(&self) -> Value {
+        let mut params = json!({
+            "type": "keyDown",
+            "key": self.key,
+            "code": self.code,
+            "windowsVirtualKeyCode": self.vk,
+            "nativeVirtualKeyCode": self.vk,
+            "modifiers": self.modifiers,
+        });
+        if let Some(text) = &self.text {
+            params["text"] = json!(text);
+            params["unmodifiedText"] = json!(text);
+        }
+        params
+    }
+
+    fn up_params(&self) -> Value {
+        json!({
+            "type": "keyUp",
+            "key": self.key,
+            "code": self.code,
+            "windowsVirtualKeyCode": self.vk,
+            "nativeVirtualKeyCode": self.vk,
+            "modifiers": self.modifiers,
+        })
+    }
+}
+
+/// `(code, virtual key, needs shift)` for a printable ASCII character.
+fn printable(ch: char) -> Option<(&'static str, u32, bool)> {
+    const TABLE: &[(char, &str, u32, bool)] = &[
+        ('a', "KeyA", 65, false),
+        ('b', "KeyB", 66, false),
+        ('c', "KeyC", 67, false),
+        ('d', "KeyD", 68, false),
+        ('e', "KeyE", 69, false),
+        ('f', "KeyF", 70, false),
+        ('g', "KeyG", 71, false),
+        ('h', "KeyH", 72, false),
+        ('i', "KeyI", 73, false),
+        ('j', "KeyJ", 74, false),
+        ('k', "KeyK", 75, false),
+        ('l', "KeyL", 76, false),
+        ('m', "KeyM", 77, false),
+        ('n', "KeyN", 78, false),
+        ('o', "KeyO", 79, false),
+        ('p', "KeyP", 80, false),
+        ('q', "KeyQ", 81, false),
+        ('r', "KeyR", 82, false),
+        ('s', "KeyS", 83, false),
+        ('t', "KeyT", 84, false),
+        ('u', "KeyU", 85, false),
+        ('v', "KeyV", 86, false),
+        ('w', "KeyW", 87, false),
+        ('x', "KeyX", 88, false),
+        ('y', "KeyY", 89, false),
+        ('z', "KeyZ", 90, false),
+        ('0', "Digit0", 48, false),
+        ('1', "Digit1", 49, false),
+        ('2', "Digit2", 50, false),
+        ('3', "Digit3", 51, false),
+        ('4', "Digit4", 52, false),
+        ('5', "Digit5", 53, false),
+        ('6', "Digit6", 54, false),
+        ('7', "Digit7", 55, false),
+        ('8', "Digit8", 56, false),
+        ('9', "Digit9", 57, false),
+        ('-', "Minus", 189, false),
+        ('=', "Equal", 187, false),
+        ('[', "BracketLeft", 219, false),
+        (']', "BracketRight", 221, false),
+        ('\\', "Backslash", 220, false),
+        (';', "Semicolon", 186, false),
+        ('\'', "Quote", 222, false),
+        (',', "Comma", 188, false),
+        ('.', "Period", 190, false),
+        ('/', "Slash", 191, false),
+        ('`', "Backquote", 192, false),
+        ('!', "Digit1", 49, true),
+        ('@', "Digit2", 50, true),
+        ('#', "Digit3", 51, true),
+        ('$', "Digit4", 52, true),
+        ('%', "Digit5", 53, true),
+        ('^', "Digit6", 54, true),
+        ('&', "Digit7", 55, true),
+        ('*', "Digit8", 56, true),
+        ('(', "Digit9", 57, true),
+        (')', "Digit0", 48, true),
+        ('_', "Minus", 189, true),
+        ('+', "Equal", 187, true),
+        ('{', "BracketLeft", 219, true),
+        ('}', "BracketRight", 221, true),
+        ('|', "Backslash", 220, true),
+        (':', "Semicolon", 186, true),
+        ('"', "Quote", 222, true),
+        ('<', "Comma", 188, true),
+        ('>', "Period", 190, true),
+        ('?', "Slash", 191, true),
+        ('~', "Backquote", 192, true),
+    ];
+    let lower = ch.to_ascii_lowercase();
+    let uppercase = ch.is_ascii_uppercase();
+    TABLE
+        .iter()
+        .find(|(entry, ..)| *entry == lower)
+        .map(|(_, code, vk, shifted)| (*code, *vk, *shifted || uppercase))
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wait {
     Selector(String),
@@ -836,6 +1003,60 @@ fn text_expression(text: &str) -> String {
     format!("document.body && document.body.innerText.includes({quoted})")
 }
 
+/// Centre of the element, after bringing it into view. `null` when the selector
+/// matches nothing or the element has no box; the caller fails the check.
+fn click_point_expression(selector: &str) -> String {
+    let quoted = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_owned());
+    format!(
+        "(() => {{ const el = document.querySelector({quoted}); \
+         if (!el) return null; \
+         el.scrollIntoView({{ block: 'center', inline: 'center' }}); \
+         const r = el.getBoundingClientRect(); \
+         if (r.width === 0 && r.height === 0) return null; \
+         return {{ x: r.left + r.width / 2, y: r.top + r.height / 2 }}; }})()"
+    )
+}
+
+async fn dispatch_click(cdp: &mut Cdp, x: f64, y: f64) -> Result<(), String> {
+    let timeout = Duration::from_secs(3);
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0 }),
+        timeout,
+    )
+    .await?;
+    let pressed = json!({
+        "type": "mousePressed",
+        "x": x,
+        "y": y,
+        "button": "left",
+        "buttons": 1,
+        "clickCount": 1,
+    });
+    cdp.call("Input.dispatchMouseEvent", pressed, timeout)
+        .await?;
+    let released = json!({
+        "type": "mouseReleased",
+        "x": x,
+        "y": y,
+        "button": "left",
+        "buttons": 0,
+        "clickCount": 1,
+    });
+    cdp.call("Input.dispatchMouseEvent", released, timeout)
+        .await?;
+    Ok(())
+}
+
+async fn dispatch_key(cdp: &mut Cdp, key: &Key) -> Result<(), String> {
+    let timeout = Duration::from_secs(3);
+    cdp.call("Input.dispatchKeyEvent", key.down_params(), timeout)
+        .await?;
+    cdp.call("Input.dispatchKeyEvent", key.up_params(), timeout)
+        .await?;
+    Ok(())
+}
+
 async fn wait_for(cdp: &mut Cdp, expression: String, deadline: Instant) -> Result<bool, String> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -1021,6 +1242,51 @@ pub async fn check(options: CheckOptions) -> Outcome {
             collector.problem(format!(
                 "{kind}: no apareció '{}'",
                 bounded_text(&value, 80)
+            ));
+        }
+    }
+    cdp.drain(DRAIN).await;
+    for event in cdp.take_events() {
+        collector.handle(&event, options.ignore_console);
+    }
+
+    // Real pointer input and keys, in the order given, before the expectations.
+    for selector in &options.clicks {
+        let point = evaluate(
+            &mut cdp,
+            click_point_expression(selector),
+            Duration::from_secs(3),
+        )
+        .await
+        .ok()
+        .and_then(|value| Some((value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)));
+        let ok = match point {
+            Some((x, y)) => dispatch_click(&mut cdp, x, y).await.is_ok(),
+            None => false,
+        };
+        checks.push(CheckRow {
+            kind: "click".to_owned(),
+            value: bounded_text(selector, MAX_TEXT),
+            ok,
+        });
+        if !ok {
+            collector.problem(format!(
+                "clic: no se pudo pulsar {}",
+                bounded_text(selector, 80)
+            ));
+        }
+    }
+    for key in &options.presses {
+        let ok = dispatch_key(&mut cdp, key).await.is_ok();
+        checks.push(CheckRow {
+            kind: "press".to_owned(),
+            value: bounded_text(&key.name, MAX_TEXT),
+            ok,
+        });
+        if !ok {
+            collector.problem(format!(
+                "tecla: no se pudo pulsar {}",
+                bounded_text(&key.name, 40)
             ));
         }
     }
