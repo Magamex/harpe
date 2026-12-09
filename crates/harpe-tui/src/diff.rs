@@ -212,7 +212,7 @@ pub fn collect(dir: &Path) -> DiffView {
 }
 
 /// Harpe's own operational files never appear in a panel diff.
-fn is_operational_path(path: &str) -> bool {
+pub(crate) fn is_operational_path(path: &str) -> bool {
     let normalized = path.replace('\\', "/");
     !harpe_delegate::is_candidate_path(path) || normalized == ".harpe-annotations.md"
 }

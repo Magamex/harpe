@@ -221,10 +221,14 @@ fn numstat(dir: &Path) -> HashMap<String, (usize, usize)> {
 /// `… recortado` row, and a note always says how many lines were cut (by
 /// `collect` and by these caps together) and where the rest can be read.
 pub fn trim(view: &diff::DiffView) -> Patch {
-    trim_with(view, None)
+    trim_with(view, None, None)
 }
 
-pub fn trim_with(view: &diff::DiffView, counts: Option<&HashMap<String, (usize, usize)>>) -> Patch {
+pub fn trim_with(
+    view: &diff::DiffView,
+    counts: Option<&HashMap<String, (usize, usize)>>,
+    dir: Option<&Path>,
+) -> Patch {
     if let Some(reason) = reason(view) {
         return Patch {
             files: Vec::new(),
@@ -239,6 +243,7 @@ pub fn trim_with(view: &diff::DiffView, counts: Option<&HashMap<String, (usize, 
     let mut cut = 0usize;
     let mut cut_files = 0usize;
     let mut truncated = view.truncated;
+    let mut preview_cut: Option<String> = None;
     let mut seen: Vec<String> = Vec::new();
     for file in &view.files {
         seen.push(file.path.clone());
@@ -297,6 +302,26 @@ pub fn trim_with(view: &diff::DiffView, counts: Option<&HashMap<String, (usize, 
             });
             truncated = true;
         }
+        // An untracked file is a preview of at most 120 lines: if it was cut,
+        // the viewer is missing content and the note has to say so.
+        if preview_cut.is_none()
+            && file.status == Status::Added
+            && file
+                .lines
+                .iter()
+                .any(|row| row.kind == DiffLine::Meta && row.text.contains("preview recortado"))
+        {
+            if let Some(total) = dir.and_then(|dir| count_lines(&dir.join(&file.path))) {
+                let missing = total.saturating_sub(file.added);
+                if missing > 0 {
+                    truncated = true;
+                    preview_cut = Some(format!(
+                        "preview recortado: {missing} líneas en {}",
+                        out.path
+                    ));
+                }
+            }
+        }
         files.push(out);
     }
     if let Some(counts) = counts {
@@ -327,6 +352,9 @@ pub fn trim_with(view: &diff::DiffView, counts: Option<&HashMap<String, (usize, 
         };
         push_note(&mut notes, &note);
     }
+    if let Some(note) = preview_cut {
+        push_note(&mut notes, &note);
+    }
     for note in &view.notes {
         // Our total already covers what `collect` cut; its own count is a
         // subset and would read as a second, smaller cut.
@@ -343,11 +371,32 @@ pub fn trim_with(view: &diff::DiffView, counts: Option<&HashMap<String, (usize, 
     }
 }
 
-/// Harpe's own operational paths never count as cut content.
+/// The same filter `collect` uses: an operational file is not in the diff, so
+/// it neither adds to nor subtracts from the cut total.
 fn is_operational(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    normalized.starts_with(".harpe/") || normalized == ".harpe"
+    diff::is_operational_path(path)
 }
+
+/// Lines in a file, bounded: only an untracked preview needs it.
+fn count_lines(path: &Path) -> Option<usize> {
+    const MAX_LINES: usize = 1_000_000;
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut buffer = String::new();
+    let mut lines = 0usize;
+    loop {
+        buffer.clear();
+        let read = std::io::BufRead::read_line(&mut reader, &mut buffer).ok()?;
+        if read == 0 {
+            return Some(lines);
+        }
+        lines += 1;
+        if lines >= MAX_LINES {
+            return Some(lines);
+        }
+    }
+}
+
 /// Why a collected view cannot be shown, if it cannot.
 pub fn reason(view: &diff::DiffView) -> Option<&'static str> {
     if !view
@@ -415,7 +464,7 @@ impl Cache {
         }
         let view = diff::collect(dir);
         let counts = numstat(dir);
-        let patch = trim_with(&view, Some(&counts));
+        let patch = trim_with(&view, Some(&counts), Some(dir));
         if self
             .entries
             .insert(dir.to_path_buf(), (now, patch.clone()))
@@ -645,7 +694,7 @@ mod tests {
         counts.insert("a.txt".to_owned(), (1_600, 0));
         counts.insert("b.txt".to_owned(), (900, 0));
         counts.insert("c.txt".to_owned(), (900, 0));
-        let trimmed = trim_with(&view(vec![a, b, c], &[]), Some(&counts));
+        let trimmed = trim_with(&view(vec![a, b, c], &[]), Some(&counts), None);
         assert!(trimmed.truncated);
         let total: usize = trimmed.files.iter().map(|file| file.lines.len()).sum();
         assert_eq!(total, MAX_ROWS + 2);
@@ -681,13 +730,74 @@ mod tests {
             files.push(file(&path, rows_of(1, "z")));
             counts.insert(path, (1, 0));
         }
-        let trimmed = trim_with(&view(files, &[]), Some(&counts));
+        let trimmed = trim_with(&view(files, &[]), Some(&counts), None);
         assert_eq!(trimmed.files.len(), MAX_FILES);
         assert!(
             trimmed.notes[0].starts_with("recortado: 2 líneas en 2 archivos"),
             "{:?}",
             trimmed.notes
         );
+    }
+
+    #[test]
+    fn operational_files_are_not_counted_as_cut() {
+        let dir = repo("operational");
+        for path in [".harpe-delegation.md", ".harpe-annotations.md"] {
+            fs::write(dir.join(path), "uno\n").expect("op");
+        }
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .expect("git");
+            assert!(output.status.success(), "{args:?}");
+        };
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e",
+            "commit",
+            "-q",
+            "-m",
+            "op",
+        ]);
+        for path in [".harpe-delegation.md", ".harpe-annotations.md"] {
+            fs::write(dir.join(path), "uno\ndos\ntres\n").expect("edit");
+        }
+        let view = diff::collect(&dir);
+        assert!(view.files.is_empty(), "{:?}", view.files);
+        let counts = numstat(&dir);
+        let trimmed = trim_with(&view, Some(&counts), Some(&dir));
+        assert!(trimmed.files.is_empty());
+        assert!(!trimmed.truncated);
+        assert!(trimmed.notes.is_empty(), "{:?}", trimmed.notes);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_untracked_preview_says_how_much_is_missing() {
+        let dir = repo("preview");
+        let mut text = String::new();
+        for index in 0..500 {
+            text.push_str(&format!("línea {index}\n"));
+        }
+        fs::write(dir.join("grande.txt"), text).expect("big");
+        let view = diff::collect(&dir);
+        let trimmed = trim_with(&view, Some(&numstat(&dir)), Some(&dir));
+        assert!(trimmed.truncated);
+        assert!(trimmed.files.iter().any(|file| file.path == "grande.txt"));
+        assert!(
+            trimmed
+                .notes
+                .iter()
+                .any(|note| note == "preview recortado: 380 líneas en grande.txt"),
+            "{:?}",
+            trimmed.notes
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
     fn info_with(worktree: Option<&str>, repo: Option<&str>, cwd: Option<&str>) -> SessionInfo {
         serde_json::from_value(serde_json::json!({

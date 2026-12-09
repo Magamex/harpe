@@ -525,15 +525,16 @@ function openMenu() {
   }
   focusMenu();
   // xterm can focus itself a moment later when it attaches; keep the menu for
-  // a bounded window, without a timer that could outlive it.
-  guardMenuFocus(40);
+  // a bounded window (2 s), then stop. Timers, not frames: a headless page
+  // throttles `requestAnimationFrame` and the guard would never run.
+  guardMenuFocus(performance.now() + 2000);
 }
 
-function guardMenuFocus(frames) {
-  if (newMenu.hidden || frames <= 0) return;
+function guardMenuFocus(until) {
+  if (newMenu.hidden || performance.now() > until) return;
   const first = newMenu.querySelector("button");
   if (first && !newMenu.contains(document.activeElement)) first.focus();
-  requestAnimationFrame(() => guardMenuFocus(frames - 1));
+  window.setTimeout(() => guardMenuFocus(until), 50);
 }
 
 function closeMenu() {
@@ -675,6 +676,8 @@ function renderNewShells() {
     button.disabled = !caps.start;
     button.addEventListener("click", () => createSession("shell", null, null));
     newShells.appendChild(button);
+    // The list can arrive after `c`: an open menu takes the first button.
+    if (!newMenu.hidden) focusMenu();
     return;
   }
   const active = creable.find((project) => project.id === store.project);
@@ -692,6 +695,8 @@ function renderNewShells() {
     );
     newShells.appendChild(button);
   });
+  // The list can arrive after `c`: an open menu takes the first button.
+  if (!newMenu.hidden) focusMenu();
 }
 
 async function loadProjects() {
@@ -939,8 +944,11 @@ function paintDiff(data) {
     });
     diffView.appendChild(rows);
   }
-  (data.notes || []).forEach((note) => diffView.appendChild(el("p", note, "diff-note")));
-  if (data.truncated) {
+  const notes = data.notes || [];
+  notes.forEach((note) => diffView.appendChild(el("p", note, "diff-note")));
+  // The API note already says where the rest is; do not say it twice.
+  const said = notes.some((note) => note.includes("el resto"));
+  if (data.truncated && !said) {
     diffView.appendChild(
       el("p", "el resto se ve en el panel (Prefijo+G) o en la terminal", "diff-note"),
     );
