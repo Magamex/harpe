@@ -10,6 +10,7 @@ pub mod config;
 pub mod diff;
 pub mod git;
 pub mod home;
+pub mod patch;
 pub mod projects;
 pub mod review;
 pub mod routing;
@@ -92,6 +93,9 @@ pub(crate) struct App {
     /// Git state has its own cache and lock: a slow `/api/git` must not block
     /// the `/api/state` poll.
     pub(crate) git: Mutex<git::Cache>,
+    /// The full patch has its own cache and lock: /api/diff costs ~110-250 ms
+    /// and must never block the /api/state poll.
+    pub(crate) patches: Mutex<patch::Cache>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -429,6 +433,42 @@ async fn api_git(State(app): State<Arc<App>>) -> Response {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let report = git::report(&app.projects, &mut cache, now);
+    json(StatusCode::OK, &report)
+}
+
+/// `GET /api/diff?session=<id>`: the session's uncommitted change, trimmed and
+/// cached for 5 s. Read-only and under its own lock: a slow repository must not
+/// block `/api/state`. The request carries an id, never a path.
+async fn api_diff(State(app): State<Arc<App>>, request: Request) -> Response {
+    let query = request.uri().query().unwrap_or("");
+    let session = query_value(query, "session").unwrap_or_default();
+    if session.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "falta session");
+    }
+    let (sessions, _) = fetch_sessions(&app.pipe).await;
+    let Some(info) = sessions.iter().find(|info| info.id == session) else {
+        return error(StatusCode::NOT_FOUND, "sesión desconocida");
+    };
+    let created = app
+        .created
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let attribution = state::Attribution::new(created, &app.projects);
+    let project = attribution.project_for(info);
+    let at = patch::now_secs();
+    let report = match patch::directory(info, &attribution) {
+        None => patch::Report::unavailable(&session, project, patch::SIN_DIRECTORIO, at),
+        Some(dir) => {
+            let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+            let mut cache = app
+                .patches
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let built = cache.current(&dir, Instant::now());
+            patch::Report::from_patch(&session, project, &built, at)
+        }
+    };
     json(StatusCode::OK, &report)
 }
 
@@ -1282,6 +1322,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/projects", get(api_projects))
         .route("/api/files", get(api_files))
         .route("/api/file", get(api_file))
+        .route("/api/diff", get(api_diff))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
         .route("/browser.js", get(browser::js))
@@ -1381,6 +1422,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         projects,
         created: Mutex::new(HashMap::new()),
         git: Mutex::new(git::Cache::default()),
+        patches: Mutex::new(patch::Cache::default()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");

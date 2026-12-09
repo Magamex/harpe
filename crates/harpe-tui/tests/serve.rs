@@ -2059,3 +2059,92 @@ fn a_real_session_carries_diff_routing_and_inbox() {
     assert!(value["inbox"].is_array(), "{value}");
     harness.stop();
 }
+
+/// The session's patch, on demand: token, files, rows, `+1`/`-1`, and no
+/// absolute path or token in the body.
+#[test]
+fn api_diff_serves_the_session_patch_without_paths_or_token() {
+    let harness = Harness::start("api-diff");
+    harness.prepare_ack_repo();
+    harness.open_session();
+    let session = harness.session_id();
+    let (status, _) = harness.get(&format!("/api/diff?session={session}"), None);
+    assert_eq!(status, 401);
+    let (status, body) = harness.get(&format!("/api/diff?session={session}"), Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("diff JSON");
+    assert_eq!(value["schema"], "harpe-diff/v1");
+    assert_eq!(value["available"], true);
+    assert_eq!(value["session"], session);
+    let files = value["files"].as_array().expect("files");
+    let readme = files
+        .iter()
+        .find(|file| file["path"] == "README.md")
+        .expect("README.md");
+    assert_eq!(readme["status"], "modified");
+    assert_eq!(readme["added"], 1);
+    assert_eq!(readme["removed"], 0);
+    assert!(readme["lines"]
+        .as_array()
+        .expect("lines")
+        .iter()
+        .any(|row| row["kind"] == "add" && row["line"] == 2));
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        !text.contains(&harness.dir.path.display().to_string()),
+        "the body must not carry the temp path"
+    );
+    assert!(
+        !text.contains("test-token"),
+        "the body must not carry the token"
+    );
+}
+
+/// An unknown session is 404, `POST` is 405, and a session with no directory
+/// answers 200 with `available:false`.
+#[test]
+fn api_diff_rejects_unknown_sessions_and_says_sin_directorio() {
+    let harness = Harness::start("api-diff-miss");
+    harness.open_session_at(Path::new("."));
+    let session = harness.session_id();
+    let (status, _) = harness.get("/api/diff?session=no-existe", Some("test-token"));
+    assert_eq!(status, 404);
+    let (status, _, _) = harness.request(
+        "POST",
+        &format!("/api/diff?session={session}"),
+        &[("Authorization", "Bearer test-token")],
+    );
+    assert_eq!(status, 405);
+    let (status, body) = harness.get(&format!("/api/diff?session={session}"), Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("diff JSON");
+    assert_eq!(value["available"], false);
+    assert_eq!(value["reason"], "sin directorio");
+}
+
+/// `/api/diff` is additive: the poll keeps its schema and gains no patch.
+#[test]
+fn api_diff_does_not_change_the_state_poll() {
+    let harness = Harness::start("api-diff-state");
+    harness.prepare_ack_repo();
+    harness.open_session();
+    let before = harness.state();
+    let session = harness.session_id();
+    let (status, _) = harness.get(&format!("/api/diff?session={session}"), Some("test-token"));
+    assert_eq!(status, 200);
+    let after = harness.state();
+    assert_eq!(after["schema"], "harpe-web/v1");
+    let keys = |value: &serde_json::Value| {
+        value
+            .as_object()
+            .expect("object")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&before), keys(&after));
+    assert_eq!(before["loose"][0]["id"], after["loose"][0]["id"]);
+    assert_eq!(before["loose"][0]["diff"], after["loose"][0]["diff"]);
+    let text = serde_json::to_string(&after).expect("json");
+    assert!(!text.contains("\"patch\""), "{text}");
+}

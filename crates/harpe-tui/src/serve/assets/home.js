@@ -36,7 +36,8 @@ const newShells = document.getElementById("new-shells");
 const newBots = document.getElementById("new-bots");
 const evidenceEl = document.getElementById("evidence");
 const evidenceEmpty = document.getElementById("evidence-empty");
-const diffEl = document.getElementById("diff");
+const diffSummary = document.getElementById("diff-summary");
+const diffView = document.getElementById("diff-view");
 const inboxEl = document.getElementById("inbox");
 const inboxEmpty = document.getElementById("inbox-empty");
 const inboxTitle = document.getElementById("inbox-title");
@@ -811,23 +812,127 @@ async function loadEvidence() {
   }
 }
 
+/// The open diff viewer: the poll repaints only the summary, so an open file
+/// survives it. `session` is the one it was read for.
+let diffOpen = null;
+
+function closeDiff() {
+  diffOpen = null;
+  diffView.hidden = true;
+  diffView.textContent = "";
+  diffSummary.hidden = false;
+}
+
 function renderDiff() {
   const info = sessions.find((session) => session.id === current);
   const diff = info && info.diff;
-  diffEl.textContent = "";
+  if (diffOpen && diffOpen.session !== current) closeDiff();
+  diffSummary.textContent = "";
+  if (!current) {
+    diffSummary.className = "empty";
+    diffSummary.textContent = "abrí una sesión";
+    return;
+  }
   if (!diff) {
-    diffEl.textContent = "sin diff";
-    diffEl.className = "empty";
+    diffSummary.className = "empty";
+    diffSummary.textContent = "sin diff";
     return;
   }
-  diffEl.className = "";
   if (!diff.available) {
-    diffEl.textContent = diff.error || "no disponible";
+    diffSummary.className = "";
+    diffSummary.textContent = diff.error || "no disponible";
     return;
   }
+  const changed = diff.files > 0 || diff.added > 0 || diff.removed > 0;
+  if (!changed) {
+    diffSummary.className = "empty";
+    diffSummary.textContent = "sin cambios";
+    return;
+  }
+  diffSummary.className = "";
   const parts = [`${diff.files} archivos`, `+${diff.added}`, `−${diff.removed}`];
   if (diff.untracked) parts.push(`${diff.untracked} sin trackear`);
-  diffEl.textContent = parts.join(" · ");
+  diffSummary.appendChild(el("span", parts.join(" · ")));
+  const open = el("button", "ver diff");
+  open.type = "button";
+  open.addEventListener("click", () => openDiff());
+  diffSummary.appendChild(open);
+}
+
+/// One request on demand: the patch never enters the 5 s poll.
+async function openDiff() {
+  if (!current) return;
+  const session = current;
+  diffSummary.hidden = true;
+  diffView.hidden = false;
+  diffView.textContent = "cargando…";
+  try {
+    const data = await getJSON(`/api/diff?session=${encodeURIComponent(session)}`);
+    if (current !== session) return;
+    const selected = diffOpen && diffOpen.session === session ? diffOpen.selected : 0;
+    diffOpen = { session, selected };
+    paintDiff(data);
+  } catch (error) {
+    diffView.textContent = `no se pudo leer: ${error.message}`;
+  }
+}
+
+function paintDiff(data) {
+  diffView.textContent = "";
+  if (!data.available) {
+    diffView.appendChild(el("p", data.reason || "no disponible", "empty"));
+    return;
+  }
+  const bar = el("div", null, "diff-bar");
+  const refresh = el("button", "refrescar");
+  refresh.type = "button";
+  refresh.addEventListener("click", () => openDiff());
+  const close = el("button", "cerrar");
+  close.type = "button";
+  close.addEventListener("click", () => closeDiff());
+  bar.appendChild(refresh);
+  bar.appendChild(close);
+  diffView.appendChild(bar);
+
+  const files = data.files || [];
+  if (!files.length) diffView.appendChild(el("p", "sin cambios", "empty"));
+  const list = el("ul", null, "diff-files");
+  files.forEach((file, index) => {
+    const item = el("li");
+    const button = el("button", null, "diff-file");
+    button.type = "button";
+    if (diffOpen && diffOpen.selected === index) button.classList.add("active");
+    button.appendChild(el("span", file.path, "path"));
+    button.appendChild(
+      el("span", `${file.status} · +${file.added} −${file.removed}`, "counts"),
+    );
+    button.addEventListener("click", () => {
+      if (!diffOpen) return;
+      diffOpen.selected = index;
+      paintDiff(data);
+    });
+    item.appendChild(button);
+    list.appendChild(item);
+  });
+  diffView.appendChild(list);
+
+  const selected = files[diffOpen ? diffOpen.selected : 0];
+  if (selected) {
+    const rows = el("div", null, "diff-rows");
+    selected.lines.forEach((row) => {
+      const line = el("div", null, `diff-row ${row.kind}`);
+      line.appendChild(el("span", row.line === null || row.line === undefined ? "" : String(row.line), "num"));
+      line.appendChild(el("span", row.text, "text"));
+      rows.appendChild(line);
+    });
+    diffView.appendChild(rows);
+  }
+  (data.notes || []).forEach((note) => diffView.appendChild(el("p", note, "diff-note")));
+  if (data.truncated) {
+    diffView.appendChild(
+      el("p", "el resto se ve en el panel (Prefijo+G) o en la terminal", "diff-note"),
+    );
+  }
 }
 
 function formatAge(ms) {
@@ -1051,6 +1156,8 @@ function setTab(tab) {
   app.dataset.tab = tab;
   store.tab = tab;
   saveStore();
+  // The diff is per session, and changing the section leaves the viewer.
+  closeDiff();
   document.querySelectorAll("#tabs button").forEach((button) => {
     button.classList.toggle("active", button.dataset.tab === tab);
   });

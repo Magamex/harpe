@@ -1345,3 +1345,126 @@ fn home_with_flags_attaches_the_terminal_and_enables_start() {
     ]);
     assert_ok(&output);
 }
+
+/// A dirty repository: the summary offers `ver diff`, and the viewer lists the
+/// file with its state, `+1`/`-1` and the added line with its number.
+#[test]
+fn home_diff_viewer_shows_files_and_line_numbers() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("diff-ui", true, &[]);
+    seed_dirty_repo(&sandbox);
+    sandbox.open_session();
+    let output = sandbox.check(&[
+        "--wait-text",
+        "ver diff",
+        "--click",
+        "#diff-summary button",
+        "--wait-ms",
+        "800",
+        "--expect-selector",
+        "#diff-view:not([hidden])",
+        "--expect-text",
+        "a.txt",
+        "--expect-text",
+        "+1",
+        "--expect-selector",
+        "#diff-view .diff-row.add .num",
+        "--expect-selector",
+        "#diff-view .diff-files button.active",
+    ]);
+    assert_ok(&output);
+}
+
+/// A clean repository says `sin cambios` and offers no button.
+#[test]
+fn home_diff_summary_says_sin_cambios_without_a_button() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("diff-clean", true, &[]);
+    sandbox.git(&["init", "-q"]);
+    fs::write(sandbox.root.join(".gitignore"), ".harpe/\n").expect("gitignore");
+    fs::write(sandbox.root.join("a.txt"), "uno\n").expect("a");
+    sandbox.git(&["add", "-A"]);
+    sandbox.git(&[
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@e",
+        "commit",
+        "-q",
+        "-m",
+        "seed",
+    ]);
+    sandbox.open_session();
+    let output = sandbox.check(&[
+        "--wait-text",
+        "sin cambios",
+        "--expect-selector",
+        "#diff-summary.empty",
+        "--expect-text",
+        "sin cambios",
+    ]);
+    assert_ok(&output);
+}
+
+/// At 390 px the viewer is opened from the section tab and survives a full poll
+/// (more than 5 s) with the file still open.
+#[test]
+fn home_diff_viewer_survives_the_poll_at_390() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("diff-390", true, &[]);
+    seed_dirty_repo(&sandbox);
+    sandbox.open_session();
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#diff-summary button",
+        "--click",
+        "#tabs button[data-tab=right]",
+        "--click",
+        "#diff-summary button",
+        "--wait-ms",
+        "6500",
+        "--expect-selector",
+        "#diff-view:not([hidden])",
+        "--expect-selector",
+        "#diff-view .diff-rows",
+        "--expect-selector",
+        "#diff-view .diff-row.add",
+    ]);
+    assert_ok(&output);
+}
+
+/// One commit with `uno` and the working tree with `dos`: +1 / -1 in a.txt.
+fn seed_dirty_repo(sandbox: &Sandbox) {
+    fs::write(sandbox.root.join(".gitignore"), ".harpe/\n").expect("gitignore");
+    fs::write(sandbox.root.join("a.txt"), "uno\n").expect("a");
+    sandbox.git(&["init", "-q"]);
+    sandbox.git(&["add", "-A"]);
+    sandbox.git(&[
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@e",
+        "commit",
+        "-q",
+        "-m",
+        "seed",
+    ]);
+    fs::write(sandbox.root.join("a.txt"), "dos\n").expect("change");
+}

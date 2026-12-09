@@ -68,7 +68,8 @@ pub fn collect(dir: &Path) -> DiffView {
         truncated: false,
     };
     let status = Command::new("git")
-        .arg("-C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["--no-optional-locks", "-C"])
         .arg(dir)
         .args([
             "-c",
@@ -219,7 +220,8 @@ fn is_operational_path(path: &str) -> bool {
 fn run_diff(dir: &Path, head: bool) -> Option<String> {
     let mut command = Command::new("git");
     command
-        .arg("-C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["--no-optional-locks", "-C"])
         .arg(dir)
         .args(["-c", "core.quotepath=false", "diff"]);
     if head {

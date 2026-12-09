@@ -351,3 +351,42 @@ body {
   #app[data-tab="tasks"] #inbox-block { display: none; }
   #app[data-tab="right"] #tasks-block { display: none; }
 }
+
+/* Diff viewer: files and rows scroll inside the block, the line number stays. */
+#diff-view { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.diff-bar { display: flex; gap: 6px; }
+.diff-files { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; }
+.diff-files li { padding: 0; }
+.diff-file {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.diff-file .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-file .counts { color: var(--muted); flex: 0 0 auto; }
+.diff-file.active { border-color: #3d4a5c; background: #212734; }
+.diff-rows {
+  max-height: 340px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  border-top: 1px solid var(--line);
+}
+.diff-row { display: flex; gap: 6px; white-space: pre; }
+.diff-row .num {
+  flex: 0 0 3.4em;
+  text-align: right;
+  color: var(--muted);
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+}
+.diff-row .text { min-width: 0; }
+.diff-row.add { color: #7ee2a8; }
+.diff-row.del { color: #f08a8a; }
+.diff-row.hunk { color: #8ab4f8; }
+.diff-row.meta { color: var(--muted); }
+.diff-note { margin: 0; color: var(--muted); font-size: 0.78rem; }

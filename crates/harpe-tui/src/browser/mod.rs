@@ -58,6 +58,9 @@ pub struct CheckOptions {
     pub clicks: Vec<String>,
     /// Real key presses, in order, after the clicks.
     pub presses: Vec<Key>,
+    /// Wait this long after the presses, before the expectations: it is how a
+    /// test proves that a 5 s poll does not clear an open viewer.
+    pub wait_ms: u64,
     pub status: Option<u16>,
     pub viewport: Viewport,
     pub screenshot: bool,
@@ -1289,6 +1292,9 @@ pub async fn check(options: CheckOptions) -> Outcome {
                 bounded_text(&key.name, 40)
             ));
         }
+    }
+    if options.wait_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(options.wait_ms)).await;
     }
     cdp.drain(DRAIN).await;
     for event in cdp.take_events() {

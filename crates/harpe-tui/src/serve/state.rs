@@ -490,6 +490,15 @@ impl Attribution {
         self.containing(repo)
     }
 
+    /// Canonical root of a project of this run: the read-only diff reads it,
+    /// never the page.
+    pub fn root_of(&self, project: &str) -> Option<PathBuf> {
+        self.projects
+            .iter()
+            .find(|(_, id)| id == project)
+            .map(|(root, _)| root.clone())
+    }
+
     /// The most specific project root that contains `path`, by components:
     /// `C:\repo\sub` wins over `C:\repo`, and `C:\repo2` is not inside
     /// `C:\repo`.
