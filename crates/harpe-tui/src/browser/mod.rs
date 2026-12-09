@@ -1061,19 +1061,34 @@ async fn dispatch_key(cdp: &mut Cdp, key: &Key) -> Result<(), String> {
 }
 
 async fn wait_for(cdp: &mut Cdp, expression: String, deadline: Instant) -> Result<bool, String> {
+    let mut last_error: Option<String> = None;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Ok(false);
+            // The page never answered within the check deadline: report that,
+            // not a plain "not found".
+            return match last_error {
+                Some(error) => Err(error),
+                None => Ok(false),
+            };
         }
-        let value = evaluate(
+        match evaluate(
             cdp,
             expression.clone(),
             remaining.min(Duration::from_secs(3)),
         )
-        .await?;
-        if value.as_bool() == Some(true) {
-            return Ok(true);
+        .await
+        {
+            Ok(value) => {
+                last_error = None;
+                if value.as_bool() == Some(true) {
+                    return Ok(true);
+                }
+            }
+            // A busy main thread can time out one evaluation (an ack plus the
+            // poll repaints the page); the condition may still hold before the
+            // deadline, so keep polling instead of failing the whole wait.
+            Err(error) => last_error = Some(error),
         }
         tokio::time::sleep(WAIT_POLL).await;
     }
