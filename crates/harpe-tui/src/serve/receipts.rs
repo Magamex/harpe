@@ -270,7 +270,7 @@ pub fn detail(dir: &Path, id: &str) -> Result<Detail, Missing> {
     if receipt.checks.len() > MAX_CHECKS {
         truncated = true;
     }
-    Ok(Detail {
+    let mut detail = Detail {
         schema: DETAIL_SCHEMA,
         receipt: DetailView {
             id: id.to_owned(),
@@ -282,7 +282,20 @@ pub fn detail(dir: &Path, id: &str) -> Result<Detail, Missing> {
             checks,
         },
         truncated,
-    })
+    };
+    // The cap is on the response body, not on the raw fields: keys, quotes and
+    // escapes count too. A receipt that does not fit with the per-check caps
+    // drops its last checks and says so.
+    while !detail.receipt.checks.is_empty()
+        && serde_json::to_vec(&detail)
+            .map(|body| body.len())
+            .unwrap_or(0)
+            > MAX_DETAIL_BYTES
+    {
+        detail.receipt.checks.pop();
+        detail.truncated = true;
+    }
+    Ok(detail)
 }
 
 fn check_view(check: &CheckResult, truncated: &mut bool) -> CheckView {
@@ -486,7 +499,9 @@ mod tests {
         assert_eq!(check.command.len(), MAX_COMMAND_ARGS);
         assert_eq!(check.name.chars().count(), MAX_VERDICT_CHARS);
         let body = serde_json::to_string(&detail).expect("json");
-        assert!(body.len() <= MAX_DETAIL_BYTES + 8 * 1024, "{}", body.len());
+        // The contract is the response body, not the raw fields.
+        assert!(body.len() <= MAX_DETAIL_BYTES, "{}", body.len());
+        assert!(detail.truncated);
         let _ = fs::remove_dir_all(&root);
     }
 

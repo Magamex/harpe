@@ -1721,6 +1721,33 @@ fn home_receipts_at_390_and_an_empty_store() {
         "#receipt-view .receipt-output",
     ]);
     assert_ok(&mobile);
+    for (tab, hidden) in [("inbox", true), ("tasks", true)] {
+        let output = sandbox.check(&[
+            "--viewport",
+            "390x844",
+            "--wait-selector",
+            "#tabs",
+            "--click",
+            &format!("#tabs button[data-tab={tab}]"),
+            "--expect-visible",
+            "#app",
+            "--expect-hidden",
+            "#receipts-block",
+        ]);
+        assert_ok(&output);
+        assert!(hidden);
+    }
+    let right = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#tabs",
+        "--click",
+        "#tabs button[data-tab=right]",
+        "--expect-visible",
+        "#receipts-block",
+    ]);
+    assert_ok(&right);
     let empty = Sandbox::start("receipts-empty-store", true, &[]);
     empty.open_session();
     let output = empty.check(&[

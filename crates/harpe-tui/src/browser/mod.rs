@@ -243,6 +243,19 @@ pub enum Wait {
 pub enum Expect {
     Selector(String),
     Text(String),
+    /// Rendered (a box and not `display:none`): a page that hides a block in
+    /// this section must be told apart from one that has it.
+    Visible(String),
+    Hidden(String),
+}
+
+fn visible_expression(selector: &str) -> String {
+    let quoted = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_owned());
+    format!(
+        "(() => {{ const el = document.querySelector({quoted}); \
+         if (!el) return false; \
+         return el.getClientRects().length > 0; }})()"
+    )
 }
 
 /// A completed check. `evidence.ok` decides exit 0 vs 1; an `Err` from
@@ -1336,6 +1349,31 @@ pub async fn check(options: CheckOptions) -> Outcome {
                 });
                 if !ok {
                     collector.problem(format!("selector ausente: {}", bounded_text(selector, 80)));
+                }
+            }
+            Expect::Visible(selector) | Expect::Hidden(selector) => {
+                let visible = evaluate(
+                    &mut cdp,
+                    visible_expression(selector),
+                    Duration::from_secs(3),
+                )
+                .await
+                .ok()
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+                let want = matches!(expect, Expect::Visible(_));
+                let ok = visible == want;
+                checks.push(CheckRow {
+                    kind: if want { "visible" } else { "hidden" }.to_owned(),
+                    value: bounded_text(selector, MAX_TEXT),
+                    ok,
+                });
+                if !ok {
+                    collector.problem(format!(
+                        "{}: {}",
+                        if want { "no visible" } else { "visible" },
+                        bounded_text(selector, 80)
+                    ));
                 }
             }
             Expect::Text(text) => {

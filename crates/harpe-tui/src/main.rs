@@ -855,6 +855,12 @@ enum BrowserCommand {
         /// Text that must exist at the end; repeatable.
         #[arg(long = "expect-text")]
         expect_text: Vec<String>,
+        /// Selector that must be rendered at the end; repeatable.
+        #[arg(long = "expect-visible")]
+        expect_visible: Vec<String>,
+        /// Selector that must not be rendered at the end; repeatable.
+        #[arg(long = "expect-hidden")]
+        expect_hidden: Vec<String>,
         /// CSS selector to click with real pointer input, after the waits; repeatable.
         #[arg(long = "click")]
         click: Vec<String>,
@@ -2219,6 +2225,8 @@ async fn cli_main() -> Result<()> {
                 wait_text,
                 expect_selector,
                 expect_text,
+                expect_visible,
+                expect_hidden,
                 click,
                 press,
                 wait_ms,
@@ -2267,6 +2275,16 @@ async fn cli_main() -> Result<()> {
                     expect_text
                         .into_iter()
                         .map(harpe_tui::browser::Expect::Text),
+                );
+                expects.extend(
+                    expect_visible
+                        .into_iter()
+                        .map(harpe_tui::browser::Expect::Visible),
+                );
+                expects.extend(
+                    expect_hidden
+                        .into_iter()
+                        .map(harpe_tui::browser::Expect::Hidden),
                 );
                 let mut presses = Vec::new();
                 for raw in press {

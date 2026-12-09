@@ -984,8 +984,15 @@ async function loadReceipts() {
   paintReceipts();
 }
 
+let receiptSignature = null;
+
 function paintReceipts() {
   const candidate = receiptCandidate();
+  // The poll repaints the page every 5 s: an unchanged list must not lose the
+  // focus of the row someone is on.
+  const signature = `${candidate}|${receiptRows.map((row) => row.id).join(",")}`;
+  if (signature === receiptSignature && receiptRows.length > 0) return;
+  receiptSignature = signature;
   receiptsEl.textContent = "";
   receiptsEmpty.hidden = receiptRows.length > 0;
   receiptsReload.hidden = receiptRows.length === 0;
