@@ -572,18 +572,21 @@ mod tests {
             sources: vec!["project".to_owned()],
         };
         let attribution = Attribution::new(HashMap::new(), &[project]);
+        // Absolute on every platform: `C:/repo` is not absolute on Unix, and
+        // the resolution is right to drop it there.
+        #[cfg(windows)]
+        let (repo, worktree) = (PathBuf::from("C:/repo"), PathBuf::from("C:/wt"));
+        #[cfg(not(windows))]
+        let (repo, worktree) = (PathBuf::from("/repo"), PathBuf::from("/wt"));
         let mut info = info_with(None, None, None);
         assert_eq!(directory(&info, &attribution), None);
         assert!(directory(&info, &attribution).is_none());
         info.cwd = Some(root.clone());
         assert_eq!(directory(&info, &attribution), Some(root.clone()));
-        info.repo = Some(PathBuf::from("C:/repo"));
-        assert_eq!(
-            directory(&info, &attribution),
-            Some(PathBuf::from("C:/repo"))
-        );
-        info.worktree = Some(PathBuf::from("C:/wt"));
-        assert_eq!(directory(&info, &attribution), Some(PathBuf::from("C:/wt")));
+        info.repo = Some(repo.clone());
+        assert_eq!(directory(&info, &attribution), Some(repo.clone()));
+        info.worktree = Some(worktree.clone());
+        assert_eq!(directory(&info, &attribution), Some(worktree));
         // Without a path of its own, the attributed project root answers.
         let mut created = HashMap::new();
         created.insert("s1".to_owned(), "p1".to_owned());
