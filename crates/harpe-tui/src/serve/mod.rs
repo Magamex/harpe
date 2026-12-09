@@ -1487,6 +1487,31 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The tree arrows are two UTF-8 code points: a re-encoded file turns them
+    /// into mojibake on every project row and nothing else fails.
+    #[test]
+    fn the_home_assets_keep_their_unicode() {
+        let css = include_str!("assets/home.css");
+        assert!(
+            css.contains("content: \"\u{25b8} \""),
+            "la flecha cerrada del árbol"
+        );
+        assert!(
+            css.contains("content: \"\u{25be} \""),
+            "la flecha abierta del árbol"
+        );
+        for (name, text) in [
+            ("home.css", css),
+            ("home.js", include_str!("assets/home.js")),
+            ("home.html", include_str!("assets/home.html")),
+        ] {
+            assert!(
+                !text.contains('\u{fffd}'),
+                "carácter de reemplazo en {name}"
+            );
+            assert!(!text.contains("â"), "mojibake en {name}");
+        }
+    }
     use super::*;
     use axum::http::HeaderValue;
 

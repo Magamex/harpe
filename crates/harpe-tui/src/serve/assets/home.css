@@ -100,8 +100,8 @@ body {
 }
 .block button:hover, #tree button:hover { background: #212734; }
 #sessions button.active { background: #26303f; color: var(--accent); }
-#tree button.dir::before { content: "â–¸ "; color: var(--muted); }
-#tree button.dir.open::before { content: "â–¾ "; }
+#tree button.dir::before { content: "▸ "; color: var(--muted); }
+#tree button.dir.open::before { content: "▾ "; }
 #tree button.file { color: var(--accent); }
 .block button:disabled { opacity: 0.45; cursor: default; }
 
