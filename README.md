@@ -27,7 +27,7 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.24.0` (2026-12-09), **en preparación**: el instalador per-user y el
+Versión `v0.24.0` (2026-12-09), **publicada**: el instalador per-user y el
 zip portable están en el
 [release](https://github.com/Magamex/harpe/releases/tag/v0.24.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
