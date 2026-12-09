@@ -1523,3 +1523,213 @@ fn home_diff_viewer_keeps_its_bar_when_the_directory_fails() {
     let _ = fs::remove_dir_all(&outside);
     assert_ok(&output);
 }
+
+/// Writes one receipt into the sandbox's `.harpe/receipts`.
+fn write_receipt(
+    sandbox: &Sandbox,
+    id: &str,
+    candidate: &str,
+    verdict: &str,
+    passed: usize,
+    failed: usize,
+) {
+    let dir = sandbox.root.join(".harpe/receipts");
+    fs::create_dir_all(&dir).expect("receipts dir");
+    let receipt = harpe_receipts::Receipt {
+        id: id.to_owned(),
+        date: id[..10].to_owned(),
+        candidate: candidate.to_owned(),
+        verdict: verdict.to_owned(),
+        passed,
+        failed,
+        checks: (0..passed + failed)
+            .map(|index| harpe_receipts::CheckResult {
+                name: format!("check{index}"),
+                command: vec!["cargo".to_owned(), "test".to_owned()],
+                ok: index < passed,
+                exit_code: Some(i32::from(index >= passed)),
+                duration_ms: 42,
+                output: if index < passed {
+                    "todo bien".to_owned()
+                } else {
+                    "error[E0308]: tipos distintos".to_owned()
+                },
+                findings: Vec::new(),
+            })
+            .collect(),
+    };
+    fs::write(
+        dir.join(format!("{id}.json")),
+        serde_json::to_string(&receipt).expect("json"),
+    )
+    .expect("receipt");
+}
+
+/// The candidate the review motor published for the active session.
+fn flow_candidate(sandbox: &Sandbox) -> String {
+    sandbox.http("/api/state")["loose"][0]["flow"]["candidate"]
+        .as_str()
+        .expect("flow candidate")
+        .to_owned()
+}
+
+/// Two receipts: the active candidate says `vigente` and the other one does not.
+#[test]
+fn home_receipts_show_verdict_count_and_candidate() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("receipts-ui", true, &[]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = flow_candidate(&sandbox);
+    write_receipt(
+        &sandbox,
+        "2026-12-09-111111111111-aaaaaaaa",
+        &candidate,
+        "fallo",
+        4,
+        1,
+    );
+    write_receipt(
+        &sandbox,
+        "2026-12-09-222222222222-bbbbbbbb",
+        &"c".repeat(64),
+        "ok",
+        5,
+        0,
+    );
+    let output = sandbox.check(&[
+        "--wait-text",
+        "fallo · 4/5",
+        "--expect-selector",
+        "#receipts button.vigente",
+        "--expect-text",
+        "vigente",
+        "--expect-text",
+        "de otro candidato",
+        "--expect-text",
+        "hace",
+    ]);
+    assert_ok(&output);
+}
+
+/// A click opens the failed check and its output; `Esc` closes it, and a poll
+/// (more than 5 s) does not take it away.
+#[test]
+fn home_receipt_overlay_shows_the_failed_check_and_survives_the_poll() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("receipts-view", true, &[]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = flow_candidate(&sandbox);
+    write_receipt(
+        &sandbox,
+        "2026-12-09-333333333333-cccccccc",
+        &candidate,
+        "fallo",
+        4,
+        1,
+    );
+    let opened = sandbox.check(&[
+        "--wait-selector",
+        "#receipts button.receipt",
+        "--click",
+        "#receipts button.receipt",
+        "--wait-ms",
+        "800",
+        "--expect-selector",
+        "#receipt-view:not([hidden])",
+        "--expect-text",
+        "error[E0308]",
+        "--expect-text",
+        "exit 1",
+    ]);
+    assert_ok(&opened);
+    let escape = sandbox.check(&[
+        "--wait-selector",
+        "#receipts button.receipt",
+        "--click",
+        "#receipts button.receipt",
+        "--press",
+        "Escape",
+        "--expect-selector",
+        "#receipt-view[hidden]",
+    ]);
+    assert_ok(&escape);
+    let after_poll = sandbox.check(&[
+        "--wait-selector",
+        "#receipts button.receipt",
+        "--click",
+        "#receipts button.receipt",
+        "--wait-ms",
+        "6500",
+        "--expect-selector",
+        "#receipt-view:not([hidden])",
+        "--expect-text",
+        "error[E0308]",
+    ]);
+    assert_ok(&after_poll);
+}
+
+/// 390 px opens the overlay from its own tab; an empty `.harpe` says `sin
+/// recibos` and offers no reload.
+#[test]
+fn home_receipts_at_390_and_an_empty_store() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("receipts-390", true, &[]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = flow_candidate(&sandbox);
+    write_receipt(
+        &sandbox,
+        "2026-12-09-444444444444-dddddddd",
+        &candidate,
+        "fallo",
+        4,
+        1,
+    );
+    let mobile = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#tabs",
+        "--wait-selector",
+        "#receipts button.receipt",
+        "--click",
+        "#tabs button[data-tab=right]",
+        "--click",
+        "#receipts button.receipt",
+        "--wait-ms",
+        "800",
+        "--expect-selector",
+        "#receipt-view:not([hidden])",
+        "--expect-selector",
+        "#receipt-view .receipt-output",
+    ]);
+    assert_ok(&mobile);
+    let empty = Sandbox::start("receipts-empty-store", true, &[]);
+    empty.open_session();
+    let output = empty.check(&[
+        "--wait-text",
+        "sin recibos",
+        "--expect-selector",
+        "#receipts-empty:not([hidden])",
+        "--expect-selector",
+        "#receipts-reload[hidden]",
+    ]);
+    assert_ok(&output);
+}

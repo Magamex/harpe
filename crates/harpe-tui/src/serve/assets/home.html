@@ -77,6 +77,11 @@
         <div id="diff-summary" class="empty">sin diff</div>
   <div id="diff-view" hidden></div>
       </div>
+      <div id="receipts-block" class="block">
+        <h2>verificación <button id="receipts-reload" type="button">recargar</button></h2>
+        <ul id="receipts"></ul>
+        <p id="receipts-empty" class="empty">sin recibos</p>
+      </div>
       <div id="inbox-block" class="block">
         <h2 id="inbox-title">bandeja (0)</h2>
         <ul id="inbox"></ul>
@@ -106,6 +111,17 @@
         </div>
       </div>
       <div id="file-lines" class="file-lines"></div>
+    </div>
+  </div>
+  <div id="receipt-view" class="modal" role="dialog" aria-modal="true" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="receipt-title">recibo</h2>
+        <div class="modal-actions">
+          <button id="receipt-close" type="button">cerrar</button>
+        </div>
+      </div>
+      <div id="receipt-body" class="receipt-body"></div>
     </div>
   </div>
   <div id="help-view" class="modal" role="dialog" aria-modal="true" hidden>

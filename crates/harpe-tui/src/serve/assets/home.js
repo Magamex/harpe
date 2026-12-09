@@ -38,6 +38,13 @@ const evidenceEl = document.getElementById("evidence");
 const evidenceEmpty = document.getElementById("evidence-empty");
 const diffSummary = document.getElementById("diff-summary");
 const diffView = document.getElementById("diff-view");
+const receiptsEl = document.getElementById("receipts");
+const receiptsEmpty = document.getElementById("receipts-empty");
+const receiptsReload = document.getElementById("receipts-reload");
+const receiptView = document.getElementById("receipt-view");
+const receiptTitle = document.getElementById("receipt-title");
+const receiptBody = document.getElementById("receipt-body");
+const receiptClose = document.getElementById("receipt-close");
 const inboxEl = document.getElementById("inbox");
 const inboxEmpty = document.getElementById("inbox-empty");
 const inboxTitle = document.getElementById("inbox-title");
@@ -606,9 +613,11 @@ function onKeydown(event) {
   if (field(event.target) || field(document.activeElement)) return;
 
   const helpOpen = !helpView.hidden;
-  if (helpOpen || !fileView.hidden || !newMenu.hidden) {
+  const receiptOpen = !receiptView.hidden;
+  if (helpOpen || receiptOpen || !fileView.hidden || !newMenu.hidden) {
     if (event.key === "Escape") {
       if (helpOpen) toggleHelp(false);
+      else if (receiptOpen) closeReceipt();
       else if (!fileView.hidden) fileView.hidden = true;
       else closeMenu();
       event.preventDefault();
@@ -838,6 +847,7 @@ function renderDiff() {
   const info = sessions.find((session) => session.id === current);
   const diff = info && info.diff;
   if (diffOpen && diffOpen.session !== current) closeDiff();
+  paintReceipts();
   diffSummary.textContent = "";
   if (!current) {
     diffSummary.className = "empty";
@@ -953,6 +963,105 @@ function paintDiff(data) {
       el("p", "el resto se ve en el panel (Prefijo+G) o en la terminal", "diff-note"),
     );
   }
+}
+
+/// The receipts of the project: read on demand, never in the poll.
+let receiptRows = [];
+
+function receiptCandidate() {
+  const info = sessions.find((session) => session.id === current);
+  const flow = info && info.flow;
+  return (flow && flow.candidate) || null;
+}
+
+async function loadReceipts() {
+  try {
+    const data = await getJSON("/api/receipts");
+    receiptRows = data.receipts || [];
+  } catch (_) {
+    receiptRows = [];
+  }
+  paintReceipts();
+}
+
+function paintReceipts() {
+  const candidate = receiptCandidate();
+  receiptsEl.textContent = "";
+  receiptsEmpty.hidden = receiptRows.length > 0;
+  receiptsReload.hidden = receiptRows.length === 0;
+  receiptRows.forEach((row) => {
+    const item = el("li");
+    const button = el("button", null, "receipt");
+    button.type = "button";
+    const age =
+      row.age_ms === null || row.age_ms === undefined
+        ? "sin edad"
+        : formatAge(row.age_ms);
+    button.appendChild(
+      el("span", `${row.verdict} · ${row.passed}/${row.checks} · ${age}`, "line"),
+    );
+    let mark = "sin candidato";
+    if (candidate) {
+      mark = row.candidate === candidate ? "vigente" : "de otro candidato";
+      if (row.candidate === candidate) button.classList.add("vigente");
+    }
+    button.appendChild(
+      el("span", `${String(row.candidate).slice(0, 8)} · ${mark}`, "mark"),
+    );
+    button.addEventListener("click", () => openReceipt(row.id));
+    item.appendChild(button);
+    receiptsEl.appendChild(item);
+  });
+}
+
+async function openReceipt(id) {
+  receiptTitle.textContent = `recibo ${id.slice(0, 24)}`;
+  receiptBody.textContent = "cargando…";
+  receiptView.hidden = false;
+  try {
+    const data = await getJSON(`/api/receipts/${encodeURIComponent(id)}`);
+    paintReceipt(data);
+  } catch (error) {
+    receiptBody.textContent = `no se pudo leer: ${error.message}`;
+  }
+}
+
+function paintReceipt(data) {
+  receiptBody.textContent = "";
+  const receipt = data.receipt || {};
+  const checks = receipt.checks || [];
+  receiptTitle.textContent = `${receipt.verdict || "recibo"} · ${receipt.passed || 0}/${checks.length}`;
+  checks.forEach((check) => {
+    const block = el("div", null, `receipt-check ${check.ok ? "ok" : "fallo"}`);
+    block.appendChild(
+      el(
+        "p",
+        `${check.ok ? "ok" : "fallo"} · ${check.name} · exit ${check.exit_code === null || check.exit_code === undefined ? "?" : check.exit_code} · ${check.duration_ms} ms`,
+        "receipt-head",
+      ),
+    );
+    if (check.command && check.command.length) {
+      block.appendChild(el("code", check.command.join(" "), "receipt-command"));
+    }
+    if (check.findings && check.findings.length) {
+      const list = el("ul", null, "receipt-findings");
+      check.findings.forEach((finding) => list.appendChild(el("li", finding)));
+      block.appendChild(list);
+    }
+    if (check.output) block.appendChild(el("pre", check.output, "receipt-output"));
+    receiptBody.appendChild(block);
+  });
+  if (!checks.length) receiptBody.appendChild(el("p", "sin checks", "empty"));
+  if (data.truncated) {
+    receiptBody.appendChild(
+      el("p", "salida recortada; el archivo del recibo tiene todo", "empty"),
+    );
+  }
+}
+
+function closeReceipt() {
+  receiptView.hidden = true;
+  receiptBody.textContent = "";
 }
 
 function formatAge(ms) {
@@ -1211,6 +1320,11 @@ function bind() {
   // Bubble, so the terminal and the fields see their own keys first.
   document.addEventListener("keydown", onKeydown);
   helpClose.addEventListener("click", () => toggleHelp(false));
+  receiptClose.addEventListener("click", () => closeReceipt());
+  receiptView.addEventListener("click", (event) => {
+    if (event.target === receiptView) closeReceipt();
+  });
+  receiptsReload.addEventListener("click", () => loadReceipts());
   // A press outside closes the menu. It listens for the press starting, not for
   // the click that ends it: a click the page queued before the menu opened is
   // not a click away from it.
@@ -1265,6 +1379,8 @@ async function init() {
   await Promise.all([loadProjects(), loadBots(), loadEvidence()]);
   await loadGit();
   await loadState();
+  // Once, at load: the poll never asks for receipts.
+  await loadReceipts();
   tabs = tabsFromStore();
   const requested = params.get("session");
   if (requested) {

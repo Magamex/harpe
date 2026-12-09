@@ -12,6 +12,7 @@ pub mod git;
 pub mod home;
 pub mod patch;
 pub mod projects;
+pub mod receipts;
 pub mod review;
 pub mod routing;
 pub mod state;
@@ -96,6 +97,9 @@ pub(crate) struct App {
     /// The full patch has its own cache and lock: /api/diff costs ~110-250 ms
     /// and must never block the /api/state poll.
     pub(crate) patches: Mutex<patch::Cache>,
+    /// Receipts have their own cache and lock too: a slow listing must not
+    /// block the /api/state poll.
+    pub(crate) receipts: Mutex<receipts::Cache>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -470,6 +474,33 @@ async fn api_diff(State(app): State<Arc<App>>, request: Request) -> Response {
         }
     };
     json(StatusCode::OK, &report)
+}
+
+/// `GET /api/receipts`: the project's latest check receipts, on demand. The
+/// listing scans at most 200 files by the date in their name and is cached for
+/// 5 s; it adds nothing to the `/api/state` poll.
+async fn api_receipts(State(app): State<Arc<App>>) -> Response {
+    let mut cache = app
+        .receipts
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let list = cache.current(&app.dir, Instant::now(), receipts::now_wall());
+    json(StatusCode::OK, &list)
+}
+
+/// `GET /api/receipts/<id>`: one receipt with its checks, bounded. A bad or
+/// missing id is 404; the id is validated before touching the disk.
+async fn api_receipt(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    match receipts::detail(&app.dir, &id) {
+        Ok(detail) => json(StatusCode::OK, &detail),
+        Err(missing) => json(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({ "error": missing.0 }),
+        ),
+    }
 }
 
 async fn api_state(State(app): State<Arc<App>>) -> Response {
@@ -1323,6 +1354,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/files", get(api_files))
         .route("/api/file", get(api_file))
         .route("/api/diff", get(api_diff))
+        .route("/api/receipts", get(api_receipts))
+        .route("/api/receipts/{id}", get(api_receipt))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
         .route("/browser.js", get(browser::js))
@@ -1423,6 +1456,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         created: Mutex::new(HashMap::new()),
         git: Mutex::new(git::Cache::default()),
         patches: Mutex::new(patch::Cache::default()),
+        receipts: Mutex::new(receipts::Cache::default()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");

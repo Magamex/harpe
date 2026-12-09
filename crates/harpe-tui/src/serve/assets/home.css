@@ -390,3 +390,43 @@ body {
 .diff-row.hunk { color: #8ab4f8; }
 .diff-row.meta { color: var(--muted); }
 .diff-note { margin: 0; color: var(--muted); font-size: 0.78rem; }
+
+/* Receipts: the list, the mark and the detail overlay. */
+#receipts-block h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#receipts-block h2 button { font-size: 0.7rem; }
+#receipts { list-style: none; margin: 0; padding: 0; }
+#receipts li { padding: 0; }
+#receipts button.receipt {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+#receipts button.receipt .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#receipts button.receipt .mark { color: var(--muted); flex: 0 0 auto; }
+#receipts button.receipt.vigente .mark { color: #7ee2a8; }
+.receipt-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.receipt-check { border-top: 1px solid var(--line); padding-top: 8px; min-width: 0; }
+.receipt-head { margin: 0 0 4px; font-size: 0.82rem; }
+.receipt-check.fallo .receipt-head { color: #f08a8a; }
+.receipt-check.ok .receipt-head { color: #7ee2a8; }
+.receipt-command {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.receipt-findings { margin: 0 0 6px; padding-left: 16px; font-size: 0.78rem; }
+.receipt-output {
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.75rem;
+  white-space: pre;
+  background: #0b0e12;
+  padding: 6px;
+  border-radius: 4px;
+}

@@ -2148,3 +2148,131 @@ fn api_diff_does_not_change_the_state_poll() {
     let text = serde_json::to_string(&after).expect("json");
     assert!(!text.contains("\"patch\""), "{text}");
 }
+
+/// One receipt written into the `.harpe` of the harness.
+fn write_receipt(root: &Path, receipt: &harpe_receipts::Receipt) {
+    let dir = root.join(".harpe/receipts");
+    fs::create_dir_all(&dir).expect("receipts dir");
+    fs::write(
+        dir.join(format!("{}.json", receipt.id)),
+        serde_json::to_string(receipt).expect("json"),
+    )
+    .expect("receipt");
+}
+
+fn sample_receipt(
+    id: &str,
+    verdict: &str,
+    passed: usize,
+    failed: usize,
+) -> harpe_receipts::Receipt {
+    harpe_receipts::Receipt {
+        id: id.to_owned(),
+        date: id[..10].to_owned(),
+        candidate: "b".repeat(64),
+        verdict: verdict.to_owned(),
+        passed,
+        failed,
+        checks: (0..passed + failed)
+            .map(|index| harpe_receipts::CheckResult {
+                name: format!("check{index}"),
+                command: vec!["cargo".to_owned(), "test".to_owned()],
+                ok: index < passed,
+                exit_code: Some(i32::from(index >= passed)),
+                duration_ms: 10,
+                output: if index < passed {
+                    "todo bien".to_owned()
+                } else {
+                    "error[E0308]: tipos distintos".to_owned()
+                },
+                findings: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn api_receipts_lists_the_newest_receipt_without_paths_or_token() {
+    let harness = Harness::start("api-receipts");
+    write_receipt(
+        &harness.dir.path,
+        &sample_receipt("2026-12-09-abcdef123456-1a2b3c4d", "fallo", 4, 1),
+    );
+    let (status, _) = harness.get("/api/receipts", None);
+    assert_eq!(status, 401);
+    let (status, body) = harness.get("/api/receipts", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("receipts JSON");
+    assert_eq!(value["schema"], "harpe-receipts/v1");
+    let rows = value["receipts"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["verdict"], "fallo");
+    assert_eq!(rows[0]["passed"], 4);
+    assert_eq!(rows[0]["failed"], 1);
+    assert_eq!(rows[0]["checks"], 5);
+    assert!(rows[0]["age_ms"].as_u64().is_some());
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains(&harness.dir.path.display().to_string()));
+    assert!(!text.contains("test-token"));
+    let (status, _, _) = harness.request(
+        "POST",
+        "/api/receipts",
+        &[("Authorization", "Bearer test-token")],
+    );
+    assert_eq!(status, 405);
+}
+
+#[test]
+fn api_receipt_serves_the_detail_and_404s_a_bad_id() {
+    let harness = Harness::start("api-receipt");
+    write_receipt(
+        &harness.dir.path,
+        &sample_receipt("2026-12-09-abcdef123456-1a2b3c4d", "fallo", 4, 1),
+    );
+    write_receipt(
+        &harness.dir.path,
+        &sample_receipt("2026-12-09-abcdef123456-2b3c4d5e", "sin checks", 0, 0),
+    );
+    let id = "2026-12-09-abcdef123456-1a2b3c4d";
+    let (status, body) = harness.get(&format!("/api/receipts/{id}"), Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("receipt JSON");
+    assert_eq!(value["schema"], "harpe-receipt/v1");
+    let checks = value["receipt"]["checks"].as_array().expect("checks");
+    assert_eq!(checks.len(), 5);
+    let failed = checks
+        .iter()
+        .find(|check| check["ok"] == false)
+        .expect("failed check");
+    assert_eq!(failed["exit_code"], 1);
+    assert!(failed["output"].as_str().unwrap_or("").contains("E0308"));
+    let (status, _) = harness.get("/api/receipts/no-existe", Some("test-token"));
+    assert_eq!(status, 404);
+    let (status, _) = harness.get("/api/receipts/..%2Fx", Some("test-token"));
+    assert_eq!(status, 404);
+    let (status, body) = harness.get(
+        "/api/receipts/2026-12-09-abcdef123456-2b3c4d5e",
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("receipt JSON");
+    assert_eq!(value["receipt"]["verdict"], "sin checks");
+    assert_eq!(value["receipt"]["checks"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn api_receipts_leaves_the_state_poll_alone_and_an_empty_dir_is_honest() {
+    let harness = Harness::start("api-receipts-state");
+    harness.open_session();
+    let before = harness.state();
+    let (status, body) = harness.get("/api/receipts", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("receipts JSON");
+    assert_eq!(value["receipts"].as_array().map(Vec::len), Some(0));
+    assert!(value["error"].is_null());
+    let after = harness.state();
+    assert_eq!(after["schema"], "harpe-web/v1");
+    let text = serde_json::to_string(&after).expect("json");
+    assert!(!text.contains("\"receipts\""), "{text}");
+    assert_eq!(before["loose"][0]["id"], after["loose"][0]["id"]);
+}
