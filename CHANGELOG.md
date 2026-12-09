@@ -5,6 +5,36 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.20.0] - 2026-12-09
+
+### Añadido
+
+- **Proyecto durable por sesión (0184).** `SessionInfo` publica `cwd` y `title`
+  (aditivos, `serde(default)`), así que el servidor atribuye cada sesión a su
+  proyecto por el directorio en que corre: la atribución **sobrevive a
+  reiniciar `serve`**, a la CLI y a una segunda corrida sobre el mismo daemon.
+  La comparación es por componentes (gana el root más específico) y al
+  navegador sólo viaja el id de proyecto, nunca la ruta.
+- **Nombre por sesión.** El servidor deriva `shell · <proyecto>`,
+  `shell · <carpeta>` o `bot <id>`; la pestaña, la cabecera y la fila lo
+  muestran en lugar de `cmd.exe` repetidos. Sin título (daemon viejo) cae al
+  label de siempre.
+- **Compatibilidad sin subir el protocolo.** Un daemon nuevo y un `serve` viejo
+  (y al revés) siguen funcionando: `harpe compat` sigue en protocolo 1.
+
+### Corregido
+
+- Una sesión creada por la CLI en la raíz de un proyecto ahora se atribuye a
+  ese proyecto; `sin proyecto` queda sólo cuando el directorio está fuera de
+  todos los roots declarados.
+- Los tests que usaban `/bin/true` (inexistente en macOS) pasan a
+  `/bin/sh -c true`.
+
+### Notas
+
+- Sin flags nuevos; `/config`, `bots.json`, esquemas y daemon sólo cambian de
+  forma aditiva.
+
 ## [0.19.0] - 2026-12-09
 
 ### Añadido
