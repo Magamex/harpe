@@ -5,6 +5,32 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.19.0] - 2026-12-09
+
+### Añadido
+
+- **Tareas en la home (0183).** `/api/state` suma `tasks`: una fila por tarea
+  del proyecto con id, título, tamaño, riesgo, abierta/cerrada, edad en días,
+  pendientes, última línea de avance y las sesiones vinculadas (hasta cuatro).
+  Tope de 50, con caché de 5 s; sólo lectura, sin rutas ni contenido crudo.
+- **Sección `Tareas`.** Contadores por estado, filtro `abiertas/cerradas/todas`
+  que se recuerda en `harpe.home.v1`, y quinta pestaña en móvil (≤720 px).
+  Cuando la tarea tiene sesión vinculada, `ir` salta a su pestaña.
+- **Vínculo real, sin heurísticas.** Se expone el vínculo que el routing ya
+  calculaba (auditoría del delegado o la única tarea abierta del proyecto).
+- **Vive sin daemon.** Las tareas son archivos del proyecto: se muestran aunque
+  el daemon no responda, y la página lo dice en vez de vaciar la sección.
+
+### Corregido
+
+- Un archivo de tarea corrupto no rompe el JSON de `/api/state` ni la página.
+
+### Notas
+
+- Las tareas no se crean ni se mueven desde la web: no hay RPC y no se inventó;
+  la CLI sigue siendo la que escribe. Estados por tarea: abierta o cerrada; el
+  paso del workflow sigue siendo por sesión.
+
 ## [0.18.0] - 2026-12-08
 
 ### Añadido
