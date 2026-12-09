@@ -655,7 +655,7 @@ mod tests {
 
     #[cfg(not(windows))]
     fn echo_command() -> Vec<String> {
-        vec!["/bin/true".to_owned()]
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), "true".to_owned()]
     }
 
     #[test]
