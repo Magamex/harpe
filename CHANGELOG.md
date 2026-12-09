@@ -5,6 +5,37 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.22.0] - 2026-12-09
+
+### Añadido
+
+- **Atajos de teclado en la home (0186).** Con el foco fuera del terminal:
+  `1..5` cambian de sección, `c` abre el menú de nueva sesión (con el foco en su
+  primer botón), `x` cierra la pestaña activa (con su confirmación), `b`
+  alterna la columna derecha, `r` refresca con sello `actualizado` y `?` abre la
+  ayuda. Los atajos reusan los botones existentes, así que heredan
+  `--allow-start`, las confirmaciones y el comportamiento móvil.
+- **`harpe browser check --click <selector>` y `--press <tecla>`.** Entrada real
+  por CDP (ratón y teclado), repetibles, en orden cargar → esperas → clics →
+  teclas → expectativas; tecla desconocida sale con exit 2. Sirve a todas las
+  páginas y permite automatizar el teclado, que antes sólo se probaba a mano.
+- **Ayuda de atajos** pintada desde la misma tabla Rust que despacha
+  (`SHORTCUTS`), así no puede mentir.
+
+### Corregido
+
+- El menú de nueva sesión ya no se cierra solo cuando un clic pendiente llega
+  después de la tecla (cierra por `pointerdown`) y su primer botón recibe el
+  foco aunque la lista se llene después o xterm se autoenfoque.
+- Con el foco en el terminal **ningún atajo dispara**: sus teclas son del PTY,
+  también sin haber hecho clic. `Tab` no saca del terminal (lo consume xterm);
+  la ayuda y la decisión 0186 dicen “clic fuera del terminal”.
+
+### Notas
+
+- Sin flags nuevas de `/home`, sin RPC ni escritura nuevas. `n` y `R` quedan
+  libres porque la TUI los usa (`n` siguiente panel, `R` renombrar).
+
 ## [0.21.0] - 2026-12-09
 
 ### Añadido
