@@ -5,6 +5,53 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.23.0] - 2026-12-09
+
+### Añadido
+
+- **Diff real de la sesión en la home (0187).** La columna derecha gana un
+  visor: con sesión activa y cambios, `ver diff` pide el parche y lo pinta —la
+  lista de archivos con `ruta · estado · +A −R` y, para el archivo elegido, las
+  filas con su número de línea real y color por tipo (add/del/contexto/hunk/meta).
+  `refrescar` vuelve a pedir, `cerrar` vuelve al resumen y un clic cambia de
+  archivo sin otra request. El bloque quedó partido en `#diff-summary` (lo que
+  pinta el poll) y `#diff-view` (el visor), así el poll de 5 s ya no borra el
+  archivo abierto. A 390 px la lista y el parche scrollean dentro del bloque.
+- **`GET /api/diff?session=<id>` (`harpe-diff/v1`), sólo lectura y bajo
+  demanda.** Reusa `crate::diff::collect` del mux (status porcelain, `git diff
+  HEAD`, previews de no seguidos y filtro de rutas operativas) y le suma topes
+  para la web: 200 archivos, 2.500 filas, 192 KB de texto, 400 caracteres por
+  fila y 300 por ruta, con `truncated` y una nota que dice cuántas líneas
+  quedaron afuera. Caché propia de 5 s por directorio y 8 entradas, en mutex
+  aparte: un `/api/diff` lento no frena `/api/state`. `session` desconocido es
+  404, `POST` 405 y una sesión sin directorio devuelve 200 con
+  `available:false` y su motivo.
+- El servidor resuelve el directorio desde la sesión —worktree, repo, `cwd` y
+  por último el proyecto atribuido—; el request nunca trae una ruta.
+
+### Corregido
+
+- El `collect` compartido corre con `--no-optional-locks` y
+  `GIT_OPTIONAL_LOCKS=0`: leer el diff ya no refresca el índice de git.
+- La nota del recorte suma lo que corta `collect` y lo que corta la web contra
+  el numstat, así es exacta con cualquier tope; las rutas operativas
+  (`.harpe-delegation.md`, `.harpe-annotations.md`) no cuentan como cambios
+  visibles.
+- El preview de un archivo no seguido recortado avisa su `truncated`, la UI
+  muestra una sola línea de resto y el visor pinta su barra con motivo cuando
+  `available:false`.
+- El primer botón del menú de nueva sesión recibe el foco aunque la lista se
+  llene después (CI de Windows): cierre por `pointerdown` y foco por
+  `setTimeout`.
+
+### Notas
+
+- Sin flags nuevas, sin daemon, sin protocolo y sin dependencias: leer no
+  requiere `--allow-*`. `/api/state` sigue en `harpe-web/v1` sin la clave del
+  parche.
+- Es el cambio **sin commitear** de la sesión, no un diff entre ramas o
+  commits; las anotaciones siguen en el mux.
+
 ## [0.22.0] - 2026-12-09
 
 ### Añadido
