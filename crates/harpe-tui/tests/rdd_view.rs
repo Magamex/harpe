@@ -84,7 +84,9 @@ fn hash8(candidate: &str) -> String {
 fn write_receipt(dir: &Path, candidate: &str) {
     let receipts = dir.join("receipts");
     fs::create_dir_all(&receipts).expect("receipts");
-    let id = format!("2026-12-04-{}", hash8(candidate));
+    // The store contract: `<date>-<candidate12>-<rest>`, which is what lets
+    // `for_candidate` find it without reading every receipt.
+    let id = format!("2026-12-04-{}-{}", &candidate[..12], hash8(candidate));
     let body = serde_json::json!({
         "id": id,
         "date": "2026-12-04",

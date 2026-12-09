@@ -238,6 +238,9 @@ fn run_check(repo: &Path, spec: &CheckSpec, patterns: &[String]) -> Result<Check
 }
 
 /// A directory of plain JSON receipts with no index to rebuild.
+/// Prefix collisions are pathological; never parse more than this per lookup.
+pub const MAX_CANDIDATE_FILES: usize = 20;
+
 #[derive(Debug, Clone)]
 pub struct ReceiptStore {
     root: PathBuf,
@@ -342,6 +345,89 @@ impl ReceiptStore {
         Ok(receipts)
     }
 
+    /// The newest receipt: the newest date in the id first, then the highest
+    /// mtime inside that day (the same rule the home viewer uses).
+    ///
+    /// A broken file is skipped instead of failing the whole read: one bad
+    /// receipt used to hide the verdict of every older one.
+    pub fn newest(&self) -> Result<Option<Receipt>> {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return Ok(None);
+        };
+        let mut days: std::collections::BTreeMap<String, Vec<PathBuf>> =
+            std::collections::BTreeMap::new();
+        for item in entries.flatten() {
+            let path = item.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") || !path.is_file() {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let day = id
+                .get(..10)
+                .filter(|day| is_day(day))
+                .unwrap_or("0000-00-00");
+            days.entry(day.to_owned()).or_default().push(path);
+        }
+        let mut day_names: Vec<String> = days.keys().cloned().collect();
+        day_names.sort();
+        day_names.reverse();
+        for day in day_names {
+            let mut paths = days.remove(&day).unwrap_or_default();
+            paths.sort_by(|left, right| {
+                let left_at = fs::metadata(left).and_then(|meta| meta.modified()).ok();
+                let right_at = fs::metadata(right).and_then(|meta| meta.modified()).ok();
+                right_at.cmp(&left_at).then_with(|| right.cmp(left))
+            });
+            for path in paths {
+                if let Some(receipt) = read_receipt(&path) {
+                    return Ok(Some(receipt));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The receipt of exactly this candidate, found by the 12 hex of the id.
+    ///
+    /// The id already carries the first 12 hex of the candidate
+    /// (`<date>-<candidate12>-<uuid>`), so this never reads the whole store.
+    /// A candidate that is not 64 hex touches no disk.
+    pub fn for_candidate(&self, candidate: &str) -> Result<Option<Receipt>> {
+        if !valid_candidate(candidate) {
+            return Ok(None);
+        }
+        let prefix = format!("-{}-", &candidate[..12]);
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return Ok(None);
+        };
+        let mut paths = Vec::new();
+        for item in entries.flatten() {
+            let path = item.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") || !path.is_file() {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if id.contains(&prefix) {
+                paths.push(path);
+            }
+        }
+        paths.sort_by(|left, right| {
+            let left_at = fs::metadata(left).and_then(|meta| meta.modified()).ok();
+            let right_at = fs::metadata(right).and_then(|meta| meta.modified()).ok();
+            right_at.cmp(&left_at).then_with(|| right.cmp(left))
+        });
+        for path in paths.into_iter().take(MAX_CANDIDATE_FILES) {
+            match read_receipt(&path) {
+                Some(receipt) if receipt.candidate == candidate => return Ok(Some(receipt)),
+                _ => continue,
+            }
+        }
+        Ok(None)
+    }
     pub fn get(&self, id: &str) -> Result<Receipt> {
         if !valid_id(id) {
             bail!("invalid receipt id");
@@ -365,6 +451,27 @@ impl ReceiptStore {
     }
 }
 
+/// `YYYY-MM-DD`: the date an id starts with.
+fn is_day(day: &str) -> bool {
+    let bytes = day.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+/// The full candidate is a SHA-256: only then is the 12-hex prefix of an id
+/// meaningful.
+fn valid_candidate(candidate: &str) -> bool {
+    candidate.len() == 64 && candidate.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// One receipt file, or `None` when it cannot be read or parsed.
+fn read_receipt(path: &Path) -> Option<Receipt> {
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -429,6 +536,185 @@ mod tests {
         );
     }
 
+    fn temp_store(label: &str) -> (std::path::PathBuf, ReceiptStore) {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "harpe-receipts-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).expect("root");
+        (root.clone(), ReceiptStore::new(root))
+    }
+
+    fn seed(candidate: &str, day: &str, suffix: &str) -> Receipt {
+        Receipt {
+            id: format!("{day}-{}-{suffix}", &candidate[..12]),
+            date: day.to_owned(),
+            candidate: candidate.to_owned(),
+            verdict: "ok".to_owned(),
+            passed: 1,
+            failed: 0,
+            checks: Vec::new(),
+        }
+    }
+
+    fn put(store: &ReceiptStore, receipt: &Receipt, seconds_old: u64) {
+        store.init().expect("init");
+        store.write(receipt).expect("write");
+        let path = store.root().join(format!("{}.json", receipt.id));
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        file.set_modified(SystemTime::now() - Duration::from_secs(seconds_old))
+            .expect("mtime");
+    }
+
+    fn cand(byte: u8) -> String {
+        std::iter::repeat_n(char::from(byte), 64).collect()
+    }
+
+    #[test]
+    fn newest_orders_by_the_day_then_by_mtime() {
+        let (root, store) = temp_store("newest");
+        let today = seed(&cand(b'a'), "2026-12-09", "11111111");
+        let older = seed(&cand(b'b'), "2026-12-08", "22222222");
+        let same_day_old = seed(&cand(b'c'), "2026-12-09", "33333333");
+        // The older day has the newest mtime: the day in the id still wins.
+        // Inside the newest day, the highest mtime wins (the least old).
+        put(&store, &older, 1);
+        put(&store, &today, 900);
+        put(&store, &same_day_old, 600);
+        let newest = store.newest().expect("newest").expect("some");
+        assert_eq!(newest.id, same_day_old.id);
+        let _ = fs::remove_dir_all(&root);
+        let (root, store) = temp_store("newest-mtime");
+        let first = seed(&cand(b'd'), "2026-12-09", "44444444");
+        let second = seed(&cand(b'e'), "2026-12-09", "55555555");
+        put(&store, &first, 900);
+        put(&store, &second, 5);
+        assert_eq!(store.newest().expect("newest").expect("some").id, second.id);
+        let _ = fs::remove_dir_all(&root);
+        let (root, store) = temp_store("newest-empty");
+        assert!(store.newest().expect("newest").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn newest_skips_a_broken_file_instead_of_hiding_the_verdict() {
+        let (root, store) = temp_store("newest-broken");
+        let good = seed(&cand(b'f'), "2026-12-09", "66666666");
+        put(&store, &good, 600);
+        store.init().expect("init");
+        fs::write(
+            store.root().join("2026-12-09-ffffffffffff-77777777.json"),
+            "{roto",
+        )
+        .expect("broken");
+        let broken = store.root().join("2026-12-09-ffffffffffff-77777777.json");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&broken)
+            .expect("open")
+            .set_modified(SystemTime::now() - Duration::from_secs(5))
+            .expect("mtime");
+        assert_eq!(store.newest().expect("newest").expect("some").id, good.id);
+        fs::remove_file(good_store_path(&store, &good.id)).expect("remove good");
+        assert!(store.newest().expect("newest").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn good_store_path(store: &ReceiptStore, id: &str) -> std::path::PathBuf {
+        store.root().join(format!("{id}.json"))
+    }
+
+    #[test]
+    fn for_candidate_matches_the_full_hash_among_a_hundred() {
+        let (root, store) = temp_store("candidate");
+        let wanted = seed(&cand(b'1'), "2026-12-01", "88888888");
+        for index in 0..100u32 {
+            let mut receipt = seed(&cand(b'2'), "2026-12-05", &format!("{index:08}"));
+            receipt.candidate = format!("{index:064x}");
+            put(&store, &receipt, 1000 - u64::from(index));
+        }
+        put(&store, &wanted, 5);
+        let found = store
+            .for_candidate(&wanted.candidate)
+            .expect("read")
+            .expect("found");
+        assert_eq!(found.id, wanted.id);
+        // Two candidates sharing the 12 hex prefix: the full hash decides.
+        let mut twin = seed(&cand(b'1'), "2026-12-02", "99999999");
+        twin.candidate = format!("{}{}", "1".repeat(12), "2".repeat(52));
+        put(&store, &twin, 2);
+        assert_eq!(
+            store
+                .for_candidate(&wanted.candidate)
+                .expect("read")
+                .expect("found")
+                .id,
+            wanted.id
+        );
+        assert!(store
+            .for_candidate(&"b".repeat(64))
+            .expect("read")
+            .is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn for_candidate_finds_a_receipt_buried_under_newer_ones() {
+        let (root, store) = temp_store("buried");
+        let wanted = seed(&cand(b'3'), "2026-11-01", "aaaaaaaa");
+        put(&store, &wanted, 500_000);
+        for index in 0..30u32 {
+            let mut receipt = seed(&cand(b'4'), "2026-12-09", &format!("{index:08x}"));
+            receipt.candidate = format!("{:064x}", index + 1);
+            put(&store, &receipt, 100 - u64::from(index));
+        }
+        assert_eq!(
+            store
+                .for_candidate(&wanted.candidate)
+                .expect("read")
+                .expect("found")
+                .id,
+            wanted.id
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn for_candidate_rejects_bad_hashes_and_skips_broken_files() {
+        let (root, store) = temp_store("candidate-bad");
+        for bad in ["", "abc", &"z".repeat(64), &"a".repeat(63), &"a".repeat(65)] {
+            assert!(store.for_candidate(bad).expect("read").is_none(), "{bad:?}");
+        }
+        let wanted = seed(&cand(b'5'), "2026-12-09", "bbbbbbbb");
+        put(&store, &wanted, 900);
+        let broken = store.root().join(format!(
+            "2026-12-09-{}-cccccccc.json",
+            &wanted.candidate[..12]
+        ));
+        fs::write(&broken, "{roto").expect("broken");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&broken)
+            .expect("open")
+            .set_modified(SystemTime::now())
+            .expect("mtime");
+        assert_eq!(
+            store
+                .for_candidate(&wanted.candidate)
+                .expect("read")
+                .expect("found")
+                .id,
+            wanted.id
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
     #[test]
     fn nested_relative_paths_are_allowed() {
         assert!(ensure_relative(Path::new("crates/harpe-tui/src/main.rs")).is_ok());

@@ -38,10 +38,9 @@ pub fn observe_with_status(dir: &Path) -> (WorkflowInputs, Option<String>) {
     }
 
     let receipts = ReceiptStore::new(dir.join("receipts"));
-    match receipts.list() {
-        Ok(list) => {
-            let newest = list.first();
-            inputs.latest_receipt_verdict = newest.map(|receipt| receipt.verdict.clone());
+    match receipts.newest() {
+        Ok(newest) => {
+            inputs.latest_receipt_verdict = newest.as_ref().map(|receipt| receipt.verdict.clone());
             inputs.receipt_candidate = newest.and_then(|receipt| {
                 (!receipt.candidate.trim().is_empty()).then(|| receipt.candidate.clone())
             });
@@ -103,10 +102,10 @@ pub fn observe_rdd(dir: &Path, repo: &Path, plan: &FlowPlan) -> WorkflowInputs {
 /// this panel's; without a match the newest stays and the stale/missing rules
 /// keep their meaning.
 pub fn bind_receipt(inputs: &mut WorkflowInputs, dir: &Path, candidate: &str) {
-    let Ok(list) = ReceiptStore::new(dir.join("receipts")).list() else {
+    let Ok(found) = ReceiptStore::new(dir.join("receipts")).for_candidate(candidate) else {
         return;
     };
-    if let Some(receipt) = list.iter().find(|receipt| receipt.candidate == candidate) {
+    if let Some(receipt) = found {
         inputs.latest_receipt_verdict = Some(receipt.verdict.clone());
         inputs.receipt_candidate = Some(receipt.candidate.clone());
     }
@@ -149,6 +148,108 @@ mod tests {
     use super::*;
     use harpe_profile::{PanelMode, Profile};
 
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "harpe-workflow-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("receipts")).expect("root");
+        root
+    }
+
+    fn receipt(candidate: &str, day: &str, suffix: &str, verdict: &str) -> harpe_receipts::Receipt {
+        harpe_receipts::Receipt {
+            id: format!("{day}-{}-{suffix}", &candidate[..12]),
+            date: day.to_owned(),
+            candidate: candidate.to_owned(),
+            verdict: verdict.to_owned(),
+            passed: 0,
+            failed: 1,
+            checks: Vec::new(),
+        }
+    }
+
+    fn put(root: &std::path::Path, receipt: &harpe_receipts::Receipt, seconds_old: u64) {
+        let path = root.join("receipts").join(format!("{}.json", receipt.id));
+        std::fs::write(&path, serde_json::to_string(receipt).expect("json")).expect("write");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        file.set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_old),
+        )
+        .expect("mtime");
+    }
+
+    #[test]
+    fn a_broken_newest_receipt_keeps_the_older_verdict() {
+        let root = temp_dir("broken");
+        let good = receipt(&"a".repeat(64), "2026-12-08", "11111111", "fallo");
+        put(&root, &good, 600);
+        std::fs::write(
+            root.join("receipts/2026-12-09-aaaaaaaaaaaa-22222222.json"),
+            "{roto",
+        )
+        .expect("broken");
+        let broken = root.join("receipts/2026-12-09-aaaaaaaaaaaa-22222222.json");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&broken)
+            .expect("open")
+            .set_modified(std::time::SystemTime::now())
+            .expect("mtime");
+        let (inputs, status) = observe_with_status(&root);
+        assert_eq!(inputs.latest_receipt_verdict.as_deref(), Some("fallo"));
+        assert_eq!(
+            inputs.receipt_candidate.as_deref(),
+            Some(good.candidate.as_str())
+        );
+        assert!(status.is_none(), "{status:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bind_receipt_finds_the_candidate_below_thirty_others() {
+        let root = temp_dir("bind");
+        let wanted = receipt(&"b".repeat(64), "2026-11-01", "33333333", "ok");
+        put(&root, &wanted, 500_000);
+        for index in 0..30u32 {
+            let mut other = receipt(
+                &format!("{:064x}", index + 1),
+                "2026-12-09",
+                &format!("{index:08x}"),
+                "fallo",
+            );
+            other.candidate = format!("{:064x}", index + 1);
+            put(&root, &other, 100 - u64::from(index));
+        }
+        let mut inputs = WorkflowInputs {
+            receipt_candidate: Some("c".repeat(64)),
+            latest_receipt_verdict: Some("fallo".to_owned()),
+            ..Default::default()
+        };
+        bind_receipt(&mut inputs, &root, &wanted.candidate);
+        assert_eq!(
+            inputs.receipt_candidate.as_deref(),
+            Some(wanted.candidate.as_str())
+        );
+        assert_eq!(inputs.latest_receipt_verdict.as_deref(), Some("ok"));
+        // No receipt for this candidate: nothing changes.
+        let mut untouched = WorkflowInputs {
+            receipt_candidate: Some("c".repeat(64)),
+            latest_receipt_verdict: Some("fallo".to_owned()),
+            ..Default::default()
+        };
+        bind_receipt(&mut untouched, &root, &"d".repeat(64));
+        assert_eq!(untouched.receipt_candidate, Some("c".repeat(64)));
+        assert_eq!(untouched.latest_receipt_verdict.as_deref(), Some("fallo"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
     #[test]
     fn a_fast_plan_ignores_file_evidence() {
         let inputs = WorkflowInputs {
