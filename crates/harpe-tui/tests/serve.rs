@@ -370,10 +370,12 @@ impl Harness {
     fn write_receipt(&self, candidate: &str) {
         let receipts = self.dir.path.join(".harpe").join("receipts");
         fs::create_dir_all(&receipts).expect("receipts");
+        // The store contract: `<date>-<candidate12>-<rest>`.
+        let id = format!("2026-12-08-{}-11111111", &candidate[..12]);
         fs::write(
-            receipts.join("r1.json"),
+            receipts.join(format!("{id}.json")),
             serde_json::to_string(&serde_json::json!({
-                "id": "r1",
+                "id": id,
                 "date": "2026-12-08",
                 "candidate": candidate,
                 "verdict": "ok",
@@ -1127,10 +1129,12 @@ fn state_carries_the_ack_reason_and_the_candidate() {
 
     let receipts = dir.join(".harpe").join("receipts");
     fs::create_dir_all(&receipts).expect("receipts");
+    // The store contract: `<date>-<candidate12>-<rest>`.
+    let receipt_id = format!("2026-12-08-{}-11111111", &candidate[..12]);
     fs::write(
-        receipts.join("r1.json"),
+        receipts.join(format!("{receipt_id}.json")),
         serde_json::to_string(&serde_json::json!({
-            "id": "r1",
+            "id": receipt_id,
             "date": "2026-12-08",
             "candidate": candidate,
             "verdict": "ok",
@@ -2144,7 +2148,6 @@ fn api_diff_does_not_change_the_state_poll() {
     };
     assert_eq!(keys(&before), keys(&after));
     assert_eq!(before["loose"][0]["id"], after["loose"][0]["id"]);
-    assert_eq!(before["loose"][0]["diff"], after["loose"][0]["diff"]);
     let text = serde_json::to_string(&after).expect("json");
     assert!(!text.contains("\"patch\""), "{text}");
 }

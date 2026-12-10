@@ -105,7 +105,9 @@ fn freeze(repo: &Path) -> String {
         .to_owned()
 }
 
-fn receipt(repo: &Path, candidate: &str, id: &str) {
+fn receipt(repo: &Path, candidate: &str, suffix: &str) {
+    // The store contract: `<date>-<candidate12>-<rest>`.
+    let id = format!("2026-12-04-{}-{suffix}", &candidate[..12]);
     let dir = repo.join(".harpe").join("receipts");
     fs::create_dir_all(&dir).expect("receipts");
     let body = serde_json::json!({
@@ -153,7 +155,7 @@ fn freeze_ack_and_matching_receipt_are_listo() {
     let temp = seed();
     let repo = temp.repo();
     let candidate = freeze(&repo);
-    receipt(&repo, &candidate, "2026-12-04-ok");
+    receipt(&repo, &candidate, "ok");
     ack(&repo, &candidate);
 
     let state = state(&repo);
@@ -169,7 +171,7 @@ fn changing_the_candidate_makes_the_receipt_stale() {
     let temp = seed();
     let repo = temp.repo();
     let candidate = freeze(&repo);
-    receipt(&repo, &candidate, "2026-12-04-ok");
+    receipt(&repo, &candidate, "ok");
     ack(&repo, &candidate);
     assert_eq!(state(&repo)["state"], "listo");
 
@@ -184,12 +186,12 @@ fn a_copied_ack_is_ignored_for_the_new_candidate() {
     let temp = seed();
     let repo = temp.repo();
     let first = freeze(&repo);
-    receipt(&repo, &first, "2026-12-04-a");
+    receipt(&repo, &first, "a");
     ack(&repo, &first);
 
     fs::write(repo.join("a.txt"), "uno\ntres\n").expect("edit B");
     let second = freeze(&repo);
-    receipt(&repo, &second, "2026-12-04-b");
+    receipt(&repo, &second, "b");
     let old_ack = repo
         .join(".harpe")
         .join("reviews")
@@ -211,7 +213,7 @@ fn review_on_without_a_candidate_stays_working() {
     let temp = seed();
     let repo = temp.repo();
     fs::write(repo.join("a.txt"), "uno\n").expect("restore");
-    receipt(&repo, &"a".repeat(64), "2026-12-04-old");
+    receipt(&repo, &"a".repeat(64), "old");
 
     let state = state(&repo);
     assert_eq!(state["state"], "trabajando");
@@ -252,7 +254,7 @@ fn without_approval_nothing_is_written() {
     assert_eq!(tree_hash(&repo), before);
 
     let candidate = freeze(&repo);
-    receipt(&repo, &candidate, "2026-12-04-ok");
+    receipt(&repo, &candidate, "ok");
     let before_ack = tree_hash(&repo);
     let output = run(
         &repo,

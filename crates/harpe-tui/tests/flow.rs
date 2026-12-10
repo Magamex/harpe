@@ -85,8 +85,9 @@ fn create_task(root: &Path) -> String {
 fn failed_receipt(root: &Path) {
     let dir = root.join("receipts");
     fs::create_dir_all(&dir).expect("receipts");
+    // The store contract: `<date>-<candidate12>-<rest>`.
     let receipt = serde_json::json!({
-        "id": "2026-12-04-fallo",
+        "id": "2026-12-04-abcabcabcabc-11111111",
         "date": "2026-12-04",
         "candidate": "abc",
         "verdict": "fallo",
@@ -95,7 +96,7 @@ fn failed_receipt(root: &Path) {
         "checks": []
     });
     fs::write(
-        dir.join("2026-12-04-fallo.json"),
+        dir.join("2026-12-04-abcabcabcabc-11111111.json"),
         serde_json::to_string_pretty(&receipt).unwrap(),
     )
     .expect("receipt");

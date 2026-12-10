@@ -187,6 +187,45 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_receipt_gives_no_verdict() {
+        let root = temp_dir("renamed");
+        let mut odd = receipt(&"e".repeat(64), "2026-12-09", "00000000", "ok");
+        odd.id = "2026-12-09-renamed".to_owned();
+        std::fs::write(
+            root.join("receipts/2026-12-09-renamed.json"),
+            serde_json::to_string(&odd).expect("json"),
+        )
+        .expect("write");
+        let (inputs, status) = observe_with_status(&root);
+        assert_eq!(inputs.latest_receipt_verdict, None);
+        assert_eq!(inputs.receipt_candidate, None);
+        assert!(status.is_none(), "{status:?}");
+        // With a diff (a candidate) but no usable receipt the flow verifies.
+        let flow = WorkflowInputs {
+            current_candidate: Some(odd.candidate.clone()),
+            review_on: true,
+            ..Default::default()
+        };
+        let step = next(&flow);
+        assert_eq!(step.label, "verificar");
+        assert_eq!(step.rule, "evidence-missing");
+        // A candidate from the diff does not invent a binding either.
+        let mut bound = WorkflowInputs::default();
+        bind_receipt(&mut bound, &root, &odd.candidate);
+        assert_eq!(bound.latest_receipt_verdict, None);
+        assert_eq!(bound.receipt_candidate, None);
+        // A receipt that follows the contract still counts.
+        let good = receipt(&"f".repeat(64), "2026-12-08", "11111111", "fallo");
+        put(&root, &good, 600);
+        let (inputs, _) = observe_with_status(&root);
+        assert_eq!(inputs.latest_receipt_verdict.as_deref(), Some("fallo"));
+        assert_eq!(
+            inputs.receipt_candidate.as_deref(),
+            Some(good.candidate.as_str())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
     fn a_broken_newest_receipt_keeps_the_older_verdict() {
         let root = temp_dir("broken");
         let good = receipt(&"a".repeat(64), "2026-12-08", "11111111", "fallo");
@@ -312,9 +351,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("harpe-workflow-evidence-{nanos}"));
         std::fs::create_dir_all(dir.join("receipts")).expect("receipts");
         std::fs::write(dir.join("tasks"), "not a directory").expect("tasks file");
+        // The store contract: `<date>-<candidate12>-<rest>`.
         std::fs::write(
-            dir.join("receipts").join("r.json"),
-            r#"{"id":"r","date":"2026-12-04","candidate":"c","verdict":"fallo","passed":0,"failed":1,"checks":[]}"#,
+            dir.join("receipts")
+                .join("2026-12-04-cccccccccccc-11111111.json"),
+            serde_json::json!({
+                "id": "2026-12-04-cccccccccccc-11111111",
+                "date": "2026-12-04",
+                "candidate": "c".repeat(64),
+                "verdict": "fallo",
+                "passed": 0,
+                "failed": 1,
+                "checks": []
+            })
+            .to_string(),
         )
         .expect("receipt");
 

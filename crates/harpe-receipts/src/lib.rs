@@ -368,6 +368,12 @@ impl ReceiptStore {
                 .get(..10)
                 .filter(|day| is_day(day))
                 .unwrap_or("0000-00-00");
+            // Only a name that follows the store contract
+            // (`<date>-<candidate12>-<rest>`) can give a verdict: a renamed
+            // file is not part of the flow, though `list()` still shows it.
+            if !is_contract_id(id) {
+                continue;
+            }
             days.entry(day.to_owned()).or_default().push(path);
         }
         let mut day_names: Vec<String> = days.keys().cloned().collect();
@@ -411,7 +417,7 @@ impl ReceiptStore {
             let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if id.contains(&prefix) {
+            if is_contract_id(id) && id.contains(&prefix) {
                 paths.push(path);
             }
         }
@@ -459,6 +465,27 @@ fn is_day(day: &str) -> bool {
             4 | 7 => *byte == b'-',
             _ => byte.is_ascii_digit(),
         })
+}
+
+/// The store names a receipt `<date>-<candidate12>-<rest>`: an id outside that
+/// shape cannot be tied to a candidate, so the poll ignores it (`list()` still
+/// shows it).
+fn is_contract_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.len() < 10 + 1 + 12 + 1 {
+        return false;
+    }
+    if !is_day(&id[..10]) || bytes[10] != b'-' {
+        return false;
+    }
+    let prefix = &bytes[11..23];
+    if !prefix
+        .iter()
+        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return false;
+    }
+    bytes.get(23) == Some(&b'-')
 }
 
 /// The full candidate is a SHA-256: only then is the 12-hex prefix of an id
@@ -713,6 +740,52 @@ mod tests {
                 .id,
             wanted.id
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_name_outside_the_contract_gives_no_verdict_but_list_keeps_it() {
+        let (root, store) = temp_store("renamed");
+        let valid = seed(&cand(b'6'), "2026-12-08", "dddddddd");
+        put(&store, &valid, 900);
+        store.init().expect("init");
+        let renamed = store.root().join("2026-12-09-renamed.json");
+        let mut odd = seed(&cand(b'7'), "2026-12-09", "eeeeeeee");
+        odd.id = "2026-12-09-renamed".to_owned();
+        fs::write(&renamed, serde_json::to_string(&odd).expect("json")).expect("write");
+        assert_eq!(store.newest().expect("newest").expect("some").id, valid.id);
+        assert!(store.for_candidate(&odd.candidate).expect("read").is_none());
+        // The CLI reads the directory as it is: the renamed file is listed.
+        assert!(store
+            .list()
+            .expect("list")
+            .iter()
+            .any(|receipt| receipt.id == "2026-12-09-renamed"));
+        // Alone, a renamed file leaves the poll with nothing.
+        fs::remove_file(good_store_path(&store, &valid.id)).expect("remove");
+        assert!(store.newest().expect("newest").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn for_candidate_parses_at_most_the_cap_of_colliding_prefixes() {
+        let (root, store) = temp_store("cap");
+        let prefix = "e".repeat(12);
+        let wanted = format!("{prefix}{}", "1".repeat(52));
+        let wanted_receipt = seed(&wanted, "2026-11-01", "ffffffff");
+        put(&store, &wanted_receipt, 900_000);
+        for index in 0..MAX_CANDIDATE_FILES {
+            let mut decoy = seed(
+                &format!("{prefix}{}", "2".repeat(52)),
+                "2026-12-09",
+                &format!("{index:08x}"),
+            );
+            decoy.candidate = format!("{prefix}{:052x}", index + 1);
+            put(&store, &decoy, 100 - u64::from(index as u32));
+        }
+        // 21 names share the prefix: the cap reads 20 and the wanted one is the
+        // oldest, so it stays out. That is the documented limit, not a bug.
+        assert!(store.for_candidate(&wanted).expect("read").is_none());
         let _ = fs::remove_dir_all(&root);
     }
     #[test]

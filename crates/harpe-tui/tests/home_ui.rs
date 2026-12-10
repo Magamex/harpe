@@ -314,10 +314,12 @@ impl Sandbox {
     fn write_receipt(&self, candidate: &str) {
         let receipts = self.root.join(".harpe").join("receipts");
         fs::create_dir_all(&receipts).expect("receipts");
+        // The store contract: `<date>-<candidate12>-<rest>`.
+        let id = format!("2026-12-08-{}-11111111", &candidate[..12]);
         fs::write(
-            receipts.join("r1.json"),
+            receipts.join(format!("{id}.json")),
             serde_json::to_string(&serde_json::json!({
-                "id": "r1",
+                "id": id,
                 "date": "2026-12-08",
                 "candidate": candidate,
                 "verdict": "ok",
