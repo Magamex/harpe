@@ -5,6 +5,40 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.25.0] - 2026-12-10
+
+### Añadido
+
+- **Poll barato de recibos (0189).** El store gana dos lecturas de sólo lectura,
+  `newest()` y `for_candidate()`: agrupan por el día del id y ordenan por mtime
+  dentro del día, así el poll no recorre todos los recibos en cada vuelta. El
+  visor de la home (0188) y el flujo usan la misma regla de «más nuevo», así no
+  pueden discrepar.
+- **Un recibo roto ya no oculta el veredicto**: se omite y se prueba el
+  siguiente; antes un solo archivo inválido hacía fallar `list()` y el flujo
+  perdía el veredicto.
+- **`for_candidate` acotado**: filtra por los 12 hex del candidato en el nombre,
+  ordena por mtime y parsea hasta encontrar uno cuyo `candidate` completo
+  coincida, con tope de 20 archivos. Un candidato que no sea 64 hex no toca el
+  disco.
+
+### Corregido
+
+- **`browser check` mata el navegador cuando la navegación falla**: ante un
+  timeout de `Page.navigate` o un `ERR_*` del arranque, mata el árbol del
+  proceso (Windows `taskkill /T`, Unix por grupo), se salta esperas y evalúa las
+  expectativas en fallo rápido. Era la causa de los `msedge` trabados que
+  rompían el CI de Windows; el perfil temporal se limpia recién tras el `wait`.
+- **Test de la bandeja**: la edad acepta `sin edad` o `hace N`, porque la fila
+  pasa de una forma a otra cuando corre el poll.
+
+### Notas
+
+- Sin endpoints, UI, formato de recibo ni esquema nuevos; `ReceiptStore::list()`
+  y `harpe receipts list` quedan igual.
+- Regla de «más nuevo» declarada: fecha del id y después mtime; un recibo de un
+  día anterior no gana aunque su mtime se toque a mano.
+
 ## [0.24.0] - 2026-12-09
 
 ### Añadido
