@@ -1531,9 +1531,11 @@ pub async fn check(options: CheckOptions) -> Outcome {
             Duration::from_secs(2),
         )
         .await;
-    let _ = cdp
-        .call("Browser.close", json!({}), Duration::from_secs(2))
-        .await;
+    // Kill the tree while the browser that spawned it is still alive: after a
+    // graceful `Browser.close` the parent is gone and `taskkill /T` no longer
+    // reaches the renderers, which then pile up in the runner. Every check
+    // ends here, successful or not.
+    process.kill();
     cdp.close().await;
     drop(process);
 
