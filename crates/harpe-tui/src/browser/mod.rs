@@ -1307,7 +1307,7 @@ pub async fn check(options: CheckOptions) -> Outcome {
     }
 
     // Optional waits: polling an expression, never injecting a script.
-    for wait in options.waits.iter().filter(|_| !navigation_failed) {
+    for wait in &options.waits {
         let (kind, value, expression) = match wait {
             Wait::Selector(selector) => (
                 "wait-selector",
@@ -1316,11 +1316,17 @@ pub async fn check(options: CheckOptions) -> Outcome {
             ),
             Wait::Text(text) => ("wait-text", text.clone(), text_expression(text)),
         };
-        let ok = match wait_for(&mut cdp, expression, deadline).await {
-            Ok(ok) => ok,
-            Err(error) => {
-                collector.problem(format!("{kind}: {error}"));
-                false
+        // A page that never loaded cannot satisfy a wait: the row still says
+        // so, so the evidence keeps the same shape as a slow page.
+        let ok = if navigation_failed {
+            false
+        } else {
+            match wait_for(&mut cdp, expression, deadline).await {
+                Ok(ok) => ok,
+                Err(error) => {
+                    collector.problem(format!("{kind}: {error}"));
+                    false
+                }
             }
         };
         checks.push(CheckRow {

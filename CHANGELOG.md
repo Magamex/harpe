@@ -5,6 +5,38 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.27.0] - 2026-12-10
+
+### Añadido
+
+- **Contador de la bandeja en el título.** La home pasa a `(N) harpe · home`
+  cuando hay pendientes y vuelve a `harpe · home` al vaciarse; `N` sale del poll
+  exitoso, no de un contador local.
+- **Avisos de escritorio opt-in.** El botón `avisos` pide permiso y guarda la
+  preferencia en `harpe.home.v1` (apagada por defecto). Anuncia las filas nuevas
+  de la bandeja, como `permiso` o `acuse`, con borde `age_ms === null`, un `Set`
+  de vistas, una cola para las bloqueadas y un cooldown de 10 s.
+- **`browser check --expect-title`.** Compara el `document.title` exacto y lo
+  deja en la evidencia; sirve para probar el contador sin un selector.
+
+### Corregido
+
+- La cola de avisos ya no pierde los avisos bloqueados por el cooldown: se
+  guardan por fila y se anuncian cuando el cooldown lo permite.
+- Al descargar la cola se revalida contra la bandeja: apagar el toggle gana y
+  una fila ya acusada no suena.
+- El `Set` de filas vistas se poda cuando la fila sale de la bandeja, así una
+  misma sesión puede volver a avisar.
+
+### Notas
+
+- Sin endpoints nuevos ni escritura: los avisos son del navegador y la
+  preferencia vive en `harpe.home.v1`.
+- Con el daemon caído no hay avisos y el título conserva el último número.
+- Reiniciar `serve` re-avisa una vez las filas presentes.
+- Un permiso denegado deja `avisos: sin permiso`; en headless no se puede
+  conceder permiso.
+
 ## [0.26.0] - 2026-12-10
 
 ### Añadido
