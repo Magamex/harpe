@@ -120,9 +120,9 @@ impl Sandbox {
             "--dir",
             dir.to_str().expect("dir"),
             "--timeout",
-            // Edge can take a while under the full suite; the wait-text of the
-            // bandeja ran out at 25 once.
-            "45",
+            // Edge can take a while under the full suite, and the inbox row
+            // needs a poll with routing: 45 s ran out on the Windows runner.
+            "60",
             "--json",
         ];
         args.extend_from_slice(extra);
@@ -757,6 +757,10 @@ fn home_bandeja_keeps_the_row_when_the_freeze_candidate_changed() {
     );
 
     let output = sandbox.check(&[
+        // The row needs the poll; waiting for it explicitly keeps the retry
+        // from starting over.
+        "--wait-selector",
+        "#inbox li",
         "--wait-text",
         "bandeja (1)",
         "--expect-text",
