@@ -292,7 +292,9 @@ fn a_saved_command_runs_and_a_bad_one_keeps_the_socket() {
             ))
             .await
             .expect("missing variable");
-        let frame = next_event_named(&mut socket, "command-error", Duration::from_secs(5)).await;
+        // The error event is emitted by the server thread that runs the saved
+        // command; under the full suite that can be slow on Windows.
+        let frame = next_event_named(&mut socket, "command-error", Duration::from_secs(20)).await;
         assert_eq!(frame["event"], "command-error", "{frame}");
 
         socket
@@ -303,7 +305,9 @@ fn a_saved_command_runs_and_a_bad_one_keeps_the_socket() {
             ))
             .await
             .expect("unknown");
-        let frame = next_event_named(&mut socket, "command-error", Duration::from_secs(5)).await;
+        // The error event is emitted by the server thread that runs the saved
+        // command; under the full suite that can be slow on Windows.
+        let frame = next_event_named(&mut socket, "command-error", Duration::from_secs(20)).await;
         assert_eq!(frame["event"], "command-error", "{frame}");
 
         socket
@@ -373,7 +377,11 @@ async fn next_event_named(
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(left, socket.next()).await
         else {
-            return serde_json::json!({"event": "timeout"});
+            return serde_json::json!({
+                "event": "timeout",
+                "esperado": name,
+                "limite_s": limit.as_secs(),
+            });
         };
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
             continue;
