@@ -131,6 +131,37 @@ impl Sandbox {
         command.output().expect("harpe")
     }
 
+    /// Runs a check and, after `after`, acknowledges the review under the page:
+    /// how the title goes from one pending row to none.
+    fn check_while_acking(&mut self, after: Duration, extra: &[&str], candidate: &str) -> Output {
+        let dir = self.root.join(".harpe");
+        let url = self.home();
+        let mut args = vec![
+            "browser",
+            "check",
+            "--url",
+            url.as_str(),
+            "--dir",
+            dir.to_str().expect("dir"),
+            "--timeout",
+            "60",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        let child = harpe()
+            .args(&args)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("harpe");
+        std::thread::sleep(after);
+        let (status, value) = self.post_ack(&serde_json::json!({
+            "session": self.session_id(),
+            "candidate": candidate,
+        }));
+        assert_eq!(status, 200, "{value}");
+        child.wait_with_output().expect("harpe")
+    }
+
     /// Runs a check and, after `after`, stops the daemon under the page: how a
     /// poll that fails for good leaves the last inbox and title alone.
     fn check_while_the_daemon_dies(&mut self, after: Duration, extra: &[&str]) -> Output {
@@ -2081,11 +2112,13 @@ fn home_title_counts_the_inbox_and_survives_a_dead_daemon() {
     let output = empty.check(&["--wait-selector", "#tree", "--expect-title", "harpe · home"]);
     assert_ok(&output);
 
-    let mut sandbox = Sandbox::start("title-one", true, &[]);
+    let mut sandbox = Sandbox::start("title-one", true, &["--allow-write"]);
     sandbox.prepare_ack_repo();
     sandbox.open_session();
     let candidate = sandbox.candidate();
     sandbox.write_receipt(&candidate);
+    // The ack needs a frozen candidate: the row says so.
+    sandbox.freeze();
     let output = sandbox.check(&[
         "--wait-selector",
         "#inbox li",
@@ -2094,15 +2127,36 @@ fn home_title_counts_the_inbox_and_survives_a_dead_daemon() {
     ]);
     assert_ok(&output);
 
-    // The daemon dies mid-page, the poll keeps failing: the last title stays.
-    // Long enough for the page to boot and poll once with the row.
-    let output = sandbox.check_while_the_daemon_dies(
+    // The ack empties the inbox: the title goes back to zero.
+    let candidate = sandbox.candidate();
+    let output = sandbox.check_while_acking(
         Duration::from_secs(8),
         &[
             "--wait-selector",
             "#inbox li",
-            "--wait-ms",
-            "7000",
+            "--wait-text",
+            "sin pendientes",
+            "--expect-title",
+            "harpe · home",
+        ],
+        &candidate,
+    );
+    assert_ok(&output);
+
+    // The daemon dies mid-page, the poll keeps failing: the last title stays.
+    // A fresh sandbox: the ack above emptied the previous inbox.
+    let mut dead = Sandbox::start("title-dead", true, &[]);
+    dead.prepare_ack_repo();
+    dead.open_session();
+    let candidate = dead.candidate();
+    dead.write_receipt(&candidate);
+    let output = dead.check_while_the_daemon_dies(
+        Duration::from_secs(8),
+        &[
+            "--wait-selector",
+            "#inbox li",
+            "--wait-text",
+            "daemon no responde",
             "--expect-title",
             "(1) harpe · home",
         ],

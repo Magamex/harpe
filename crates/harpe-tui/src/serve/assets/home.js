@@ -1298,43 +1298,73 @@ function setTitle(pending) {
 /// that appears for the first time (`age_ms === null` on its first sighting).
 let notifiedRows = new Set();
 let notifiedAt = 0;
+/// Reasons of an edge blocked by the cooldown: they are announced later, never
+/// dropped (a second agent blocking five seconds after the first still warns).
+let pendingReasons = [];
 
-function announce(rows) {
-  const fresh = rows.filter((row) => {
-    const key = `${row.id}|${(row.reasons || []).join(",")}`;
-    return (
-      !notifiedRows.has(key) &&
-      (row.age_ms === null || row.age_ms === undefined)
-    );
-  });
-  const now = Date.now();
-  if (store.notify && fresh.length && now - notifiedAt >= 10_000) {
-    const reasons = [...new Set(fresh.flatMap((row) => row.reasons || []))];
-    const text = `bandeja · ${reasons.join(", ") || "pendiente"}`.slice(0, 120);
-    // A denied or missing permission is not an error: the control says so and
-    // nothing is instantiated.
-    if (typeof Notification === "function" && Notification.permission === "granted") {
-      try {
-        new Notification(text);
-        notifiedAt = now;
-      } catch (_) {
-        // Some engines refuse notifications without a service worker.
-      }
-    }
-  }
-  rows.forEach((row) => notifiedRows.add(`${row.id}|${(row.reasons || []).join(",")}`));
+function canNotify() {
+  return (
+    store.notify &&
+    typeof Notification === "function" &&
+    Notification.permission === "granted"
+  );
 }
 
+function flushAnnouncements() {
+  if (!pendingReasons.length) return;
+  const now = Date.now();
+  if (now - notifiedAt < 10_000) return;
+  const reasons = [...new Set(pendingReasons)];
+  pendingReasons = [];
+  notifiedAt = now;
+  const text = `bandeja · ${reasons.join(", ") || "pendiente"}`.slice(0, 120);
+  try {
+    new Notification(text);
+  } catch (_) {
+    // Some engines refuse notifications without a service worker.
+  }
+}
+
+function announce(rows) {
+  const keys = new Set(
+    rows.map((row) => `${row.id}|${(row.reasons || []).join(",")}`),
+  );
+  // A row that leaves the inbox can warn again when it blocks later: keep the
+  // memory bounded to what is on screen.
+  for (const key of notifiedRows) {
+    if (!keys.has(key)) notifiedRows.delete(key);
+  }
+  rows.forEach((row) => {
+    const key = `${row.id}|${(row.reasons || []).join(",")}`;
+    if (notifiedRows.has(key)) return;
+    notifiedRows.add(key);
+    const edge = row.age_ms === null || row.age_ms === undefined;
+    if (!edge || !canNotify()) return;
+    pendingReasons.push(...(row.reasons || []));
+  });
+  flushAnnouncements();
+}
+
+/// The permission can be revoked after the switch was turned on, and a prompt
+/// can be dismissed: the label follows what the browser actually allows.
+let notifyBlocked = false;
+
 function paintNotify() {
-  const denied =
-    typeof Notification === "function" && Notification.permission === "denied";
-  const text = store.notify
-    ? "avisos: on"
-    : denied
-      ? "avisos: sin permiso"
-      : "avisos: off";
+  const granted =
+    typeof Notification === "function" && Notification.permission === "granted";
+  const blocked =
+    !granted &&
+    (notifyBlocked ||
+      (typeof Notification === "function" &&
+        Notification.permission === "denied"));
+  const text =
+    store.notify && granted
+      ? "avisos: on"
+      : blocked
+        ? "avisos: sin permiso"
+        : "avisos: off";
   notifyButton.textContent = text;
-  notifyButton.setAttribute("aria-pressed", String(store.notify));
+  notifyButton.setAttribute("aria-pressed", String(store.notify && granted));
 }
 
 async function toggleNotify() {
@@ -1356,6 +1386,7 @@ async function toggleNotify() {
     }
   }
   store.notify = Notification.permission === "granted";
+  notifyBlocked = !store.notify;
   saveStore();
   paintNotify();
 }
