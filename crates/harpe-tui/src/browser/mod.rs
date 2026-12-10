@@ -423,6 +423,18 @@ impl BrowserProcess {
     }
 }
 
+impl BrowserProcess {
+    /// Kill the whole tree now and reap it: a browser that hung on navigation
+    /// must not outlive the check nor keep the temporary profile busy.
+    fn kill(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            kill_tree(&mut child);
+            let _ = child.wait();
+            BROWSER_PID.store(0, Ordering::Relaxed);
+        }
+    }
+}
+
 impl Drop for BrowserProcess {
     fn drop(&mut self) {
         BROWSER_PID.store(0, Ordering::Relaxed);
@@ -1170,7 +1182,7 @@ pub async fn check(options: CheckOptions) -> Outcome {
         },
         None => false,
     };
-    let (process, port) = match BrowserProcess::launch(&browser, options.viewport).await {
+    let (mut process, port) = match BrowserProcess::launch(&browser, options.viewport).await {
         Ok(launched) => launched,
         Err(reason) => return Outcome::Unverifiable(reason),
     };
@@ -1190,6 +1202,9 @@ pub async fn check(options: CheckOptions) -> Outcome {
     };
     let mut collector = Collector::new();
     let mut loaded = false;
+    // The navigation itself failed (timeout or `ERR_*`): the browser is hung and
+    // is killed before anything else; a missing load event alone is not that.
+    let mut navigation_failed = false;
     let mut checks: Vec<CheckRow> = Vec::new();
     let mut screenshot: Option<Vec<u8>> = None;
 
@@ -1224,6 +1239,7 @@ pub async fn check(options: CheckOptions) -> Outcome {
     match setup {
         Ok(result) => {
             if let Some(error) = result["errorText"].as_str().filter(|text| !text.is_empty()) {
+                navigation_failed = true;
                 collector.problem(format!("carga: {error}"));
             } else {
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -1240,6 +1256,7 @@ pub async fn check(options: CheckOptions) -> Outcome {
             }
         }
         Err(error) => {
+            navigation_failed = true;
             collector.problem(format!("CDP: {error}"));
         }
     }
@@ -1247,8 +1264,15 @@ pub async fn check(options: CheckOptions) -> Outcome {
         collector.handle(&event, options.ignore_console);
     }
 
+    // A navigation that never loaded leaves a hung browser: kill the tree now
+    // (the harness would otherwise time out and orphan it) and fail fast. The
+    // expectations still run, against a dead page, so the evidence says why.
+    if navigation_failed {
+        process.kill();
+    }
+
     // Optional waits: polling an expression, never injecting a script.
-    for wait in &options.waits {
+    for wait in options.waits.iter().filter(|_| !navigation_failed) {
         let (kind, value, expression) = match wait {
             Wait::Selector(selector) => (
                 "wait-selector",
@@ -1282,7 +1306,7 @@ pub async fn check(options: CheckOptions) -> Outcome {
     }
 
     // Real pointer input and keys, in the order given, before the expectations.
-    for selector in &options.clicks {
+    for selector in options.clicks.iter().filter(|_| !navigation_failed) {
         let point = evaluate(
             &mut cdp,
             click_point_expression(selector),
@@ -1307,7 +1331,7 @@ pub async fn check(options: CheckOptions) -> Outcome {
             ));
         }
     }
-    for key in &options.presses {
+    for key in options.presses.iter().filter(|_| !navigation_failed) {
         let ok = dispatch_key(&mut cdp, key).await.is_ok();
         checks.push(CheckRow {
             kind: "press".to_owned(),

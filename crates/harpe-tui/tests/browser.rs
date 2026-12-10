@@ -208,6 +208,58 @@ fn harpe(args: &[&str]) -> Output {
     }
 }
 
+/// A navigation that never loads must fail the check fast and leave no browser
+/// behind: the tree is killed instead of hanging with the harness.
+#[test]
+fn a_navigation_that_never_loads_fails_fast_and_leaves_no_profile() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    // A server that accepts the connection and never answers.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming().flatten() {
+            held.push(stream);
+        }
+    });
+    let temp = TempDir::new("blackhole");
+    let profiles = temp.path.join("profiles");
+    let started = std::time::Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
+        .env("HARPE_PROFILE_ROOT", &profiles)
+        .args([
+            "browser",
+            "check",
+            "--url",
+            &format!("http://127.0.0.1:{port}/x"),
+            "--dir",
+            temp.dir().to_str().expect("dir"),
+            "--json",
+            "--timeout",
+            "20",
+        ])
+        .output()
+        .expect("harpe");
+    let elapsed = started.elapsed();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(elapsed < Duration::from_secs(60), "{elapsed:?}");
+    // The profile is only removed once the process tree is gone.
+    let left: Vec<String> = fs::read_dir(&profiles)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("harpe-cdp-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+}
 fn check(server: &LocalServer, dir: &Path, extra: &[&str]) -> Output {
     let url = server.url("/clean");
     let mut args = vec![

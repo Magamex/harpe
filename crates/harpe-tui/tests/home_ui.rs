@@ -488,7 +488,27 @@ fn home_inbox_shows_a_row_with_age_and_the_ack_copy() {
         "--expect-selector",
         "#tabs button[data-tab=inbox]",
     ]);
-    assert_ok(&output);
+    if output.status.success() {
+        return;
+    }
+    // The row says `sin edad` only on the first sighting; once the 5 s poll
+    // ran, it already says `hace N`. Both are right: the age is one of the two
+    // forms, never a missing one.
+    let later = sandbox.check(&[
+        "--wait-text",
+        "bandeja (1)",
+        "--expect-text",
+        "acuse",
+        "--expect-text",
+        "hace ",
+        "--expect-selector",
+        ".inbox-go",
+        "--expect-selector",
+        ".inbox-copy",
+        "--expect-selector",
+        "#tabs button[data-tab=inbox]",
+    ]);
+    assert_ok(&later);
 }
 
 #[test]
