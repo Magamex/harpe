@@ -858,6 +858,9 @@ enum BrowserCommand {
         /// Selector that must be rendered at the end; repeatable.
         #[arg(long = "expect-visible")]
         expect_visible: Vec<String>,
+        /// Exact document title at the end; repeatable.
+        #[arg(long = "expect-title")]
+        expect_title: Vec<String>,
         /// Selector that must not be rendered at the end; repeatable.
         #[arg(long = "expect-hidden")]
         expect_hidden: Vec<String>,
@@ -2231,6 +2234,7 @@ async fn cli_main() -> Result<()> {
                 expect_text,
                 expect_visible,
                 expect_hidden,
+                expect_title,
                 click,
                 press,
                 click_after,
@@ -2290,6 +2294,11 @@ async fn cli_main() -> Result<()> {
                     expect_hidden
                         .into_iter()
                         .map(harpe_tui::browser::Expect::Hidden),
+                );
+                expects.extend(
+                    expect_title
+                        .into_iter()
+                        .map(harpe_tui::browser::Expect::Title),
                 );
                 let mut presses = Vec::new();
                 for raw in press {

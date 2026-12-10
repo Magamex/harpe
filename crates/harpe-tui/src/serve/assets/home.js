@@ -48,6 +48,7 @@ const receiptView = document.getElementById("receipt-view");
 const receiptTitle = document.getElementById("receipt-title");
 const receiptBody = document.getElementById("receipt-body");
 const receiptClose = document.getElementById("receipt-close");
+const notifyButton = document.getElementById("inbox-notify");
 const inboxEl = document.getElementById("inbox");
 const inboxEmpty = document.getElementById("inbox-empty");
 const inboxTitle = document.getElementById("inbox-title");
@@ -124,7 +125,7 @@ function loadStore() {
     value = null;
   }
   if (!value || value.schema !== "harpe.home.v1") {
-    return { schema: "harpe.home.v1", tabs: [], active: null, project: null, right: true, tab: "left", tasks: "abiertas" };
+    return { schema: "harpe.home.v1", tabs: [], active: null, project: null, right: true, tab: "left", tasks: "abiertas", notify: false };
   }
   // 0.13 stored a single `session`; migrate it to a tab.
   const tabs = Array.isArray(value.tabs)
@@ -143,6 +144,7 @@ function loadStore() {
       value.tasks === "cerradas" || value.tasks === "todas"
         ? value.tasks
         : "abiertas",
+    notify: value.notify === true,
   };
 }
 
@@ -1286,10 +1288,86 @@ async function freezeSession(id) {
   }
 }
 
+/// The title carries the pending count; only a successful poll moves it, so a
+/// daemon that stops answering leaves the last number alone.
+function setTitle(pending) {
+  document.title = pending > 0 ? `(${pending}) harpe · home` : "harpe · home";
+}
+
+/// Rows already seen, so a poll does not re-announce them. The border is a row
+/// that appears for the first time (`age_ms === null` on its first sighting).
+let notifiedRows = new Set();
+let notifiedAt = 0;
+
+function announce(rows) {
+  const fresh = rows.filter((row) => {
+    const key = `${row.id}|${(row.reasons || []).join(",")}`;
+    return (
+      !notifiedRows.has(key) &&
+      (row.age_ms === null || row.age_ms === undefined)
+    );
+  });
+  const now = Date.now();
+  if (store.notify && fresh.length && now - notifiedAt >= 10_000) {
+    const reasons = [...new Set(fresh.flatMap((row) => row.reasons || []))];
+    const text = `bandeja · ${reasons.join(", ") || "pendiente"}`.slice(0, 120);
+    // A denied or missing permission is not an error: the control says so and
+    // nothing is instantiated.
+    if (typeof Notification === "function" && Notification.permission === "granted") {
+      try {
+        new Notification(text);
+        notifiedAt = now;
+      } catch (_) {
+        // Some engines refuse notifications without a service worker.
+      }
+    }
+  }
+  rows.forEach((row) => notifiedRows.add(`${row.id}|${(row.reasons || []).join(",")}`));
+}
+
+function paintNotify() {
+  const denied =
+    typeof Notification === "function" && Notification.permission === "denied";
+  const text = store.notify
+    ? "avisos: on"
+    : denied
+      ? "avisos: sin permiso"
+      : "avisos: off";
+  notifyButton.textContent = text;
+  notifyButton.setAttribute("aria-pressed", String(store.notify));
+}
+
+async function toggleNotify() {
+  if (store.notify) {
+    store.notify = false;
+    saveStore();
+    paintNotify();
+    return;
+  }
+  if (typeof Notification !== "function") {
+    paintNotify();
+    return;
+  }
+  if (Notification.permission === "default") {
+    try {
+      await Notification.requestPermission();
+    } catch (_) {
+      // The control shows the outcome below either way.
+    }
+  }
+  store.notify = Notification.permission === "granted";
+  saveStore();
+  paintNotify();
+}
+
 function renderInbox(state) {
   const daemonDown = Boolean(state.daemon && state.daemon.ok === false);
   const rows = daemonDown ? [] : state.inbox || [];
   inboxTitle.textContent = `bandeja (${rows.length})`;
+  if (!daemonDown) {
+    setTitle(rows.length);
+    announce(state.inbox || []);
+  }
   inboxEl.textContent = "";
   if (daemonDown) {
     inboxEmpty.hidden = false;
@@ -1436,6 +1514,8 @@ function bind() {
   // Bubble, so the terminal and the fields see their own keys first.
   document.addEventListener("keydown", onKeydown);
   helpClose.addEventListener("click", () => toggleHelp(false));
+  notifyButton.addEventListener("click", () => toggleNotify());
+  paintNotify();
   receiptClose.addEventListener("click", () => closeReceipt());
   receiptView.addEventListener("click", (event) => {
     if (event.target === receiptView) closeReceipt();

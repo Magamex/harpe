@@ -470,3 +470,8 @@ body {
 #search-results button.search-line { color: var(--fg); font-size: 0.78rem; }
 #search-results button.search-line:hover { background: #212734; }
 .line.hit { background: #2b3444; }
+
+/* Inbox notices: the switch sits next to the count. */
+.inbox-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.inbox-head h2 { margin: 4px 0 6px; }
+#inbox-notify { font-size: 0.72rem; }

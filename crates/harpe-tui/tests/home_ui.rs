@@ -131,6 +131,41 @@ impl Sandbox {
         command.output().expect("harpe")
     }
 
+    /// Runs a check and, after `after`, stops the daemon under the page: how a
+    /// poll that fails for good leaves the last inbox and title alone.
+    fn check_while_the_daemon_dies(&mut self, after: Duration, extra: &[&str]) -> Output {
+        let dir = self.root.join(".harpe");
+        let url = self.home();
+        let mut args = vec![
+            "browser",
+            "check",
+            "--url",
+            url.as_str(),
+            "--dir",
+            dir.to_str().expect("dir"),
+            "--timeout",
+            "60",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        let child = harpe()
+            .args(&args)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("harpe");
+        std::thread::sleep(after);
+        self.stop_daemon();
+        child.wait_with_output().expect("harpe")
+    }
+
+    /// Stops the daemon under a running page: the poll keeps the last inbox.
+    fn stop_daemon(&mut self) {
+        if let Some(mut daemon) = self.daemon.take() {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+        }
+    }
+
     fn open_session(&self) {
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         runtime
@@ -2029,4 +2064,94 @@ fn home_search_says_truncated_when_nothing_matches() {
         "resultado recortado",
     ]);
     assert_ok(&output);
+}
+
+/// AC-1: the title carries the pending count and goes back when the inbox is
+/// empty; AC-3: a daemon that stops answering leaves the last title alone.
+#[test]
+fn home_title_counts_the_inbox_and_survives_a_dead_daemon() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let empty = Sandbox::start("title-empty", true, &[]);
+    empty.open_session();
+    let output = empty.check(&["--wait-selector", "#tree", "--expect-title", "harpe · home"]);
+    assert_ok(&output);
+
+    let mut sandbox = Sandbox::start("title-one", true, &[]);
+    sandbox.prepare_ack_repo();
+    sandbox.open_session();
+    let candidate = sandbox.candidate();
+    sandbox.write_receipt(&candidate);
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#inbox li",
+        "--expect-title",
+        "(1) harpe · home",
+    ]);
+    assert_ok(&output);
+
+    // The daemon dies mid-page, the poll keeps failing: the last title stays.
+    // Long enough for the page to boot and poll once with the row.
+    let output = sandbox.check_while_the_daemon_dies(
+        Duration::from_secs(8),
+        &[
+            "--wait-selector",
+            "#inbox li",
+            "--wait-ms",
+            "7000",
+            "--expect-title",
+            "(1) harpe · home",
+        ],
+    );
+    assert_ok(&output);
+}
+
+/// AC-2: the switch starts off and only turns on with permission; in this
+/// headless engine the permission is denied, so the control says it.
+#[test]
+fn home_notices_switch_starts_off_and_reports_a_denied_permission() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("notices", true, &[]);
+    sandbox.open_session();
+    let start = sandbox.check(&[
+        "--wait-selector",
+        "#inbox-notify",
+        "--expect-text",
+        "avisos: off",
+    ]);
+    assert_ok(&start);
+    let toggled = sandbox.check(&[
+        "--wait-selector",
+        "#inbox-notify",
+        "--click",
+        "#inbox-notify",
+        "--wait-ms",
+        "600",
+        "--expect-text",
+        "avisos: sin permiso",
+    ]);
+    if toggled.status.success() {
+        return;
+    }
+    // A browser that grants the permission turns it on instead.
+    let granted = sandbox.check(&[
+        "--wait-selector",
+        "#inbox-notify",
+        "--click",
+        "#inbox-notify",
+        "--wait-ms",
+        "600",
+        "--expect-text",
+        "avisos: on",
+    ]);
+    assert_ok(&granted);
 }

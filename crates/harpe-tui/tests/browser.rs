@@ -688,3 +688,30 @@ fn press_accepts_symbols_and_specials_and_refuses_unknown_keys() {
         "{value}"
     );
 }
+
+/// `--expect-title` compares the document title exactly: a counter in it is a
+/// page state no selector can see.
+#[test]
+fn expect_title_matches_and_reports_the_difference() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let server = LocalServer::start();
+    let temp = TempDir::new("title");
+    let matched = check(&server, &temp.dir(), &["--expect-title", "Clean"]);
+    assert_eq!(matched.status.code(), Some(0), "{matched:?}");
+    let value = evidence(&matched);
+    assert!(value["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .any(|check| check["kind"] == "title" && check["ok"] == true));
+    let missed = check(&server, &temp.dir(), &["--expect-title", "(1) Clean"]);
+    assert_eq!(missed.status.code(), Some(1), "{missed:?}");
+    let value = evidence(&missed);
+    let problems = value["problems"].to_string();
+    assert!(problems.contains("título"), "{problems}");
+}

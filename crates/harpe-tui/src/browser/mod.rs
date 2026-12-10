@@ -250,6 +250,14 @@ pub enum Expect {
     /// this section must be told apart from one that has it.
     Visible(String),
     Hidden(String),
+    /// Exact `document.title`: a counter in the title is a page state that no
+    /// selector can see.
+    Title(String),
+}
+
+fn title_expression(text: &str) -> String {
+    let quoted = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned());
+    format!("document.title === {quoted}")
 }
 
 fn visible_expression(selector: &str) -> String {
@@ -1445,6 +1453,21 @@ pub async fn check(options: CheckOptions) -> Outcome {
                         if want { "no visible" } else { "visible" },
                         bounded_text(selector, 80)
                     ));
+                }
+            }
+            Expect::Title(text) => {
+                let ok = evaluate(&mut cdp, title_expression(text), Duration::from_secs(3))
+                    .await
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                checks.push(CheckRow {
+                    kind: "title".to_owned(),
+                    value: bounded_text(text, MAX_TEXT),
+                    ok,
+                });
+                if !ok {
+                    collector.problem(format!("título: se esperaba {}", bounded_text(text, 80)));
                 }
             }
             Expect::Text(text) => {

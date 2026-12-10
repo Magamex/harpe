@@ -2429,3 +2429,21 @@ fn api_search_trims_the_query_before_validating_it() {
     assert_eq!(value["q"], "alfa");
     assert_eq!(value["files"].as_array().map(Vec::len), Some(1));
 }
+
+/// The notices switch is page state: strict CSP, no new endpoint, and the
+/// control is in the HTML.
+#[test]
+fn the_home_ships_the_notices_switch_without_relaxing_csp() {
+    let harness = Harness::start("home-notify");
+    let (status, head, body) =
+        harness.request("GET", "/home", &[("Authorization", "Bearer test-token")]);
+    assert_eq!(status, 200);
+    assert!(
+        head.contains("content-security-policy: default-src 'self'"),
+        "{head}"
+    );
+    assert!(!head.contains("unsafe-inline"), "{head}");
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("id=\"inbox-notify\""), "el control de avisos");
+    assert!(html.contains("avisos: off"), "arranca apagado");
+}
