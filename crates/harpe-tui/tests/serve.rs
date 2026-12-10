@@ -2294,3 +2294,114 @@ fn api_receipts_leaves_the_state_poll_alone_and_an_empty_dir_is_honest() {
     assert!(!text.contains("\"receipts\""), "{text}");
     assert_eq!(before["loose"][0]["id"], after["loose"][0]["id"]);
 }
+
+/// `GET /api/search`: token, project id and query required; never a path.
+#[test]
+fn api_search_validates_the_request_and_returns_hits() {
+    let harness = Harness::start("api-search");
+    fs::write(harness.dir.path.join("notas.txt"), "alfa\nmarca aqui\n").expect("file");
+    fs::create_dir_all(harness.dir.path.join("src")).expect("src");
+    fs::write(
+        harness.dir.path.join("src/marca-otra.txt"),
+        "marca en src\n",
+    )
+    .expect("file");
+    let project = harness.project_id("dir");
+    let (status, _) = harness.get(&format!("/api/search?project={project}&q=marca"), None);
+    assert_eq!(status, 401);
+    let (status, _) = harness.get("/api/search?q=marca", Some("test-token"));
+    assert_eq!(status, 400, "falta project");
+    let (status, _) = harness.get(
+        &format!("/api/search?project={project}"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 400, "falta q");
+    let (status, _) = harness.get(
+        &format!("/api/search?project={project}&q=m"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 400, "una letra no alcanza");
+    let (status, _) = harness.get("/api/search?project=no-existe&q=marca", Some("test-token"));
+    assert_eq!(status, 404, "proyecto desconocido");
+    let (status, _, _) = harness.request(
+        "POST",
+        &format!("/api/search?project={project}&q=marca"),
+        &[("Authorization", "Bearer test-token")],
+    );
+    assert_eq!(status, 405);
+    let (status, body) = harness.get(
+        &format!("/api/search?project={project}&q=marca"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("search JSON");
+    assert_eq!(value["schema"], "harpe-search/v1");
+    let files = value["files"].as_array().expect("files");
+    assert_eq!(files.len(), 2, "{value}");
+    let content = files
+        .iter()
+        .find(|file| file["path"] == "notas.txt")
+        .expect("content hit");
+    assert_eq!(content["name"], false);
+    assert_eq!(content["lines"][0]["line"], 2);
+    assert!(content["lines"][0]["text"]
+        .as_str()
+        .unwrap_or("")
+        .contains("marca"));
+    let named = files
+        .iter()
+        .find(|file| file["path"] == "src/marca-otra.txt")
+        .expect("name hit");
+    assert_eq!(named["name"], true);
+    assert!(value["scanned"]["files"].as_u64().unwrap_or(0) >= 2);
+    assert_eq!(value["truncated"], false);
+    assert_eq!(value["deadline"], false);
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains(&harness.dir.path.display().to_string()));
+    assert!(!text.contains("test-token"));
+}
+
+/// A project without matches answers 200 with the counters, not a 404.
+#[test]
+fn api_search_without_matches_is_an_honest_empty() {
+    let harness = Harness::start("api-search-empty");
+    fs::write(harness.dir.path.join("a.txt"), "nada\n").expect("file");
+    let project = harness.project_id("dir");
+    let (status, body) = harness.get(
+        &format!("/api/search?project={project}&q=zzz"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("search JSON");
+    assert_eq!(value["files"].as_array().map(Vec::len), Some(0));
+    assert!(value["scanned"]["files"].as_u64().unwrap_or(0) >= 1);
+}
+
+/// The search is additive: the poll keeps its schema and gains no search key.
+#[test]
+fn api_search_does_not_change_the_state_poll() {
+    let harness = Harness::start("api-search-state");
+    fs::write(harness.dir.path.join("a.txt"), "marca\n").expect("file");
+    harness.open_session();
+    let before = harness.state();
+    let project = harness.project_id("dir");
+    let (status, _) = harness.get(
+        &format!("/api/search?project={project}&q=marca"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let after = harness.state();
+    assert_eq!(after["schema"], "harpe-web/v1");
+    assert_eq!(before["loose"][0]["id"], after["loose"][0]["id"]);
+    let keys = |value: &serde_json::Value| {
+        value
+            .as_object()
+            .expect("object")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&before), keys(&after));
+    let text = serde_json::to_string(&after).expect("json");
+    assert!(!text.contains("\"search\""), "{text}");
+}

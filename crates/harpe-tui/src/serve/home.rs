@@ -67,6 +67,7 @@ pub const ACTIONS: &[&str] = &[
     "right",
     "refresh",
     "help",
+    "search",
 ];
 
 /// Mirrors the TUI where it can: `c` creates, `x` closes, `r` refreshes, `?`
@@ -122,6 +123,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
         key: "?",
         label: "esta ayuda",
         action: "help",
+    },
+    Shortcut {
+        key: "/",
+        label: "buscar en el proyecto activo",
+        action: "search",
     },
 ];
 
@@ -827,9 +833,9 @@ mod tests {
 
     #[test]
     fn shortcuts_are_one_declared_table() {
-        assert_eq!(SHORTCUTS.len(), 10);
+        assert_eq!(SHORTCUTS.len(), 11);
         let keys: Vec<&str> = SHORTCUTS.iter().map(|row| row.key).collect();
-        let expected = ["1", "2", "3", "4", "5", "c", "x", "b", "r", "?"];
+        let expected = ["1", "2", "3", "4", "5", "c", "x", "b", "r", "?", "/"];
         assert_eq!(keys, expected);
         for row in SHORTCUTS {
             assert!(ACTIONS.contains(&row.action), "{row:?}");

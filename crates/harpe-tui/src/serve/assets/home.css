@@ -432,3 +432,40 @@ body {
   padding: 6px;
   border-radius: 4px;
 }
+
+/* Search: box, results and the line a result opens. */
+#search-box { margin-bottom: 6px; }
+#search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--fg);
+  background: #161a21;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+#search-input::placeholder { color: var(--muted); }
+#search-results {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  max-height: 240px;
+  overflow: auto;
+}
+#search-results li { padding: 0; }
+#search-results li.search-file { margin-bottom: 4px; }
+#search-results button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 1px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#search-results button.search-path { color: var(--accent); }
+#search-results button.search-line { color: var(--fg); font-size: 0.78rem; }
+#search-results button.search-line:hover { background: #212734; }
+.line.hit { background: #2b3444; }

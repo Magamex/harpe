@@ -58,6 +58,9 @@ pub struct CheckOptions {
     pub clicks: Vec<String>,
     /// Real key presses, in order, after the clicks.
     pub presses: Vec<Key>,
+    /// Clicks after the keys: a result that only exists once the page reacted
+    /// to the typing (a search) cannot be clicked before it.
+    pub clicks_after: Vec<String>,
     /// Wait this long after the presses, before the expectations: it is how a
     /// test proves that a 5 s poll does not clear an open viewer.
     pub wait_ms: u64,
@@ -1045,6 +1048,30 @@ fn click_point_expression(selector: &str) -> String {
     )
 }
 
+/// Centre of a selector, polling until it has a box or the deadline expires.
+async fn click_point(cdp: &mut Cdp, selector: &str, deadline: Instant) -> Option<(f64, f64)> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        if let Ok(value) = evaluate(
+            cdp,
+            click_point_expression(selector),
+            remaining.min(Duration::from_secs(3)),
+        )
+        .await
+        {
+            let x = value.get("x").and_then(serde_json::Value::as_f64);
+            let y = value.get("y").and_then(serde_json::Value::as_f64);
+            if let (Some(x), Some(y)) = (x, y) {
+                return Some((x, y));
+            }
+        }
+        tokio::time::sleep(WAIT_POLL).await;
+    }
+}
+
 async fn dispatch_click(cdp: &mut Cdp, x: f64, y: f64) -> Result<(), String> {
     let timeout = Duration::from_secs(3);
     cdp.call(
@@ -1331,6 +1358,7 @@ pub async fn check(options: CheckOptions) -> Outcome {
             ));
         }
     }
+
     for key in options.presses.iter().filter(|_| !navigation_failed) {
         let ok = dispatch_key(&mut cdp, key).await.is_ok();
         checks.push(CheckRow {
@@ -1342,6 +1370,25 @@ pub async fn check(options: CheckOptions) -> Outcome {
             collector.problem(format!(
                 "tecla: no se pudo pulsar {}",
                 bounded_text(&key.name, 40)
+            ));
+        }
+    }
+    // A click waits for its element: a row can appear after the request.
+    for selector in options.clicks_after.iter().filter(|_| !navigation_failed) {
+        let point = click_point(&mut cdp, selector, deadline).await;
+        let ok = match point {
+            Some((x, y)) => dispatch_click(&mut cdp, x, y).await.is_ok(),
+            None => false,
+        };
+        checks.push(CheckRow {
+            kind: "click".to_owned(),
+            value: bounded_text(selector, MAX_TEXT),
+            ok,
+        });
+        if !ok {
+            collector.problem(format!(
+                "clic: no se pudo pulsar {}",
+                bounded_text(selector, 80)
             ));
         }
     }

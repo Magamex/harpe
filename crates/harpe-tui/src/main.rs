@@ -867,6 +867,10 @@ enum BrowserCommand {
         /// Key to press with real input (a letter, `?`, `Enter`, `Escape`, `Tab`…); repeatable.
         #[arg(long = "press")]
         press: Vec<String>,
+        /// Selector to click after the keys (a row that appears once the page
+        /// reacted to them); repeatable.
+        #[arg(long = "click-after")]
+        click_after: Vec<String>,
         /// Wait this many milliseconds after the keys, before the expectations.
         #[arg(long = "wait-ms", default_value_t = 0)]
         wait_ms: u64,
@@ -2229,6 +2233,7 @@ async fn cli_main() -> Result<()> {
                 expect_hidden,
                 click,
                 press,
+                click_after,
                 wait_ms,
                 status,
                 viewport,
@@ -2302,6 +2307,7 @@ async fn cli_main() -> Result<()> {
                     expects,
                     clicks: click,
                     presses,
+                    clicks_after: click_after,
                     wait_ms,
                     status,
                     viewport,

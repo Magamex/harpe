@@ -38,6 +38,8 @@ const evidenceEl = document.getElementById("evidence");
 const evidenceEmpty = document.getElementById("evidence-empty");
 const diffSummary = document.getElementById("diff-summary");
 const diffView = document.getElementById("diff-view");
+const searchInput = document.getElementById("search-input");
+const searchResults = document.getElementById("search-results");
 const receiptsEl = document.getElementById("receipts");
 const receiptsEmpty = document.getElementById("receipts-empty");
 const receiptsReload = document.getElementById("receipts-reload");
@@ -579,6 +581,10 @@ function runShortcut(action) {
       }
       openMenu();
       break;
+    case "search":
+      searchInput.focus();
+      searchInput.select();
+      break;
     case "close":
       closeButton.click();
       break;
@@ -725,6 +731,8 @@ async function loadProjects() {
         const sub = childList(item);
         sub.hidden = !open;
         store.project = open ? project.id : null;
+  // Results are of the previous project: they would lie about this one.
+  if (!open) clearSearch();
         saveStore();
         renderNewShells();
         applyGit();
@@ -737,6 +745,7 @@ async function loadProjects() {
     treeEl.appendChild(list);
     renderNewShells();
     if (!newMenu.hidden) focusMenu();
+    paintSearchPlaceholder();
   } catch (error) {
     treeEl.textContent = "";
     treeEl.appendChild(el("p", error.message, "empty"));
@@ -776,7 +785,7 @@ function renderEntries(project, entries, list) {
   if (!entries.length) list.appendChild(el("li", "vacío", "empty"));
 }
 
-async function openFile(project, path) {
+async function openFile(project, path, line) {
   fileContext = { root: project.root, path };
   fileTitle.textContent = path;
   fileLines.textContent = "";
@@ -791,13 +800,23 @@ async function openFile(project, path) {
     }
     const lines = (data.content || "").split("\n");
     if (lines.length && lines[lines.length - 1] === "") lines.pop();
-    lines.forEach((line, index) => {
+    lines.forEach((text, index) => {
       const row = el("div", undefined, "line");
+      row.dataset.line = String(index + 1);
       row.appendChild(el("span", String(index + 1), "num"));
-      row.appendChild(el("span", line, "text"));
+      row.appendChild(el("span", text, "text"));
       fileLines.appendChild(row);
     });
     if (!lines.length) fileLines.appendChild(el("div", "(vacío)", "empty"));
+    // A search result opens the file at its line: the file may have changed
+    // since the search, so it centers on whatever line that number is now.
+    if (line) {
+      const target = fileLines.querySelector(`[data-line="${line}"]`);
+      if (target) {
+        target.classList.add("hit");
+        target.scrollIntoView({ block: "center" });
+      }
+    }
   } catch (error) {
     fileLines.appendChild(el("div", error.message, "empty"));
   }
@@ -1069,6 +1088,83 @@ function paintReceipt(data) {
 function closeReceipt() {
   receiptView.hidden = true;
   receiptBody.textContent = "";
+}
+
+/// Search is of one project: the active one, or the only one there is.
+function searchProject() {
+  const active = projects.find((project) => project.id === store.project);
+  if (active) return active;
+  return projects.length === 1 ? projects[0] : null;
+}
+
+function clearSearch() {
+  searchInput.value = "";
+  searchResults.hidden = true;
+  searchResults.textContent = "";
+}
+
+function paintSearchPlaceholder() {
+  const project = searchProject();
+  searchInput.placeholder = project
+    ? `buscar en ${project.name}`
+    : "elegí un proyecto en el árbol";
+}
+
+async function runSearch() {
+  const q = searchInput.value.trim();
+  const project = searchProject();
+  if (!project) {
+    searchResults.hidden = false;
+    searchResults.textContent = "";
+    searchResults.appendChild(el("li", "elegí un proyecto en el árbol", "empty"));
+    return;
+  }
+  if (q.length < 2) return;
+  searchResults.hidden = false;
+  searchResults.textContent = "";
+  searchResults.appendChild(el("li", "buscando…", "empty"));
+  try {
+    const query = `project=${encodeURIComponent(project.id)}&q=${encodeURIComponent(q)}`;
+    const data = await getJSON(`/api/search?${query}`);
+    paintSearch(data, project);
+  } catch (error) {
+    searchResults.textContent = "";
+    searchResults.appendChild(el("li", `no se pudo buscar: ${error.message}`, "empty"));
+  }
+}
+
+function paintSearch(data, project) {
+  searchResults.textContent = "";
+  const files = data.files || [];
+  const scanned = data.scanned || { files: 0, bytes: 0 };
+  if (!files.length) {
+    const what = `${scanned.files} archivos · ${Math.round(scanned.bytes / 1024)} KB recorridos`;
+    searchResults.appendChild(el("li", `sin resultados · ${what}`, "empty"));
+    return;
+  }
+  files.forEach((file) => {
+    const item = el("li", null, "search-file");
+    const path = el("button", file.path, "search-path");
+    path.type = "button";
+    path.addEventListener("click", () => openFile(project, file.path));
+    item.appendChild(path);
+    (file.lines || []).forEach((row) => {
+      const line = el(
+        "button",
+        `${row.line}: ${row.text}`,
+        "search-line",
+      );
+      line.type = "button";
+      line.title = `abrir ${file.path} en la línea ${row.line}`;
+      line.addEventListener("click", () => openFile(project, file.path, row.line));
+      item.appendChild(line);
+    });
+    searchResults.appendChild(item);
+  });
+  if (data.truncated) {
+    const why = data.deadline ? "se acabó el tiempo" : "resultado recortado";
+    searchResults.appendChild(el("li", why, "empty"));
+  }
 }
 
 function formatAge(ms) {
@@ -1359,6 +1455,40 @@ function bind() {
       saveStore();
       paintTasks();
     });
+  });
+  searchInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runSearch();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      clearSearch();
+    } else if (event.key === "ArrowDown" && !searchResults.hidden) {
+      // The results are a keyboard list too: the box hands over the focus.
+      const first = searchResults.querySelector("button");
+      if (first) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+  searchResults.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        clearSearch();
+        searchInput.focus();
+      }
+      return;
+    }
+    const buttons = Array.from(searchResults.querySelectorAll("button"));
+    const index = buttons.indexOf(document.activeElement);
+    if (index < 0) return;
+    const next = buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
   });
   newButton.addEventListener("click", () => {
     if (!caps.start) return;

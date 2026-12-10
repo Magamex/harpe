@@ -15,6 +15,7 @@ pub mod projects;
 pub mod receipts;
 pub mod review;
 pub mod routing;
+pub mod search;
 pub mod state;
 pub mod tasks;
 pub mod terminal;
@@ -100,6 +101,9 @@ pub(crate) struct App {
     /// Receipts have their own cache and lock too: a slow listing must not
     /// block the /api/state poll.
     pub(crate) receipts: Mutex<receipts::Cache>,
+    /// Search has its own cache and lock too: a monorepo walk must not block
+    /// the poll or the viewer.
+    pub(crate) search: Mutex<search::Cache>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -500,6 +504,43 @@ async fn api_receipt(
             StatusCode::NOT_FOUND,
             &serde_json::json!({ "error": missing.0 }),
         ),
+    }
+}
+
+/// `GET /api/search?project=<id>&q=<texto>`: name and content search over the
+/// files of the project, read-only and on demand. The client sends an id and a
+/// query, never a path; the walk runs on the blocking pool with its own lock.
+async fn api_search(State(app): State<Arc<App>>, request: Request) -> Response {
+    let query = request.uri().query().unwrap_or("");
+    let project_id = query_value(query, "project").unwrap_or_default();
+    let q = query_value(query, "q").unwrap_or_default();
+    if project_id.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "falta project");
+    }
+    if let Some(reason) = search::invalid_query(&q) {
+        return error(StatusCode::BAD_REQUEST, reason);
+    }
+    let Some(project) = app
+        .projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .cloned()
+    else {
+        return error(StatusCode::NOT_FOUND, "proyecto desconocido");
+    };
+    let started = Instant::now();
+    let app = app.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        let mut cache = app
+            .search
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.current(&project, q.trim(), started)
+    })
+    .await;
+    match report {
+        Ok(report) => json(StatusCode::OK, &report),
+        Err(failure) => error(StatusCode::INTERNAL_SERVER_ERROR, &failure.to_string()),
     }
 }
 
@@ -1356,6 +1397,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/diff", get(api_diff))
         .route("/api/receipts", get(api_receipts))
         .route("/api/receipts/{id}", get(api_receipt))
+        .route("/api/search", get(api_search))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
         .route("/browser.js", get(browser::js))
@@ -1457,6 +1499,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         git: Mutex::new(git::Cache::default()),
         patches: Mutex::new(patch::Cache::default()),
         receipts: Mutex::new(receipts::Cache::default()),
+        search: Mutex::new(search::Cache::default()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");

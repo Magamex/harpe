@@ -1782,3 +1782,140 @@ fn home_receipts_at_390_and_an_empty_store() {
     ]);
     assert_ok(&output);
 }
+
+/// `/` focuses the box, the query finds the line and the result opens the
+/// viewer at that line, highlighted.
+#[test]
+fn home_search_opens_the_file_at_the_matching_line() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("search-ui", true, &[]);
+    fs::write(
+        sandbox.root.join("notas.txt"),
+        "alfa\nbeta\nmarca buscada\ndelta\n",
+    )
+    .expect("file");
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#tree",
+        "--wait-selector",
+        "#search-input",
+        "--click",
+        "#tree",
+        "--press",
+        "/",
+        "--press",
+        "m",
+        "--press",
+        "a",
+        "--press",
+        "r",
+        "--press",
+        "c",
+        "--press",
+        "a",
+        "--press",
+        "Enter",
+        "--click-after",
+        "#search-results .search-line",
+        "--wait-ms",
+        "600",
+        "--expect-selector",
+        "#file-view:not([hidden])",
+        "--expect-selector",
+        "#file-lines .line.hit",
+        "--expect-text",
+        "marca buscada",
+    ]);
+    assert_ok(&output);
+}
+
+/// `Esc` clears the box and hides the results; inside the terminal `/` is the
+/// PTY's, not the box's.
+#[test]
+fn home_search_esc_clears_and_the_terminal_keeps_the_slash() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("search-esc", true, &["--allow-input"]);
+    sandbox.open_session();
+    let escape = sandbox.check(&[
+        "--wait-selector",
+        "#tree",
+        "--wait-selector",
+        "#search-input",
+        "--click",
+        "#tree",
+        "--press",
+        "/",
+        "--expect-selector",
+        "#search-input:focus",
+        "--press",
+        "Escape",
+        "--expect-selector",
+        "#search-results[hidden]",
+    ]);
+    assert_ok(&escape);
+    let terminal = sandbox.check(&[
+        "--wait-text",
+        "conectado",
+        "--press",
+        "/",
+        "--expect-selector",
+        "#term textarea:focus",
+        "--expect-selector",
+        "#search-input:not(:focus)",
+    ]);
+    assert_ok(&terminal);
+}
+
+/// At 390 px the box and its results live inside the column.
+#[test]
+fn home_search_at_390_stays_inside_the_column() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("search-390", true, &[]);
+    fs::write(sandbox.root.join("notas.txt"), "marca\n").expect("file");
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#tree",
+        "--wait-selector",
+        "#search-input",
+        "--click",
+        "#tree",
+        "--press",
+        "/",
+        "--press",
+        "m",
+        "--press",
+        "a",
+        "--press",
+        "r",
+        "--press",
+        "c",
+        "--press",
+        "a",
+        "--press",
+        "Enter",
+        "--wait-ms",
+        "600",
+        "--expect-visible",
+        "#search-input",
+        "--expect-visible",
+        "#search-results .search-line",
+    ]);
+    assert_ok(&output);
+}

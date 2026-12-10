@@ -83,7 +83,7 @@ impl Problem {
 /// Builds the project list for one run. Invalid `--project` paths become
 /// Windows `canonicalize` returns a `\\?\` verbatim path; the API and the UI
 /// show a normal one. UNC shares keep their form.
-fn share_path(path: PathBuf) -> PathBuf {
+pub(crate) fn share_path(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();
@@ -183,14 +183,14 @@ fn short_id(root: &Path) -> String {
 /// Windows ignores trailing dots/spaces and case, so `.GIT`, `.git.` and
 /// `.git..` all resolve to `.git`. The comparison is lexical first; the
 /// canonical check in `resolve`/`listing` covers 8.3 aliases too.
-fn is_git_component(name: &str) -> bool {
+pub(crate) fn is_git_component(name: &str) -> bool {
     name.trim_end_matches(['.', ' '])
         .eq_ignore_ascii_case(".git")
 }
 
 /// Canonical `.git` of the project, when it exists: belt and braces for any
 /// name Windows resolves to that same directory (`GIT~1`, `.git.`, `.GIT`).
-fn git_root(project: &Project) -> Option<PathBuf> {
+pub(crate) fn git_root(project: &Project) -> Option<PathBuf> {
     fs::canonicalize(project.root.join(".git"))
         .ok()
         .map(share_path)
