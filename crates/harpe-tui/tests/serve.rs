@@ -2132,7 +2132,20 @@ fn api_diff_does_not_change_the_state_poll() {
     let harness = Harness::start("api-diff-state");
     harness.prepare_ack_repo();
     harness.open_session();
-    let before = harness.state();
+    // The first poll can come without the diff summary (it has its own budget
+    // under load), so warm it up instead of asserting on a cold read.
+    let mut before = harness.state();
+    for _ in 0..30 {
+        if !before["loose"][0]["diff"].is_null() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        before = harness.state();
+    }
+    assert!(
+        !before["loose"][0]["diff"].is_null(),
+        "el poll no llegó a publicar el resumen del diff"
+    );
     let session = harness.session_id();
     let (status, _) = harness.get(&format!("/api/diff?session={session}"), Some("test-token"));
     assert_eq!(status, 200);
@@ -2148,6 +2161,8 @@ fn api_diff_does_not_change_the_state_poll() {
     };
     assert_eq!(keys(&before), keys(&after));
     assert_eq!(before["loose"][0]["id"], after["loose"][0]["id"]);
+    // 0187: reading the patch is additive, the summary of the poll does not move.
+    assert_eq!(before["loose"][0]["diff"], after["loose"][0]["diff"]);
     let text = serde_json::to_string(&after).expect("json");
     assert!(!text.contains("\"patch\""), "{text}");
 }
