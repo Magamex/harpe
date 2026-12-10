@@ -1923,3 +1923,110 @@ fn home_search_at_390_stays_inside_the_column() {
     ]);
     assert_ok(&output);
 }
+
+/// Changing the active project clears the results and renames the box.
+#[test]
+fn home_search_clears_when_the_project_changes() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let base = std::env::temp_dir().join(format!(
+        "harpe-search-switch-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let uno = base.join("projuno");
+    let dos = base.join("projdos");
+    fs::create_dir_all(&uno).expect("uno");
+    fs::create_dir_all(&dos).expect("dos");
+    fs::write(uno.join("notas.txt"), "marca uno\n").expect("file uno");
+    fs::write(dos.join("notas.txt"), "marca dos\n").expect("file dos");
+    let sandbox = Sandbox::start(
+        "search-switch",
+        true,
+        &[
+            "--project",
+            uno.to_str().expect("uno path"),
+            "--project",
+            dos.to_str().expect("dos path"),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#tree li:nth-child(1) button.dir",
+        "--click",
+        "#tree li:nth-child(1) button.dir",
+        "--press",
+        "/",
+        "--press",
+        "m",
+        "--press",
+        "a",
+        "--press",
+        "r",
+        "--press",
+        "c",
+        "--press",
+        "a",
+        "--press",
+        "Enter",
+        "--click-after",
+        "#tree li:nth-child(2) button.dir",
+        "--wait-ms",
+        "400",
+        "--expect-selector",
+        "#search-results[hidden]",
+        "--expect-text",
+        "buscar en projdos",
+    ]);
+    let _ = fs::remove_dir_all(&base);
+    assert_ok(&output);
+}
+
+/// A search that hits the cap with nothing found still says it was cut.
+#[test]
+fn home_search_says_truncated_when_nothing_matches() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("search-cut", true, &[]);
+    let dir = sandbox.root.join("muchos");
+    fs::create_dir_all(&dir).expect("dir");
+    for index in 0..2_001 {
+        fs::write(dir.join(format!("f{index:04}.txt")), "sin coincidencias\n").expect("file");
+    }
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#tree",
+        "--wait-selector",
+        "#search-input",
+        "--click",
+        "#tree",
+        "--press",
+        "/",
+        "--press",
+        "z",
+        "--press",
+        "z",
+        "--press",
+        "z",
+        "--press",
+        "Enter",
+        "--wait-ms",
+        "1200",
+        "--expect-text",
+        "sin resultados",
+        "--expect-text",
+        "resultado recortado",
+    ]);
+    assert_ok(&output);
+}

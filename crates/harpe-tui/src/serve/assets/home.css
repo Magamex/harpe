@@ -447,6 +447,7 @@ body {
   border-radius: 4px;
 }
 #search-input::placeholder { color: var(--muted); }
+.search-scope { display: block; margin-top: 2px; color: var(--muted); font-size: 0.72rem; }
 #search-results {
   list-style: none;
   margin: 0 0 6px;

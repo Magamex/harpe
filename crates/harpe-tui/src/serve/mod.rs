@@ -513,7 +513,10 @@ async fn api_receipt(
 async fn api_search(State(app): State<Arc<App>>, request: Request) -> Response {
     let query = request.uri().query().unwrap_or("");
     let project_id = query_value(query, "project").unwrap_or_default();
+    // Trim first: the validator, the cache and the answer all use this value,
+    // so `"  "` or `" a "` cannot slip through with a shorter needle.
     let q = query_value(query, "q").unwrap_or_default();
+    let q = q.trim().to_owned();
     if project_id.is_empty() {
         return error(StatusCode::BAD_REQUEST, "falta project");
     }
@@ -535,7 +538,7 @@ async fn api_search(State(app): State<Arc<App>>, request: Request) -> Response {
             .search
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        cache.current(&project, q.trim(), started)
+        cache.current(&project, &q, started)
     })
     .await;
     match report {

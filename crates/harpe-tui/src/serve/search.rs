@@ -432,6 +432,9 @@ mod tests {
         for bad in ["", "a", &"x".repeat(MAX_QUERY_CHARS + 1), "a\nb", "a\tb"] {
             assert!(invalid_query(bad).is_some(), "{bad:?}");
         }
+        // The handler trims first, so these reach the validator as "" and "a".
+        assert!(invalid_query("  ".trim()).is_some());
+        assert!(invalid_query(" a ".trim()).is_some());
         assert!(invalid_query("ab").is_none());
         assert!(invalid_query("ñandú").is_none());
         let (root, project) = temp_project("unicode");

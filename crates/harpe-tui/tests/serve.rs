@@ -2405,3 +2405,27 @@ fn api_search_does_not_change_the_state_poll() {
     let text = serde_json::to_string(&after).expect("json");
     assert!(!text.contains("\"search\""), "{text}");
 }
+
+/// A padded query is trimmed before validation: `"  "` and `" a "` cost a 400,
+/// not a match against everything.
+#[test]
+fn api_search_trims_the_query_before_validating_it() {
+    let harness = Harness::start("api-search-trim");
+    fs::write(harness.dir.path.join("a.txt"), "alfa\n").expect("file");
+    let project = harness.project_id("dir");
+    for q in ["%20%20", "%20a%20", "a"] {
+        let (status, _) = harness.get(
+            &format!("/api/search?project={project}&q={q}"),
+            Some("test-token"),
+        );
+        assert_eq!(status, 400, "q={q:?}");
+    }
+    let (status, body) = harness.get(
+        &format!("/api/search?project={project}&q=%20alfa%20"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200, "con recorte sí vale");
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("search JSON");
+    assert_eq!(value["q"], "alfa");
+    assert_eq!(value["files"].as_array().map(Vec::len), Some(1));
+}

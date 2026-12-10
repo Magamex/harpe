@@ -40,6 +40,7 @@ const diffSummary = document.getElementById("diff-summary");
 const diffView = document.getElementById("diff-view");
 const searchInput = document.getElementById("search-input");
 const searchResults = document.getElementById("search-results");
+const searchScope = document.getElementById("search-scope");
 const receiptsEl = document.getElementById("receipts");
 const receiptsEmpty = document.getElementById("receipts-empty");
 const receiptsReload = document.getElementById("receipts-reload");
@@ -730,9 +731,13 @@ async function loadProjects() {
         const open = button.classList.toggle("open");
         const sub = childList(item);
         sub.hidden = !open;
+        const previous = store.project;
         store.project = open ? project.id : null;
-  // Results are of the previous project: they would lie about this one.
-  if (!open) clearSearch();
+        // Results (and the box) are of one project: another one would lie.
+        if (store.project !== previous) {
+          clearSearch();
+          paintSearchPlaceholder();
+        }
         saveStore();
         renderNewShells();
         applyGit();
@@ -1105,9 +1110,11 @@ function clearSearch() {
 
 function paintSearchPlaceholder() {
   const project = searchProject();
-  searchInput.placeholder = project
-    ? `buscar en ${project.name}`
-    : "elegí un proyecto en el árbol";
+  const scope = project ? `buscar en ${project.name}` : "elegí un proyecto en el árbol";
+  searchInput.placeholder = scope;
+  // Also as text: the placeholder alone is invisible once something is typed.
+  searchScope.textContent = scope;
+  searchScope.title = project ? project.root : "";
 }
 
 async function runSearch() {
@@ -1140,6 +1147,12 @@ function paintSearch(data, project) {
   if (!files.length) {
     const what = `${scanned.files} archivos · ${Math.round(scanned.bytes / 1024)} KB recorridos`;
     searchResults.appendChild(el("li", `sin resultados · ${what}`, "empty"));
+    // An empty answer can still be a cut one: say so, like the non-empty case.
+    if (data.truncated || data.deadline) {
+      searchResults.appendChild(
+        el("li", data.deadline ? "se acabó el tiempo" : "resultado recortado", "empty"),
+      );
+    }
     return;
   }
   files.forEach((file) => {
