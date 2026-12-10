@@ -5,6 +5,40 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.26.0] - 2026-12-10
+
+### Añadido
+
+- **Búsqueda en el cockpit (0190).** `GET /api/search?project=<id>&q=<texto>`
+  busca por **nombre y por contenido** en el proyecto activo, agrupa por
+  archivo y devuelve la línea real. ASCII-insensible, sin regex del usuario y
+  sólo con rutas relativas. En la home: caja de búsqueda, resultados `ruta:línea`
+  y un clic abre el visor **en esa línea**, resaltada.
+- **`/` como atajo**: enfoca la búsqueda cuando el foco no está en el terminal;
+  dentro del terminal `/` va al PTY. `Enter` busca y `Esc` limpia. La tabla de
+  ayuda pasa a 11 filas.
+- **Topes y presupuesto propios**: 2.000 archivos, 16 MB, 200 líneas, 50
+  archivos, deadline 1,5 s, con `scanned`, `truncated` y `deadline` explícitos;
+  caché de 5 s por `(proyecto, consulta)` con mutex aparte, fuera del poll.
+- **Exclusiones del visor**: `.git` y alias, `.harpe`, `target`,
+  `node_modules`, binarios, >256 KiB y symlinks/junctions.
+
+### Corregido
+
+- `q` se recorta **antes** de validar: dos espacios o un carácter ya no se
+  cuelan como búsqueda válida ni contaminan la caché.
+- Cambiar de proyecto limpia resultados y actualiza el ámbito (`buscar en …`).
+- Sin coincidencias también se avisa el recorte o el deadline.
+- `browser check` deja el runner limpio: mata el árbol de Edge al terminar y no
+  acumula renderers entre checks.
+
+### Notas
+
+- Medido en este repo (572 archivos, 4,8 MB): 120 ms en frío y 36 ms tibio.
+- No lee `.gitignore`: la lista de exclusiones es fija y el tope lo dice.
+- La línea puede haberse corrido si el archivo cambió entre buscar y hacer clic.
+- Sin búsqueda entre proyectos ni escritura.
+
 ## [0.25.0] - 2026-12-10
 
 ### Añadido
