@@ -36,9 +36,10 @@ enum ScanReport {
 
 /// Incremental scanner for `ESC ] 7501 ; … ST`, tolerant of chunk splits.
 ///
-/// Bytes that are not part of a completed OSC 7501 go to the emulator; the
-/// accepted sequence (or a malformed one) does not: an aborted report must not
-/// reach the screen.
+/// Both OSC terminators are accepted: `ESC \` and `BEL` (the common one, also
+/// what `vte` accepts). Bytes that are not part of a completed OSC 7501 go to
+/// the emulator; the accepted sequence (or a malformed one) does not: an
+/// aborted report must not reach the screen.
 struct Scanner {
     mode: Mode,
     /// Body bytes after `ESC ]` while the `7501;` prefix is being matched.
@@ -128,8 +129,13 @@ impl Scanner {
                 Mode::Body => {
                     if byte == b'\x1b' {
                         self.mode = Mode::BodyEsc;
+                    } else if byte == 0x07 {
+                        // BEL is a valid OSC terminator, the same path as ST.
+                        reports.push(std::mem::take(&mut self.body));
+                        self.mode = Mode::Ground;
                     } else if byte.is_ascii_control() || self.body.len() >= MAX_DECLARED_BODY {
-                        // Control inside the body or a body too long: abort.
+                        // A control inside the body (BEL aside) or a body too
+                        // long: abort.
                         self.abort();
                     } else {
                         self.body.push(byte);
@@ -138,6 +144,11 @@ impl Scanner {
                 Mode::BodyEsc => {
                     if byte == b'\\' {
                         reports.push(std::mem::take(&mut self.body));
+                        self.mode = Mode::Ground;
+                    } else if byte == 0x07 {
+                        // `ESC BEL` is not a terminator, but BEL still ends the
+                        // sequence: the body is dropped and output resumes.
+                        self.body.clear();
                         self.mode = Mode::Ground;
                     } else {
                         // `ESC` not followed by `\`: abort without declaring.
@@ -558,7 +569,7 @@ mod tests {
         // Garbage: a control in the body, an ESC not followed by `\`, and a
         // body over the cap. None declares and none reaches the emulator.
         for garbage in [
-            b"\x1b]7501;state=working\x07".to_vec(),
+            b"\x1b]7501;state=working\x01".to_vec(),
             b"\x1b]7501;state=working\x1bX".to_vec(),
             {
                 let mut long = b"\x1b]7501;state=working:".to_vec();
@@ -710,6 +721,30 @@ mod tests {
             };
             assert_eq!(detector.declared().map(|d| d.state), expected, "{bad}");
         }
+    }
+
+    /// BEL closes an OSC 7501 report exactly like `ESC \`, and the output that
+    /// follows still reaches the emulator.
+    #[test]
+    fn bel_is_a_valid_terminator_and_keeps_the_next_output() {
+        let mut detector = harpe();
+        let before = detector.snapshot().bytes_processed;
+        detector.feed_bytes(b"\x1b]7501;state=working\x07");
+        assert_eq!(
+            detector.declared().map(|d| d.state),
+            Some(DeclaredState::Working)
+        );
+        assert_eq!(
+            detector.snapshot().bytes_processed,
+            before,
+            "el reporte no llega al emulador"
+        );
+        detector.feed_bytes(b"hola");
+        assert_eq!(
+            detector.snapshot().bytes_processed,
+            before + 4,
+            "la salida siguiente sigue"
+        );
     }
 
     /// A malformed report closed with BEL must not keep the scanner discarding
