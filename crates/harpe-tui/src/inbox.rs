@@ -129,12 +129,12 @@ pub fn collect(
                 let decide = steps
                     .get(&pane.id)
                     .is_some_and(|step| step.kind == NextKind::Decide);
-                // A declared block is its own reason: it is neither a plugin
-                // permission prompt nor the file-derived decision step.
-                if state != "Blocked"
-                    && (state == "WaitingPermission"
-                        || info.is_some_and(|info| info.needs_decision)
-                        || decide)
+                // A declared block is its own reason: it is not a plugin
+                // permission prompt. `needs_decision` is true for Blocked, so
+                // it cannot feed `permiso` either; a file decision still shows.
+                if state == "WaitingPermission"
+                    || decide
+                    || (state != "Blocked" && info.is_some_and(|info| info.needs_decision))
                 {
                     reasons.push(Reason::Permission);
                 }

@@ -95,6 +95,34 @@ fn blocked_is_its_own_reason_and_ranks_after_permission() {
     );
 }
 
+/// A declared block does not hide a file-derived decision: both reasons show,
+/// and the row keeps the permission rank.
+#[test]
+fn blocked_keeps_the_workflow_decision_reason() {
+    let tree = tree(&["ws1/t1:aaa"]);
+    let mut infos = HashMap::new();
+    infos.insert("aaa".to_owned(), info("aaa", "Blocked", false, true));
+    let mut steps = HashMap::new();
+    steps.insert(
+        "aaa".to_owned(),
+        harpe_workflow::NextStep {
+            schema: "harpe-workflow-next/v1".to_owned(),
+            state: harpe_workflow::WorkflowState::NeedsDecision,
+            rule: "decision-pending",
+            kind: harpe_workflow::NextKind::Decide,
+            label: "decidir".to_owned(),
+            command: "harpe agents".to_owned(),
+            prompt: String::new(),
+            automatic: false,
+            human_decision: true,
+        },
+    );
+    let rows = collect_rows(&tree, &infos, &steps, &HashMap::new());
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].reasons, vec![Reason::Permission, Reason::Blocked]);
+    assert_eq!(rows[0].summary(), "permiso · bloqueo");
+}
+
 #[test]
 fn three_tabs_and_four_panels_keep_only_pending_rows_with_their_places() {
     let tree = tree(&[

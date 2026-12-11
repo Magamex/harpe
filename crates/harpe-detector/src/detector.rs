@@ -146,7 +146,12 @@ impl Scanner {
                 }
                 Mode::Discard => {
                     self.discard_left = self.discard_left.saturating_sub(1);
-                    if byte == b'\x1b' {
+                    if byte == 0x07 {
+                        // A malformed sequence closed with BEL ends here too:
+                        // the next output must reach the program.
+                        self.discard_esc = false;
+                        self.mode = Mode::Ground;
+                    } else if byte == b'\x1b' {
                         self.discard_esc = true;
                     } else if self.discard_esc && byte == b'\\' {
                         self.discard_esc = false;
@@ -170,17 +175,20 @@ fn scan_report(body: &[u8]) -> Option<ScanReport> {
         return Some(ScanReport::Query);
     }
     let text = std::str::from_utf8(body).ok()?;
+    let mut seen = std::collections::HashSet::new();
     let mut state = None;
     let mut clear = false;
     let mut kind = None;
     let mut msg = None;
-    let mut has_id = false;
-    // Pairs are separated by `:`; a `;` is accepted too, so a shell that
-    // spells the separators like the prose in the spec still reports.
+    // Pairs are separated by `:` as the spec says; a `;` is accepted too, so a
+    // shell that spells the separators like the prose in the spec still works.
     for pair in text.split([':', ';']) {
-        let Some((key, value)) = pair.split_once('=') else {
-            continue;
-        };
+        // A pair without `=` is malformed: the whole report is discarded.
+        let (key, value) = pair.split_once('=')?;
+        // A repeated key, `state` included, is malformed as well.
+        if !seen.insert(key) {
+            return None;
+        }
         match key {
             "state" if value == "clear" => clear = true,
             "state" => state = DeclaredState::parse(value),
@@ -190,14 +198,11 @@ fn scan_report(body: &[u8]) -> Option<ScanReport> {
                 // Validated like `msg`, but this slice shows only the message.
                 let _ = decode_text(value)?;
             }
-            "id" => has_id = true,
+            // A sub-record must never overwrite the root.
+            "id" => return None,
             // `app` and `progress` are ignored in this slice.
             _ => {}
         }
-    }
-    if has_id {
-        // A sub-record must never overwrite the root.
-        return None;
     }
     if clear {
         return Some(ScanReport::Clear);
@@ -684,6 +689,49 @@ mod tests {
         assert_eq!(
             detector.declared().map(|d| d.state),
             Some(DeclaredState::Done)
+        );
+
+        // A malformed pair, a repeated key or `clear` with another state
+        // discard the whole report and keep the previous declaration.
+        for bad in [
+            "state=working:state=done",
+            "state=clear:state=done",
+            "state=working:pares",
+            "state=working:msg=SG9sYQ==:msg=SG9sYQ==",
+            "state=clear:kind=permission",
+        ] {
+            let mut detector = harpe();
+            detector.feed_bytes(&report("state=error"));
+            detector.feed_bytes(&report(bad));
+            let expected = if bad == "state=clear:kind=permission" {
+                None
+            } else {
+                Some(DeclaredState::Error)
+            };
+            assert_eq!(detector.declared().map(|d| d.state), expected, "{bad}");
+        }
+    }
+
+    /// A malformed report closed with BEL must not keep the scanner discarding
+    /// the next output: only the report is dropped.
+    #[test]
+    fn a_malformed_report_closed_with_bel_leaves_the_next_output() {
+        let mut detector = harpe();
+        detector.feed_bytes(&report("state=done"));
+        let before = detector.snapshot().bytes_processed;
+        let mut garbage = b"\x1b]7501;state=working:".to_vec();
+        garbage.extend(std::iter::repeat_n(b'a', MAX_DECLARED_BODY + 5));
+        garbage.push(0x07);
+        detector.feed_bytes(&garbage);
+        assert_eq!(
+            detector.declared().map(|d| d.state),
+            Some(DeclaredState::Done)
+        );
+        detector.feed_bytes(b"hola");
+        assert_eq!(
+            detector.snapshot().bytes_processed,
+            before + 4,
+            "la salida posterior llega al emulador"
         );
     }
 
