@@ -1416,14 +1416,17 @@ function showNotice(text) {
 const noticeCooldown = { at: Number.NEGATIVE_INFINITY };
 
 /// The inbox queue: rows keyed by id and reasons, the pending count as title.
+/// The notice combines the reasons of the whole flush, as in 0.29.
 const avisos = window.HarpeAvisos.createAvisos({
   now: () => Date.now(),
   notify: showNotice,
   setTitle,
   getEnabled: canNotify,
   keyOf: window.HarpeAvisos.rowKey,
-  textOf: (row) =>
-    `bandeja · ${[...new Set(row.reasons || [])].join(", ") || "pendiente"}`,
+  textOf: (_row, rows) => {
+    const reasons = [...new Set(rows.flatMap((item) => item.reasons || []))];
+    return `bandeja · ${reasons.join(", ") || "pendiente"}`;
+  },
   cooldown: noticeCooldown,
 });
 

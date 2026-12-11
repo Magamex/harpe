@@ -4,6 +4,7 @@
 //
 // Casos de la bandeja:
 //   (a) dos bloqueos dentro del cooldown: el segundo espera y suena después.
+//   (a2) dos motivos en el mismo flush: un solo aviso combinado.
 //   (b) apagar los avisos antes del flush: no suena.
 //   (b2) apagar y volver a prender: la cola quedó vacía por el toggle real.
 //   (c) una fila acusada antes del flush: no suena.
@@ -11,13 +12,18 @@
 //
 // Casos del PR del proyecto:
 //   (p1) `prime` no avisa y el primer cambio sí.
-//   (p2) un cambio de conteo con el mismo `checks.state` avisa.
+//   (p2) un cambio de conteo con el mismo `checks.state` avisa; y de fallar a
+//        ok también.
 //   (p3) otro número de PR avisa; `sin PR` avisa en los dos sentidos.
 //   (p4) un error transitorio no avisa ni pisa la firma; la vuelta a `ok` con
 //        la misma firma no re-avisa, y un cambio real después sí.
 //   (p5) cooldown compartido: bandeja y PR no suenan dentro de los mismos 10 s.
+//   (p6) un cambio de revisión avisa (cambios pedidos y de vuelta aprobado).
+//   (p7) apagar con un cambio de PR encolado: al volver a prender, no suena.
+//   (p8) `sin remoto` no dispara un falso "PR apareció", ni al volver ni como
+//        primer estado del proyecto.
 //
-// Sale 0 si pasan los diez casos; 1 si alguno falla.
+// Sale 0 si pasan todos los casos; 1 si alguno falla.
 
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -32,8 +38,10 @@ const modulo = require(
 const { createAvisos, createPrAvisos, rowKey } = modulo;
 
 let failures = 0;
+let cases = 0;
 
 function check(name, ok, detail) {
+  cases += 1;
   if (ok) {
     console.log(`  OK  ${name}${detail ? ` (${detail})` : ""}`);
   } else {
@@ -66,8 +74,10 @@ function harness(start = 1_000) {
     setTitle: (n) => titles.push(n),
     getEnabled: () => enabled,
     keyOf: rowKey,
-    textOf: (entrada) =>
-      `bandeja · ${[...new Set(entrada.reasons || [])].join(", ") || "pendiente"}`,
+    textOf: (_entrada, rows) => {
+      const reasons = [...new Set(rows.flatMap((item) => item.reasons || []))];
+      return `bandeja · ${reasons.join(", ") || "pendiente"}`;
+    },
   });
   return {
     notifs,
@@ -109,6 +119,18 @@ function harness(start = 1_000) {
   );
 }
 
+// (a2) Dos motivos distintos que entran en el mismo flush: un solo aviso, con
+// los motivos combinados como en 0.29.
+{
+  const h = harness();
+  h.update([row("s1", ["permiso"]), row("s2", ["acuse"])], 1_000);
+  check(
+    "a2-combina",
+    h.notifs.length === 1 && h.notifs[0] === "bandeja · permiso, acuse",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
 // (b) Apagar los avisos antes del flush: lo encolado no suena, y la fila
 // tampoco re-avisa mientras el switch esté apagado.
 {
@@ -122,9 +144,8 @@ function harness(start = 1_000) {
 }
 
 // (b2) El caso que delata un `clearPending` vacío: encolar con el switch
-// encendido, apagarlo (el toggle real de la página, `home.js:1444`), volver a
-// prenderlo y pasar el cooldown con la fila todavía en la bandeja. Si la cola
-// no se hubiera vaciado, el flush de los 12 s sonaría.
+// encendido, apagarlo (el toggle real de la página, `home.js`), volver a
+// prenderlo y pasar el cooldown con la fila todavía en la bandeja.
 {
   const h = harness();
   h.update([row("s1")], 1_000);
@@ -159,15 +180,16 @@ function harness(start = 1_000) {
 // ---------------------------------------------------------------------------
 
 /// One `/api/github` row for project `id`, with or without an open PR.
-function prRow(id, number, checks, counts = {}) {
+function prRow(id, number, checks, options = {}) {
+  const counts = options.counts || {};
   return {
     id,
-    state: "ok",
+    state: options.state || "ok",
     pull: number
       ? {
           number,
-          draft: false,
-          review: "aprobado",
+          draft: Boolean(options.draft),
+          review: options.review === undefined ? "aprobado" : options.review,
           checks: {
             state: checks,
             ok: counts.ok === undefined ? 1 : counts.ok,
@@ -218,7 +240,7 @@ function prHarness(start = 1_000) {
 }
 
 // (p1) `prime` no avisa: la primera respuesta sólo siembra, y el primer cambio
-// (los checks pasan a fallar) suena una vez con el texto esperado.
+// (los checks pasan a fallar) suena una vez, con checks y revisión.
 {
   const h = prHarness();
   h.pr.feed(answer([prRow("p", 12, "ok")]));
@@ -226,17 +248,27 @@ function prHarness(start = 1_000) {
   h.at(11_000).pr.feed(answer([prRow("p", 12, "fail")]));
   check(
     "p1-cambio",
-    h.notifs.length === 1 && h.notifs[0] === "p · PR #12 · checks fallan",
+    h.notifs.length === 1 && h.notifs[0] === "p · PR #12 · checks fallan · aprobado",
     h.notifs.join(" | ") || "sin avisos",
   );
 }
 
-// (p2) El mismo `checks.state` con otro conteo (3 → 5 ok) también avisa.
+// (p2) El mismo `checks.state` con otro conteo (3 → 5 ok) avisa; y de fallar a
+// ok también (el inverso de AC-3).
 {
   const h = prHarness();
-  h.pr.feed(answer([prRow("p", 12, "ok", { ok: 3, total: 3 })]));
-  h.at(11_000).pr.feed(answer([prRow("p", 12, "ok", { ok: 5, total: 5 })]));
+  h.pr.feed(answer([prRow("p", 12, "ok", { counts: { ok: 3, total: 3 } })]));
+  h.at(11_000).pr.feed(
+    answer([prRow("p", 12, "ok", { counts: { ok: 5, total: 5 } })]),
+  );
   check("p2-conteo", h.notifs.length === 1, h.notifs.join(" | ") || "sin avisos");
+  h.at(22_000).pr.feed(answer([prRow("p", 12, "fail", { counts: { ok: 0, fail: 1 } })]));
+  h.at(33_000).pr.feed(answer([prRow("p", 12, "ok", { counts: { ok: 1, total: 1 } })]));
+  check(
+    "p2-vuelta",
+    h.notifs.length === 3 && h.notifs[2] === "p · PR #12 · checks ok · aprobado",
+    h.notifs.join(" | "),
+  );
 }
 
 // (p3) Otro número de PR avisa; `sin PR` avisa en los dos sentidos.
@@ -282,7 +314,7 @@ function prHarness(start = 1_000) {
     notify,
     getEnabled: () => true,
     keyOf: rowKey,
-    textOf: (entrada) => `bandeja · ${(entrada.reasons || []).join(", ")}`,
+    textOf: (_row, rows) => `bandeja · ${(rows[0].reasons || []).join(", ")}`,
     cooldown,
   });
   const pr = createPrAvisos({
@@ -306,9 +338,81 @@ function prHarness(start = 1_000) {
   check("p5-despues", notifs.length === 2, notifs.join(" | "));
 }
 
+// (p6) Un cambio de revisión avisa, aunque los checks no cambien.
+{
+  const h = prHarness();
+  h.pr.feed(answer([prRow("p", 12, "ok", { review: "sin revisión" })]));
+  h.at(11_000).pr.feed(
+    answer([prRow("p", 12, "ok", { review: "cambios pedidos" })]),
+  );
+  check(
+    "p6-revision",
+    h.notifs.length === 1 && h.notifs[0] === "p · PR #12 · checks ok · cambios pedidos",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+  h.at(22_000).pr.feed(answer([prRow("p", 12, "ok", { review: "aprobado" })]));
+  check(
+    "p6-vuelta",
+    h.notifs.length === 2 && h.notifs[1] === "p · PR #12 · checks ok · aprobado",
+    h.notifs.join(" | "),
+  );
+}
+
+// (p7) Apagar con un cambio de PR encolado y volver a prender: la cola queda
+// vacía y no suena (es el toggle real llamando `clearPending`). El primer
+// aviso ya sonó, así que el segundo queda dentro del cooldown.
+{
+  const h = prHarness();
+  h.pr.feed(answer([prRow("p", 12, "ok")]));
+  h.at(11_000).pr.feed(answer([prRow("p", 13, "ok")]));
+  check("p7-primero", h.notifs.length === 1, h.notifs.join(" | ") || "sin avisos");
+  h.at(14_000).pr.feed(answer([prRow("p", 14, "ok")]));
+  h.setEnabled(false);
+  h.pr.clearPending();
+  h.setEnabled(true);
+  h.at(25_000).pr.feed(answer([prRow("p", 14, "ok")]));
+  check("p7-apagado", h.notifs.length === 1, h.notifs.join(" | ") || "sin avisos");
+}
+
+// (p8) `sin remoto` es transitorio: la vuelta con la misma firma no avisa, y
+// un proyecto cuyo primer estado no es de PR se siembra sin avisar.
+{
+  const h = prHarness();
+  h.pr.feed(answer([prRow("p", 12, "ok")]));
+  h.at(6_000).pr.feed(answer([{ id: "p", state: "sin remoto", pull: null }]));
+  h.at(11_000).pr.feed(answer([prRow("p", 12, "ok")]));
+  check("p8-sin-remoto", h.notifs.length === 0, h.notifs.join(" | ") || "sin avisos");
+
+  const first = prHarness();
+  first.pr.feed(answer([{ id: "q", state: "sin gh", pull: null }]));
+  first.at(11_000).pr.feed(answer([prRow("q", 12, "ok")]));
+  check(
+    "p8-primero",
+    first.notifs.length === 0,
+    first.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (p9) Un texto que pasa de 120 se corta con puntos suspensivos y no queda
+// nada pendiente por el recorte: el siguiente flush no repite.
+{
+  const long = "p".repeat(100);
+  const h = prHarness();
+  h.pr.feed(answer([prRow(long, 12, "ok")]));
+  h.at(11_000).pr.feed(answer([prRow(long, 13, "ok")]));
+  const text = h.notifs[0] || "";
+  check(
+    "p9-recorte",
+    h.notifs.length === 1 && text.length <= 120 && text.endsWith("…"),
+    `${text.length} caracteres`,
+  );
+  h.at(22_000).pr.feed(answer([prRow(long, 13, "ok")]));
+  check("p9-nada-pendiente", h.notifs.length === 1, `${h.notifs.length} aviso(s)`);
+}
+
 if (failures > 0) {
   console.log(`AVISOS FALLÓ: ${failures} caso(s)`);
   process.exit(1);
 }
-console.log("AVISOS OK: 10 casos");
+console.log(`AVISOS OK: ${cases} casos`);
 process.exit(0);
