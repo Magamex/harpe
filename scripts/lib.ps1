@@ -28,6 +28,20 @@ function Invoke-Cargo {
     }
 }
 
+# Node warnings also go to stderr; same relaxation as cargo.
+function Invoke-Node {
+    param([string[]]$Arguments)
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & node @Arguments | Out-Host
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Get-Binary {
     param([string]$Name, [switch]$Rebuild)
 

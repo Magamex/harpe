@@ -979,6 +979,7 @@ fn home_is_authenticated_with_a_strict_csp() {
     let html = String::from_utf8_lossy(&body);
     for needle in [
         "/terminal-core.js",
+        "/avisos.js",
         "/vendor/xterm.js",
         "/vendor/xterm.css",
         "/vendor/addon-fit.js",
@@ -989,10 +990,19 @@ fn home_is_authenticated_with_a_strict_csp() {
         assert!(html.contains(needle), "falta {needle}");
     }
 
-    for asset in ["/home.css", "/home.js", "/terminal-core.js"] {
+    for asset in ["/home.css", "/home.js", "/terminal-core.js", "/avisos.js"] {
         let (status, _) = harness.get(asset, Some("test-token"));
         assert_eq!(status, 200, "{asset}");
     }
+
+    // The notices module is served exactly as the disk has it, so the Node
+    // harness and the page run the same bytes.
+    let (status, avisos) = harness.get("/avisos.js", Some("test-token"));
+    assert_eq!(status, 200);
+    let on_disk =
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/serve/assets/avisos.js"))
+            .expect("avisos.js en disco");
+    assert_eq!(avisos, on_disk, "/avisos.js no coincide con el disco");
 
     let (status, index) = harness.get("/", Some("test-token"));
     assert_eq!(status, 200);

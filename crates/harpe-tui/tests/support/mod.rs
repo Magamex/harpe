@@ -238,6 +238,24 @@ pub fn batch(entries: &[(&str, u64, &str, bool, &str, &str)]) -> String {
     serde_json::json!({"data": data}).to_string()
 }
 
+/// A batch answer with one PR per alias and no status check rollup.
+pub fn pr_without_checks(entries: &[(&str, u64)]) -> String {
+    let mut data = serde_json::Map::new();
+    for (alias, number) in entries {
+        data.insert(
+            (*alias).to_owned(),
+            serde_json::json!({
+                "pullRequests": {"nodes": [{
+                    "number": number, "title": "t", "isDraft": false,
+                    "reviewDecision": null,
+                    "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
+                }]}
+            }),
+        );
+    }
+    serde_json::json!({"data": data}).to_string()
+}
+
 /// A batch answer with an empty PR list for each alias.
 pub fn no_pr(aliases: &[&str]) -> String {
     let mut data = serde_json::Map::new();

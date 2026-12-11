@@ -690,6 +690,10 @@ async fn home_js() -> Response {
     asset(home::JS.to_owned(), "text/javascript; charset=utf-8")
 }
 
+async fn home_avisos() -> Response {
+    asset(home::AVISOS.to_owned(), "text/javascript; charset=utf-8")
+}
+
 async fn config_page(State(app): State<Arc<App>>) -> Response {
     asset(
         config::page(app.allow_write, app.allow_start),
@@ -1428,6 +1432,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/home", get(home_page))
         .route("/home.css", get(home_css))
         .route("/home.js", get(home_js))
+        .route("/avisos.js", get(home_avisos))
         .route("/projects", get(projects_page))
         .route("/projects.css", get(projects_css))
         .route("/projects.js", get(projects_js))

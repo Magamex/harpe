@@ -22,6 +22,8 @@ try {
 
     Check (Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')) 'cargo clippy --workspace --all-targets'
 
+    Check (Invoke-Node @('scripts/avisos-queue.mjs')) 'node scripts/avisos-queue.mjs'
+
     if (-not $NoBuild) {
         Check (Invoke-Cargo @('build', '--release')) 'cargo build --release'
     }

@@ -35,6 +35,10 @@ jobs:
           echo "HARPE_BROWSER=/usr/bin/google-chrome" >> "$GITHUB_ENV"
       - name: Tests
         run: cargo test --workspace --no-fail-fast
+      - name: Node notices queue
+        run: |
+          node --version
+          node scripts/avisos-queue.mjs
       - name: Release build
         run: cargo build --release
       - name: Package (Windows)

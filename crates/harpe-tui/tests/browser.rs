@@ -208,8 +208,9 @@ fn harpe(args: &[&str]) -> Output {
     }
 }
 
-/// A navigation that never loads must fail the check fast and leave no browser
-/// behind: the tree is killed instead of hanging with the harness.
+/// AC-2: a navigation that never loads must fail the check fast and leave no
+/// browser behind: the tree is killed instead of hanging with the harness. A
+/// wait that can never match is reported in the evidence, not hidden.
 #[test]
 fn a_navigation_that_never_loads_fails_fast_and_leaves_no_profile() {
     let _guard = SERIAL
@@ -239,6 +240,8 @@ fn a_navigation_that_never_loads_fails_fast_and_leaves_no_profile() {
             &format!("http://127.0.0.1:{port}/x"),
             "--dir",
             temp.dir().to_str().expect("dir"),
+            "--wait-selector",
+            "#inexistente",
             "--json",
             "--timeout",
             "20",
@@ -248,6 +251,11 @@ fn a_navigation_that_never_loads_fails_fast_and_leaves_no_profile() {
     let elapsed = started.elapsed();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(elapsed < Duration::from_secs(60), "{elapsed:?}");
+    // The unreal wait is the first row and it failed: the evidence says why.
+    let value = evidence(&output);
+    assert_eq!(value["ok"], false, "{value}");
+    assert_eq!(value["checks"][0]["kind"], "wait-selector", "{value}");
+    assert_eq!(value["checks"][0]["ok"], false, "{value}");
     // The profile is only removed once the process tree is gone.
     let left: Vec<String> = fs::read_dir(&profiles)
         .map(|entries| {

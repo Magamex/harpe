@@ -21,12 +21,19 @@ pub const MAX_PROJECTS: usize = 8;
 pub const BUDGET_MS: u64 = 2_500;
 pub const PROCESS_MS: u64 = 2_000;
 pub const REMOTE_TIMEOUT_MS: u64 = 300;
+/// The eligibility phase (`git config` per project) has its own slice, so
+/// eight slow repositories can never eat the whole budget.
+pub const ELIGIBILITY_MS: u64 = 500;
+/// Kept back for the closing work of the report, never given to `gh`.
+pub const RESERVE_MS: u64 = 50;
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 pub const MAX_CONTEXTS: usize = 20;
 pub const MAX_TITLE_CHARS: usize = 120;
 /// The whole request, eligibility included: the remote of every project is
 /// resolved under it and `gh` only gets what is left.
 const BUDGET: Duration = Duration::from_millis(BUDGET_MS);
+const ELIGIBILITY: Duration = Duration::from_millis(ELIGIBILITY_MS);
+const RESERVE: Duration = Duration::from_millis(RESERVE_MS);
 const PROCESS: Duration = Duration::from_millis(PROCESS_MS);
 const REMOTE_TIMEOUT: Duration = Duration::from_millis(REMOTE_TIMEOUT_MS);
 const POLL: Duration = Duration::from_millis(10);
@@ -632,8 +639,17 @@ pub fn report_at(
         return empty(true);
     }
     let truncated = projects.len() > MAX_PROJECTS;
-    let (mut rows, targets, stalled) = targets(projects, resolver, deadline, clock);
-    let left = deadline.saturating_duration_since(clock());
+    // Eligibility gets its own slice, and never the reserve that closes the
+    // report: eight slow `git config` runs stop before the whole budget.
+    let eligibility = deadline
+        .checked_sub(BUDGET.saturating_sub(ELIGIBILITY))
+        .unwrap_or(deadline)
+        .min(deadline.checked_sub(RESERVE).unwrap_or(deadline));
+    let (mut rows, targets, stalled) = targets(projects, resolver, eligibility, clock);
+    // `gh` gets what is left after eligibility, minus the reserve.
+    let left = deadline
+        .saturating_duration_since(clock())
+        .saturating_sub(RESERVE);
     if targets.is_empty() || left.is_zero() {
         for target in &targets {
             rows.push(Row {
@@ -990,7 +1006,14 @@ mod tests {
         let resolver =
             |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
         let started = Instant::now();
-        let clock = move || started + Duration::from_millis(2_200);
+        // Inside the eligibility slice first, then past it: `gh` only sees what
+        // is left after the reserve.
+        let calls = std::cell::Cell::new(0u32);
+        let clock = move || {
+            let n = calls.get();
+            calls.set(n + 1);
+            started + Duration::from_millis(if n == 0 { 100 } else { 2_200 })
+        };
         let seen = std::cell::Cell::new(Duration::ZERO);
         let runner = |_query: &str, budget: Duration| {
             seen.set(budget);
@@ -1008,8 +1031,73 @@ mod tests {
             started + BUDGET,
             &clock,
         );
-        assert!(seen.get() <= Duration::from_millis(300), "{:?}", seen.get());
+        assert!(seen.get() <= Duration::from_millis(250), "{:?}", seen.get());
+        assert!(!seen.get().is_zero(), "{:?}", seen.get());
         assert_eq!(report.projects[0].state, "ok");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn eight_slow_projects_stop_at_eligibility_and_keep_the_reserve() {
+        let root = std::env::temp_dir().join(format!("harpe-gh-eight-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).expect("git dir");
+        let projects: Vec<Project> = (0..8)
+            .map(|index| project(&format!("p{index}"), root.to_str().expect("path")))
+            .collect();
+        let resolver =
+            |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
+        let started = Instant::now();
+        // Each clock read costs 120 ms of fake time: the sixth project is past
+        // the 500 ms of eligibility and only five reach the batch.
+        let calls = std::cell::Cell::new(0u64);
+        let clock = move || {
+            let n = calls.get();
+            calls.set(n + 1);
+            started + Duration::from_millis(n * 120)
+        };
+        let seen = std::cell::Cell::new(Duration::ZERO);
+        let runner = |_query: &str, budget: Duration| {
+            seen.set(budget);
+            let mut data = serde_json::Map::new();
+            for index in 0..5 {
+                data.insert(
+                    format!("p{index}"),
+                    serde_json::json!({"pullRequests": {"nodes": []}}),
+                );
+            }
+            GhRun {
+                code: Some(0),
+                stdout: serde_json::json!({ "data": data }).to_string(),
+                deadline: false,
+            }
+        };
+        let report = report_at(
+            &projects,
+            false,
+            &resolver,
+            &runner,
+            started + BUDGET,
+            &clock,
+        );
+        let deadline_rows = report
+            .projects
+            .iter()
+            .filter(|row| row.state == "deadline")
+            .count();
+        assert_eq!(deadline_rows, 3, "{:?}", report.projects);
+        assert!(report.partial, "{:?}", report.projects);
+        assert!(
+            !seen.get().is_zero() && seen.get() <= PROCESS,
+            "{:?}",
+            seen.get()
+        );
+        // Simulated: the 960 ms spent on eligibility plus what `gh` got stays
+        // inside the budget minus the reserve.
+        assert!(
+            Duration::from_millis(960) + seen.get() <= BUDGET.saturating_sub(RESERVE),
+            "{:?}",
+            seen.get()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

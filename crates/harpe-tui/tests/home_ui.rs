@@ -2433,6 +2433,15 @@ fn home_github_texts_cover_the_states() {
     let path = support::path_with_stub();
 
     github_text_check(
+        "sin-checks",
+        &repo_arg,
+        &path,
+        &support::pr_without_checks(&[("p0", 12)]),
+        "0",
+        "PR #12 · sin checks · sin revisión",
+        false,
+    );
+    github_text_check(
         "sin-pr",
         &repo_arg,
         &path,

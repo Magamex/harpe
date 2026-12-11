@@ -1,4 +1,9 @@
-﻿/target
+/target
 *.jsonl
 !crates/harpe-detector/fixtures/*.jsonl
 *.log
+.harpe/receipts/
+.harpe/reviews/
+.harpe/delegations.jsonl
+.harpe/mux-layout.json
+.harpe/evidence/

@@ -502,10 +502,13 @@ function formatGithub(row) {
     fail: "fallan",
     pending: "pendientes",
     skip: "salteados",
-    none: "sin checks",
   };
   const draft = pull.draft ? " (borrador)" : "";
-  return `PR #${pull.number}${draft} · checks ${states[checks.state] || checks.state} · ${pull.review}`;
+  const checkText =
+    checks.state === "none"
+      ? "sin checks"
+      : `checks ${states[checks.state] || checks.state}`;
+  return `PR #${pull.number}${draft} · ${checkText} · ${pull.review}`;
 }
 
 function githubTitle(row) {
@@ -1386,18 +1389,8 @@ function setTitle(pending) {
   document.title = pending > 0 ? `(${pending}) harpe · home` : "harpe · home";
 }
 
-/// Rows already seen, so a poll does not re-announce them. The border is a row
-/// that appears for the first time (`age_ms === null` on its first sighting).
-let notifiedRows = new Set();
-let notifiedAt = 0;
-/// Edges blocked by the cooldown, keyed by `id|reasons`: announced when the
-/// cooldown allows, and only if that row is still in the inbox by then.
-let pendingAnnounce = new Map();
-
-function rowKey(row) {
-  return `${row.id}|${(row.reasons || []).join(",")}`;
-}
-
+/// Whether a notice may be shown right now: the switch, the API and the
+/// permission. The queue lives in `/avisos.js` so Node can test it.
 function canNotify() {
   return (
     store.notify &&
@@ -1406,54 +1399,22 @@ function canNotify() {
   );
 }
 
-function flushAnnouncements(rows) {
-  if (!pendingAnnounce.size) return;
-  if (!canNotify()) {
-    // Turning the switch off wins over anything already queued; a permission
-    // that is not granted keeps the queue, in case it comes back.
-    if (!store.notify) pendingAnnounce.clear();
-    return;
-  }
-  const now = Date.now();
-  if (now - notifiedAt < 10_000) return;
-  const present = new Set(rows.map(rowKey));
-  const reasons = [];
-  for (const [key, why] of [...pendingAnnounce]) {
-    pendingAnnounce.delete(key);
-    // A row that was acked or changed its condition no longer warns.
-    if (!present.has(key)) continue;
-    reasons.push(...why);
-  }
-  if (!reasons.length) return;
-  const text = `bandeja · ${[...new Set(reasons)].join(", ") || "pendiente"}`.slice(0, 120);
+function showNotice(text) {
   try {
     new Notification(text);
-    notifiedAt = now;
+    return true;
   } catch (_) {
     // Some engines refuse notifications without a service worker.
+    return false;
   }
 }
 
-function announce(rows) {
-  const keys = new Set(rows.map(rowKey));
-  // A row that leaves the inbox can warn again when it blocks later: keep the
-  // memory bounded to what is on screen, in both the seen set and the queue.
-  for (const key of notifiedRows) {
-    if (!keys.has(key)) notifiedRows.delete(key);
-  }
-  for (const key of [...pendingAnnounce.keys()]) {
-    if (!keys.has(key)) pendingAnnounce.delete(key);
-  }
-  rows.forEach((row) => {
-    const key = rowKey(row);
-    if (notifiedRows.has(key)) return;
-    notifiedRows.add(key);
-    const edge = row.age_ms === null || row.age_ms === undefined;
-    if (!edge || !canNotify()) return;
-    pendingAnnounce.set(key, row.reasons || []);
-  });
-  flushAnnouncements(rows);
-}
+const avisos = window.HarpeAvisos.createAvisos({
+  now: () => Date.now(),
+  notify: showNotice,
+  setTitle,
+  getEnabled: canNotify,
+});
 /// The permission can be revoked after the switch was turned on, and a prompt
 /// can be dismissed: the label follows what the browser actually allows.
 let notifyBlocked = false;
@@ -1479,6 +1440,8 @@ function paintNotify() {
 async function toggleNotify() {
   if (store.notify) {
     store.notify = false;
+    // Whatever was queued is dropped with the switch: it must not sound later.
+    avisos.clearPending();
     saveStore();
     paintNotify();
     return;
@@ -1505,8 +1468,8 @@ function renderInbox(state) {
   const rows = daemonDown ? [] : state.inbox || [];
   inboxTitle.textContent = `bandeja (${rows.length})`;
   if (!daemonDown) {
-    setTitle(rows.length);
-    announce(state.inbox || []);
+    // The module paints the title and announces the edges it may show.
+    avisos.update(state.inbox || []);
     // The permission can be revoked with the page open: the label follows.
     paintNotify();
   }

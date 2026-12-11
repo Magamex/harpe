@@ -15,6 +15,7 @@ use crate::serve::ServeOptions;
 pub const PAGE: &str = include_str!("assets/home.html");
 pub const CSS: &str = include_str!("assets/home.css");
 pub const JS: &str = include_str!("assets/home.js");
+pub const AVISOS: &str = include_str!("assets/avisos.js");
 
 /// The four flags the page needs to disable controls. `/api/state` carries the
 /// same object (additive) and the server stays the authority.
