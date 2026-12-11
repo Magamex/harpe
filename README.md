@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.27.0` (2026-12-10), **publicada**: el instalador per-user y el
+Versión `v0.28.0` (2026-12-11), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.27.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.28.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.27.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.28.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.27.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.27.0](https://github.com/Magamex/harpe/releases/tag/v0.27.0).
+`harpe-v0.28.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.28.0](https://github.com/Magamex/harpe/releases/tag/v0.28.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.27.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.28.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.27.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.28.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.26.0 · última 0.27.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.27.0 · última 0.28.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -466,6 +466,11 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 - `--allow-start` habilita iniciar bots desde `/config` y, en `/home`, **crear y
   cerrar** sesiones (shell del sistema o un bot declarado). Sin el flag esos
   controles quedan deshabilitados y el POST responde 403.
+- `--allow-github` habilita `GET /api/github` (`harpe-github/v1`): el PR abierto
+  más reciente y sus checks por proyecto, en una sola llamada `gh api graphql`
+  batcheada. Apagado por defecto: sin el flag la home muestra `github: off` y no
+  invoca a `gh`. Usa `gh` y su sesión; sólo `github.com`, sólo lectura, caché de
+  60 s (`?refresh=1`) y presupuesto de 2,5 s.
 - `/home` es el cockpit: árbol de proyectos con visor, sesiones, bots y hasta
   tres pestañas de terminal con una sola conexión viva (la oculta no reconecta;
   el contenido vuelve por snapshot). Crear no acepta texto libre: el cuerpo es
@@ -577,9 +582,12 @@ cuenta los pendientes y se adapta a móvil:
   ni llamada al modelo.
 - **bandeja** lista permiso, error y cierre de delegados con `hace Ns`, calculado
   desde que el servidor lo vio; no incluye las colas del mux.
+- **GitHub** muestra `PR #n · checks · revisión` en la cabecera y en cada
+  proyecto, o `sin PR`/`(borrador)`; requiere `--allow-github` y una sesión de
+  `gh`. Sin el flag queda la nota `github: off`.
 
-No expone rutas del proyecto, snapshot ni última línea, y no corre git en cada
-poll: el resumen se cachea 5 s. Ver `docs/decisions/0155` y
+No expone rutas del proyecto, la URL del remoto, snapshot ni última línea, y no
+corre git en cada poll: el resumen se cachea 5 s. Ver `docs/decisions/0155` y
 `docs/decisions/0156`.
 
 ## Memoria de proyecto

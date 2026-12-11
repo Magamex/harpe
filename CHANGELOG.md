@@ -5,6 +5,40 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.28.0] - 2026-12-11
+
+### Añadido
+
+- **PR y checks de GitHub en la home.** `GET /api/github`
+  (`harpe-github/v1`) devuelve el PR abierto más reciente y sus checks por
+  proyecto. Usa una sola llamada `gh api graphql` batcheada para hasta ocho
+  proyectos y sólo lee.
+- **Gate `--allow-github`.** Está apagado por defecto; sin el flag la home
+  muestra `github: off` y no invoca a `gh`. Con el flag, el árbol y la cabecera
+  muestran `PR #n · checks · revisión`, `sin PR` o `(borrador)`.
+- **Caché y presupuesto.** La respuesta se cachea 60 s y `?refresh=1` la fuerza;
+  el presupuesto es 2,5 s, con 2 s para `gh` y 300 ms para resolver el remoto.
+  Los fallos viajan como estados (`sin gh`, `sin sesión`, `sin repo`, `sin
+  remoto`, `sin permiso`, `rate`, `deadline`, `error`); el reporte marca
+  `partial`/`truncated` cuando algo no entró.
+
+### Corregido
+
+- La cabecera repinta la línea de GitHub al cambiar de proyecto.
+- Un rate limit de nivel superior se muestra como `rate`, no como `sin dato`.
+- El separador de la cabecera no aparece antes del primer dato.
+
+### Notas
+
+- Es la primera salida a internet desde `serve`; sólo ocurre con
+  `--allow-github`. No hay tokens propios: usa la sesión de `gh`.
+- Sin escritura, sin comentarios y sin merge. La respuesta no lleva URL del
+  remoto, rutas ni `stderr`; sólo `github.com`.
+- Sin `gh` o sin sesión la fila lo dice. Con un PR sin rollup muestra `checks
+  sin checks`; los checks se topan a 20 contextos.
+- La caché de 60 s puede mostrar un PR o un check reciente con retraso; el
+  presupuesto puede dejar proyectos parciales.
+
 ## [0.27.0] - 2026-12-10
 
 ### Añadido
