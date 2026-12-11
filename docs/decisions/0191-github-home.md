@@ -32,7 +32,10 @@ filtrara detalles del remoto.
    `github: off`. Es la primera salida a internet de `serve` y por eso el default
    no es “sólo lectura”: es “sin red hasta que el operador lo pida”.
 4. **Presupuesto y caché.** El presupuesto global es 2,5 s; la resolución de
-   cada remoto tiene 300 ms y el proceso `gh` 2 s. La respuesta se cachea 60 s y
+   cada remoto tiene 300 ms y el proceso `gh` 2 s. La fase de elegibilidad
+   (`git config` por proyecto) tiene un sub-presupuesto propio de 500 ms y quedan
+   50 ms reservados para cerrar el reporte; el total, los 2 s de `gh` y el tope de
+   ocho proyectos no cambian. La respuesta se cachea 60 s y
    `?refresh=1` fuerza una lectura. Un proyecto que no entra queda `deadline` y
    el reporte se marca `partial`; nunca alarga la request. Los checks se topan a
    20 contextos y `truncated`/`pageInfo` lo declaran.
@@ -96,9 +99,13 @@ filtrara detalles del remoto.
   aparecer con retraso hasta el próximo `refresh`.
 - **El presupuesto puede dejar proyectos parciales.** Con ocho proyectos y `git`
   lento la medición dio 2,53 s (52 ms de más); con ocho `--project` el
-  descubrimiento suma el cwd y marca `truncated`.
-- **Un PR sin rollup se ve `checks sin checks`.** Es una observación conocida de
-  la UI, no se promete un texto más pulido en esta pieza.
+  descubrimiento suma el cwd y marca `truncated`. Desde 0.29 la elegibilidad
+  tiene 500 ms propios y 50 ms quedan de reserva; aun así, con ocho proyectos y
+  `git` muy lento el primer request puede pagar el escaneo del ejecutable del
+  wrapper (2,99 s medidos).
+- **Un PR sin rollup se ve `sin checks`.** Desde 0.29 la línea queda `PR #n ·
+  sin checks · revisión`; esta decisión describía el texto `checks sin checks`,
+  que era la observación conocida de la pieza.
 - **No hay links del PR ni notificaciones.** El título puede aparecer como
   tooltip, pero no se abre GitHub desde la línea ni se avisa de cambios.
 - **Sin tokens propios.** Si `gh` no está instalado o no tiene sesión, no hay

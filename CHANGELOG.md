@@ -5,6 +5,54 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.29.0] - 2026-12-11
+
+### Añadido
+
+- **La cola de avisos de la home es un módulo servido.** Vive en
+  `assets/avisos.js` y se sirve como `/avisos.js`; la página le inyecta el reloj,
+  la notificación y el título, y conserva el DOM, el permiso y el switch. Se
+  extrajo sin cambiar lo visible (salvo el vaciado del toggle, abajo) y ahora se
+  puede probar sin navegador.
+- **Harness de Node para la cola.** `scripts/avisos-queue.mjs` corre cinco casos
+  contra el mismo archivo que sirve la página, sin permisos ni CDP: dos bloqueos
+  dentro del cooldown, switch apagado antes del flush, apagado y re-encendido,
+  fila acusada antes del flush y fila que sale y vuelve. Lo corre
+  `scripts/check.ps1` (necesita `node` en el PATH) y el job de tests de CI.
+
+### Corregido
+
+- **Apagar los avisos descarta lo encolado.** El toggle vacía la cola en el acto;
+  antes, apagar y volver a encender sin un poll en el medio podía sonar con lo
+  pendiente.
+- **`PR #n · sin checks · revisión`.** Un PR sin rollup deja de verse como
+  `checks sin checks`; el texto queda `PR #n · sin checks · sin revisión`.
+- **Margen del presupuesto de `/api/github`.** La elegibilidad (`git config` por
+  proyecto) tiene su propio sub-presupuesto de 500 ms y se reservan 50 ms para
+  cerrar el reporte; el total sigue en 2,5 s, `gh` en 2 s y el tope en ocho
+  proyectos. Con ocho proyectos lentos el reporte sale `deadline`/`partial`
+  dentro del presupuesto en vez de comérselo.
+- **`.gitignore` ignora sólo lo generado de `.harpe/`.** Recibos, revisiones,
+  delegaciones, layout y evidencia quedan fuera de git; la configuración del
+  proyecto queda versionable.
+- **Test del camino de navegación fallida.** El caso de `harpe browser` que no
+  carga usa `--wait-selector` y deja en la evidencia por qué falló, en vez de
+  quedarse sólo con el timeout.
+- **Guard de mojibake en `avisos.js`.** El test de assets cubre el módulo nuevo
+  (y su punto medio), además de `home.css`, `home.js` y `home.html`.
+
+### Notas
+
+- Es deuda y pulido post-0.28: no hay endpoints, flags ni esquemas nuevos.
+  `harpe-github/v1` no cambia; sólo cambia el texto de `sin checks`.
+- `scripts/check.ps1` necesita `node` para el harness; en CI ya corre en los tres
+  runners.
+- Límite conocido: con ocho proyectos y `git` muy lento el primer request de
+  `/api/github` puede pagar el escaneo del ejecutable del wrapper (2,99 s
+  medidos).
+- El `*.jsonl` global del `.gitignore` sigue ignorando `.jsonl` dentro de
+  `.harpe/memory/` y `.harpe/tasks/`.
+
 ## [0.28.0] - 2026-12-11
 
 ### Añadido
