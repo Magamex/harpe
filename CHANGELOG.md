@@ -5,6 +5,55 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.30.0] - 2026-12-11
+
+### Añadido
+
+- **Avisos de cambios en el PR del proyecto.** Con el switch `avisos` encendido,
+  la home avisa cuando cambia el PR abierto de un proyecto: checks que pasan a
+  fallar o vuelven a `ok`, revisión que pasa a cambios pedidos o aprobado, y PR
+  que aparece o se cierra. El aviso dice
+  `<proyecto> · PR #n · <checks> · <review>` (o `<proyecto> · sin PR`) y cubre
+  hasta ocho proyectos. Reusa el switch opt-in de 0.29: sigue apagado por
+  defecto y, sin permiso del navegador, no hay aviso.
+- **La firma incluye los conteos.** Un cambio de 3 a 5 checks `ok` avisa aunque
+  `checks.state` siga en `ok`; también entran el número de PR, el borrador y la
+  revisión.
+
+### Cambiado
+
+- **La cola de avisos se generalizó.** `assets/avisos.js` expone `createAvisos`
+  con `keyOf`/`textOf`/`edgeOf`, `setTitle` opcional y un `prime` que siembra sin
+  avisar; la bandeja y los PR usan dos instancias y comparten el cooldown de
+  10 s, así que dos cambios juntos dan **un** aviso con los textos unidos.
+- **La bandeja vuelve a combinar motivos.** Un flush con dos motivos suena una
+  vez, como `bandeja · permiso, acuse`.
+- **El botón `avisos` pasó a la cabecera** de la home; a 390 px entra sin
+  solapes y el contador del título no cambia.
+
+### Corregido
+
+- **Los estados transitorios no avisan ni pisan la firma.** `deadline`, `rate`,
+  `sin gh`, `sin sesión`, `sin permiso`, `error`, `sin repo` y `sin remoto` no
+  entran en la cola y conservan la última firma conocida; la vuelta a `ok` con la
+  misma firma no re-avisa.
+- **La primera lectura siembra sin avisar**, igual que el primer estado no
+  transitorio de un proyecto nuevo; con el gate apagado, la primera respuesta al
+  encenderlo vuelve a sembrar.
+
+### Notas
+
+- No hay endpoints, flags ni esquemas nuevos: `harpe-github/v1` y
+  `harpe.home.v1` quedan igual.
+- Límites del aviso: latencia de hasta ~75 s por la caché de 60 s y el poll de
+  GitHub cada 15 s (`r` lo ve al instante), y el texto se recorta a 120
+  caracteres, así que con varios proyectos o nombres largos puede dejar líneas
+  afuera.
+- El harness `scripts/avisos-queue.mjs` pasa de 5 a **28 casos** y sigue
+  corriendo en `scripts/check.ps1` y en CI.
+- Sólo `github.com` y sólo lectura: no se avisa de checks individuales ni de
+  comentarios.
+
 ## [0.29.0] - 2026-12-11
 
 ### Añadido

@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.29.0` (2026-12-11), **publicada**: el instalador per-user y el
+Versión `v0.30.0` (2026-12-11), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.29.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.30.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.29.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.30.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.29.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.29.0](https://github.com/Magamex/harpe/releases/tag/v0.29.0).
+`harpe-v0.30.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.30.0](https://github.com/Magamex/harpe/releases/tag/v0.30.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.29.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.30.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.29.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.30.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.28.0 · última 0.29.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.29.0 · última 0.30.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -582,9 +582,12 @@ cuenta los pendientes y se adapta a móvil:
   ni llamada al modelo.
 - **bandeja** lista permiso, error y cierre de delegados con `hace Ns`, calculado
   desde que el servidor lo vio; no incluye las colas del mux.
-- **avisos** de escritorio opt-in (botón `avisos`, apagado por defecto) para las
-  filas nuevas de la bandeja, con cooldown de 10 s; la cola vive en
-  `/avisos.js` y se prueba sin navegador con `node scripts/avisos-queue.mjs`.
+- **avisos** de escritorio opt-in (botón `avisos` en la cabecera, apagado por
+  defecto): filas nuevas de la bandeja y cambios en el PR del proyecto —checks,
+  conteo, revisión, PR que aparece o se cierra—, con un cooldown de 10 s
+  compartido entre bandeja y PR, y avisos del tipo
+  `proyecto · PR #n · checks · revisión`. La cola vive en `/avisos.js` y se
+  prueba sin navegador con `node scripts/avisos-queue.mjs` (28 casos).
 - **GitHub** muestra `PR #n · checks · revisión` en la cabecera y en cada
   proyecto, o `sin PR`/`(borrador)`; requiere `--allow-github` y una sesión de
   `gh`. Sin el flag queda la nota `github: off`.
@@ -1266,7 +1269,7 @@ sin reescribir: no hay migración automática. Ver `docs/decisions/0148`.
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
 binario; `-Rebuild` fuerza la compilación). `scripts/check.ps1` corre además
-`node scripts/avisos-queue.mjs`, el harness de cinco casos de la cola de avisos
+`node scripts/avisos-queue.mjs`, el harness de 28 casos de la cola de avisos
 de `/home` (vive en `crates/harpe-tui/src/serve/assets/avisos.js` y se sirve
 como `/avisos.js`), así que necesita `node` en el PATH; en CI ya corre en los
 tres runners.
