@@ -2868,6 +2868,56 @@ fn github_caches_the_batch_for_sixty_seconds() {
     assert_eq!(support::calls(&log), 2);
 }
 
+/// AC-8: the answer stays cached (the poll never forces `?refresh=1`); a PR
+/// that starts failing only shows up on the explicit refresh.
+#[test]
+fn github_keeps_the_cached_state_until_a_refresh() {
+    let (harness, _log) = github_repo(
+        "github-refresh",
+        &[("uno", "https://github.com/o/a.git")],
+        &support::batch(&[("p0", 12, "uno", false, "APPROVED", "SUCCESS")]),
+        "0",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let first: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let checks_state = |value: &serde_json::Value| {
+        value["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|row| row["pull"]["number"] == 12)
+            .map(|row| {
+                row["pull"]["checks"]["state"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned()
+            })
+            .expect("PR 12")
+    };
+    assert_eq!(checks_state(&first), "ok", "{first}");
+
+    // The stub re-reads its fixture on every run: now the checks fail.
+    support::fixture(
+        "github-refresh.json",
+        &support::batch(&[("p0", 12, "uno", false, "APPROVED", "FAILURE")]),
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let cached: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(
+        checks_state(&cached),
+        "ok",
+        "la caché no cambia sola: {cached}"
+    );
+
+    let (status, body) = harness.get("/api/github?refresh=1", Some("test-token"));
+    assert_eq!(status, 200);
+    let fresh: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(checks_state(&fresh), "fail", "{fresh}");
+}
+
 /// AC-10: no GitHub remote anywhere means no `gh` and no `partial`.
 #[test]
 fn github_without_remotes_never_spawns_gh() {

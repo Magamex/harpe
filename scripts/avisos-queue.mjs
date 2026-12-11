@@ -2,14 +2,22 @@
 // Harness de la cola de avisos de /home sin navegador: `Notification` y el
 // reloj son falsos, así que se prueba el mismo `avisos.js` que sirve la página.
 //
-// Casos:
+// Casos de la bandeja:
 //   (a) dos bloqueos dentro del cooldown: el segundo espera y suena después.
 //   (b) apagar los avisos antes del flush: no suena.
 //   (b2) apagar y volver a prender: la cola quedó vacía por el toggle real.
 //   (c) una fila acusada antes del flush: no suena.
 //   (d) una fila que sale y vuelve: vuelve a avisar.
 //
-// Sale 0 si pasan los cinco casos; 1 si alguno falla.
+// Casos del PR del proyecto:
+//   (p1) `prime` no avisa y el primer cambio sí.
+//   (p2) un cambio de conteo con el mismo `checks.state` avisa.
+//   (p3) otro número de PR avisa; `sin PR` avisa en los dos sentidos.
+//   (p4) un error transitorio no avisa ni pisa la firma; la vuelta a `ok` con
+//        la misma firma no re-avisa, y un cambio real después sí.
+//   (p5) cooldown compartido: bandeja y PR no suenan dentro de los mismos 10 s.
+//
+// Sale 0 si pasan los diez casos; 1 si alguno falla.
 
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -21,7 +29,7 @@ const require = createRequire(import.meta.url);
 const modulo = require(
   path.join(REPO, "crates", "harpe-tui", "src", "serve", "assets", "avisos.js"),
 );
-const { createAvisos } = modulo;
+const { createAvisos, createPrAvisos, rowKey } = modulo;
 
 let failures = 0;
 
@@ -33,6 +41,10 @@ function check(name, ok, detail) {
     failures += 1;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Bandeja
+// ---------------------------------------------------------------------------
 
 function row(id, reasons = ["acuse"]) {
   return { id, reasons, age_ms: null };
@@ -53,6 +65,9 @@ function harness(start = 1_000) {
     },
     setTitle: (n) => titles.push(n),
     getEnabled: () => enabled,
+    keyOf: rowKey,
+    textOf: (entrada) =>
+      `bandeja · ${[...new Set(entrada.reasons || [])].join(", ") || "pendiente"}`,
   });
   return {
     notifs,
@@ -139,9 +154,161 @@ function harness(start = 1_000) {
   check("d-reavisa", h.notifs.length === 2, `${h.notifs.length} avisos`);
 }
 
+// ---------------------------------------------------------------------------
+// PR del proyecto
+// ---------------------------------------------------------------------------
+
+/// One `/api/github` row for project `id`, with or without an open PR.
+function prRow(id, number, checks, counts = {}) {
+  return {
+    id,
+    state: "ok",
+    pull: number
+      ? {
+          number,
+          draft: false,
+          review: "aprobado",
+          checks: {
+            state: checks,
+            ok: counts.ok === undefined ? 1 : counts.ok,
+            fail: counts.fail === undefined ? (checks === "fail" ? 1 : 0) : counts.fail,
+            pending: counts.pending || 0,
+            skip: counts.skip || 0,
+            total: counts.total === undefined ? 1 : counts.total,
+            truncated: false,
+          },
+        }
+      : null,
+  };
+}
+
+function answer(projects, gated = false) {
+  return { gated, projects };
+}
+
+/// The PR queue with a fake clock and a shared-cooldown slot.
+function prHarness(start = 1_000) {
+  let clock = start;
+  let enabled = true;
+  const notifs = [];
+  const cooldown = { at: Number.NEGATIVE_INFINITY };
+  const pr = createPrAvisos({
+    now: () => clock,
+    notify: (text) => {
+      notifs.push(text);
+      return true;
+    },
+    getEnabled: () => enabled,
+    projectName: (id) => id,
+    cooldown,
+  });
+  return {
+    notifs,
+    pr,
+    cooldown,
+    at(t) {
+      clock = t;
+      return this;
+    },
+    setEnabled(value) {
+      enabled = value;
+      return this;
+    },
+  };
+}
+
+// (p1) `prime` no avisa: la primera respuesta sólo siembra, y el primer cambio
+// (los checks pasan a fallar) suena una vez con el texto esperado.
+{
+  const h = prHarness();
+  h.pr.feed(answer([prRow("p", 12, "ok")]));
+  check("p1-prime", h.notifs.length === 0, `${h.notifs.length} aviso(s) tras prime`);
+  h.at(11_000).pr.feed(answer([prRow("p", 12, "fail")]));
+  check(
+    "p1-cambio",
+    h.notifs.length === 1 && h.notifs[0] === "p · PR #12 · checks fallan",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (p2) El mismo `checks.state` con otro conteo (3 → 5 ok) también avisa.
+{
+  const h = prHarness();
+  h.pr.feed(answer([prRow("p", 12, "ok", { ok: 3, total: 3 })]));
+  h.at(11_000).pr.feed(answer([prRow("p", 12, "ok", { ok: 5, total: 5 })]));
+  check("p2-conteo", h.notifs.length === 1, h.notifs.join(" | ") || "sin avisos");
+}
+
+// (p3) Otro número de PR avisa; `sin PR` avisa en los dos sentidos.
+{
+  const h = prHarness();
+  h.pr.feed(answer([prRow("p", 12, "ok")]));
+  h.at(11_000).pr.feed(answer([prRow("p", 13, "ok")]));
+  check("p3-numero", h.notifs.length === 1, h.notifs.join(" | ") || "sin avisos");
+  h.at(22_000).pr.feed(answer([prRow("p", 0, "none")]));
+  check(
+    "p3-sin-pr",
+    h.notifs.length === 2 && h.notifs[1] === "p · sin PR",
+    h.notifs.join(" | "),
+  );
+  h.at(33_000).pr.feed(answer([prRow("p", 14, "ok")]));
+  check("p3-vuelve", h.notifs.length === 3, h.notifs.join(" | ") || "sin avisos");
+}
+
+// (p4) Un error transitorio no avisa ni pisa la firma; la vuelta a `ok` con la
+// misma firma no re-avisa, y un cambio real después sí.
+{
+  const h = prHarness();
+  h.pr.feed(answer([prRow("p", 12, "ok")]));
+  h.at(6_000).pr.feed(answer([{ id: "p", state: "rate", pull: null }]));
+  h.at(11_000).pr.feed(answer([prRow("p", 12, "ok")]));
+  check("p4-transitorio", h.notifs.length === 0, h.notifs.join(" | ") || "sin avisos");
+  h.at(22_000).pr.feed(answer([prRow("p", 13, "ok")]));
+  check("p4-cambio", h.notifs.length === 1, h.notifs.join(" | ") || "sin avisos");
+}
+
+// (p5) Cooldown compartido: un aviso de bandeja y uno de PR no suenan dentro
+// de los mismos 10 s.
+{
+  let clock = 1_000;
+  const notifs = [];
+  const cooldown = { at: Number.NEGATIVE_INFINITY };
+  const notify = (text) => {
+    notifs.push(text);
+    return true;
+  };
+  const inbox = createAvisos({
+    now: () => clock,
+    notify,
+    getEnabled: () => true,
+    keyOf: rowKey,
+    textOf: (entrada) => `bandeja · ${(entrada.reasons || []).join(", ")}`,
+    cooldown,
+  });
+  const pr = createPrAvisos({
+    now: () => clock,
+    notify,
+    getEnabled: () => true,
+    projectName: (id) => id,
+    cooldown,
+  });
+  inbox.update([row("s1")]);
+  pr.feed(answer([prRow("p", 12, "ok")]));
+  clock = 2_000;
+  pr.feed(answer([prRow("p", 13, "ok")]));
+  check(
+    "p5-mismo-cooldown",
+    notifs.length === 1,
+    `${notifs.length} aviso(s) a los 1 s del primero`,
+  );
+  clock = 12_000;
+  pr.feed(answer([prRow("p", 13, "ok")]));
+  check("p5-despues", notifs.length === 2, notifs.join(" | "));
+}
+
 if (failures > 0) {
   console.log(`AVISOS FALLÓ: ${failures} caso(s)`);
   process.exit(1);
 }
-console.log("AVISOS OK: 5 casos");
+console.log("AVISOS OK: 10 casos");
 process.exit(0);

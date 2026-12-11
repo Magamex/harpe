@@ -2574,3 +2574,88 @@ fn home_the_header_follows_the_active_project() {
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);
 }
+
+/// AC-8: a change in the PR reaches the line at the poll plus cache pace, and
+/// the inbox title stays where it was; the switch sits in the header.
+#[test]
+fn home_the_pr_line_follows_a_change_without_moving_the_title() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-change");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let fixture = support::fixture(
+        "home-change.json",
+        &support::batch(&[("p0", 12, "uno", false, "APPROVED", "SUCCESS")]),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-change");
+    let sandbox = Sandbox::start_env(
+        "github-change",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let dir = sandbox.root.join(".harpe");
+    let url = sandbox.home();
+    let child = harpe()
+        .args([
+            "browser",
+            "check",
+            "--url",
+            url.as_str(),
+            "--dir",
+            dir.to_str().expect("dir"),
+            "--timeout",
+            "150",
+            "--json",
+            // The line only moves when the cached answer expires and the poll
+            // asks again; the title has nothing to do with the PR.
+            "--wait-text",
+            "PR #12 · checks fallan",
+            "--expect-text",
+            "PR #12 · checks fallan",
+            "--expect-title",
+            "harpe · home",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("harpe");
+    // Wait for the first `gh` run (the old state is already cached), then make
+    // the fixture report a failure.
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while support::calls(&log) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(support::calls(&log) >= 1, "la primera lectura no llegó");
+    support::fixture(
+        "home-change.json",
+        &support::batch(&[("p0", 12, "uno", false, "APPROVED", "FAILURE")]),
+    );
+    let output = child.wait_with_output().expect("harpe");
+    assert_ok(&output);
+
+    // 390 px with the switch in the header: still visible, nothing else moves.
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#inbox-notify",
+        "--expect-visible",
+        "header.top #inbox-notify",
+        "--expect-text",
+        "PR #12 · checks fallan",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}

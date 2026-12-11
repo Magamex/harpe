@@ -550,6 +550,8 @@ function applyGithub() {
 async function loadGithub(refresh) {
   try {
     const data = await getJSON(refresh ? "/api/github?refresh=1" : "/api/github");
+    // Before overwriting the rows: the answer feeds the change notices.
+    prAvisos.feed(data);
     githubRows = data.projects || [];
     githubGated = data.gated === true;
     applyGithub();
@@ -1409,11 +1411,30 @@ function showNotice(text) {
   }
 }
 
+/// One cooldown for every notice: the inbox and the PR share the same 10 s, so
+/// a burst never sounds twice.
+const noticeCooldown = { at: Number.NEGATIVE_INFINITY };
+
+/// The inbox queue: rows keyed by id and reasons, the pending count as title.
 const avisos = window.HarpeAvisos.createAvisos({
   now: () => Date.now(),
   notify: showNotice,
   setTitle,
   getEnabled: canNotify,
+  keyOf: window.HarpeAvisos.rowKey,
+  textOf: (row) =>
+    `bandeja · ${[...new Set(row.reasons || [])].join(", ") || "pendiente"}`,
+  cooldown: noticeCooldown,
+});
+
+/// The PR queue: one signature per project, fed with each `/api/github`
+/// answer; the counts and the PR number are part of it.
+const prAvisos = window.HarpeAvisos.createPrAvisos({
+  now: () => Date.now(),
+  notify: showNotice,
+  getEnabled: canNotify,
+  projectName,
+  cooldown: noticeCooldown,
 });
 /// The permission can be revoked after the switch was turned on, and a prompt
 /// can be dismissed: the label follows what the browser actually allows.
@@ -1442,6 +1463,7 @@ async function toggleNotify() {
     store.notify = false;
     // Whatever was queued is dropped with the switch: it must not sound later.
     avisos.clearPending();
+    prAvisos.clearPending();
     saveStore();
     paintNotify();
     return;

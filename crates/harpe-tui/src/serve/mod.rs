@@ -1601,8 +1601,12 @@ mod tests {
             "la flecha abierta del árbol"
         );
         assert!(
-            include_str!("assets/avisos.js").contains("bandeja \u{00b7} "),
+            include_str!("assets/home.js").contains("bandeja \u{00b7} "),
             "el punto medio de la bandeja"
+        );
+        assert!(
+            include_str!("assets/avisos.js").contains("\u{00b7}"),
+            "el punto medio del aviso de PR"
         );
         for (name, text) in [
             ("home.css", css),
