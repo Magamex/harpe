@@ -36,6 +36,7 @@ fn info(id: &str, command: &[&str], state: &str, needs_decision: bool) -> Sessio
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

@@ -511,6 +511,7 @@ mod tests {
             repo: None,
             cwd: None,
             title: None,
+            declared: None,
         }
     }
 

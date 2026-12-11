@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use harpe_profile::ProfileConfig;
-use harpe_server::session::SessionInfo;
+use harpe_server::session::{Declared, SessionInfo};
 use harpe_workflow::WorkflowInputs;
 use serde::Serialize;
 
@@ -76,6 +76,8 @@ pub struct Session {
     pub project: Option<String>,
     pub state: String,
     pub needs_decision: bool,
+    /// Status the program declared through OSC 7501, if any.
+    pub declared: Option<Declared>,
     pub delegated: bool,
     pub resources: Resources,
     pub flow: Option<Flow>,
@@ -287,10 +289,31 @@ fn place_map(
     (places, Some(tree))
 }
 
+/// The declaration is untrusted text, even when it comes from the daemon: the
+/// web never renders controls, whatever a stray report carried.
+fn safe_declared(declared: Option<&Declared>) -> Option<Declared> {
+    declared.cloned().map(|mut value| {
+        if let Some(msg) = value.msg.take() {
+            let clean: String = msg
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            let text = clean.trim();
+            value.msg = (!text.is_empty()).then(|| text.chars().take(120).collect());
+        }
+        value
+    })
+}
+
 fn reasons_for(session: &Session) -> Vec<String> {
     let mut reasons = Vec::new();
-    if session.needs_decision || session.state == "WaitingPermission" {
+    // `permiso` is the plugin's permission prompt; a declared `blocked` is its
+    // own reason and never doubles as a permission.
+    if session.state == "WaitingPermission" {
         reasons.push("permiso".to_owned());
+    }
+    if session.state == "Blocked" {
+        reasons.push("bloqueo".to_owned());
     }
     if session.state == "Error" {
         reasons.push("error".to_owned());
@@ -309,14 +332,15 @@ fn reasons_for(session: &Session) -> Vec<String> {
     reasons
 }
 
-/// Inbox priority: a blocker first, then an error, then an ack, then cleanup.
+/// Inbox priority: permission, a declared block, an error, an ack, cleanup.
 fn reason_priority(reasons: &[String]) -> usize {
     match reasons.first().map(String::as_str) {
         Some("permiso") => 0,
-        Some("error") => 1,
-        Some("acuse") => 2,
-        Some("cerrado") => 3,
-        _ => 4,
+        Some("bloqueo") => 1,
+        Some("error") => 2,
+        Some("acuse") => 3,
+        Some("cerrado") => 4,
+        _ => 5,
     }
 }
 
@@ -607,6 +631,7 @@ pub fn build_with_attribution(
             project: attribution.project_for(info),
             state: info.state.clone(),
             needs_decision: info.needs_decision,
+            declared: safe_declared(info.declared.as_ref()),
             delegated: info.delegated,
             resources: Resources {
                 memory_bytes: info.usage.memory_bytes,

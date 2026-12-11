@@ -239,7 +239,12 @@ fn session_rows(info: &SessionInfo, has_token: bool) -> Vec<Row> {
         },
         Row {
             capability: "permisos".to_owned(),
-            value: yes_no(Some(info.needs_decision)),
+            value: yes_no(Some(info.state == "WaitingPermission")),
+            source: Source::Runtime,
+        },
+        Row {
+            capability: "bloqueo".to_owned(),
+            value: yes_no(Some(info.state == "Blocked")),
             source: Source::Runtime,
         },
         Row {

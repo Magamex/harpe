@@ -45,6 +45,9 @@ pub struct AgentRow {
     pub command: String,
     pub state: String,
     pub needs_decision: bool,
+    /// Status the program declared through OSC 7501, if any. Shown in the
+    /// detail pane; it never grants or removes permissions.
+    pub declared: Option<harpe_server::session::Declared>,
     /// Delegated panel: shown in the sidebar as `[delegado]`. It is a
     /// permission fact, not agent state, so `--plain` does not hide it.
     pub delegated: bool,
@@ -77,6 +80,7 @@ impl AgentRow {
             command: info.command.join(" "),
             state: info.state.clone(),
             needs_decision: info.needs_decision,
+            declared: info.declared.clone(),
             delegated: info.delegated,
             workflow: WorkflowState::Working,
             workflow_rule: "working",
@@ -110,6 +114,7 @@ impl AgentRow {
             command: label,
             state,
             needs_decision: false,
+            declared: None,
             delegated: false,
             workflow: WorkflowState::Working,
             workflow_rule: "working",
@@ -815,10 +820,24 @@ pub fn state_icon(state: &str) -> &'static str {
         "Retrying" => "~",
         "Done" => "+",
         "WaitingPermission" => "!",
+        "Blocked" => "?",
         "Error" => "x",
         "Closed" => "-",
         _ => ".",
     }
+}
+
+/// Declared status shown in the detail pane, in plain words and without
+/// controls: the state, the kind of block and the bounded message.
+pub fn declared_detail(declared: &harpe_server::session::Declared) -> String {
+    let mut parts = vec![declared.state.as_str().to_owned()];
+    if let Some(kind) = declared.kind {
+        parts.push(kind.as_str().to_owned());
+    }
+    if let Some(msg) = declared.msg.as_deref() {
+        parts.push(msg.to_owned());
+    }
+    format!("declarado: {}", parts.join(" · "))
 }
 
 /// View band for a resource sample. It only affects colour: the text keeps the
@@ -1087,6 +1106,12 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
         ],
         None => vec![Line::from("No hay sesiones en el daemon.")],
     };
+    if let (Some(_), Some(declared)) = (
+        dashboard.selected(),
+        dashboard.selected().and_then(|row| row.declared.as_ref()),
+    ) {
+        detail_lines.push(Line::from(declared_detail(declared)));
+    }
     if let (Some(row), Some(banner)) = (dashboard.selected(), dashboard.profile.as_ref()) {
         match banner.error.as_deref() {
             Some(error) => detail_lines.push(Line::from(format!("perfil: error: {error}"))),
@@ -1128,4 +1153,66 @@ pub fn render_dashboard(frame: &mut Frame, area: Rect, dashboard: &AgentDashboar
         ),
         notices,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harpe_server::resources::ResourceUsage;
+    use harpe_server::session::{Declared, DeclaredKind, DeclaredState, SessionInfo};
+
+    fn info(state: &str, declared: Option<Declared>) -> SessionInfo {
+        SessionInfo {
+            id: "s1".to_owned(),
+            command: vec!["opencode".to_owned()],
+            alive: true,
+            cols: 80,
+            rows: 24,
+            state: state.to_owned(),
+            needs_decision: state == "WaitingPermission" || state == "Blocked",
+            lines: 0,
+            bytes: 0,
+            limit_lines: 1000,
+            pid: None,
+            usage: ResourceUsage::default(),
+            delegated: false,
+            worktree: None,
+            repo: None,
+            cwd: None,
+            title: None,
+            declared,
+        }
+    }
+
+    /// AC-10: a declared block has its own icon and shows in the detail
+    /// without becoming a permission.
+    #[test]
+    fn blocked_has_its_own_icon_and_declared_detail() {
+        assert_eq!(state_icon("Blocked"), "?");
+        assert_ne!(state_icon("Blocked"), state_icon("WaitingPermission"));
+        let declared = Declared {
+            state: DeclaredState::Blocked,
+            kind: Some(DeclaredKind::Permission),
+            msg: Some("¿Permito el deploy?".to_owned()),
+            at: 7,
+        };
+        let row = AgentRow::from_info(&info("Blocked", Some(declared.clone())));
+        assert_eq!(row.declared, Some(declared.clone()));
+        assert_eq!(
+            declared_detail(&declared),
+            "declarado: blocked · permission · ¿Permito el deploy?"
+        );
+        assert!(row.blocked());
+        let plain = AgentRow::from_info(&info("Working", None));
+        assert!(plain.declared.is_none());
+        assert!(!plain.blocked());
+    }
+
+    /// AC-15: a state this build does not know is shown as it comes.
+    #[test]
+    fn an_unknown_state_is_shown_raw() {
+        let row = AgentRow::from_info(&info("Hibernating", None));
+        assert_eq!(row.state, "Hibernating");
+        assert_eq!(state_icon(&row.state), ".");
+    }
 }

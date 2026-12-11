@@ -31,6 +31,7 @@ fn info(id: &str, state: &str, delegated: bool, needs_decision: bool) -> Session
         repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 
@@ -66,6 +67,32 @@ fn queued(queues: &mut HashMap<String, Queue>, id: &str, count: usize) {
     for index in 0..count {
         queue.enqueue(&format!("m{index}")).unwrap();
     }
+}
+
+/// AC-9: a declared `blocked` is its own reason, not a permission, and sorts
+/// right after `permiso`.
+#[test]
+fn blocked_is_its_own_reason_and_ranks_after_permission() {
+    let tree = tree(&["ws1/t1:aaa,bbb,ccc"]);
+    let mut infos = HashMap::new();
+    infos.insert("aaa".to_owned(), info("aaa", "Blocked", false, true));
+    infos.insert(
+        "bbb".to_owned(),
+        info("bbb", "WaitingPermission", false, true),
+    );
+    infos.insert("ccc".to_owned(), info("ccc", "Error", false, false));
+    let rows = collect_rows(&tree, &infos, &HashMap::new(), &HashMap::new());
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, vec!["bbb", "aaa", "ccc"], "{rows:?}");
+    let blocked = rows.iter().find(|row| row.id == "aaa").expect("bloqueo");
+    assert_eq!(blocked.reasons, vec![Reason::Blocked]);
+    assert_eq!(blocked.summary(), "bloqueo");
+    assert_eq!(
+        rows.iter()
+            .find(|row| row.id == "bbb")
+            .map(|row| row.summary()),
+        Some("permiso".to_owned())
+    );
 }
 
 #[test]

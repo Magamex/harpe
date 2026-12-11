@@ -95,6 +95,8 @@ pub struct Gates {
     #[serde(default = "yes")]
     pub permission: bool,
     #[serde(default = "yes")]
+    pub blocked: bool,
+    #[serde(default = "yes")]
     pub decision_pending: bool,
     #[serde(default = "yes")]
     pub failed_receipt: bool,
@@ -110,6 +112,7 @@ impl Default for Gates {
     fn default() -> Self {
         Self {
             permission: true,
+            blocked: true,
             decision_pending: true,
             failed_receipt: true,
             evidence_stale: true,
@@ -290,6 +293,8 @@ impl Config {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Condition {
     WaitingPermission,
+    /// The program declared `blocked` through OSC 7501.
+    Blocked,
     DecisionPending,
     FailedReceipt,
     EvidenceStale,
@@ -323,6 +328,7 @@ impl Transition {
         let bound = review_on && current.is_some() && receipt == current;
         match self.when {
             Condition::WaitingPermission => inputs.agent_state == "WaitingPermission",
+            Condition::Blocked => inputs.agent_state == "Blocked",
             Condition::DecisionPending => inputs.decision_pending,
             Condition::FailedReceipt => verdict == Some("fallo") && (!review_on || bound),
             Condition::EvidenceStale => {
@@ -355,6 +361,11 @@ pub const TRANSITIONS: &[Transition] = &[
     Transition {
         id: "permission",
         when: Condition::WaitingPermission,
+        to: WorkflowState::NeedsDecision,
+    },
+    Transition {
+        id: "blocked",
+        when: Condition::Blocked,
         to: WorkflowState::NeedsDecision,
     },
     Transition {
@@ -411,6 +422,7 @@ pub struct WorkflowDecision {
 fn enabled(rule: &str, gates: &Gates) -> bool {
     match rule {
         "permission" => gates.permission,
+        "blocked" => gates.blocked,
         "decision_pending" => gates.decision_pending,
         "failed_receipt" => gates.failed_receipt,
         "evidence-stale" => gates.evidence_stale,
@@ -767,5 +779,29 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), TRANSITIONS.len());
+    }
+
+    /// AC: a declared `blocked` needs a decision with its own rule, the gate
+    /// is additive (old files keep it on), and turning it off falls back.
+    #[test]
+    fn blocked_declares_needs_decision_and_its_gate_is_additive() {
+        let inputs = WorkflowInputs {
+            agent_state: "Blocked".to_owned(),
+            ..WorkflowInputs::default()
+        };
+        let decision = derive(&inputs);
+        assert_eq!(decision.state, WorkflowState::NeedsDecision);
+        assert_eq!(decision.rule, "blocked");
+
+        let mut config =
+            Config::parse_text(r#"{"schema":"harpe-workflow-config/v1"}"#).expect("config viejo");
+        assert!(config.gates.blocked, "el gate nuevo arranca encendido");
+        let decision = derive_with(&inputs, &config);
+        assert_eq!(decision.rule, "blocked");
+
+        config.gates.blocked = false;
+        let decision = derive_with(&inputs, &config);
+        assert_eq!(decision.state, WorkflowState::Working);
+        assert_eq!(decision.rule, "working");
     }
 }

@@ -35,6 +35,7 @@ fn info(id: &str, command: &[&str], state: &str) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

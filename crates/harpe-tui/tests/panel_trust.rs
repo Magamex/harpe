@@ -36,6 +36,7 @@ fn infos(delegated: &[&str]) -> HashMap<String, harpe_server::session::SessionIn
                     repo: Some(std::path::PathBuf::from("C:/repo")),
                     cwd: None,
                     title: None,
+                    declared: None,
                 },
             )
         })

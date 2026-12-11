@@ -765,6 +765,7 @@ name = "harpe-detector"
 version = "0.30.0"
 dependencies = [
  "anyhow",
+ "base64",
  "clap",
  "harpe-emulator",
  "harpe-pty",

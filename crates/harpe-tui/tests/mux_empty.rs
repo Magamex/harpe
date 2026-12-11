@@ -26,6 +26,7 @@ fn info(id: &str, alive: bool, delegated: bool) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

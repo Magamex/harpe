@@ -97,6 +97,7 @@ fn info(root: &Path, delegated: bool) -> SessionInfo {
         repo: Some(root.to_path_buf()),
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

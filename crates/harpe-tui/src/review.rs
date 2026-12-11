@@ -272,6 +272,7 @@ mod tests {
             repo: repo.map(PathBuf::from),
             cwd: None,
             title: None,
+            declared: None,
         }
     }
 

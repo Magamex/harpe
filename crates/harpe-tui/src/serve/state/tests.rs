@@ -52,6 +52,7 @@ fn session(id: &str, state: &str, alive: bool) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 
@@ -273,6 +274,7 @@ fn view(id: &str, state_name: &str, flow: Option<Flow>) -> Session {
         project: None,
         state: state_name.to_owned(),
         needs_decision: state_name == "WaitingPermission",
+        declared: None,
         delegated: false,
         resources: Resources {
             memory_bytes: 0,
@@ -635,4 +637,60 @@ fn an_empty_daemon_leaves_the_inbox_empty() {
     assert!(!state.daemon.ok);
     assert!(state.inbox.is_empty());
     assert_eq!(state.pending, 0);
+}
+
+/// AC-8: the web inbox gives `blocked` its own reason, never `permiso`, and
+/// sorts it after a permission prompt and before an error.
+#[test]
+fn inbox_blocked_reason_and_priority() {
+    let dir = TempDir::new("inbox-blocked");
+    let sessions = vec![
+        session("err", "Error", true),
+        session("perm", "WaitingPermission", true),
+        session("blk", "Blocked", true),
+    ];
+    let state = build(&dir, &sessions, None);
+    let ids: Vec<&str> = state.inbox.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, vec!["perm", "blk", "err"], "{ids:?}");
+    let reasons: Vec<(&str, Vec<&str>)> = state
+        .inbox
+        .iter()
+        .map(|item| {
+            (
+                item.id.as_str(),
+                item.reasons.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert!(reasons.contains(&("blk", vec!["bloqueo"])), "{reasons:?}");
+    assert!(reasons.contains(&("perm", vec!["permiso"])), "{reasons:?}");
+}
+
+/// AC-14: the declaration is untrusted text. A burst of the same report keeps
+/// one row with one reason, and its message never carries controls.
+#[test]
+fn a_burst_of_declarations_keeps_one_clean_row() {
+    use harpe_server::session::{DeclaredKind, DeclaredState};
+
+    let dir = TempDir::new("inbox-declared");
+    let mut block = session("blk", "Blocked", true);
+    block.declared = Some(Declared {
+        state: DeclaredState::Blocked,
+        kind: Some(DeclaredKind::Permission),
+        msg: Some("¿permiso?\u{7}".to_owned()),
+        at: 0,
+    });
+    for _ in 0..4 {
+        let state = build(&dir, std::slice::from_ref(&block), None);
+        assert_eq!(state.inbox.len(), 1);
+        assert_eq!(state.inbox[0].reasons, vec!["bloqueo".to_owned()]);
+        let view = state
+            .loose
+            .iter()
+            .find(|session| session.id == "blk")
+            .expect("vista");
+        let declared = view.declared.as_ref().expect("declarado");
+        let msg = declared.msg.as_deref().expect("msg");
+        assert!(!msg.chars().any(char::is_control), "{msg:?}");
+    }
 }

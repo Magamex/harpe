@@ -23,8 +23,13 @@ pub const EMPTY_TEXT: &str = "nada pendiente";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
     Permission,
+    /// The program declared it cannot continue until a person acts.
+    Blocked,
     Error,
-    Queued { count: usize, waiting: bool },
+    Queued {
+        count: usize,
+        waiting: bool,
+    },
     Closed,
 }
 
@@ -43,6 +48,7 @@ pub struct InboxRow {
 pub fn reason_text(reason: &Reason) -> String {
     match reason {
         Reason::Permission => "permiso".to_owned(),
+        Reason::Blocked => "bloqueo".to_owned(),
         Reason::Error => "error".to_owned(),
         Reason::Queued { count, waiting } if *waiting => {
             format!("{count} en cola (espera)")
@@ -93,12 +99,13 @@ fn rank(row: &InboxRow) -> u8 {
         .iter()
         .map(|reason| match reason {
             Reason::Permission => 0,
-            Reason::Error => 1,
-            Reason::Queued { .. } => 2,
-            Reason::Closed => 3,
+            Reason::Blocked => 1,
+            Reason::Error => 2,
+            Reason::Queued { .. } => 3,
+            Reason::Closed => 4,
         })
         .min()
-        .unwrap_or(4)
+        .unwrap_or(5)
 }
 
 /// Walk the whole tree, including hidden tabs and workspaces, and keep only
@@ -119,12 +126,20 @@ pub fn collect(
                 let state = info.map(|info| info.state.as_str()).unwrap_or_default();
                 let queued = queues.get(&pane.id).map_or(0, Queue::len);
                 let mut reasons = Vec::new();
-                if info.is_some_and(|info| info.needs_decision)
-                    || steps
-                        .get(&pane.id)
-                        .is_some_and(|step| step.kind == NextKind::Decide)
+                let decide = steps
+                    .get(&pane.id)
+                    .is_some_and(|step| step.kind == NextKind::Decide);
+                // A declared block is its own reason: it is neither a plugin
+                // permission prompt nor the file-derived decision step.
+                if state != "Blocked"
+                    && (state == "WaitingPermission"
+                        || info.is_some_and(|info| info.needs_decision)
+                        || decide)
                 {
                     reasons.push(Reason::Permission);
+                }
+                if state == "Blocked" {
+                    reasons.push(Reason::Blocked);
                 }
                 if state == "Error" {
                     reasons.push(Reason::Error);
@@ -204,6 +219,7 @@ mod tests {
             repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
             cwd: None,
             title: None,
+            declared: None,
         }
     }
 

@@ -104,6 +104,7 @@ fn info(id: &str, command: Vec<&str>) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

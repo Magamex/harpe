@@ -55,6 +55,7 @@ fn info(id: &str) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

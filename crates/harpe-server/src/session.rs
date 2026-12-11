@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use harpe_detector::detector::Detector;
 use harpe_detector::state::AgentState;
+/// The status types are part of `SessionInfo`, so clients name them through
+/// here instead of depending on the detector crate.
+pub use harpe_detector::state::{Declared, DeclaredKind, DeclaredState};
 use harpe_pty::PtySession;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -156,6 +159,10 @@ pub struct SessionInfo {
     /// have none. Older daemons omit it.
     #[serde(default)]
     pub title: Option<String>,
+    /// Last status the program declared through OSC 7501, if any. Older
+    /// daemons omit it.
+    #[serde(default)]
+    pub declared: Option<Declared>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -284,7 +291,11 @@ impl Session {
     }
 
     pub fn info(&self, id: &str) -> SessionInfo {
-        let inner = lock(&self.inner);
+        let mut inner = lock(&self.inner);
+        // The declaration expires on the wall clock: refresh it before reading.
+        inner.detector.set_time_ms(now_ms());
+        let declared: Option<Declared> = inner.detector.declared();
+        inner.state = inner.detector.state();
         SessionInfo {
             id: id.to_owned(),
             command: inner.command.clone(),
@@ -292,7 +303,7 @@ impl Session {
             cols: inner.cols,
             rows: inner.rows,
             state: inner.state.as_str().to_owned(),
-            needs_decision: inner.state == AgentState::WaitingPermission,
+            needs_decision: needs_decision(inner.state),
             lines: inner.scrollback.lines(),
             bytes: inner.scrollback.bytes(),
             limit_lines: SCROLLBACK_LIMIT,
@@ -303,6 +314,7 @@ impl Session {
             repo: None,
             cwd: inner.cwd.clone(),
             title: inner.title.clone(),
+            declared,
         }
     }
 
@@ -340,14 +352,33 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Keeps scrollback and agent state derived from the same PTY bytes.
+/// Keeps scrollback and agent state derived from the same PTY bytes, and
+/// answers an OSC 7501 support query on the PTY itself.
 fn observe_chunk(inner: &mut SessionInner, chunk: &OutputChunk) {
     inner.scrollback.push(chunk.offset, &chunk.data);
     inner.total_bytes = inner
         .total_bytes
         .max(chunk.offset + chunk.data.len() as u64);
+    inner.detector.set_time_ms(now_ms());
     inner.detector.feed_bytes(&chunk.data);
+    if let Some(reply) = inner.detector.take_detection_reply() {
+        let _ = inner.worker_tx.send(WorkerCmd::Input(reply));
+    }
     inner.state = inner.detector.state();
+}
+
+/// Wall clock in milliseconds, for the declaration's TTL.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Whether the agent waits for a human: a plugin permission prompt or a
+/// declaration of `blocked`. No other state does.
+fn needs_decision(state: AgentState) -> bool {
+    matches!(state, AgentState::WaitingPermission | AgentState::Blocked)
 }
 
 fn publish_chunk(tx: &UnboundedSender<OutputChunk>, offset: &mut u64, bytes: Vec<u8>) -> bool {
@@ -742,6 +773,7 @@ mod tests {
             repo: None,
             cwd: Some(PathBuf::from("C:/repo")),
             title: Some("shell · repo".to_owned()),
+            declared: None,
         };
         let value = serde_json::to_value(&info).expect("JSON");
         let legacy: LegacyInfo =
@@ -820,6 +852,113 @@ mod tests {
         inner.detector.mark_closed();
         inner.state = inner.detector.state();
         assert_eq!(inner.state, AgentState::Closed);
+    }
+
+    fn bare_inner() -> (SessionInner, Receiver<WorkerCmd>) {
+        let (worker_tx, worker_rx) = mpsc::channel();
+        (
+            SessionInner {
+                command: vec!["opencode".to_owned()],
+                cols: 80,
+                rows: 24,
+                scrollback: Scrollback::default(),
+                total_bytes: 0,
+                subscribers: HashMap::new(),
+                next_sub: 1,
+                worker_tx,
+                detector: Detector::with_default_config(80, 24),
+                state: AgentState::Unknown,
+                pid: Some(1),
+                usage: ResourceUsage::default(),
+                cwd: None,
+                title: None,
+            },
+            worker_rx,
+        )
+    }
+
+    /// AC-13: a support query is answered with the fixed reply, written to the
+    /// PTY once, even when the query is split between chunks.
+    #[test]
+    fn a_support_query_is_answered_on_the_pty() {
+        let (mut inner, worker_rx) = bare_inner();
+        observe_chunk(
+            &mut inner,
+            &OutputChunk {
+                offset: 0,
+                data: b"\x1b]7501;".to_vec(),
+            },
+        );
+        assert!(worker_rx.try_recv().is_err(), "todavía no hay consulta");
+        observe_chunk(
+            &mut inner,
+            &OutputChunk {
+                offset: 8,
+                data: b"?\x1b\\".to_vec(),
+            },
+        );
+        match worker_rx.try_recv() {
+            Ok(WorkerCmd::Input(reply)) => assert_eq!(
+                reply,
+                b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\".to_vec()
+            ),
+            _ => panic!("sin respuesta de detección"),
+        }
+        assert!(worker_rx.try_recv().is_err(), "una sola respuesta");
+    }
+
+    /// AC-6: `declared` is additive. An old JSON without it decodes to `None`,
+    /// the new object serializes `state` raw with `kind`, `msg` and `at`, and
+    /// the protocol stays 1.
+    #[test]
+    fn declared_is_additive_and_a_legacy_reader_ignores_it() {
+        let old = serde_json::json!({
+            "id": "s1",
+            "command": ["cmd.exe"],
+            "alive": true,
+            "cols": 80,
+            "rows": 24,
+            "state": "Unknown",
+            "needs_decision": false,
+            "lines": 0,
+            "bytes": 0,
+            "limit_lines": 1000,
+        });
+        let info: SessionInfo = serde_json::from_value(old).expect("old JSON");
+        assert!(info.declared.is_none());
+
+        let mut declared = info.clone();
+        declared.declared = Some(harpe_detector::state::Declared {
+            state: harpe_detector::state::DeclaredState::Blocked,
+            kind: Some(harpe_detector::state::DeclaredKind::Permission),
+            msg: Some("permiso".to_owned()),
+            at: 42,
+        });
+        let value = serde_json::to_value(&declared).expect("JSON");
+        assert_eq!(value["declared"]["state"], "blocked");
+        assert_eq!(value["declared"]["kind"], "permission");
+        assert_eq!(value["declared"]["msg"], "permiso");
+        assert_eq!(value["declared"]["at"], 42);
+        let back: SessionInfo = serde_json::from_value(value).expect("round trip");
+        assert_eq!(back.declared, declared.declared);
+        assert_eq!(crate::protocol::PROTOCOL, 1);
+    }
+
+    /// AC-7: only a permission prompt and a declared block need a person.
+    #[test]
+    fn needs_decision_covers_permission_and_blocked() {
+        assert!(needs_decision(AgentState::WaitingPermission));
+        assert!(needs_decision(AgentState::Blocked));
+        for state in [
+            AgentState::Unknown,
+            AgentState::Working,
+            AgentState::Retrying,
+            AgentState::Done,
+            AgentState::Error,
+            AgentState::Closed,
+        ] {
+            assert!(!needs_decision(state), "{state}");
+        }
     }
 
     #[tokio::test]

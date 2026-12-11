@@ -118,6 +118,7 @@ mod tests {
             repo: None,
             cwd: None,
             title: None,
+            declared: None,
         }
     }
 
@@ -150,6 +151,20 @@ mod tests {
         activity.observe(&map(&[("a", info("a", "Working", false, 10, 1))]), start);
         let later = start + Duration::from_secs(5);
         activity.observe(&map(&[("a", info("a", "Done", false, 10, 1))]), later);
+        assert_eq!(activity.condition_age("a", later), Some(Duration::ZERO));
+        assert_eq!(
+            activity.output_age("a", later),
+            Some(Duration::from_secs(5))
+        );
+    }
+
+    #[test]
+    fn a_blocked_declaration_resets_the_condition_age() {
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        activity.observe(&map(&[("a", info("a", "Working", false, 10, 1))]), start);
+        let later = start + Duration::from_secs(5);
+        activity.observe(&map(&[("a", info("a", "Blocked", true, 10, 1))]), later);
         assert_eq!(activity.condition_age("a", later), Some(Duration::ZERO));
         assert_eq!(
             activity.output_age("a", later),

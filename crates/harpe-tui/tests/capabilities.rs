@@ -25,6 +25,7 @@ fn info(state: &str, delegated: bool, needs_decision: bool) -> SessionInfo {
         repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 
@@ -131,6 +132,45 @@ fn waiting_permission_is_reported_as_a_runtime_state() {
         .find(|row| row.capability == "permisos")
         .unwrap();
     assert_eq!(permisos.source, Source::Runtime);
+}
+
+/// AC-10: a declared block is not a permission; `capabilities` shows
+/// `permisos: no` and its own `bloqueo` row.
+#[test]
+fn a_blocked_session_shows_bloqueo_and_no_permission() {
+    let blocked = info("Blocked", false, true);
+    let rows = capabilities::rows(
+        Some(&blocked),
+        Some("opencode"),
+        Some(&modes(false, false)),
+        false,
+    )
+    .unwrap();
+    assert_eq!(value(&rows, "estado"), "Blocked");
+    assert_eq!(value(&rows, "permisos"), "no");
+    assert_eq!(value(&rows, "bloqueo"), "sí");
+
+    let permission = info("WaitingPermission", false, true);
+    let rows = capabilities::rows(
+        Some(&permission),
+        Some("opencode"),
+        Some(&modes(false, false)),
+        false,
+    )
+    .unwrap();
+    assert_eq!(value(&rows, "permisos"), "sí");
+    assert_eq!(value(&rows, "bloqueo"), "no");
+
+    let working = info("Working", false, false);
+    let rows = capabilities::rows(
+        Some(&working),
+        Some("opencode"),
+        Some(&modes(false, false)),
+        false,
+    )
+    .unwrap();
+    assert_eq!(value(&rows, "permisos"), "no");
+    assert_eq!(value(&rows, "bloqueo"), "no");
 }
 
 #[test]

@@ -463,6 +463,7 @@ mod tests {
             repo: repo.map(Path::to_path_buf),
             cwd: None,
             title: None,
+            declared: None,
         }
     }
 

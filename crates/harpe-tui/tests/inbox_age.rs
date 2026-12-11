@@ -28,6 +28,7 @@ fn info(id: &str, state: &str, decision: bool, bytes: usize) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

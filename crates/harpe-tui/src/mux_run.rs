@@ -5470,6 +5470,7 @@ pub async fn run_mux(
                                                 repo: Some(repo.clone()),
                                                 cwd: None,
                                                 title: None,
+                                                declared: None,
                                             },
                                         );
                                         states.insert(id.clone(), "Unknown".to_owned());
@@ -9854,6 +9855,7 @@ mod tests {
             repo: delegated.then(|| PathBuf::from("C:/repo")),
             cwd: None,
             title: None,
+            declared: None,
         }
     }
 

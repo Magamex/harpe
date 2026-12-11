@@ -31,6 +31,7 @@ fn info(id: &str, delegated: bool) -> SessionInfo {
         repo: delegated.then(|| std::path::PathBuf::from("C:/repo")),
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

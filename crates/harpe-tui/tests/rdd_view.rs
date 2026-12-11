@@ -162,6 +162,7 @@ fn session(id: &str, worktree: Option<&Path>, repo: Option<&Path>) -> SessionInf
         repo: repo.map(Path::to_path_buf),
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

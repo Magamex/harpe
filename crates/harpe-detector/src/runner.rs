@@ -311,6 +311,7 @@ pub fn print_report(report: &RunReport) {
         for transition in &report.transitions {
             let source = match transition.source {
                 SignalSource::Plugin => "plugin",
+                SignalSource::Declared => "declarado",
                 SignalSource::Heuristic => "heuristic",
             };
             println!(

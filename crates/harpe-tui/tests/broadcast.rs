@@ -30,6 +30,7 @@ fn info(id: &str, command: &str, alive: bool) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 

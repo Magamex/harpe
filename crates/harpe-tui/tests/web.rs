@@ -113,6 +113,7 @@ fn session(id: &str, state: &str) -> SessionInfo {
         repo: None,
         cwd: None,
         title: None,
+        declared: None,
     }
 }
 
@@ -369,6 +370,7 @@ fn view(id: &str, state_name: &str) -> state::Session {
         project: None,
         state: state_name.to_owned(),
         needs_decision: state_name == "WaitingPermission",
+        declared: None,
         delegated: false,
         resources: state::Resources {
             memory_bytes: 0,
