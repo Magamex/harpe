@@ -2554,15 +2554,26 @@ fn github_repo(
 /// AC-1: without the flag the answer is gated and `gh` never runs.
 #[test]
 fn github_is_gated_off_and_never_spawns_gh() {
-    support::clear_log();
-    let fixture = support::fixture("gated.json", &support::batch(&[]));
+    // One GitHub project and a stub that logs: the gate must stop it before
+    // any eligibility work, with no `gh` run at all.
+    let bucket = std::env::temp_dir().join(format!("harpe-gh-gated-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bucket);
+    let repo = bucket.join("repo");
+    support::repo_with_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let fixture = support::fixture(
+        "gated.json",
+        &support::batch(&[("p0", 1, "no", false, "", "SUCCESS")]),
+    );
+    let log = support::log_for("github-gated");
     let path = support::path_with_stub();
     let harness = Harness::start_env(
         "github-gated",
-        &[],
+        &["--project", &repo_arg],
         &[
             ("PATH", &path),
             ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
         ],
     );
     let (status, body) = harness.get("/api/github", Some("test-token"));
@@ -2572,9 +2583,10 @@ fn github_is_gated_off_and_never_spawns_gh() {
     assert_eq!(value["gated"], true);
     assert_eq!(value["projects"].as_array().map(Vec::len), Some(0));
     assert!(
-        support::invocations_at(&support::log_for("github-gated")).is_empty(),
+        support::invocations_at(&log).is_empty(),
         "el gate no invoca gh"
     );
+    let _ = std::fs::remove_dir_all(&bucket);
 }
 
 /// AC-2: `/api/github` needs the panel token and only reads.
@@ -2724,16 +2736,19 @@ fn github_keeps_ok_repos_when_the_batch_is_partial() {
     );
 }
 
-/// AC-7: a slow `gh` is cut at the budget and answered as `deadline`.
+/// AC-7: a slow `gh` is cut at the budget and answered as `deadline`, and the
+/// child is killed and reaped: the marker it writes after sleeping never lands.
 #[test]
 fn github_times_out_with_a_partial_answer() {
-    let (harness, _log) = github_repo(
+    let (harness, log) = github_repo(
         "github-slow",
         &[("uno", "https://github.com/o/a.git")],
         &support::batch(&[("p0", 1, "tarde", false, "", "SUCCESS")]),
         "0",
         "2600",
     );
+    let after = format!("{}.after", log.display());
+    assert!(!std::path::Path::new(&after).exists());
     let started = Instant::now();
     let (status, body) = harness.get("/api/github", Some("test-token"));
     let elapsed = started.elapsed();
@@ -2750,28 +2765,39 @@ fn github_times_out_with_a_partial_answer() {
             .any(|row| row["state"] == "deadline"),
         "{value}"
     );
+    assert!(
+        !std::path::Path::new(&after).exists(),
+        "el gh se mata y se reapea"
+    );
 }
 
 /// AC-8: a missing install or a missing session keeps its own word.
 #[test]
 fn github_reports_missing_gh_and_missing_session() {
-    support::clear_log();
+    // `git` is there (the project resolves its remote) but `gh` is not.
+    let bucket = std::env::temp_dir().join(format!("harpe-gh-nogh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bucket);
+    let repo = bucket.join("repo");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
     let no_gh = support::path_without_gh();
-    let fixture = support::fixture("missing.json", &support::batch(&[]));
     let harness = Harness::start_env(
         "github-nogh",
-        &["--allow-github"],
-        &[
-            ("PATH", &no_gh),
-            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
-        ],
+        &["--allow-github", "--project", &repo_arg],
+        &[("PATH", &no_gh)],
     );
-    let repo = std::env::temp_dir().join(format!("harpe-gh-nogh-{}", std::process::id()));
-    support::repo_with_remote(&repo, "https://github.com/o/a.git");
     let (status, body) = harness.get("/api/github", Some("test-token"));
     assert_eq!(status, 200);
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
-    let _ = value;
+    assert!(
+        value["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["state"] == "sin gh"),
+        "{value}"
+    );
+    let _ = std::fs::remove_dir_all(&bucket);
 
     let (harness, _log) = github_repo(
         "github-nosesion",

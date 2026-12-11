@@ -2287,6 +2287,9 @@ fn home_shows_the_pr_line_and_the_gated_note() {
         "PR #12 · checks ok · aprobado",
         "--expect-hidden",
         "#github-note",
+        // Without a project open there is no git line: no separator either.
+        "--expect-hidden",
+        "#projects-git-sep",
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);
@@ -2368,6 +2371,196 @@ fn home_github_errors_are_quiet_and_bounded() {
         "#projects-github.bad",
         "--expect-text",
         "sin permiso",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// Starts one sandbox for a GitHub line and checks the expected word once.
+fn github_text_check(
+    label: &str,
+    repo_arg: &str,
+    path: &str,
+    body: &str,
+    exit: &str,
+    want: &str,
+    bad: bool,
+) {
+    let fixture = support::fixture(&format!("home-{label}.json"), body);
+    let log = support::log_for(&format!("home-{label}"));
+    let sandbox = Sandbox::start_env(
+        &format!("github-{label}"),
+        false,
+        &["--allow-github", "--project", repo_arg],
+        &[
+            ("PATH", path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_EXIT", exit),
+        ],
+    );
+    let mut args = vec![
+        "--wait-text",
+        want,
+        "--expect-selector",
+        "#projects-github:not([hidden])",
+        "--expect-text",
+        want,
+    ];
+    if bad {
+        args.push("--expect-selector");
+        args.push("#projects-github.bad");
+    }
+    let output = sandbox.check(&args);
+    assert_ok(&output);
+}
+
+/// AC-13: the header texts are fixed: `sin PR`, `(borrador)`, and the words of
+/// a missing install, a missing session and a rate limit.
+#[test]
+fn home_github_texts_cover_the_states() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-texts");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let path = support::path_with_stub();
+
+    github_text_check(
+        "sin-pr",
+        &repo_arg,
+        &path,
+        &support::no_pr(&["p0"]),
+        "0",
+        "sin PR",
+        false,
+    );
+    github_text_check(
+        "borrador",
+        &repo_arg,
+        &path,
+        &support::batch(&[("p0", 12, "en curso", true, "APPROVED", "SUCCESS")]),
+        "0",
+        "PR #12 (borrador) · checks ok · aprobado",
+        false,
+    );
+    let no_gh = support::path_without_gh();
+    github_text_check(
+        "sin-gh",
+        &repo_arg,
+        &no_gh,
+        &support::batch(&[]),
+        "0",
+        "sin gh",
+        false,
+    );
+    github_text_check(
+        "sin-sesion",
+        &repo_arg,
+        &path,
+        &support::batch(&[]),
+        "4",
+        "sin sesión",
+        false,
+    );
+    github_text_check(
+        "rate",
+        &repo_arg,
+        &path,
+        &support::partial(&[], &[("p0", "RATE_LIMITED")]),
+        "1",
+        "rate",
+        true,
+    );
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-12: the header follows the active project at once (no poll), closes
+/// without a foreign PR, and only shows the separator when both lines exist.
+#[test]
+fn home_the_header_follows_the_active_project() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-active");
+    let a = bucket.join("a");
+    let b = bucket.join("b");
+    git_init(&a);
+    add_remote(&a, "https://github.com/o/a.git");
+    git_init(&b);
+    add_remote(&b, "https://github.com/o/b.git");
+    let a_arg = a.to_string_lossy().to_string();
+    let b_arg = b.to_string_lossy().to_string();
+    let fixture = support::fixture(
+        "home-active.json",
+        &support::batch(&[
+            ("p0", 11, "uno", false, "APPROVED", "SUCCESS"),
+            ("p1", 12, "dos", true, "CHANGES_REQUESTED", "FAILURE"),
+        ]),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-active");
+    let sandbox = Sandbox::start_env(
+        "github-active",
+        false,
+        &["--allow-github", "--project", &a_arg, "--project", &b_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    // Two projects with a PR each: with no active one the header stays quiet.
+    let output = sandbox.check(&[
+        "--wait-text",
+        "PR #11",
+        "--expect-hidden",
+        "#projects-github",
+        "--expect-hidden",
+        "#projects-git-sep",
+    ]);
+    assert_ok(&output);
+    // Clicking A paints A's PR and the separator at once: the poll is 15 s.
+    let output = sandbox.check(&[
+        "--wait-text",
+        "PR #12",
+        "--click",
+        "#tree li:nth-child(1) > button",
+        "--expect-selector",
+        "#projects-github[title=\"#11 uno\"]",
+        "--expect-visible",
+        "#projects-git-sep",
+    ]);
+    assert_ok(&output);
+    // Clicking B moves the line to B without waiting for the poll.
+    let output = sandbox.check(&[
+        "--wait-text",
+        "PR #12",
+        "--click",
+        "#tree li:nth-child(2) > button",
+        "--expect-selector",
+        "#projects-github[title=\"#12 dos\"]",
+    ]);
+    assert_ok(&output);
+    // Closing the active project leaves no foreign PR in the header.
+    let output = sandbox.check(&[
+        "--wait-text",
+        "PR #11",
+        "--click",
+        "#tree li:nth-child(1) > button",
+        "--click",
+        "#tree li:nth-child(1) > button",
+        "--expect-hidden",
+        "#projects-github",
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);

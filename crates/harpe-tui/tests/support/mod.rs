@@ -36,6 +36,13 @@ fn main() {
     if sleep > 0 {
         std::thread::sleep(std::time::Duration::from_millis(sleep));
     }
+    // A marker written after the sleep: a run that was killed at its deadline
+    // never leaves it, so a test can tell "reaped" from "leaked".
+    if let Ok(log) = std::env::var("HARPE_GH_LOG") {
+        if !log.is_empty() {
+            let _ = std::fs::write(format!("{log}.after"), b"late");
+        }
+    }
     let raw = std::env::var("HARPE_GH_FIXTURE").unwrap_or_default();
     let body = std::fs::read_to_string(&raw).unwrap_or(raw);
     if std::env::var("HARPE_GH_STDIN").is_ok() {
@@ -95,12 +102,22 @@ pub fn path_with_stub() -> String {
     format!("{}{separator}{current}", dir.display())
 }
 
-/// `PATH` without any `gh`: the first entry is the stub folder removed from a
-/// PATH that is only the empty temp dir, so `gh` cannot be found.
+/// `PATH` with `git` and without any `gh`: the machine's entries minus every
+/// folder that carries a `gh`, so the project still resolves its remote.
 pub fn path_without_gh() -> String {
-    let root = std::env::temp_dir().join("harpe-no-gh");
-    let _ = fs::create_dir_all(&root);
-    root.display().to_string()
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let gh = if cfg!(windows) { "gh.exe" } else { "gh" };
+    let current = std::env::var("PATH").unwrap_or_default();
+    let kept: Vec<&str> = current
+        .split(separator)
+        .filter(|entry| !entry.is_empty() && !Path::new(entry).join(gh).exists())
+        .collect();
+    let joined = kept.join(&separator.to_string());
+    assert!(
+        !joined.contains("harpe-gh-stub"),
+        "PATH sin gh sigue sin el stub: {joined}"
+    );
+    joined
 }
 
 /// Writes a fixture file and returns its path.
@@ -116,6 +133,7 @@ pub fn log_for(label: &str) -> PathBuf {
     let (dir, _) = stub();
     let path = dir.join(format!("{label}.log"));
     let _ = fs::write(&path, "");
+    let _ = fs::remove_file(format!("{}.after", path.display()));
     path
 }
 
@@ -162,6 +180,18 @@ pub fn batch(entries: &[(&str, u64, &str, bool, &str, &str)]) -> String {
                     }}}]}
                 }]}
             }),
+        );
+    }
+    serde_json::json!({"data": data}).to_string()
+}
+
+/// A batch answer with an empty PR list for each alias.
+pub fn no_pr(aliases: &[&str]) -> String {
+    let mut data = serde_json::Map::new();
+    for alias in aliases {
+        data.insert(
+            (*alias).to_owned(),
+            serde_json::json!({"pullRequests": {"nodes": []}}),
         );
     }
     serde_json::json!({"data": data}).to_string()

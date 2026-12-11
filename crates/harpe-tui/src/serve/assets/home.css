@@ -250,6 +250,10 @@ body {
   min-width: 0;
 }
 .github-head.bad { color: var(--bad); }
+.git-sep {
+  color: var(--muted);
+  margin: 0 0.35em;
+}
 #help-keys {
   display: grid;
   grid-template-columns: auto 1fr;

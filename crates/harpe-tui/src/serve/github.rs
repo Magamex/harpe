@@ -24,6 +24,11 @@ pub const REMOTE_TIMEOUT_MS: u64 = 300;
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 pub const MAX_CONTEXTS: usize = 20;
 pub const MAX_TITLE_CHARS: usize = 120;
+/// The whole request, eligibility included: the remote of every project is
+/// resolved under it and `gh` only gets what is left.
+const BUDGET: Duration = Duration::from_millis(BUDGET_MS);
+const PROCESS: Duration = Duration::from_millis(PROCESS_MS);
+const REMOTE_TIMEOUT: Duration = Duration::from_millis(REMOTE_TIMEOUT_MS);
 const POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -107,17 +112,19 @@ pub fn owner_repo(remote: &str) -> Option<(String, String)> {
         rest
     } else {
         // `https://github.com/owner/repo(.git)(/)`, `ssh://git@github.com/owner/repo`
-        let without_scheme = text
-            .strip_prefix("https://")
-            .or_else(|| text.strip_prefix("http://"))
-            .or_else(|| text.strip_prefix("ssh://"))?;
-        let (authority, path) = without_scheme.split_once('/')?;
-        let host = authority.rsplit('@').next().unwrap_or("");
-        if host != "github.com" && host != "www.github.com" {
+        let (scheme, without_scheme) = text.split_once("://")?;
+        if !matches!(scheme, "https" | "http" | "ssh") {
             return None;
         }
-        // A userinfo (`user@host`) is not accepted on https.
-        if authority.contains('@') && !authority.ends_with("@github.com") {
+        let (authority, path) = without_scheme.split_once('/')?;
+        let host = match authority.split_once('@') {
+            None => authority,
+            // Only the `git` user of ssh is a remote; `user@host` on https is
+            // userinfo, not a host, and is not accepted.
+            Some((user, host)) if scheme == "ssh" && user == "git" => host,
+            Some(_) => return None,
+        };
+        if host != "github.com" && host != "www.github.com" {
             return None;
         }
         path
@@ -294,8 +301,29 @@ pub enum Slot {
 /// does not exist comes back as data plus a per-alias error).
 pub fn parse_batch(text: &str, aliases: &[String]) -> Option<HashMap<String, Slot>> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let data = value.get("data")?.as_object()?;
     let errors = value.get("errors").and_then(|list| list.as_array());
+    // A top-level error has no `path`: GitHub answers `data: null` when it
+    // refuses the whole query by rate or by permission. It speaks for every
+    // alias; an unknown type stays generic and the body is unusable.
+    if let Some(global) =
+        errors.and_then(|list| list.iter().find(|error| error.get("path").is_none()))
+    {
+        let state = classify_error(
+            global
+                .get("type")
+                .and_then(|kind| kind.as_str())
+                .unwrap_or(""),
+        );
+        if state != "error" {
+            return Some(
+                aliases
+                    .iter()
+                    .map(|alias| (alias.clone(), Slot::Failed(state)))
+                    .collect(),
+            );
+        }
+    }
+    let data = value.get("data")?.as_object()?;
     let mut slots = HashMap::new();
     for alias in aliases {
         let failure = errors.and_then(|list| {
@@ -352,9 +380,17 @@ pub fn classify(code: Option<i32>, out_of_time: bool, readable: bool) -> &'stati
     }
 }
 
-/// `git -C <root> config --get remote.origin.url`, with its own short timeout.
-pub fn remote_of(root: &Path) -> Option<String> {
-    let mut child = Command::new("git")
+/// One `git config` answer: a URL, nothing, or the budget ran out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Remote {
+    Url(String),
+    None,
+    Timeout,
+}
+
+/// `git -C <root> config --get remote.origin.url`, bounded by `budget`.
+pub fn remote_of(root: &Path, budget: Duration) -> Remote {
+    let mut child = match Command::new("git")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["-C"])
         .arg(root)
@@ -363,30 +399,40 @@ pub fn remote_of(root: &Path) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    let deadline = Instant::now() + Duration::from_millis(REMOTE_TIMEOUT_MS);
+    {
+        Ok(child) => child,
+        Err(_) => return Remote::None,
+    };
+    let deadline = Instant::now() + budget;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    return None;
+                    return Remote::None;
                 }
                 let mut output = String::new();
-                child.stdout.take()?.read_to_string(&mut output).ok()?;
+                let Some(mut pipe) = child.stdout.take() else {
+                    return Remote::None;
+                };
+                pipe.read_to_string(&mut output).ok();
                 let text = output.trim();
-                return (!text.is_empty()).then(|| text.to_owned());
+                return if text.is_empty() {
+                    Remote::None
+                } else {
+                    Remote::Url(text.to_owned())
+                };
             }
             Ok(None) => {}
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Remote::None;
             }
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return None;
+            return Remote::Timeout;
         }
         std::thread::sleep(POLL);
     }
@@ -409,6 +455,10 @@ pub fn run_gh(query: &str, budget: Duration) -> GhRun {
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_PAGER", "")
         .env("NO_COLOR", "1")
+        // One host only: an Enterprise environment must not divert the query,
+        // and GH_REPO would override the owner/name of the aliases.
+        .env("GH_HOST", "github.com")
+        .env_remove("GH_REPO")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -488,13 +538,18 @@ pub struct Target {
 }
 
 /// Resolves the eligibility of every project: `sin repo`, `sin remoto` or a
-/// target for the batch. Nothing here touches the network.
+/// target for the batch. Nothing here touches the network, and the shared
+/// `deadline` bounds the `git` runs: a project that cannot be resolved in time
+/// is `deadline`, never a longer request.
 pub fn targets(
     projects: &[Project],
-    resolver: &dyn Fn(&Path) -> Option<String>,
-) -> (Vec<Row>, Vec<Target>) {
+    resolver: &dyn Fn(&Path, Duration) -> Remote,
+    deadline: Instant,
+    clock: &dyn Fn() -> Instant,
+) -> (Vec<Row>, Vec<Target>, bool) {
     let mut rows = Vec::new();
     let mut targets = Vec::new();
+    let mut stalled = false;
     for project in projects.iter().take(MAX_PROJECTS) {
         if projects::git_root(project).is_none() {
             rows.push(Row {
@@ -504,44 +559,96 @@ pub fn targets(
             });
             continue;
         }
-        let remote = resolver(&project.root);
-        let parsed = remote.as_deref().and_then(owner_repo);
-        match parsed {
-            Some((owner, repo)) => targets.push(Target {
+        let left = deadline.saturating_duration_since(clock());
+        if left.is_zero() {
+            stalled = true;
+            rows.push(Row {
                 id: project.id.clone(),
-                owner,
-                repo,
-            }),
-            None => rows.push(Row {
+                state: "deadline",
+                pull: None,
+            });
+            continue;
+        }
+        match resolver(&project.root, left.min(REMOTE_TIMEOUT)) {
+            Remote::Url(remote) => match owner_repo(&remote) {
+                Some((owner, repo)) => targets.push(Target {
+                    id: project.id.clone(),
+                    owner,
+                    repo,
+                }),
+                None => rows.push(Row {
+                    id: project.id.clone(),
+                    state: "sin remoto",
+                    pull: None,
+                }),
+            },
+            Remote::None => rows.push(Row {
                 id: project.id.clone(),
                 state: "sin remoto",
                 pull: None,
             }),
+            Remote::Timeout => {
+                stalled = true;
+                rows.push(Row {
+                    id: project.id.clone(),
+                    state: "deadline",
+                    pull: None,
+                });
+            }
         }
     }
-    (rows, targets)
+    (rows, targets, stalled)
 }
 
-/// The whole report. `runner` gets the query and the process budget; the cache
-/// and the HTTP layer live outside.
+/// The whole report against one shared budget. `runner` gets the query and the
+/// time left; the cache and the HTTP layer live outside.
 pub fn report(
     projects: &[Project],
     gated: bool,
-    resolver: &dyn Fn(&Path) -> Option<String>,
+    resolver: &dyn Fn(&Path, Duration) -> Remote,
     runner: &dyn Fn(&str, Duration) -> GhRun,
+) -> Report {
+    let started = Instant::now();
+    report_at(
+        projects,
+        gated,
+        resolver,
+        runner,
+        started + BUDGET,
+        &Instant::now,
+    )
+}
+
+/// `report` with an injected deadline and clock: how the tests see the budget.
+pub fn report_at(
+    projects: &[Project],
+    gated: bool,
+    resolver: &dyn Fn(&Path, Duration) -> Remote,
+    runner: &dyn Fn(&str, Duration) -> GhRun,
+    deadline: Instant,
+    clock: &dyn Fn() -> Instant,
 ) -> Report {
     if gated {
         return empty(true);
     }
     let truncated = projects.len() > MAX_PROJECTS;
-    let (mut rows, targets) = targets(projects, resolver);
-    if targets.is_empty() {
+    let (mut rows, targets, stalled) = targets(projects, resolver, deadline, clock);
+    let left = deadline.saturating_duration_since(clock());
+    if targets.is_empty() || left.is_zero() {
+        for target in &targets {
+            rows.push(Row {
+                id: target.id.clone(),
+                state: "deadline",
+                pull: None,
+            });
+        }
         return Report {
             schema: SCHEMA,
             generated_at: now_secs(),
             gated: false,
             truncated,
-            partial: false,
+            // A project the budget could not resolve is presumed eligible.
+            partial: stalled || !targets.is_empty(),
             projects: rows,
         };
     }
@@ -552,7 +659,7 @@ pub fn report(
     let aliases: Vec<String> = (0..targets.len())
         .map(|index| format!("p{index}"))
         .collect();
-    let run = runner(&query_for(&entries), Duration::from_millis(PROCESS_MS));
+    let run = runner(&query_for(&entries), left.min(PROCESS));
     let out_of_time = run.deadline;
     let code = run.code;
     let state = classify(code, out_of_time, !run.stdout.is_empty());
@@ -607,9 +714,10 @@ pub fn report(
             }
         }
     }
-    let partial = rows
-        .iter()
-        .any(|row| targets.iter().any(|target| target.id == row.id) && row.state != "ok");
+    let partial = stalled
+        || rows
+            .iter()
+            .any(|row| targets.iter().any(|target| target.id == row.id) && row.state != "ok");
     Report {
         schema: SCHEMA,
         generated_at: now_secs(),
@@ -677,6 +785,9 @@ mod tests {
             ("https://www.github.com/o/r", Some(("o", "r"))),
             ("https://gitlab.com/o/r.git", None),
             ("https://user@bitbucket.org/o/r", None),
+            // Userinfo on https is not a host: only the ssh `git` user passes.
+            ("https://user@github.com/o/r", None),
+            ("ssh://user@github.com/o/r", None),
             ("https://github.com/o/\"r\"", None),
             ("https://github.com/o/r/extra", None),
             ("git@github.com:o/r s.git", None),
@@ -813,12 +924,15 @@ mod tests {
             project("a", "C:/no-existe-a"),
             project("b", "C:/no-existe-b"),
         ];
-        let resolver = |_root: &Path| Some("https://github.com/o/r".to_owned());
-        let (rows, targets) = targets(&projects, &resolver);
+        let resolver =
+            |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
+        let (rows, targets, stalled) =
+            targets(&projects, &resolver, Instant::now() + BUDGET, &Instant::now);
         // Neither root has a `.git`, so both are `sin repo` and no alias is used.
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.state == "sin repo"));
         assert!(targets.is_empty());
+        assert!(!stalled);
     }
 
     #[test]
@@ -826,7 +940,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("harpe-gh-{}", std::process::id()));
         std::fs::create_dir_all(root.join(".git")).expect("git dir");
         let projects = vec![project("a", root.to_str().expect("path"))];
-        let resolver = |_root: &Path| Some("https://github.com/o/r".to_owned());
+        let resolver =
+            |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
         let runner = |_query: &str, _budget: Duration| GhRun {
             code: None,
             stdout: String::new(),
@@ -836,6 +951,107 @@ mod tests {
         assert!(report.partial);
         assert_eq!(report.projects[0].state, "deadline");
         assert!(report.projects[0].pull.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn eligibility_respects_the_shared_deadline() {
+        let root = std::env::temp_dir().join(format!("harpe-gh-budget-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).expect("git dir");
+        let projects = vec![
+            project("a", root.to_str().expect("path")),
+            project("b", root.to_str().expect("path")),
+        ];
+        let resolver =
+            |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
+        let started = Instant::now();
+        // The clock is already past the budget: no remote is resolved and `gh`
+        // never runs, so the rows are `deadline` and the answer is partial.
+        let clock = move || started + BUDGET + Duration::from_millis(1);
+        let runner = |_query: &str, _budget: Duration| panic!("no debe correr gh");
+        let report = report_at(
+            &projects,
+            false,
+            &resolver,
+            &runner,
+            started + BUDGET,
+            &clock,
+        );
+        assert!(report.partial);
+        assert!(report.projects.iter().all(|row| row.state == "deadline"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn runner_gets_only_the_remaining_budget() {
+        let root = std::env::temp_dir().join(format!("harpe-gh-left-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).expect("git dir");
+        let projects = vec![project("a", root.to_str().expect("path"))];
+        let resolver =
+            |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
+        let started = Instant::now();
+        let clock = move || started + Duration::from_millis(2_200);
+        let seen = std::cell::Cell::new(Duration::ZERO);
+        let runner = |_query: &str, budget: Duration| {
+            seen.set(budget);
+            GhRun {
+                code: Some(0),
+                stdout: r#"{"data":{"p0":{"pullRequests":{"nodes":[{"number":1}]}}}}"#.to_owned(),
+                deadline: false,
+            }
+        };
+        let report = report_at(
+            &projects,
+            false,
+            &resolver,
+            &runner,
+            started + BUDGET,
+            &clock,
+        );
+        assert!(seen.get() <= Duration::from_millis(300), "{:?}", seen.get());
+        assert_eq!(report.projects[0].state, "ok");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn top_level_errors_are_rate_and_permission() {
+        let aliases: Vec<String> = (0..2).map(|index| format!("p{index}")).collect();
+        for (kind, state) in [
+            ("RATE_LIMITED", "rate"),
+            ("RATE_LIMIT", "rate"),
+            ("UNAUTHORIZED", "sin permiso"),
+            ("INSUFFICIENT_SCOPES", "sin permiso"),
+        ] {
+            let text = format!(r#"{{"data":null,"errors":[{{"type":"{kind}","message":"no"}}]}}"#);
+            let slots = parse_batch(&text, &aliases).expect("batch");
+            assert!(
+                matches!(slots.get("p0"), Some(Slot::Failed(got)) if *got == state),
+                "{kind}: {text}"
+            );
+            assert!(
+                matches!(slots.get("p1"), Some(Slot::Failed(got)) if *got == state),
+                "{kind}: {text}"
+            );
+        }
+        // An unknown top-level error with no data stays generic.
+        assert!(parse_batch(r#"{"data":null,"errors":[{"type":"RARO"}]}"#, &aliases).is_none());
+    }
+
+    #[test]
+    fn a_global_rate_error_leaves_every_row_partial() {
+        let root = std::env::temp_dir().join(format!("harpe-gh-rate-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).expect("git dir");
+        let projects = vec![project("a", root.to_str().expect("path"))];
+        let resolver =
+            |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
+        let runner = |_query: &str, _budget: Duration| GhRun {
+            code: Some(1),
+            stdout: r#"{"data":null,"errors":[{"type":"RATE_LIMITED"}]}"#.to_owned(),
+            deadline: false,
+        };
+        let report = report(&projects, false, &resolver, &runner);
+        assert!(report.partial);
+        assert_eq!(report.projects[0].state, "rate");
         let _ = std::fs::remove_dir_all(&root);
     }
 

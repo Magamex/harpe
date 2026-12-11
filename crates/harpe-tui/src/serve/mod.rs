@@ -578,7 +578,8 @@ async fn api_github(State(app): State<Arc<App>>, request: Request) -> Response {
     .await;
     match report {
         Ok(report) => json(StatusCode::OK, &report),
-        // A panicking worker is one `partial` answer with no rows, never a 500.
+        // A panicking worker answers with an empty, non-partial report: never a
+        // 500, and never a `partial` flag for a batch that didn't run.
         Err(_) => json(StatusCode::OK, &github::empty(false)),
     }
 }

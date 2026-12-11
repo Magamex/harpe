@@ -67,6 +67,7 @@ const helpClose = document.getElementById("help-close");
 const toggleRight = document.getElementById("toggle-right");
 const projectsGit = document.getElementById("projects-git");
 const projectsGithub = document.getElementById("projects-github");
+const projectsGitSep = document.getElementById("projects-git-sep");
 const githubNote = document.getElementById("github-note");
 const gitNote = document.getElementById("git-note");
 
@@ -464,6 +465,13 @@ function applyGit() {
   const head = formatGit(active);
   projectsGit.textContent = head;
   projectsGit.hidden = !head;
+  syncHeadSeparator();
+}
+
+/// The separator belongs to both header lines: one alone reads better without
+/// it, so it only shows while git and GitHub both have something to say.
+function syncHeadSeparator() {
+  projectsGitSep.hidden = projectsGit.hidden || projectsGithub.hidden;
 }
 
 /// GitHub: one line for the active project, a quiet note for the rest.
@@ -533,6 +541,7 @@ function applyGithub() {
   projectsGithub.classList.toggle("bad", Boolean(bad));
   githubNote.hidden = !githubGated;
   githubNote.textContent = githubGated ? "github: off" : "";
+  syncHeadSeparator();
 }
 
 async function loadGithub(refresh) {
@@ -825,6 +834,7 @@ async function loadProjects() {
         saveStore();
         renderNewShells();
         applyGit();
+        applyGithub();
         if (open && !sub.childElementCount) await loadDir(project, "", sub);
       });
       item.appendChild(button);
