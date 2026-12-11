@@ -5,10 +5,11 @@
 // Casos:
 //   (a) dos bloqueos dentro del cooldown: el segundo espera y suena después.
 //   (b) apagar los avisos antes del flush: no suena.
+//   (b2) apagar y volver a prender: la cola quedó vacía por el toggle real.
 //   (c) una fila acusada antes del flush: no suena.
 //   (d) una fila que sale y vuelve: vuelve a avisar.
 //
-// Sale 0 si pasan los cuatro casos; 1 si alguno falla.
+// Sale 0 si pasan los cinco casos; 1 si alguno falla.
 
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -105,6 +106,21 @@ function harness(start = 1_000) {
   check("b-sin-aviso", h.notifs.length === 1, `${h.notifs.length} aviso(s)`);
 }
 
+// (b2) El caso que delata un `clearPending` vacío: encolar con el switch
+// encendido, apagarlo (el toggle real de la página, `home.js:1444`), volver a
+// prenderlo y pasar el cooldown con la fila todavía en la bandeja. Si la cola
+// no se hubiera vaciado, el flush de los 12 s sonaría.
+{
+  const h = harness();
+  h.update([row("s1")], 1_000);
+  h.update([row("s1"), row("s2")], 4_000);
+  h.setEnabled(false);
+  h.clearPending();
+  h.setEnabled(true);
+  h.update([row("s1"), row("s2")], 12_000);
+  check("b2-cola-vacia", h.notifs.length === 1, `${h.notifs.length} aviso(s)`);
+}
+
 // (c) Una fila acusada antes del flush: no suena.
 {
   const h = harness();
@@ -127,5 +143,5 @@ if (failures > 0) {
   console.log(`AVISOS FALLÓ: ${failures} caso(s)`);
   process.exit(1);
 }
-console.log("AVISOS OK: 4 casos");
+console.log("AVISOS OK: 5 casos");
 process.exit(0);

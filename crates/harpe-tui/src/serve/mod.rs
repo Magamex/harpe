@@ -1600,10 +1600,15 @@ mod tests {
             css.contains("content: \"\u{25be} \""),
             "la flecha abierta del árbol"
         );
+        assert!(
+            include_str!("assets/avisos.js").contains("bandeja \u{00b7} "),
+            "el punto medio de la bandeja"
+        );
         for (name, text) in [
             ("home.css", css),
             ("home.js", include_str!("assets/home.js")),
             ("home.html", include_str!("assets/home.html")),
+            ("avisos.js", include_str!("assets/avisos.js")),
         ] {
             assert!(
                 !text.contains('\u{fffd}'),
