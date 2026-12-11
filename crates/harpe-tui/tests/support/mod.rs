@@ -58,6 +58,19 @@ fn main() {
 }
 "#;
 
+/// A `git` that forwards to the real one. It is compiled with `rustc` and put
+/// first in `PATH` by `path_without_gh`, so hiding `gh` never hides `git`
+/// (on Ubuntu both live in `/usr/bin` and a folder filter would drop it).
+const GIT_SHIM: &str = r#"
+fn main() {
+    let status = std::process::Command::new(REAL)
+        .args(std::env::args_os().skip(1))
+        .status()
+        .expect("git real");
+    std::process::exit(status.code().unwrap_or(1));
+}
+"#;
+
 fn base() -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -102,8 +115,10 @@ pub fn path_with_stub() -> String {
     format!("{}{separator}{current}", dir.display())
 }
 
-/// `PATH` with `git` and without any `gh`: the machine's entries minus every
-/// folder that carries a `gh`, so the project still resolves its remote.
+/// `PATH` with `git` and without any `gh`: a forwarding `git` first, then the
+/// machine's entries minus every folder that carries a `gh`. Works on Windows
+/// and Unix: the shim is a native executable compiled for the host, and the
+/// only platform detail is the `;` / `:` separator.
 pub fn path_without_gh() -> String {
     let separator = if cfg!(windows) { ';' } else { ':' };
     let gh = if cfg!(windows) { "gh.exe" } else { "gh" };
@@ -112,12 +127,50 @@ pub fn path_without_gh() -> String {
         .split(separator)
         .filter(|entry| !entry.is_empty() && !Path::new(entry).join(gh).exists())
         .collect();
-    let joined = kept.join(&separator.to_string());
-    assert!(
-        !joined.contains("harpe-gh-stub"),
-        "PATH sin gh sigue sin el stub: {joined}"
-    );
-    joined
+    let shim = git_shim().display().to_string();
+    let mut parts = vec![shim.as_str()];
+    parts.extend(kept);
+    parts.join(&separator.to_string())
+}
+
+/// The real `git`, resolved once from the machine's `PATH`.
+fn real_git() -> PathBuf {
+    let name = if cfg!(windows) { "git.exe" } else { "git" };
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    panic!("git no está en PATH");
+}
+
+/// Folder with the compiled `git` shim, built once per test binary.
+fn git_shim() -> &'static PathBuf {
+    static SHIM: OnceLock<PathBuf> = OnceLock::new();
+    SHIM.get_or_init(|| {
+        let root = base().join("git-shim");
+        fs::create_dir_all(&root).expect("shim dir");
+        let real = real_git();
+        let source = root.join("git_shim.rs");
+        fs::write(&source, format!("const REAL: &str = {real:?};\n{GIT_SHIM}"))
+            .expect("shim source");
+        let exe = root.join(if cfg!(windows) { "git.exe" } else { "git" });
+        let output = Command::new("rustc")
+            .arg("--edition=2021")
+            .arg("-O")
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("rustc");
+        assert!(
+            output.status.success(),
+            "no se pudo compilar el shim de git: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        root
+    })
 }
 
 /// Writes a fixture file and returns its path.

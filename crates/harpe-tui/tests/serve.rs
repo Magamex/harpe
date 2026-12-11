@@ -2589,6 +2589,25 @@ fn github_is_gated_off_and_never_spawns_gh() {
     let _ = std::fs::remove_dir_all(&bucket);
 }
 
+/// AC-12: the GitHub line and its separator ship hidden, so the first paint
+/// never flashes a lone `·` before the data arrives.
+#[test]
+fn the_home_ships_the_github_line_hidden() {
+    let harness = Harness::start("home-github-hidden");
+    let (status, _, body) =
+        harness.request("GET", "/home", &[("Authorization", "Bearer test-token")]);
+    assert_eq!(status, 200);
+    let html = String::from_utf8_lossy(&body);
+    assert!(
+        html.contains(r#"id="projects-github" class="github-head" hidden"#),
+        "la línea de GitHub arranca oculta"
+    );
+    assert!(
+        html.contains(r#"id="projects-git-sep" class="git-sep" hidden"#),
+        "el separador arranca oculto"
+    );
+}
+
 /// AC-2: `/api/github` needs the panel token and only reads.
 #[test]
 fn github_needs_the_token_and_only_reads() {
