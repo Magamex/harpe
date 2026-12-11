@@ -66,6 +66,8 @@ const helpKeys = document.getElementById("help-keys");
 const helpClose = document.getElementById("help-close");
 const toggleRight = document.getElementById("toggle-right");
 const projectsGit = document.getElementById("projects-git");
+const projectsGithub = document.getElementById("projects-github");
+const githubNote = document.getElementById("github-note");
 const gitNote = document.getElementById("git-note");
 
 let store = loadStore();
@@ -464,6 +466,86 @@ function applyGit() {
   projectsGit.hidden = !head;
 }
 
+/// GitHub: one line for the active project, a quiet note for the rest.
+let githubRows = [];
+let githubGated = false;
+
+function githubTarget() {
+  const active = projects.find((project) => project.id === store.project);
+  if (active) return active;
+  if (projects.length === 1) return projects[0];
+  // No explicit selection: the only project that has a line to show.
+  const shown = projects.filter((project) =>
+    formatGithub(githubRows.find((row) => row.id === project.id)),
+  );
+  return shown.length === 1 ? shown[0] : null;
+}
+
+function formatGithub(row) {
+  if (!row) return "";
+  if (row.state === "sin repo" || row.state === "sin remoto") return "";
+  if (row.state === "deadline" || row.state === "error") return "sin dato";
+  if (row.state !== "ok") return row.state;
+  const pull = row.pull;
+  if (!pull) return "sin PR";
+  const checks = pull.checks || { state: "none" };
+  const states = {
+    ok: "ok",
+    fail: "fallan",
+    pending: "pendientes",
+    skip: "salteados",
+    none: "sin checks",
+  };
+  const draft = pull.draft ? " (borrador)" : "";
+  return `PR #${pull.number}${draft} · checks ${states[checks.state] || checks.state} · ${pull.review}`;
+}
+
+function githubTitle(row) {
+  if (!row || !row.pull || !row.pull.title) return "";
+  return `#${row.pull.number} ${row.pull.title}`;
+}
+
+function applyGithub() {
+  treeEl.querySelectorAll("button[data-project]").forEach((button) => {
+    const row = githubRows.find((entry) => entry.id === button.dataset.project);
+    let span = button.querySelector(".github");
+    const text = githubGated ? "" : formatGithub(row);
+    if (!text) {
+      if (span) span.textContent = "";
+      return;
+    }
+    if (!span) {
+      span = el("span", undefined, "github");
+      button.appendChild(span);
+    }
+    span.textContent = text;
+    span.title = githubTitle(row);
+    span.classList.toggle("bad", Boolean(row) && (row.state === "rate" || row.state === "sin permiso"));
+    span.hidden = false;
+  });
+  const target = githubTarget();
+  const row = target ? githubRows.find((entry) => entry.id === target.id) : null;
+  const text = githubGated ? "" : formatGithub(row);
+  projectsGithub.textContent = text;
+  projectsGithub.hidden = !text;
+  projectsGithub.title = githubTitle(row);
+  const bad = row && (row.state === "rate" || row.state === "sin permiso");
+  projectsGithub.classList.toggle("bad", Boolean(bad));
+  githubNote.hidden = !githubGated;
+  githubNote.textContent = githubGated ? "github: off" : "";
+}
+
+async function loadGithub(refresh) {
+  try {
+    const data = await getJSON(refresh ? "/api/github?refresh=1" : "/api/github");
+    githubRows = data.projects || [];
+    githubGated = data.gated === true;
+    applyGithub();
+  } catch (_) {
+    // Keep the last known line: a failed poll is not "no PR".
+  }
+}
+
 async function loadGit() {
   try {
     const data = await getJSON("/api/git");
@@ -496,7 +578,7 @@ async function refreshAll() {
     .map((value) => String(value).padStart(2, "0"))
     .join(":");
   setStatus(`actualizado ${stamp}`);
-  await Promise.all([loadState(), loadEvidence(), loadGit()]);
+  await Promise.all([loadState(), loadEvidence(), loadGit(), loadGithub(true)]);
 }
 
 /// The help overlay is painted from `boot.shortcuts`: what it says is what the
@@ -1551,6 +1633,7 @@ async function poll() {
   tick += 1;
   if (tick % 2 === 0) await loadEvidence();
   if (tick % 3 === 0) await loadGit();
+  if (tick % 3 === 0) await loadGithub();
 }
 
 function bind() {
@@ -1658,6 +1741,7 @@ async function init() {
   bind();
   await Promise.all([loadProjects(), loadBots(), loadEvidence()]);
   await loadGit();
+  await loadGithub();
   await loadState();
   // Once, at load: the poll never asks for receipts.
   await loadReceipts();

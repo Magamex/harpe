@@ -426,6 +426,7 @@ mod tests {
             allow_resize: resize,
             allow_write: write,
             allow_start: start,
+            allow_github: false,
             panel_tokens: Vec::new(),
             projects: Vec::new(),
         }

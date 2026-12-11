@@ -122,6 +122,9 @@ enum Command {
         /// Allow `/config` and `/home` to start and close sessions and bots; off by default.
         #[arg(long)]
         allow_start: bool,
+        /// Allow `/api/github` to read the open pull request and its checks; off by default.
+        #[arg(long)]
+        allow_github: bool,
         /// <id|id8|label>=<token>, repeatable; resolved on each attach.
         #[arg(long = "panel-token")]
         panel_tokens: Vec<String>,
@@ -1169,6 +1172,7 @@ async fn cli_main() -> Result<()> {
             allow_resize,
             allow_write,
             allow_start,
+            allow_github,
             panel_tokens,
             project,
         } => {
@@ -1182,6 +1186,7 @@ async fn cli_main() -> Result<()> {
                 allow_resize,
                 allow_write,
                 allow_start,
+                allow_github,
                 panel_tokens,
                 projects: project,
             })

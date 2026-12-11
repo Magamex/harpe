@@ -1,0 +1,205 @@
+//! Shared test support: a `gh` stub compiled with `rustc` and put first in
+//! `PATH` for one `serve` child, so `/api/github` runs a real process without
+//! touching the machine's GitHub session.
+//!
+//! The stub reads `HARPE_GH_FIXTURE` (JSON to print), appends one line per run
+//! to `HARPE_GH_LOG`, exits with `HARPE_GH_EXIT` (default 0) and sleeps
+//! `HARPE_GH_SLEEP_MS` before answering.
+
+#![allow(dead_code)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const STUB: &str = r#"
+use std::io::{Read, Write};
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let line = args.join(" ");
+    if let Ok(log) = std::env::var("HARPE_GH_LOG") {
+        if !log.is_empty() {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+                .expect("log");
+            writeln!(file, "{}", line).expect("write");
+        }
+    }
+    let sleep = std::env::var("HARPE_GH_SLEEP_MS")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(0);
+    if sleep > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(sleep));
+    }
+    let raw = std::env::var("HARPE_GH_FIXTURE").unwrap_or_default();
+    let body = std::fs::read_to_string(&raw).unwrap_or(raw);
+    if std::env::var("HARPE_GH_STDIN").is_ok() {
+        let mut sink = String::new();
+        let _ = std::io::stdin().read_to_string(&mut sink);
+    }
+    print!("{}", body);
+    let code = std::env::var("HARPE_GH_EXIT")
+        .ok()
+        .and_then(|text| text.parse::<i32>().ok())
+        .unwrap_or(0);
+    std::process::exit(code);
+}
+"#;
+
+fn base() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    std::env::temp_dir().join(format!("harpe-gh-stub-{}-{nanos}", std::process::id()))
+}
+
+/// Compiles the stub once per test binary and returns the folder to prepend to
+/// `PATH` plus its log file.
+pub fn stub() -> &'static (PathBuf, PathBuf) {
+    static STUB_DIR: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    STUB_DIR.get_or_init(|| {
+        let root = base();
+        fs::create_dir_all(&root).expect("stub dir");
+        let source = root.join("gh_stub.rs");
+        fs::write(&source, STUB).expect("stub source");
+        let exe = root.join(if cfg!(windows) { "gh.exe" } else { "gh" });
+        let output = Command::new("rustc")
+            .arg("--edition=2021")
+            .arg("-O")
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("rustc");
+        assert!(
+            output.status.success(),
+            "no se pudo compilar el stub de gh: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let log = root.join("gh.log");
+        (root, log)
+    })
+}
+
+/// `PATH` with the stub folder first, keeping the machine's entries.
+pub fn path_with_stub() -> String {
+    let (dir, _) = stub();
+    let current = std::env::var("PATH").unwrap_or_default();
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    format!("{}{separator}{current}", dir.display())
+}
+
+/// `PATH` without any `gh`: the first entry is the stub folder removed from a
+/// PATH that is only the empty temp dir, so `gh` cannot be found.
+pub fn path_without_gh() -> String {
+    let root = std::env::temp_dir().join("harpe-no-gh");
+    let _ = fs::create_dir_all(&root);
+    root.display().to_string()
+}
+
+/// Writes a fixture file and returns its path.
+pub fn fixture(name: &str, body: &str) -> PathBuf {
+    let (dir, _) = stub();
+    let path = dir.join(name);
+    fs::write(&path, body).expect("fixture");
+    path
+}
+
+/// A log file for one test: cleared when created, so tests never mix.
+pub fn log_for(label: &str) -> PathBuf {
+    let (dir, _) = stub();
+    let path = dir.join(format!("{label}.log"));
+    let _ = fs::write(&path, "");
+    path
+}
+
+/// How many times the stub ran: the query spans several lines, so counting
+/// lines would overcount.
+pub fn calls(path: &Path) -> usize {
+    invocations_at(path)
+        .iter()
+        .filter(|line| line.starts_with("gh api"))
+        .count()
+}
+
+/// Lines the stub logged to one test log.
+pub fn invocations_at(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn clear_log() {
+    let (_, log) = stub();
+    let _ = fs::write(log, "");
+}
+
+/// A GitHub GraphQL answer for the given aliases, one PR each.
+pub fn batch(entries: &[(&str, u64, &str, bool, &str, &str)]) -> String {
+    let mut data = serde_json::Map::new();
+    for (alias, number, title, draft, review, conclusion) in entries {
+        data.insert(
+            (*alias).to_owned(),
+            serde_json::json!({
+                "pullRequests": {"nodes": [{
+                    "number": number,
+                    "title": title,
+                    "isDraft": draft,
+                    "reviewDecision": review,
+                    "commits": {"nodes": [{"commit": {"statusCheckRollup": {
+                        "state": if *conclusion == "SUCCESS" { "SUCCESS" } else { "FAILURE" },
+                        "contexts": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": conclusion}
+                        ]}
+                    }}}]}
+                }]}
+            }),
+        );
+    }
+    serde_json::json!({"data": data}).to_string()
+}
+
+/// A batch where some aliases fail with GraphQL errors.
+pub fn partial(entries: &[(&str, u64)], errors: &[(&str, &str)]) -> String {
+    let mut data = serde_json::Map::new();
+    for (alias, number) in entries {
+        data.insert(
+            (*alias).to_owned(),
+            serde_json::json!({
+                "pullRequests": {"nodes": [{
+                    "number": number, "title": "t", "isDraft": false, "reviewDecision": null,
+                    "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
+                }]}
+            }),
+        );
+    }
+    let errors: Vec<serde_json::Value> = errors
+        .iter()
+        .map(|(alias, kind)| serde_json::json!({"type": kind, "path": [alias], "message": "no"}))
+        .collect();
+    serde_json::json!({"data": data, "errors": errors}).to_string()
+}
+
+/// Makes a project root that looks like a git repo with a GitHub remote.
+pub fn repo_with_remote(root: &Path, remote: &str) {
+    fs::create_dir_all(root.join(".git")).expect("git dir");
+    let output = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .output();
+    let _ = output;
+    let output = Command::new("git")
+        .args(["remote", "add", "origin", remote])
+        .current_dir(root)
+        .output()
+        .expect("git remote");
+    assert!(output.status.success(), "remote add");
+}

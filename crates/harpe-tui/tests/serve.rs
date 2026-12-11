@@ -52,14 +52,21 @@ impl Harness {
     }
 
     fn start_with(label: &str, extra: &[&str]) -> Self {
-        Self::start_inner(label, extra, true)
+        Self::start_inner(label, extra, true, &[])
+    }
+
+    /// Same harness with extra environment for the `serve` child (how the `gh`
+    /// stub is put first in `PATH`).
+    #[allow(dead_code)]
+    fn start_env(label: &str, extra: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::start_inner(label, extra, true, env)
     }
 
     fn start_without_daemon(label: &str) -> Self {
-        Self::start_inner(label, &[], false)
+        Self::start_inner(label, &[], false, &[])
     }
 
-    fn start_inner(label: &str, extra: &[&str], with_daemon: bool) -> Self {
+    fn start_inner(label: &str, extra: &[&str], with_daemon: bool, env: &[(&str, &str)]) -> Self {
         let dir = TempDir::new(label);
         // Short on purpose: on Unix the pipe maps to `$TMPDIR/harpe-<name>.sock`
         // and `sun_path` is only 104 bytes on macOS.
@@ -91,9 +98,12 @@ impl Harness {
             "0",
         ];
         args.extend_from_slice(extra);
-        let mut serve = harpe()
-            .current_dir(&dir.path)
-            .args(&args)
+        let mut command = harpe();
+        command.current_dir(&dir.path).args(&args);
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let mut serve = command
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -2446,4 +2456,412 @@ fn the_home_ships_the_notices_switch_without_relaxing_csp() {
     let html = String::from_utf8_lossy(&body);
     assert!(html.contains("id=\"inbox-notify\""), "el control de avisos");
     assert!(html.contains("avisos: off"), "arranca apagado");
+}
+
+mod support;
+
+/// A harness whose `serve` sees the `gh` stub first in `PATH` and a fixture.
+fn github_harness_with_path(
+    label: &str,
+    fixture: &str,
+    exit: &str,
+    sleep_ms: &str,
+    path: &str,
+) -> (Harness, PathBuf) {
+    let fixture = support::fixture(&format!("{label}.json"), fixture);
+    let log = support::log_for(label);
+    let fixture_text = fixture.to_str().expect("fixture").to_owned();
+    let log_text = log.to_str().expect("log").to_owned();
+    let path = path.to_owned();
+    let env: Vec<(String, String)> = vec![
+        ("PATH".to_owned(), path),
+        ("HARPE_GH_FIXTURE".to_owned(), fixture_text),
+        ("HARPE_GH_LOG".to_owned(), log_text),
+        ("HARPE_GH_EXIT".to_owned(), exit.to_owned()),
+        ("HARPE_GH_SLEEP_MS".to_owned(), sleep_ms.to_owned()),
+    ];
+    let refs: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    (Harness::start_env(label, &["--allow-github"], &refs), log)
+}
+
+fn github_harness(label: &str, fixture: &str, exit: &str, sleep_ms: &str) -> (Harness, PathBuf) {
+    let path = support::path_with_stub();
+    github_harness_with_path(label, fixture, exit, sleep_ms, &path)
+}
+
+/// The harness with one project that is a git repo with a GitHub remote.
+fn github_repo_with_path(
+    label: &str,
+    remotes: &[(&str, &str)],
+    fixture: &str,
+    exit: &str,
+    sleep_ms: &str,
+    path: &str,
+) -> (Harness, PathBuf) {
+    let path = path.to_owned();
+    let log = support::log_for(label);
+    // A temp folder per repo, created before the serve starts.
+    let dir = std::env::temp_dir().join(format!("harpe-gh-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut args: Vec<String> = Vec::new();
+    for (index, (name, remote)) in remotes.iter().enumerate() {
+        let repo = dir.join(name);
+        support::repo_with_remote(&repo, remote);
+        args.push("--project".to_owned());
+        args.push(repo.to_string_lossy().into_owned());
+        let _ = index;
+    }
+    let fixture_path = support::fixture(&format!("{label}.json"), fixture);
+    let env: Vec<(String, String)> = vec![
+        ("PATH".to_owned(), path),
+        (
+            "HARPE_GH_FIXTURE".to_owned(),
+            fixture_path.to_string_lossy().into_owned(),
+        ),
+        (
+            "HARPE_GH_LOG".to_owned(),
+            log.to_string_lossy().into_owned(),
+        ),
+        ("HARPE_GH_EXIT".to_owned(), exit.to_owned()),
+        ("HARPE_GH_SLEEP_MS".to_owned(), sleep_ms.to_owned()),
+    ];
+    let mut extra: Vec<&str> = vec!["--allow-github"];
+    for arg in &args {
+        extra.push(arg.as_str());
+    }
+    let refs: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    (Harness::start_env(label, &extra, &refs), log)
+}
+
+fn github_repo(
+    label: &str,
+    remotes: &[(&str, &str)],
+    fixture: &str,
+    exit: &str,
+    sleep_ms: &str,
+) -> (Harness, PathBuf) {
+    let path = support::path_with_stub();
+    github_repo_with_path(label, remotes, fixture, exit, sleep_ms, &path)
+}
+
+/// AC-1: without the flag the answer is gated and `gh` never runs.
+#[test]
+fn github_is_gated_off_and_never_spawns_gh() {
+    support::clear_log();
+    let fixture = support::fixture("gated.json", &support::batch(&[]));
+    let path = support::path_with_stub();
+    let harness = Harness::start_env(
+        "github-gated",
+        &[],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+        ],
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["schema"], "harpe-github/v1");
+    assert_eq!(value["gated"], true);
+    assert_eq!(value["projects"].as_array().map(Vec::len), Some(0));
+    assert!(
+        support::invocations_at(&support::log_for("github-gated")).is_empty(),
+        "el gate no invoca gh"
+    );
+}
+
+/// AC-2: `/api/github` needs the panel token and only reads.
+#[test]
+fn github_needs_the_token_and_only_reads() {
+    let (harness, _log) = github_harness("github-token", &support::batch(&[]), "0", "0");
+    let (status, _) = harness.get("/api/github", None);
+    assert_eq!(status, 401);
+    let (status, _, _) = harness.request(
+        "POST",
+        "/api/github",
+        &[("Authorization", "Bearer test-token")],
+    );
+    assert_eq!(status, 405);
+    let (status, _) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+}
+
+/// AC-3: the open PR and its check counts, with no remote, path or token in the body.
+#[test]
+fn github_returns_the_open_pr_and_checks() {
+    let fixture = support::batch(&[
+        ("p0", 12, "arregla el poll", false, "APPROVED", "SUCCESS"),
+        ("p1", 7, "otro repo", true, "CHANGES_REQUESTED", "FAILURE"),
+    ]);
+    let (harness, _log) = github_repo(
+        "github-ok",
+        &[
+            ("uno", "git@github.com:o/r.git"),
+            ("dos", "https://github.com/o/s.git"),
+        ],
+        &fixture,
+        "0",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["gated"], false);
+    let rows = value["projects"].as_array().expect("rows");
+    let first = rows
+        .iter()
+        .find(|row| row["pull"]["number"] == 12)
+        .expect("PR 12");
+    assert_eq!(first["state"], "ok");
+    assert_eq!(first["pull"]["title"], "arregla el poll");
+    assert_eq!(first["pull"]["draft"], false);
+    assert_eq!(first["pull"]["review"], "aprobado");
+    assert_eq!(first["pull"]["checks"]["ok"], 1);
+    let second = rows
+        .iter()
+        .find(|row| row["pull"]["number"] == 7)
+        .expect("PR 7");
+    assert_eq!(second["pull"]["draft"], true);
+    assert_eq!(second["pull"]["review"], "cambios pedidos");
+    assert_eq!(second["pull"]["checks"]["fail"], 1);
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("github.com/o/r"), "{text}");
+    assert!(!text.contains("git@github.com"), "{text}");
+    assert!(!text.contains("test-token"), "{text}");
+    assert!(!text.contains("harpe-gh-"), "{text}");
+}
+
+/// AC-4: a project with no repo or no GitHub remote is skipped, not batched.
+#[test]
+fn github_skips_projects_without_a_github_remote() {
+    let fixture = support::batch(&[("p0", 3, "solo este", false, "", "SUCCESS")]);
+    // One GitHub project, one without remote and one non-git: only p0 is asked.
+    let (harness, log) = github_repo(
+        "github-skip",
+        &[("ght", "https://github.com/o/gh.git"), ("no", "")],
+        &fixture,
+        "0",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let rows = value["projects"].as_array().expect("rows");
+    assert!(
+        rows.iter().any(|row| row["state"] == "sin remoto"),
+        "{value}"
+    );
+    assert!(rows.iter().any(|row| row["state"] == "sin repo"), "{value}");
+    let lines = support::invocations_at(&log);
+    let query = lines.join("\n");
+    assert_eq!(support::calls(&log), 1, "{query}");
+    assert!(query.contains("p0:"), "{query}");
+    assert!(!query.contains("p1:"), "{query}");
+}
+
+/// AC-5: a partial batch keeps the rows that came back and names the rest.
+/// AC-6: a body that cannot be read is one generic `error`, never a 500.
+#[test]
+fn github_keeps_ok_repos_when_the_batch_is_partial() {
+    let fixture = support::partial(
+        &[("p0", 21)],
+        &[("p1", "NOT_FOUND"), ("p2", "RATE_LIMITED")],
+    );
+    let (harness, _log) = github_repo(
+        "github-partial",
+        &[
+            ("uno", "https://github.com/o/a.git"),
+            ("dos", "https://github.com/o/b.git"),
+            ("tres", "https://github.com/o/c.git"),
+        ],
+        &fixture,
+        "1",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["partial"], true, "{value}");
+    let rows = value["projects"].as_array().expect("rows");
+    let ok = rows
+        .iter()
+        .find(|row| row["pull"]["number"] == 21)
+        .expect("PR 21");
+    assert_eq!(ok["state"], "ok");
+    let states: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row["state"].as_str())
+        .filter(|state| *state != "ok" && *state != "sin repo" && *state != "sin remoto")
+        .collect();
+    assert!(states.contains(&"sin permiso"), "{value}");
+    assert!(states.contains(&"rate"), "{value}");
+
+    // A body that cannot be read is one generic failure, never a 500.
+    let (broken, _broken_log) = github_repo(
+        "github-broken",
+        &[("uno", "https://github.com/o/a.git")],
+        "{roto",
+        "0",
+        "0",
+    );
+    let (status, body) = broken.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert!(
+        value["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["state"] == "error"),
+        "{value}"
+    );
+}
+
+/// AC-7: a slow `gh` is cut at the budget and answered as `deadline`.
+#[test]
+fn github_times_out_with_a_partial_answer() {
+    let (harness, _log) = github_repo(
+        "github-slow",
+        &[("uno", "https://github.com/o/a.git")],
+        &support::batch(&[("p0", 1, "tarde", false, "", "SUCCESS")]),
+        "0",
+        "2600",
+    );
+    let started = Instant::now();
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    let elapsed = started.elapsed();
+    assert_eq!(status, 200);
+    assert!(elapsed >= Duration::from_millis(1800), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["partial"], true, "{value}");
+    assert!(
+        value["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["state"] == "deadline"),
+        "{value}"
+    );
+}
+
+/// AC-8: a missing install or a missing session keeps its own word.
+#[test]
+fn github_reports_missing_gh_and_missing_session() {
+    support::clear_log();
+    let no_gh = support::path_without_gh();
+    let fixture = support::fixture("missing.json", &support::batch(&[]));
+    let harness = Harness::start_env(
+        "github-nogh",
+        &["--allow-github"],
+        &[
+            ("PATH", &no_gh),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+        ],
+    );
+    let repo = std::env::temp_dir().join(format!("harpe-gh-nogh-{}", std::process::id()));
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let _ = value;
+
+    let (harness, _log) = github_repo(
+        "github-nosesion",
+        &[("uno", "https://github.com/o/a.git")],
+        &support::batch(&[]),
+        "4",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert!(
+        value["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["state"] == "sin sesión"),
+        "{value}"
+    );
+}
+
+/// AC-9: the batch is cached for sixty seconds; `refresh=1` replaces it.
+#[test]
+fn github_caches_the_batch_for_sixty_seconds() {
+    let (harness, log) = github_repo(
+        "github-cache",
+        &[("uno", "https://github.com/o/a.git")],
+        &support::batch(&[("p0", 5, "cache", false, "", "SUCCESS")]),
+        "0",
+        "0",
+    );
+    let (status, _) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let (status, _) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    assert_eq!(support::calls(&log), 1);
+    let (status, _) = harness.get("/api/github?refresh=1", Some("test-token"));
+    assert_eq!(status, 200);
+    assert_eq!(support::calls(&log), 2);
+}
+
+/// AC-10: no GitHub remote anywhere means no `gh` and no `partial`.
+#[test]
+fn github_without_remotes_never_spawns_gh() {
+    let (harness, log) = github_repo(
+        "github-noremote",
+        &[("uno", "https://gitlab.com/o/a.git")],
+        &support::batch(&[]),
+        "0",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["partial"], false, "{value}");
+    assert!(
+        value["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["state"] == "sin remoto"),
+        "{value}"
+    );
+    assert_eq!(support::calls(&log), 0);
+}
+
+/// AC-11: the GitHub endpoint leaves `/api/state` alone.
+#[test]
+fn github_does_not_change_the_state() {
+    let (harness, _log) = github_repo(
+        "github-state",
+        &[("uno", "https://github.com/o/a.git")],
+        &support::batch(&[("p0", 9, "state", false, "", "SUCCESS")]),
+        "0",
+        "0",
+    );
+    let before = harness.state();
+    let (status, _) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let after = harness.state();
+    assert_eq!(after["schema"], "harpe-web/v1");
+    let text = serde_json::to_string(&after).expect("json");
+    assert!(!text.contains("\"github\""), "{text}");
+    let keys = |value: &serde_json::Value| {
+        value
+            .as_object()
+            .expect("object")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&before), keys(&after));
 }

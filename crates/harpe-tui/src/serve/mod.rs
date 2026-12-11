@@ -9,6 +9,7 @@ pub mod browser;
 pub mod config;
 pub mod diff;
 pub mod git;
+pub mod github;
 pub mod home;
 pub mod patch;
 pub mod projects;
@@ -55,6 +56,7 @@ pub struct ServeOptions {
     pub allow_resize: bool,
     pub allow_write: bool,
     pub allow_start: bool,
+    pub allow_github: bool,
     pub panel_tokens: Vec<String>,
     pub projects: Vec<PathBuf>,
 }
@@ -83,6 +85,7 @@ pub(crate) struct App {
     pub(crate) allow_resize: bool,
     pub(crate) allow_write: bool,
     pub(crate) allow_start: bool,
+    pub(crate) allow_github: bool,
     pub(crate) panel_tokens: Vec<(String, String)>,
     pub(crate) ws: Mutex<ws::WsCounters>,
     pub(crate) caches: Mutex<crate::serve::state::Caches>,
@@ -104,6 +107,9 @@ pub(crate) struct App {
     /// Search has its own cache and lock too: a monorepo walk must not block
     /// the poll or the viewer.
     pub(crate) search: Mutex<search::Cache>,
+    /// GitHub has its own cache and lock: one gh run must never block the
+    /// poll, and its 60 s answer is reused across tabs.
+    pub(crate) github: Mutex<github::Cache>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -544,6 +550,36 @@ async fn api_search(State(app): State<Arc<App>>, request: Request) -> Response {
     match report {
         Ok(report) => json(StatusCode::OK, &report),
         Err(failure) => error(StatusCode::INTERNAL_SERVER_ERROR, &failure.to_string()),
+    }
+}
+
+/// `GET /api/github`: the open pull request and its checks, one batched call
+/// for up to eight projects. Gated by `--allow-github`; always 200, with the
+/// gate and every failure travelling in the JSON.
+async fn api_github(State(app): State<Arc<App>>, request: Request) -> Response {
+    if !app.allow_github {
+        return json(StatusCode::OK, &github::empty(true));
+    }
+    let refresh = request
+        .uri()
+        .query()
+        .is_some_and(|query| query_value(query, "refresh").as_deref() == Some("1"));
+    let app = app.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        let mut cache = app
+            .github
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let projects = app.projects.clone();
+        cache.current(refresh, Instant::now(), || {
+            github::report(&projects, false, &github::remote_of, &github::run_gh)
+        })
+    })
+    .await;
+    match report {
+        Ok(report) => json(StatusCode::OK, &report),
+        // A panicking worker is one `partial` answer with no rows, never a 500.
+        Err(_) => json(StatusCode::OK, &github::empty(false)),
     }
 }
 
@@ -1401,6 +1437,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/receipts", get(api_receipts))
         .route("/api/receipts/{id}", get(api_receipt))
         .route("/api/search", get(api_search))
+        .route("/api/github", get(api_github))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
         .route("/browser.js", get(browser::js))
@@ -1493,6 +1530,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         allow_resize: options.allow_resize,
         allow_write: options.allow_write,
         allow_start: options.allow_start,
+        allow_github: options.allow_github,
         panel_tokens: ws::parse_panel_tokens(&options.panel_tokens)?,
         ws: Mutex::new(ws::WsCounters::default()),
         caches: Mutex::new(crate::serve::state::Caches::default()),
@@ -1503,6 +1541,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         patches: Mutex::new(patch::Cache::default()),
         receipts: Mutex::new(receipts::Cache::default()),
         search: Mutex::new(search::Cache::default()),
+        github: Mutex::new(github::Cache::default()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");
@@ -1521,6 +1560,15 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         let _ = writeln!(
             out,
             "escritura habilitada: {dir_text}/ (configuración, congelados y acuses)"
+        );
+        let _ = out.flush();
+    }
+    if options.allow_github {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(
+            out,
+            "github habilitado: /api/github lee el PR y sus checks (sólo lectura)"
         );
         let _ = out.flush();
     }

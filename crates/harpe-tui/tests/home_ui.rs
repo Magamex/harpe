@@ -1,6 +1,8 @@
 //! Real browser checks for `/home`: Edge/Chrome through `harpe browser check`.
 //! The page is served by a real `serve` child, with an optional daemon.
 
+mod support;
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -24,6 +26,12 @@ struct Sandbox {
 
 impl Sandbox {
     fn start(label: &str, with_daemon: bool, extra: &[&str]) -> Self {
+        Self::start_env(label, with_daemon, extra, &[])
+    }
+
+    /// Same sandbox with extra environment for the `serve` child (the `gh`
+    /// stub goes first in `PATH`, per test).
+    fn start_env(label: &str, with_daemon: bool, extra: &[&str], env: &[(&str, &str)]) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -61,9 +69,12 @@ impl Sandbox {
             "0".to_owned(),
         ];
         args.extend(extra.iter().map(|value| (*value).to_owned()));
-        let mut serve = harpe()
-            .current_dir(&root)
-            .args(&args)
+        let mut command = harpe();
+        command.current_dir(&root).args(&args);
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let mut serve = command
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -2208,4 +2219,156 @@ fn home_notices_switch_starts_off_and_reports_a_denied_permission() {
         "avisos: on",
     ]);
     assert_ok(&granted);
+}
+
+/// `git remote add origin <remote>` on a repo made by `git_init`.
+fn add_remote(repo: &std::path::Path, remote: &str) {
+    let output = Command::new("git")
+        .args(["remote", "add", "origin", remote])
+        .current_dir(repo)
+        .output()
+        .expect("git remote");
+    assert!(
+        output.status.success(),
+        "git remote add: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// AC-12: the header repeats the open PR of the only project; without the flag the
+/// page says `github: off` in one quiet note and never calls `gh`.
+#[test]
+fn home_shows_the_pr_line_and_the_gated_note() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    // Gated: no `gh` on PATH at all, and the page says so once.
+    let gated = Sandbox::start("github-off", false, &[]);
+    let output = gated.check(&[
+        "--wait-selector",
+        "#github-note:not([hidden])",
+        "--expect-text",
+        "github: off",
+        "--expect-hidden",
+        "#projects-github",
+    ]);
+    assert_ok(&output);
+
+    let bucket = git_bucket("github-pr");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let fixture = support::fixture(
+        "home-pr.json",
+        &support::batch(&[("p0", 12, "arregla el poll", false, "APPROVED", "SUCCESS")]),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-pr");
+    let sandbox = Sandbox::start_env(
+        "github-on",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-text",
+        "PR #12",
+        "--expect-selector",
+        "#projects-github:not([hidden])",
+        "--expect-text",
+        "PR #12 · checks ok · aprobado",
+        "--expect-hidden",
+        "#github-note",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-13: a failed run is one bounded line (`sin dato`), an install or permission
+/// problem keeps its own words, and the page still fits at 390 px.
+#[test]
+fn home_github_errors_are_quiet_and_bounded() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-bad");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+
+    // A body that cannot be read is `sin dato`, never a page error.
+    let broken = support::fixture("home-bad.json", "{roto");
+    let path = support::path_with_stub();
+    let log = support::log_for("home-bad");
+    let sandbox = Sandbox::start_env(
+        "github-bad",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", broken.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-text",
+        "sin dato",
+        "--expect-selector",
+        "#projects-github",
+        "--expect-text",
+        "sin dato",
+    ]);
+    assert_ok(&output);
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#tree",
+        "--expect-selector",
+        "#projects-github",
+        "--expect-text",
+        "sin dato",
+    ]);
+    assert_ok(&output);
+
+    // A repository GitHub refuses keeps its own word, in the muted bad colour.
+    let denied = support::fixture(
+        "home-denied.json",
+        &support::partial(&[], &[("p0", "NOT_FOUND")]),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-denied");
+    let sandbox = Sandbox::start_env(
+        "github-denied",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", denied.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_EXIT", "1"),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-text",
+        "sin permiso",
+        "--expect-selector",
+        "#projects-github.bad",
+        "--expect-text",
+        "sin permiso",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
 }

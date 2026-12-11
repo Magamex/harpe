@@ -234,6 +234,22 @@ body {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+#tree .github {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#tree .github.bad { color: var(--bad); }
+.github-head {
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.github-head.bad { color: var(--bad); }
 #help-keys {
   display: grid;
   grid-template-columns: auto 1fr;
