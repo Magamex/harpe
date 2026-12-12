@@ -116,11 +116,12 @@ pub fn path_with_stub() -> String {
 }
 
 /// `PATH` with `git` and without any `gh`: the machine's entries minus every
-/// folder that carries a `gh`. When the remaining entries still resolve `git`
-/// (Windows keeps both in different folders) the real one is used; only when
-/// they don't (Ubuntu has both in `/usr/bin`) a forwarding `git` shim is put
-/// first. Works on Windows and Unix: the shim is a native executable compiled
-/// for the host, and the only platform detail is the `;` / `:` separator.
+/// folder that carries a `gh`. On Windows, when a kept entry still has the real
+/// Git-for-Windows binary, that one is used (it is fast); on Unix the compiled
+/// forwarding shim always goes first, because the `git` a filtered PATH may
+/// keep (`/usr/bin/git` on macOS) is the slow Xcode stub. Works on Windows and
+/// Unix: the shim is a native executable compiled for the host, and the only
+/// platform detail is the `;` / `:` separator.
 pub fn path_without_gh() -> String {
     let separator = if cfg!(windows) { ';' } else { ':' };
     let gh = if cfg!(windows) { "gh.exe" } else { "gh" };
@@ -130,13 +131,13 @@ pub fn path_without_gh() -> String {
         .split(separator)
         .filter(|entry| !entry.is_empty() && !Path::new(entry).join(gh).exists())
         .collect();
-    if kept
-        .iter()
-        .any(|entry| Path::new(entry).join(git).is_file())
+    if cfg!(windows)
+        && kept
+            .iter()
+            .any(|entry| Path::new(entry).join(git).is_file())
     {
-        // The first `git` on a cold runner (the macOS Xcode shim is the worst
-        // case) can take longer than the 300 ms the remote probe gets. Warm it
-        // once from the test process; the child then hits a warm cache.
+        // Warm the binary the child will run, so the first `git config` does not
+        // pay the scanner's cold start.
         let _ = Command::new(git)
             .arg("--version")
             .stdout(Stdio::null())
@@ -145,6 +146,9 @@ pub fn path_without_gh() -> String {
         return kept.join(&separator.to_string());
     }
     let shim = git_shim().display().to_string();
+    // The shim is already warmed (its own build runs `--version` through it,
+    // which also warms the absolute git it forwards to). First in PATH: the
+    // child resolves the shim, never the Xcode stub.
     let mut parts = vec![shim.as_str()];
     parts.extend(kept);
     parts.join(&separator.to_string())
