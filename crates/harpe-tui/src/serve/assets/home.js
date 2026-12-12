@@ -280,6 +280,27 @@ function renderTabs() {
   closeButton.disabled = !caps.start || !active || !active.alive;
 }
 
+/// `at` is an epoch in milliseconds from the daemon: the tooltip says how long
+/// ago the program declared the status.
+function declaredAge(at) {
+  const ms = Math.max(0, Number(at) || 0);
+  const elapsed = Math.max(0, Date.now() - ms);
+  if (elapsed < 60_000) return `${Math.floor(elapsed / 1000)}s`;
+  return `${Math.floor(elapsed / 60_000)}m`;
+}
+
+/// Tooltip of a declared status: state, kind, message and age. The text is set
+/// through `textContent`/`title`, never as HTML.
+function declaredTitle(declared) {
+  const parts = [`declarado: ${declared.state}`];
+  if (declared.kind) parts.push(declared.kind);
+  if (declared.msg) parts.push(declared.msg);
+  if (declared.at !== undefined && declared.at !== null) {
+    parts.push(`hace ${declaredAge(declared.at)}`);
+  }
+  return parts.join(" · ");
+}
+
 function renderSessions() {
   sessionsEl.textContent = "";
   sessionsEmpty.hidden = sessions.length > 0;
@@ -290,9 +311,13 @@ function renderSessions() {
     const marks = [];
     marks.push(sessionName(session));
     marks.push(session.state || "?");
+    if (session.declared) marks.push("declarado");
     marks.push(projectLabel(session));
     if (session.needs_decision) marks.push("decidir");
     button.textContent = marks.join(" · ");
+    if (session.declared) {
+      button.title = declaredTitle(session.declared);
+    }
     button.setAttribute("aria-label", `abrir sesión ${session.id8 || session.id}`);
     button.addEventListener("click", () => addTab(session.id));
     item.appendChild(button);

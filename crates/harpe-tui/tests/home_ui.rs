@@ -236,6 +236,21 @@ impl Sandbox {
             .expect("new session");
     }
 
+    /// A session created with an explicit command, for a program that reports
+    /// its own status.
+    fn open_command(&self, command: &[String]) {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        runtime
+            .block_on(harpe_server::client::new(
+                &self.pipe,
+                command,
+                None,
+                None,
+                Some(&self.root),
+            ))
+            .expect("new session");
+    }
+
     fn git(&self, args: &[&str]) {
         let output = Command::new("git")
             .args(args)
@@ -2658,4 +2673,71 @@ fn home_the_pr_line_follows_a_change_without_moving_the_title() {
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);
+}
+
+/// A program that declares `blocked` with a kind and a message and stays
+/// alive: the page has something to mark while the check runs.
+fn declared_command() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let script = r#"
+$e = [string][char]27
+[Console]::Write($e + ']7501;state=blocked:kind=permission:msg=SG9sYQ' + $e + '\')
+Start-Sleep -Seconds 120
+"#;
+        vec![
+            "powershell".to_owned(),
+            "-NoProfile".to_owned(),
+            "-Command".to_owned(),
+            script.to_owned(),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        let script =
+            "printf '\\033]7501;state=blocked:kind=permission:msg=SG9sYQ\\033\\\\'; sleep 120";
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()]
+    }
+}
+
+/// AC-11: the session row marks a declared status, the tooltip carries kind,
+/// message and age, the inbox shows `bloqueo` and the title counts it.
+#[test]
+fn home_shows_the_declared_mark_and_the_blocked_reason() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("declared", true, &[]);
+    sandbox.open_command(&declared_command());
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#sessions button[title*=\"Hola\"]",
+        "--expect-text",
+        "declarado",
+        "--expect-text",
+        "bloqueo",
+        "--expect-selector",
+        "#sessions button[title*=\"permission\"]",
+        "--expect-selector",
+        "#sessions button[title*=\"hace \"]",
+        "--expect-title",
+        "(1) harpe · home",
+    ]);
+    assert_ok(&output);
+
+    // 390 px: the row still fits and the page keeps the count.
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--wait-selector",
+        "#sessions button[title*=\"Hola\"]",
+        "--expect-text",
+        "declarado",
+        "--expect-title",
+        "(1) harpe · home",
+    ]);
+    assert_ok(&output);
 }

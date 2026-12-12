@@ -961,6 +961,130 @@ mod tests {
         }
     }
 
+    /// A program that declares `blocked` (kind, message), then `working`, then
+    /// `clear`, and stays alive. Well-formed sequences only: ConPTY rewrites
+    /// some malformed ones (Tester's observation).
+    fn declared_transitions() -> Vec<String> {
+        #[cfg(windows)]
+        {
+            let script = r#"
+$e = [string][char]27
+[Console]::Write($e + ']7501;state=blocked:kind=permission:msg=SG9sYQ' + $e + '\')
+Start-Sleep -Milliseconds 1500
+[Console]::Write($e + ']7501;state=working' + $e + '\')
+Start-Sleep -Milliseconds 1500
+[Console]::Write($e + ']7501;state=clear' + $e + '\')
+Start-Sleep -Seconds 30
+"#;
+            vec![
+                "powershell".to_owned(),
+                "-NoProfile".to_owned(),
+                "-Command".to_owned(),
+                script.to_owned(),
+            ]
+        }
+        #[cfg(not(windows))]
+        {
+            let script = "printf '\\033]7501;state=blocked:kind=permission:msg=SG9sYQ\\033\\\\'; sleep 1.5; printf '\\033]7501;state=working\\033\\\\'; sleep 1.5; printf '\\033]7501;state=clear\\033\\\\'; sleep 30";
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()]
+        }
+    }
+
+    /// The same declaration split in two writes, with a pause in the body.
+    fn declared_split() -> Vec<String> {
+        #[cfg(windows)]
+        {
+            let script = r#"
+$e = [string][char]27
+[Console]::Write($e + ']7501;state=blo')
+Start-Sleep -Milliseconds 300
+[Console]::Write('cked:kind=permission:msg=SG9sYQ' + $e + '\')
+Start-Sleep -Seconds 30
+"#;
+            vec![
+                "powershell".to_owned(),
+                "-NoProfile".to_owned(),
+                "-Command".to_owned(),
+                script.to_owned(),
+            ]
+        }
+        #[cfg(not(windows))]
+        {
+            let script = "printf '\\033]7501;state=blo'; sleep 0.3; printf 'cked:kind=permission:msg=SG9sYQ\\033\\\\'; sleep 30";
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()]
+        }
+    }
+
+    fn wait_for<F>(session: &Session, id: &str, mut ready: F) -> SessionInfo
+    where
+        F: FnMut(&SessionInfo) -> bool,
+    {
+        let started = Instant::now();
+        let mut last = session.info(id);
+        while started.elapsed() < Duration::from_secs(20) {
+            if ready(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            last = session.info(id);
+        }
+        panic!("tiempo agotado esperando el estado: {last:?}");
+    }
+
+    /// AC-12: a real PTY with a well-formed report shows `Blocked` with the
+    /// declaration and `needs_decision`, a later `working` moves it, and a
+    /// `clear` returns to the heuristic.
+    #[test]
+    fn a_real_pty_declares_blocked_working_and_clear() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let session = Session::spawn("decl", declared_transitions(), 80, 24).expect("spawn");
+
+            let blocked = wait_for(&session, "decl", |info| info.state == "Blocked");
+            assert!(blocked.needs_decision, "{blocked:?}");
+            let declared = blocked.declared.as_ref().expect("declarado");
+            assert_eq!(declared.state, DeclaredState::Blocked);
+            assert_eq!(declared.kind, Some(DeclaredKind::Permission));
+            assert_eq!(declared.msg.as_deref(), Some("Hola"));
+
+            let working = wait_for(&session, "decl", |info| {
+                info.declared
+                    .as_ref()
+                    .is_some_and(|d| d.state == DeclaredState::Working)
+            });
+            assert_eq!(working.state, "Working");
+            assert!(!working.needs_decision, "{working:?}");
+
+            let cleared = wait_for(&session, "decl", |info| info.declared.is_none());
+            assert_eq!(cleared.state, "Unknown", "vuelve a la heurística");
+            assert!(!cleared.needs_decision, "{cleared:?}");
+            session.close();
+        });
+    }
+
+    /// AC-12: the same report split in two writes gives the same declaration.
+    #[test]
+    fn a_real_pty_declares_a_split_report() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let session = Session::spawn("decl-split", declared_split(), 80, 24).expect("spawn");
+            let blocked = wait_for(&session, "decl-split", |info| info.state == "Blocked");
+            let declared = blocked.declared.as_ref().expect("declarado");
+            assert_eq!(declared.state, DeclaredState::Blocked);
+            assert_eq!(declared.kind, Some(DeclaredKind::Permission));
+            assert_eq!(declared.msg.as_deref(), Some("Hola"));
+            session.close();
+        });
+    }
+
     #[tokio::test]
     async fn retire_refuses_a_human_session_without_touching_it() {
         let manager = SessionManager::default();
