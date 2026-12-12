@@ -213,6 +213,13 @@ static ENTRIES: &[Entry] = &[
         description: "Guardar el layout local con confirmación.",
     },
     Entry {
+        action: MuxAction::Reopen,
+        name: "reabrir sesión",
+        shortcut: "o",
+        group: "Sesión",
+        description: "Abrir en un tab nuevo una sesión guardada.",
+    },
+    Entry {
         action: MuxAction::Flow,
         name: "flujo: siguiente paso",
         shortcut: "e",

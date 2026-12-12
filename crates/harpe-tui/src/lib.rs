@@ -30,6 +30,7 @@ pub mod layout_store;
 pub mod memory;
 pub mod message;
 pub mod mux;
+pub mod mux_last;
 pub mod mux_run;
 pub mod notices;
 pub mod notify;

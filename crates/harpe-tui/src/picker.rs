@@ -25,6 +25,8 @@ use crate::trace::marker as trace_marker;
 pub enum PickerMode {
     NewTab,
     AddToTab,
+    /// Sessions saved in the sidecar, reopened in a new tab.
+    Reopen,
 }
 
 impl PickerMode {
@@ -32,6 +34,7 @@ impl PickerMode {
         match self {
             Self::NewTab => " Nuevo tab ",
             Self::AddToTab => " Agregar al tab ",
+            Self::Reopen => " Reabrir sesión ",
         }
     }
 
@@ -41,6 +44,7 @@ impl PickerMode {
         match self {
             Self::NewTab => " Nueva sesión · tab nuevo ",
             Self::AddToTab => " Nueva sesión · agregar ",
+            Self::Reopen => " Nueva sesión · tab nuevo ",
         }
     }
 }
@@ -165,6 +169,9 @@ pub struct PickerEntry {
     /// Delegated panels keep their trust marker in the picker; it is a
     /// permission fact, not agent state, so `--plain` keeps it visible.
     pub delegated: bool,
+    /// In the reopen list: why this entry cannot be chosen. It stays visible
+    /// and is never confirmed.
+    pub disabled: Option<String>,
     /// Already-derived row used by the shared composite filter. Notes, paths
     /// and hashes are never copied here: only the screened fields a row holds.
     pub row: AgentRow,
@@ -178,8 +185,15 @@ impl PickerEntry {
             label: row.label.clone(),
             state: row.state.clone(),
             delegated: false,
+            disabled: None,
             row,
         }
+    }
+
+    /// A saved session that cannot be reopened (for example, its cwd is gone).
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.disabled = Some(reason.into());
+        self
     }
 
     /// One picker row: short id, state icon and the same screened evidence the
@@ -238,6 +252,9 @@ impl PickerEntry {
         let mut tail = String::new();
         if self.delegated {
             tail.push_str(" [delegado]");
+        }
+        if let Some(reason) = &self.disabled {
+            tail.push_str(&format!(" [deshabilitada: {reason}]"));
         }
         tail.push_str(" · ");
         tail.push_str(&self.label);
@@ -1350,11 +1367,17 @@ impl Picker {
         let mut ids: Vec<String> = visible
             .iter()
             .filter_map(|index| self.entries.get(*index))
+            .filter(|entry| entry.disabled.is_none())
             .filter(|entry| self.selected.contains(&entry.id))
             .map(|entry| entry.id.clone())
             .collect();
         if ids.is_empty() {
-            ids.push(self.entries[focus].id.clone());
+            let entry = &self.entries[focus];
+            // A disabled row (a saved session whose cwd is gone) is visible
+            // with its reason but can never be confirmed.
+            if entry.disabled.is_none() {
+                ids.push(entry.id.clone());
+            }
         }
         ids
     }

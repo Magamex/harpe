@@ -95,6 +95,8 @@ pub enum MuxAction {
     ComposePrompt,
     /// Prefix + s: save the client-side layout after a `y/N` confirmation.
     SaveLayout,
+    /// Prefix + o: reopen a session saved in the sidecar, in a new tab.
+    Reopen,
     /// Ctrl+Shift+Q: leave the pane and return to the agent view.
     Detach,
     Quit,
@@ -198,6 +200,7 @@ impl Prefix {
                 KeyCode::Char('w' | 'W') => MuxAction::NextWorkspace,
                 KeyCode::Char('c') => MuxAction::NewTab,
                 KeyCode::Char('s' | 'S') => MuxAction::SaveLayout,
+                KeyCode::Char('o') => MuxAction::Reopen,
                 KeyCode::Char('a') => MuxAction::AddToTab,
                 KeyCode::Char('x') => MuxAction::CloseTab,
                 KeyCode::Char('m') => MuxAction::MoveToNextTab,

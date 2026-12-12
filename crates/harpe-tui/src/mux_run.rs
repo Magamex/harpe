@@ -77,6 +77,7 @@ use crate::layout_store::{self, FILE_NAME};
 use crate::memory::{preview as memory_preview, with_memory};
 use crate::message::{self, KeyResult};
 use crate::mux::{is_detach_chord, is_primary_click, MuxAction, MuxState, Prefix};
+use crate::mux_last;
 use crate::notices::{notice_text, DecisionNotice, DecisionNotices};
 use crate::notify::{Mode as NotifyMode, Notifier};
 use crate::output::{self, Stats, Window};
@@ -1074,31 +1075,57 @@ struct Resize {
     sizes: Option<Vec<u16>>,
 }
 
-/// Persist the client-side layout and ratios through the same guardrail used by
-/// profiles. The files hold session ids, names, focus, layout and ratios: no
-/// tokens or content. A ratios failure does not discard the layout that was
-/// already written; the notice says which half failed.
-fn save_layout(dir: &Path, tree: &Workspaces) -> Result<String> {
+/// Persist the client-side layout, ratios and sidecar through the same
+/// guardrail used by profiles. The files hold session ids, names, focus, cwd and
+/// command: no tokens or content. A failure in ratios or the sidecar does not
+/// discard the layout that was already written; the notice says which part
+/// failed.
+fn save_layout(
+    repo: &Path,
+    dir: &Path,
+    tree: &Workspaces,
+    infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+    saved_at: u64,
+) -> Result<String> {
     {
         let relative = layout_store::path(dir);
-        let repo = std::env::current_dir()?;
-        let check = harpe_guard::require_safe(&repo, &relative, false)?;
+        let check = harpe_guard::require_safe(repo, &relative, false)?;
         let _backup = harpe_guard::backup(&check.path)?;
         layout_store::write(dir, &layout_store::capture(tree))?;
     }
-    match save_ratios(dir, tree) {
-        Ok(_) => Ok("layout guardado".to_owned()),
-        Err(error) => Ok(format!(
-            "layout guardado; ratios no: {}",
-            error.root_cause()
-        )),
+    let mut text = "layout guardado".to_owned();
+    if let Err(error) = save_ratios(repo, dir, tree) {
+        text.push_str(&format!("; ratios no: {}", error.root_cause()));
     }
+    match save_last(repo, dir, tree, infos, saved_at) {
+        Ok((kept, 0)) => text.push_str(&format!("; reabrir: {kept} sesiones")),
+        Ok((_, omitted)) => text.push_str(&format!("; reabrir: {omitted} sin guardar")),
+        Err(error) => text.push_str(&format!("; reabrir no: {}", error.root_cause())),
+    }
+    Ok(text)
 }
 
-fn save_ratios(dir: &Path, tree: &Workspaces) -> Result<PathBuf> {
+/// The sidecar of live human sessions that `Prefijo+o` and the web can reopen.
+/// It goes through the guardrail and keeps one backup, like the layout.
+fn save_last(
+    repo: &Path,
+    dir: &Path,
+    tree: &Workspaces,
+    infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+    saved_at: u64,
+) -> Result<(usize, usize)> {
+    let relative = mux_last::path(dir);
+    let check = harpe_guard::require_safe(repo, &relative, false)?;
+    let _backup = harpe_guard::backup(&check.path)?;
+    let (file, omitted) = mux_last::capture(tree, infos, saved_at);
+    let kept = file.sessions.len();
+    mux_last::write(dir, &file)?;
+    Ok((kept, omitted))
+}
+
+fn save_ratios(repo: &Path, dir: &Path, tree: &Workspaces) -> Result<PathBuf> {
     let relative = ratios_store::path(dir);
-    let repo = std::env::current_dir()?;
-    let check = harpe_guard::require_safe(&repo, &relative, false)?;
+    let check = harpe_guard::require_safe(repo, &relative, false)?;
     let _backup = harpe_guard::backup(&check.path)?;
     ratios_store::write(dir, &ratios_store::capture(tree))
 }
@@ -4404,7 +4431,17 @@ pub async fn run_mux(
                     if pending_save {
                         pending_save = false;
                         if confirm_answer(key) == ConfirmAnswer::Yes {
-                            match save_layout(&profile_dir, &tree) {
+                            let saved_at = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|elapsed| elapsed.as_secs())
+                                .unwrap_or(0);
+                            match save_layout(
+                                &std::env::current_dir()?,
+                                &profile_dir,
+                                &tree,
+                                &infos,
+                                saved_at,
+                            ) {
                                 Ok(text) => {
                                     set_notice(&mut notice, text);
                                 }
@@ -4484,6 +4521,99 @@ pub async fn run_mux(
                             }
                             PickerInput::Confirm(ids) => {
                                 picker = None;
+                                // Saved sessions are reopened from the sidecar:
+                                // the entry id is not a live session id.
+                                if mode == PickerMode::Reopen {
+                                    let saved = ids.first().and_then(|id| {
+                                        mux_last::load(&profile_dir)
+                                            .into_iter()
+                                            .find(|entry| &entry.id == id)
+                                    });
+                                    match saved {
+                                        Some(entry) if Path::new(&entry.cwd).is_dir() => {
+                                            let params = json!({
+                                                "command": entry.command,
+                                                "cols": cols,
+                                                "rows": rows,
+                                                "cwd": entry.cwd,
+                                                "title": entry.title,
+                                            });
+                                            match control
+                                                .request(request("session.create", params))
+                                                .await
+                                            {
+                                                Ok(response) => {
+                                                    if let Some(error) = response.get("error") {
+                                                        let reason = error.as_str().map_or_else(
+                                                            || error.to_string(),
+                                                            str::to_owned,
+                                                        );
+                                                        set_notice(
+                                                            &mut notice,
+                                                            format!("no se pudo crear: {reason}"),
+                                                        );
+                                                    } else {
+                                                        match serde_json::from_value::<SessionInfo>(
+                                                            response,
+                                                        ) {
+                                                            Ok(info) => {
+                                                                let id = info.id.clone();
+                                                                states.insert(
+                                                                    id.clone(),
+                                                                    info.state.clone(),
+                                                                );
+                                                                infos.insert(id.clone(), info);
+                                                                let layout =
+                                                                    tree.tab().state.layout;
+                                                                match tree
+                                                                    .add_tab(vec![id], layout)
+                                                                {
+                                                                    Ok(()) => set_notice(
+                                                                        &mut notice,
+                                                                        "sesión reabierta · tab nuevo",
+                                                                    ),
+                                                                    Err(error) => set_notice(
+                                                                        &mut notice,
+                                                                        format!(
+                                                                            "reabierta, pero no en tab: {}",
+                                                                            error.root_cause()
+                                                                        ),
+                                                                    ),
+                                                                }
+                                                                reattach_active(
+                                                                    &mut panes,
+                                                                    &mut tree,
+                                                                    pipe,
+                                                                    &infos,
+                                                                    tokens,
+                                                                    (cols, rows),
+                                                                    terminal_focused,
+                                                                )
+                                                                .await?;
+                                                            }
+                                                            Err(error) => set_notice(
+                                                                &mut notice,
+                                                                format!(
+                                                                    "respuesta inválida: {error}"
+                                                                ),
+                                                            ),
+                                                        }
+                                                    }
+                                                }
+                                                Err(error) => set_notice(
+                                                    &mut notice,
+                                                    format!(
+                                                        "no se pudo crear: {}",
+                                                        error.root_cause()
+                                                    ),
+                                                ),
+                                            }
+                                        }
+                                        Some(_) => set_notice(&mut notice, "cwd no existe"),
+                                        None => set_notice(&mut notice, "sesión desconocida"),
+                                    }
+                                    continue;
+                                }
                                 let ids: Vec<String> = ids
                                     .into_iter()
                                     .filter(|id| {
@@ -4503,6 +4633,10 @@ pub async fn run_mux(
                                             let added = tree.add_ids_to_active_tab(ids);
                                             set_notice(&mut notice, format!("{added} agregadas"));
                                         }
+                                        // Reopen is handled before this branch:
+                                        // its ids are sidecar entries, not live
+                                        // sessions.
+                                        PickerMode::Reopen => {}
                                     }
                                     reattach_active(
                                         &mut panes,
@@ -5539,6 +5673,7 @@ pub async fn run_mux(
                                         PickerMode::AddToTab => {
                                             tree.add_ids_to_active_tab(vec![id.clone()]);
                                         }
+                                        PickerMode::Reopen => {}
                                     }
                                     reattach_active(
                                         &mut panes,
@@ -5655,6 +5790,7 @@ pub async fn run_mux(
                                                             },
                                                         );
                                                     }
+                                                    PickerMode::Reopen => {}
                                                 }
                                                 reattach_active(
                                                     &mut panes,
@@ -6651,6 +6787,35 @@ pub async fn run_mux(
                         }
                         MuxAction::SaveLayout => {
                             pending_save = true;
+                            continue;
+                        }
+                        MuxAction::Reopen => {
+                            let saved = mux_last::load(&profile_dir);
+                            if saved.is_empty() {
+                                set_notice(&mut notice, "sin sesiones guardadas");
+                                continue;
+                            }
+                            let entries = saved
+                                .into_iter()
+                                .map(|entry| {
+                                    let label = entry
+                                        .title
+                                        .clone()
+                                        .unwrap_or_else(|| entry.command.join(" "));
+                                    let exists = Path::new(&entry.cwd).is_dir();
+                                    let row = PickerEntry::new(
+                                        entry.id.clone(),
+                                        label,
+                                        if exists { "guardada" } else { "sin cwd" },
+                                    );
+                                    if exists {
+                                        row
+                                    } else {
+                                        row.with_reason("cwd no existe")
+                                    }
+                                })
+                                .collect();
+                            picker = Some(Picker::new(PickerMode::Reopen, entries));
                             continue;
                         }
                         MuxAction::ComposePrompt => {
@@ -9910,6 +10075,46 @@ mod tests {
             Some(&previous_step),
             "an id absent from infos keeps its last step"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_writes_layout_and_last_sidecar() {
+        let dir = std::env::temp_dir().join(format!("harpe-save-last-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profile = dir.join(".harpe");
+        std::fs::create_dir_all(&profile).expect("profile");
+        let tree = Workspaces::from_specs(vec![parse_tab_spec("repo/tab1:aaa", 1).unwrap()])
+            .expect("tree");
+        let info = SessionInfo {
+            id: "aaa".to_owned(),
+            command: vec!["opencode".to_owned()],
+            alive: true,
+            cols: 80,
+            rows: 24,
+            state: "Working".to_owned(),
+            needs_decision: false,
+            lines: 0,
+            bytes: 0,
+            limit_lines: 0,
+            pid: None,
+            usage: Default::default(),
+            delegated: false,
+            worktree: None,
+            repo: None,
+            cwd: Some(dir.clone()),
+            title: Some("shell".to_owned()),
+            declared: None,
+        };
+        let infos = HashMap::from([("aaa".to_owned(), info)]);
+        let text = save_layout(&dir, &profile, &tree, &infos, 9).expect("save");
+        assert!(text.contains("layout guardado"), "{text}");
+        assert!(text.contains("reabrir: 1 sesiones"), "{text}");
+        assert!(profile.join("mux-layout.json").is_file());
+        let saved = mux_last::load(&profile);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, "aaa");
+        assert_eq!(saved[0].title.as_deref(), Some("shell"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
