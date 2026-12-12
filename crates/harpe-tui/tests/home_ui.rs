@@ -601,16 +601,19 @@ fn home_lists_and_reopens_a_saved_session() {
     assert_eq!(entries[0]["command"], serde_json::json!(shell()));
     assert_eq!(entries[0]["reopenable"], true, "{value}");
 
+    // The tooltip carries the saved cwd and the exact command of this host:
+    // `cmd.exe /k …` on Windows, `/bin/sh` on Unix.
+    let command = shell().join(" ");
+    let command_selector = format!("#reopen li button[title*='{command}']");
     let output = sandbox.check(&[
         "--wait-selector",
         "#reopen li button",
         "--expect-text",
         "guardada web",
-        // The tooltip carries the saved cwd and command.
         "--expect-selector",
         "#reopen li button[title*='harpe-home-ui']",
         "--expect-selector",
-        "#reopen li button[title*='HOME_OK']",
+        command_selector.as_str(),
         "--click",
         "#reopen li button",
         "--wait-selector",

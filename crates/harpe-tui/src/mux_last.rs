@@ -108,19 +108,24 @@ pub fn capture(tree: &Workspaces, infos: &HashMapOfInfos, saved_at: u64) -> (Las
             if !seen.insert(id.to_owned()) {
                 return;
             }
-            let Some(entry) = entry_for(id, infos, saved_at) else {
-                return;
-            };
-            if sessions.len() >= MAX_ENTRIES {
-                omitted += 1;
-                return;
-            }
-            sessions.push(entry);
-            // `write` pretty-prints the file: cap that size here so one big
-            // batch is trimmed with a notice instead of failing the save.
-            if file_len(&sessions) > MAX_BYTES {
-                sessions.pop();
-                omitted += 1;
+            match entry_for(id, infos, saved_at) {
+                // Delegated, closed or command-less: not a human session to reopen.
+                Draft::Skipped => {}
+                Draft::Omitted => omitted += 1,
+                Draft::Entry(entry) => {
+                    if sessions.len() >= MAX_ENTRIES {
+                        omitted += 1;
+                        return;
+                    }
+                    sessions.push(entry);
+                    // `write` pretty-prints the file: cap that size here so a
+                    // big batch is trimmed with a notice instead of failing
+                    // the save.
+                    if file_len(&sessions) > MAX_BYTES {
+                        sessions.pop();
+                        omitted += 1;
+                    }
+                }
             }
         };
         for workspace in &tree.workspaces {
@@ -145,21 +150,40 @@ pub fn capture(tree: &Workspaces, infos: &HashMapOfInfos, saved_at: u64) -> (Las
 
 type HashMapOfInfos = std::collections::HashMap<String, SessionInfo>;
 
-fn entry_for(id: &str, infos: &HashMapOfInfos, saved_at: u64) -> Option<LastSession> {
-    let info = infos.get(id)?;
+/// What one live session turns into for the sidecar.
+enum Draft {
+    /// It can be reopened: this is its entry.
+    Entry(LastSession),
+    /// A live human session that cannot be saved (no usable cwd, or a caps
+    /// hit). It counts in the `N sin guardar` notice.
+    Omitted,
+    /// Not a human session to reopen: delegated, closed or command-less. It is
+    /// not counted; it was never a candidate.
+    Skipped,
+}
+
+fn entry_for(id: &str, infos: &HashMapOfInfos, saved_at: u64) -> Draft {
+    let Some(info) = infos.get(id) else {
+        return Draft::Skipped;
+    };
     // A daemon of this same version reports `delegated`; an older one omits it
     // and a delegated panel could be stored. Same-version daemon is the limit.
     if !info.alive || info.delegated || info.command.is_empty() {
-        return None;
+        return Draft::Skipped;
     }
     // Stored absolute and canonical: the mux and the web then validate the
-    // same directory they will spawn in, whatever their own cwd is.
-    let cwd = fs::canonicalize(info.cwd.as_deref()?)
-        .ok()?
-        .to_string_lossy()
-        .to_string();
+    // same directory they will spawn in, whatever their own cwd is. A cwd that
+    // is already gone cannot be reopened, so it is reported as not saved.
+    let Some(cwd) = info
+        .cwd
+        .as_deref()
+        .and_then(|raw| fs::canonicalize(raw).ok())
+    else {
+        return Draft::Omitted;
+    };
+    let cwd = cwd.to_string_lossy().to_string();
     if cwd.is_empty() || cwd.len() > MAX_CWD_BYTES {
-        return None;
+        return Draft::Omitted;
     }
     if info.command.len() > MAX_ARGS
         || info
@@ -167,9 +191,9 @@ fn entry_for(id: &str, infos: &HashMapOfInfos, saved_at: u64) -> Option<LastSess
             .iter()
             .any(|argument| argument.len() > MAX_ARG_BYTES)
     {
-        return None;
+        return Draft::Omitted;
     }
-    Some(LastSession {
+    Draft::Entry(LastSession {
         id: id.to_owned(),
         title: info
             .title
@@ -316,7 +340,9 @@ mod tests {
         );
         infos.insert("f".to_owned(), info("f", Some(path("f")), false, true, &[]));
         let (file, omitted) = capture(&tree, &infos, 7);
-        assert_eq!(omitted, 0, "{file:?}");
+        // `d` has no cwd: a live human session that cannot be saved, so it is
+        // counted; delegated/closed/command-less ones are not.
+        assert_eq!(omitted, 1, "{file:?}");
         let ids: Vec<&str> = file.sessions.iter().map(|s| s.id.as_str()).collect();
         // Tree order first, then the loose session, no duplicates, and b/c/d/f
         // skipped for their own reasons.
@@ -364,7 +390,9 @@ mod tests {
         }
         let (file, omitted) = capture(&first_tree, &infos, 1);
         assert_eq!(file.sessions.len(), MAX_ENTRIES);
-        assert_eq!(omitted, 1, "{file:?}");
+        // Two are counted as not saved: `s1` (17 arguments) and the 51st entry
+        // over MAX_ENTRIES.
+        assert_eq!(omitted, 2, "{file:?}");
         assert!(!file.sessions.iter().any(|entry| entry.id == "s1"));
         let first = &file.sessions[0];
         assert_eq!(
