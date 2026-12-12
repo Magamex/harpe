@@ -10,7 +10,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -115,18 +115,27 @@ pub fn path_with_stub() -> String {
     format!("{}{separator}{current}", dir.display())
 }
 
-/// `PATH` with `git` and without any `gh`: a forwarding `git` first, then the
-/// machine's entries minus every folder that carries a `gh`. Works on Windows
-/// and Unix: the shim is a native executable compiled for the host, and the
-/// only platform detail is the `;` / `:` separator.
+/// `PATH` with `git` and without any `gh`: the machine's entries minus every
+/// folder that carries a `gh`. When the remaining entries still resolve `git`
+/// (Windows keeps both in different folders) the real one is used; only when
+/// they don't (Ubuntu has both in `/usr/bin`) a forwarding `git` shim is put
+/// first. Works on Windows and Unix: the shim is a native executable compiled
+/// for the host, and the only platform detail is the `;` / `:` separator.
 pub fn path_without_gh() -> String {
     let separator = if cfg!(windows) { ';' } else { ':' };
     let gh = if cfg!(windows) { "gh.exe" } else { "gh" };
+    let git = if cfg!(windows) { "git.exe" } else { "git" };
     let current = std::env::var("PATH").unwrap_or_default();
     let kept: Vec<&str> = current
         .split(separator)
         .filter(|entry| !entry.is_empty() && !Path::new(entry).join(gh).exists())
         .collect();
+    if kept
+        .iter()
+        .any(|entry| Path::new(entry).join(git).is_file())
+    {
+        return kept.join(&separator.to_string());
+    }
     let shim = git_shim().display().to_string();
     let mut parts = vec![shim.as_str()];
     parts.extend(kept);
@@ -169,6 +178,14 @@ fn git_shim() -> &'static PathBuf {
             "no se pudo compilar el shim de git: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        // Warm the binary once: the first run under a scanner can take longer
+        // than the 300 ms the detector gives to `git config`.
+        let warm = Command::new(&exe)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        assert!(warm.map(|status| status.success()).unwrap_or(false));
         root
     })
 }

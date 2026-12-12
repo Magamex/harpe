@@ -6,6 +6,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn harpe() -> Command {
@@ -2470,6 +2471,17 @@ fn the_home_ships_the_notices_switch_without_relaxing_csp() {
 
 mod support;
 
+/// The GitHub tests each start a `serve` and run `git` for every project while
+/// the suite runs in parallel; the 300 ms remote budget and the 500 ms
+/// eligibility window are tight under that load, so they take turns. The
+/// deadline path itself is covered by `github_times_out_with_a_partial_answer`.
+static GITHUB_SERIAL: Mutex<()> = Mutex::new(());
+
+fn github_guard() -> std::sync::MutexGuard<'static, ()> {
+    GITHUB_SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 /// A harness whose `serve` sees the `gh` stub first in `PATH` and a fixture.
 fn github_harness_with_path(
     label: &str,
@@ -2564,6 +2576,7 @@ fn github_repo(
 /// AC-1: without the flag the answer is gated and `gh` never runs.
 #[test]
 fn github_is_gated_off_and_never_spawns_gh() {
+    let _guard = github_guard();
     // One GitHub project and a stub that logs: the gate must stop it before
     // any eligibility work, with no `gh` run at all.
     let bucket = std::env::temp_dir().join(format!("harpe-gh-gated-{}", std::process::id()));
@@ -2621,6 +2634,7 @@ fn the_home_ships_the_github_line_hidden() {
 /// AC-2: `/api/github` needs the panel token and only reads.
 #[test]
 fn github_needs_the_token_and_only_reads() {
+    let _guard = github_guard();
     let (harness, _log) = github_harness("github-token", &support::batch(&[]), "0", "0");
     let (status, _) = harness.get("/api/github", None);
     assert_eq!(status, 401);
@@ -2637,6 +2651,7 @@ fn github_needs_the_token_and_only_reads() {
 /// AC-3: the open PR and its check counts, with no remote, path or token in the body.
 #[test]
 fn github_returns_the_open_pr_and_checks() {
+    let _guard = github_guard();
     let fixture = support::batch(&[
         ("p0", 12, "arregla el poll", false, "APPROVED", "SUCCESS"),
         ("p1", 7, "otro repo", true, "CHANGES_REQUESTED", "FAILURE"),
@@ -2682,6 +2697,7 @@ fn github_returns_the_open_pr_and_checks() {
 /// AC-4: a project with no repo or no GitHub remote is skipped, not batched.
 #[test]
 fn github_skips_projects_without_a_github_remote() {
+    let _guard = github_guard();
     let fixture = support::batch(&[("p0", 3, "solo este", false, "", "SUCCESS")]);
     // One GitHub project, one without remote and one non-git: only p0 is asked.
     let (harness, log) = github_repo(
@@ -2711,6 +2727,7 @@ fn github_skips_projects_without_a_github_remote() {
 /// AC-6: a body that cannot be read is one generic `error`, never a 500.
 #[test]
 fn github_keeps_ok_repos_when_the_batch_is_partial() {
+    let _guard = github_guard();
     let fixture = support::partial(
         &[("p0", 21)],
         &[("p1", "NOT_FOUND"), ("p2", "RATE_LIMITED")],
@@ -2769,6 +2786,7 @@ fn github_keeps_ok_repos_when_the_batch_is_partial() {
 /// child is killed and reaped: the marker it writes after sleeping never lands.
 #[test]
 fn github_times_out_with_a_partial_answer() {
+    let _guard = github_guard();
     let (harness, log) = github_repo(
         "github-slow",
         &[("uno", "https://github.com/o/a.git")],
@@ -2803,6 +2821,7 @@ fn github_times_out_with_a_partial_answer() {
 /// AC-8: a missing install or a missing session keeps its own word.
 #[test]
 fn github_reports_missing_gh_and_missing_session() {
+    let _guard = github_guard();
     // `git` is there (the project resolves its remote) but `gh` is not.
     let bucket = std::env::temp_dir().join(format!("harpe-gh-nogh-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&bucket);
@@ -2851,6 +2870,7 @@ fn github_reports_missing_gh_and_missing_session() {
 /// AC-9: the batch is cached for sixty seconds; `refresh=1` replaces it.
 #[test]
 fn github_caches_the_batch_for_sixty_seconds() {
+    let _guard = github_guard();
     let (harness, log) = github_repo(
         "github-cache",
         &[("uno", "https://github.com/o/a.git")],
@@ -2872,6 +2892,7 @@ fn github_caches_the_batch_for_sixty_seconds() {
 /// that starts failing only shows up on the explicit refresh.
 #[test]
 fn github_keeps_the_cached_state_until_a_refresh() {
+    let _guard = github_guard();
     let (harness, _log) = github_repo(
         "github-refresh",
         &[("uno", "https://github.com/o/a.git")],
@@ -2921,6 +2942,7 @@ fn github_keeps_the_cached_state_until_a_refresh() {
 /// AC-10: no GitHub remote anywhere means no `gh` and no `partial`.
 #[test]
 fn github_without_remotes_never_spawns_gh() {
+    let _guard = github_guard();
     let (harness, log) = github_repo(
         "github-noremote",
         &[("uno", "https://gitlab.com/o/a.git")],
@@ -2946,6 +2968,7 @@ fn github_without_remotes_never_spawns_gh() {
 /// AC-11: the GitHub endpoint leaves `/api/state` alone.
 #[test]
 fn github_does_not_change_the_state() {
+    let _guard = github_guard();
     let (harness, _log) = github_repo(
         "github-state",
         &[("uno", "https://github.com/o/a.git")],

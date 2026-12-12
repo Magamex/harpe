@@ -281,7 +281,8 @@ function renderTabs() {
 }
 
 /// `at` is an epoch in milliseconds from the daemon: the tooltip says how long
-/// ago the program declared the status.
+/// ago the program declared the status. Under a minute it says seconds
+/// (`hace 0s`, `hace 45s`): `hace 0m` would say nothing.
 function declaredAge(at) {
   const ms = Math.max(0, Number(at) || 0);
   const elapsed = Math.max(0, Date.now() - ms);

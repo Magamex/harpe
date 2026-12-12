@@ -990,28 +990,37 @@ Start-Sleep -Seconds 30
         }
     }
 
-    /// The same declaration split in two writes, with a pause in the body.
-    fn declared_split() -> Vec<String> {
+    /// The same declaration split in two writes, with a real pause between
+    /// them: the child leaves a marker file after the first half so the test
+    /// knows the first half is already in the stream before the second one is
+    /// written.
+    fn declared_split(marker: &Path) -> Vec<String> {
+        let marker = marker.to_string_lossy().to_string();
         #[cfg(windows)]
         {
-            let script = r#"
+            let script = format!(
+                r#"
 $e = [string][char]27
 [Console]::Write($e + ']7501;state=blo')
-Start-Sleep -Milliseconds 300
+[IO.File]::WriteAllText('{marker}', 'half')
+Start-Sleep -Milliseconds 500
 [Console]::Write('cked:kind=permission:msg=SG9sYQ' + $e + '\')
 Start-Sleep -Seconds 30
-"#;
+"#
+            );
             vec![
                 "powershell".to_owned(),
                 "-NoProfile".to_owned(),
                 "-Command".to_owned(),
-                script.to_owned(),
+                script,
             ]
         }
         #[cfg(not(windows))]
         {
-            let script = "printf '\\033]7501;state=blo'; sleep 0.3; printf 'cked:kind=permission:msg=SG9sYQ\\033\\\\'; sleep 30";
-            vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()]
+            let script = format!(
+                "printf '\\033]7501;state=blo'; : > '{marker}'; sleep 0.5; printf 'cked:kind=permission:msg=SG9sYQ\\033\\\\'; sleep 30"
+            );
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), script]
         }
     }
 
@@ -1066,7 +1075,10 @@ Start-Sleep -Seconds 30
         });
     }
 
-    /// AC-12: the same report split in two writes gives the same declaration.
+    /// AC-12: the same report split in two writes gives the same declaration,
+    /// and the first half alone declares nothing: the child pauses 500 ms
+    /// between halves and marks the file when the first one is out, so the
+    /// check happens before the second write reaches the PTY.
     #[test]
     fn a_real_pty_declares_a_split_report() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -1075,12 +1087,31 @@ Start-Sleep -Seconds 30
             .build()
             .expect("runtime");
         runtime.block_on(async {
-            let session = Session::spawn("decl-split", declared_split(), 80, 24).expect("spawn");
+            let marker =
+                std::env::temp_dir().join(format!("harpe-decl-split-{}.txt", std::process::id()));
+            let _ = std::fs::remove_file(&marker);
+            let session =
+                Session::spawn("decl-split", declared_split(&marker), 80, 24).expect("spawn");
+            let started = Instant::now();
+            while !marker.exists() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(marker.exists(), "la primera mitad no llegó al PTY");
+            // The first half is already in the stream; on its own it cannot
+            // declare. The child waits 500 ms before the second write.
+            std::thread::sleep(Duration::from_millis(200));
+            let half = session.info("decl-split");
+            assert!(
+                half.declared.is_none(),
+                "la primera mitad sola no declara: {half:?}"
+            );
+
             let blocked = wait_for(&session, "decl-split", |info| info.state == "Blocked");
             let declared = blocked.declared.as_ref().expect("declarado");
             assert_eq!(declared.state, DeclaredState::Blocked);
             assert_eq!(declared.kind, Some(DeclaredKind::Permission));
             assert_eq!(declared.msg.as_deref(), Some("Hola"));
+            let _ = std::fs::remove_file(&marker);
             session.close();
         });
     }
