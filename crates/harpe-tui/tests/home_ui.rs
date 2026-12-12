@@ -459,6 +459,26 @@ fn shell() -> Vec<String> {
     }
 }
 
+/// One live session in the mux sidecar, with its cwd inside the sandbox: the
+/// `--dir` parent is a creatable project.
+fn write_sidecar(sandbox: &Sandbox, title: &str) {
+    let text = serde_json::json!({
+        "schema": "harpe-mux-last/v1",
+        "sessions": [{
+            "id": "guardada-web",
+            "title": title,
+            "cwd": sandbox.root.display().to_string(),
+            "command": shell(),
+            "saved_at": 11,
+        }],
+    });
+    fs::write(
+        sandbox.root.join(".harpe/mux-last.json"),
+        serde_json::to_string(&text).expect("JSON"),
+    )
+    .expect("sidecar");
+}
+
 fn wait_for_pipe(pipe: &str) {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -535,6 +555,8 @@ fn home_without_flags_is_read_only_and_bots_are_disabled() {
     }
     let sandbox = Sandbox::start("readonly", true, &[]);
     sandbox.open_session();
+    // AC-6: a saved session is listed, but reopening needs `--allow-start`.
+    write_sidecar(&sandbox, "guardada read-only");
     let output = sandbox.check(&[
         "--wait-text",
         "sólo lectura",
@@ -542,12 +564,64 @@ fn home_without_flags_is_read_only_and_bots_are_disabled() {
         "#bots-list li",
         "--wait-selector",
         "#term textarea",
+        "--wait-selector",
+        "#reopen li button",
         "--expect-text",
         "iniciar requiere --allow-start",
         "--expect-selector",
         "#bots-list button[disabled]",
         "--expect-selector",
+        "#reopen li button[disabled]",
+        "--expect-selector",
         "#term textarea[readonly]",
+    ]);
+    assert_ok(&output);
+}
+
+/// AC-6: the page lists the sessions saved in the sidecar with title, cwd and
+/// command, and reopening one opens its new tab. The 390 px pass keeps the row
+/// inside the left column.
+#[test]
+fn home_lists_and_reopens_a_saved_session() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("reopen", true, &["--allow-start"]);
+    write_sidecar(&sandbox, "guardada web");
+
+    // What the list and its tooltip show is the sidecar: title, cwd, command.
+    let value = sandbox.http("/api/reopen");
+    let entries = value["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 1, "{value}");
+    assert_eq!(entries[0]["title"], "guardada web");
+    assert_eq!(entries[0]["cwd"], sandbox.root.display().to_string());
+    assert_eq!(entries[0]["command"], serde_json::json!(shell()));
+    assert_eq!(entries[0]["reopenable"], true, "{value}");
+
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#reopen li button",
+        "--expect-text",
+        "guardada web",
+        "--click",
+        "#reopen li button",
+        "--wait-selector",
+        "#tabs-list .tab",
+        "--expect-selector",
+        "#term textarea",
+        "--expect-text",
+        "guardada web",
+    ]);
+    assert_ok(&output);
+
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--expect-visible",
+        "#reopen li button",
     ]);
     assert_ok(&output);
 }

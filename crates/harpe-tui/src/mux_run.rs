@@ -10511,6 +10511,22 @@ mod tests {
     }
 
     #[test]
+    fn reopen_picker_shows_a_disabled_row_and_never_confirms_it() {
+        let entry = PickerEntry::new("guardada", "shell", "sin cwd").with_reason("cwd no existe");
+        let (_, _, tail) = entry.body_parts(true, AnnotationSeverity::All);
+        assert!(tail.contains("deshabilitada: cwd no existe"), "{tail}");
+        let picker = Picker::new(PickerMode::Reopen, vec![entry]);
+        assert_eq!(PickerMode::Reopen.title(), " Reabrir sesión ");
+        // The row stays visible, but Enter can never pick it.
+        assert!(picker.ids().is_empty());
+        let open = Picker::new(
+            PickerMode::Reopen,
+            vec![PickerEntry::new("guardada", "shell", "guardada")],
+        );
+        assert_eq!(open.ids(), vec!["guardada".to_owned()]);
+    }
+
+    #[test]
     fn delegate_requests_normalise_reason_and_keep_task_optional() {
         let repo = Path::new("C:/repo");
         let form = DelegateFormRequest {

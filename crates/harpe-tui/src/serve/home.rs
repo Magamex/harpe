@@ -202,8 +202,12 @@ pub fn page(caps: Capabilities, sessions: &[SessionInfo], requested: Option<&str
 /// stable id; a bot never does, because its cwd is its own declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionKind {
-    Shell { project: Option<String> },
+    Shell {
+        project: Option<String>,
+    },
     Bot(String),
+    /// A saved session from the mux sidecar, reopened with its own command.
+    Reopen(String),
 }
 
 impl SessionKind {
@@ -212,7 +216,12 @@ impl SessionKind {
             return Err("el cuerpo no es un objeto".to_owned());
         };
         for key in object.keys() {
-            if key != "kind" && key != "id" && key != "project" {
+            // `entry` only belongs to a reopen; the other kinds stay closed.
+            let reopen = object.get("kind").and_then(Value::as_str) == Some("reopen");
+            let allowed = key == "kind"
+                || (reopen && key == "entry")
+                || (!reopen && (key == "id" || key == "project"));
+            if !allowed {
                 return Err(format!("campo no permitido: {key}"));
             }
         }
@@ -240,6 +249,12 @@ impl SessionKind {
                     _ => Err("bot sin id".to_owned()),
                 }
             }
+            Some("reopen") => match object.get("entry").and_then(Value::as_str) {
+                Some(entry) if !entry.trim().is_empty() => {
+                    Ok(Self::Reopen(entry.trim().to_owned()))
+                }
+                _ => Err("reopen sin entry".to_owned()),
+            },
             Some(other) => Err(format!("kind inválido: {other}")),
             None => Err("falta kind".to_owned()),
         }
@@ -249,7 +264,7 @@ impl SessionKind {
     pub fn project(&self) -> Option<&str> {
         match self {
             Self::Shell { project } => project.as_deref(),
-            Self::Bot(_) => None,
+            Self::Bot(_) | Self::Reopen(_) => None,
         }
     }
 }
@@ -319,6 +334,8 @@ pub fn title_for(kind: &SessionKind, projects: &[Project], cwd: &Path) -> Option
             None => "shell".to_owned(),
         },
         SessionKind::Bot(id) => format!("bot {id}"),
+        // Reopen never reaches this title rule: the sidecar carries the title.
+        SessionKind::Reopen(_) => "shell".to_owned(),
     };
     normalize_title(&raw)
 }
@@ -408,6 +425,11 @@ pub fn command_for(
             }
             Ok((command, Some(cwd)))
         }
+        // The caller resolves a reopen before asking for a command: the saved
+        // command and cwd come from the sidecar, never from this table.
+        SessionKind::Reopen(_) => Err(CommandError::Rejected(
+            "reabrir no usa el comando del servidor".to_owned(),
+        )),
     }
 }
 

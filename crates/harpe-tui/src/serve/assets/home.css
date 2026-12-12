@@ -100,7 +100,7 @@ body {
 }
 .block button:hover, #tree button:hover { background: #212734; }
 #sessions button.active { background: #26303f; color: var(--accent); }
-#sessions button {
+#sessions button, #reopen button {
   white-space: normal;
   overflow-wrap: anywhere;
 }

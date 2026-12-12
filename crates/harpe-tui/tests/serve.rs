@@ -2960,6 +2960,158 @@ fn github_keeps_the_cached_state_until_a_refresh() {
     assert_eq!(checks_state(&fresh), "fail", "{fresh}");
 }
 
+/// A command that stays alive long enough to be seen in `/api/state`.
+fn quiet_command() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec![
+            "cmd.exe".to_owned(),
+            "/c".to_owned(),
+            "ping".to_owned(),
+            "-n".to_owned(),
+            "20".to_owned(),
+            "127.0.0.1".to_owned(),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), "sleep 20".to_owned()]
+    }
+}
+
+fn write_sidecar(dir: &Path, cwd: &Path, command: &[String]) {
+    let text = serde_json::json!({
+        "schema": "harpe-mux-last/v1",
+        "sessions": [{
+            "id": "saved-1",
+            "title": "shell guardado",
+            "cwd": cwd.to_string_lossy(),
+            "command": command,
+            "saved_at": 7,
+        }],
+    });
+    fs::create_dir_all(dir).expect("sidecar dir");
+    fs::write(dir.join("mux-last.json"), text.to_string()).expect("sidecar");
+}
+
+/// AC-4: the reopen list needs the token, tolerates a broken sidecar and only
+/// marks entries inside a creatable project as reopenable.
+#[test]
+fn reopen_list_needs_token_and_tolerates_a_bad_sidecar() {
+    let bucket = std::env::temp_dir().join(format!("harpe-reopen-list-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&bucket);
+    let repo = bucket.join("repo");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let mut harness = Harness::start_with("reopen-list", &["--project", &repo_arg]);
+    let dir = harness.dir.path.join(".harpe");
+    write_sidecar(&dir, &repo, &quiet_command());
+    let (status, _) = harness.get("/api/reopen", None);
+    assert_eq!(status, 401);
+    let (status, body) = harness.get("/api/reopen", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let entries = value["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 1, "{value}");
+    assert_eq!(entries[0]["id"], "saved-1");
+    assert_eq!(entries[0]["title"], "shell guardado");
+    assert_eq!(entries[0]["reopenable"], true, "{value}");
+    assert!(entries[0]["reason"].is_null(), "{value}");
+
+    fs::write(dir.join("mux-last.json"), "{roto").expect("broken");
+    let (status, body) = harness.get("/api/reopen", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["entries"].as_array().map(Vec::len), Some(0));
+    harness.stop();
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-5: reopening takes command, cwd and title from the sidecar; the body is
+/// closed, the gate applies, unknown entries are 404 and a cwd outside the
+/// declared projects is 400. The new session is fresh.
+#[test]
+fn reopen_creates_a_fresh_session_from_the_sidecar_only() {
+    let bucket = std::env::temp_dir().join(format!("harpe-reopen-new-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&bucket);
+    let repo = bucket.join("repo");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let outside = bucket.join("outside");
+    fs::create_dir_all(&outside).expect("outside");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let mut harness = Harness::start_with("reopen-new", &["--allow-start", "--project", &repo_arg]);
+    let dir = harness.dir.path.join(".harpe");
+    write_sidecar(&dir, &repo, &quiet_command());
+    let origin = format!("http://127.0.0.1:{}", harness.port);
+    let headers = [
+        ("Authorization", "Bearer test-token"),
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+
+    // The body is closed: command, cwd, path and unknown fields are 400.
+    for body in [
+        r#"{"kind":"reopen","entry":"saved-1","command":["calc"]}"#,
+        r#"{"kind":"reopen","entry":"saved-1","cwd":"C:/"}"#,
+        r#"{"kind":"reopen","entry":"saved-1","path":"x"}"#,
+        r#"{"kind":"reopen"}"#,
+        r#"{"kind":"reopen","entry":"nope"}"#,
+    ] {
+        let (status, _, _) = harness.request_with_body("POST", "/api/sessions", &headers, body);
+        assert!(
+            status == 400 || (body.contains("nope") && status == 404),
+            "{body}: {status}"
+        );
+    }
+
+    // A cwd outside the declared project is refused.
+    write_sidecar(&dir, &outside, &quiet_command());
+    let (status, _, body) = harness.request_with_body(
+        "POST",
+        "/api/sessions",
+        &headers,
+        r#"{"kind":"reopen","entry":"saved-1"}"#,
+    );
+    assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+
+    // The happy path: a new id, the saved title, and a fresh session.
+    write_sidecar(&dir, &repo, &quiet_command());
+    // AC-10: `serve` only reads the sidecar; the new session never rewrites it.
+    let before = fs::read(dir.join("mux-last.json")).expect("sidecar");
+    let (status, _, body) = harness.request_with_body(
+        "POST",
+        "/api/sessions",
+        &headers,
+        r#"{"kind":"reopen","entry":"saved-1"}"#,
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let id = value["id"].as_str().expect("id").to_owned();
+    assert_ne!(id, "saved-1", "id nuevo");
+    assert_eq!(value["title"], "shell guardado");
+
+    let (status, body) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let mut sessions = Vec::new();
+    for workspace in value["workspaces"].as_array().expect("workspaces") {
+        for tab in workspace["tabs"].as_array().expect("tabs") {
+            sessions.extend(tab["sessions"].as_array().expect("sessions").clone());
+        }
+    }
+    sessions.extend(value["loose"].as_array().expect("loose").clone());
+    let opened = sessions
+        .iter()
+        .find(|session| session["id"] == id.as_str())
+        .expect("sesión reabierta");
+    assert_eq!(opened["state"], "Unknown", "{opened}");
+    assert_eq!(opened["needs_decision"], false, "{opened}");
+    assert!(opened["declared"].is_null(), "{opened}");
+    let after = fs::read(dir.join("mux-last.json")).expect("sidecar");
+    assert_eq!(before, after, "serve no escribe el sidecar");
+    harness.stop();
+    let _ = fs::remove_dir_all(&bucket);
+}
 /// AC-10: no GitHub remote anywhere means no `gh` and no `partial`.
 #[test]
 fn github_without_remotes_never_spawns_gh() {

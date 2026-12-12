@@ -29,6 +29,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::mux_last;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -553,6 +554,55 @@ async fn api_search(State(app): State<Arc<App>>, request: Request) -> Response {
     }
 }
 
+/// Whether a saved cwd can be reopened here: it must exist and sit inside a
+/// project this run declared with `--project`/`--dir`. A project known only
+/// through a delegated session is not a creation target.
+fn reopen_ready(
+    session: &mux_last::LastSession,
+    projects: &[projects::Project],
+) -> Result<(), String> {
+    let cwd = std::fs::canonicalize(&session.cwd).map_err(|_| "cwd no existe".to_owned())?;
+    if !cwd.is_dir() {
+        return Err("cwd no existe".to_owned());
+    }
+    let inside = projects.iter().any(|project| {
+        let creable = project
+            .sources
+            .iter()
+            .any(|source| source == "project" || source == "dir");
+        creable
+            && std::fs::canonicalize(&project.root)
+                .map(|root| cwd.starts_with(root))
+                .unwrap_or(false)
+    });
+    if inside {
+        Ok(())
+    } else {
+        Err("cwd fuera de un proyecto".to_owned())
+    }
+}
+
+/// `GET /api/reopen`: the sessions saved in the mux sidecar. A missing or
+/// broken sidecar is an empty list, never an error.
+async fn api_reopen(State(app): State<Arc<App>>) -> Response {
+    let entries: Vec<serde_json::Value> = mux_last::load(&app.dir)
+        .into_iter()
+        .map(|session| {
+            let ready = reopen_ready(&session, &app.projects);
+            serde_json::json!({
+                "id": session.id,
+                "title": session.title,
+                "cwd": session.cwd,
+                "command": session.command,
+                "saved_at": session.saved_at,
+                "reopenable": ready.is_ok(),
+                "reason": ready.err(),
+            })
+        })
+        .collect();
+    json(StatusCode::OK, &serde_json::json!({ "entries": entries }))
+}
+
 /// `GET /api/github`: the open pull request and its checks, one batched call
 /// for up to eight projects. Gated by `--allow-github`; always 200, with the
 /// gate and every failure travelling in the JSON.
@@ -998,26 +1048,49 @@ async fn api_session_create(State(app): State<Arc<App>>, http: Request) -> Respo
     let repo = config::project_root(&app.dir);
     let project = kind.project().map(str::to_owned);
     let server_cwd = std::env::current_dir().unwrap_or_else(|_| repo.clone());
-    let (command, cwd) = match home::command_for(&kind, &app.dir, &repo, &server_cwd, &app.projects)
-    {
-        Ok(pair) => pair,
-        Err(home::CommandError::NotFound) => {
+    // A reopened session takes its command, cwd and title from the sidecar; the
+    // body only carries the entry id.
+    let mut forced_title: Option<String> = None;
+    let (command, cwd) = if let home::SessionKind::Reopen(entry) = &kind {
+        let Some(saved) = mux_last::load(&app.dir)
+            .into_iter()
+            .find(|session| &session.id == entry)
+        else {
             return json(
                 StatusCode::NOT_FOUND,
                 &serde_json::json!({ "error": "not found" }),
-            )
-        }
-        Err(home::CommandError::Rejected(reason)) => {
+            );
+        };
+        if let Err(reason) = reopen_ready(&saved, &app.projects) {
             return json(
                 StatusCode::BAD_REQUEST,
-                &serde_json::json!({ "error": "session", "detail": short_detail(&reason) }),
-            )
+                &serde_json::json!({ "error": "session", "detail": reason }),
+            );
+        }
+        forced_title = saved.title.clone();
+        (saved.command, Some(std::path::PathBuf::from(&saved.cwd)))
+    } else {
+        match home::command_for(&kind, &app.dir, &repo, &server_cwd, &app.projects) {
+            Ok(pair) => pair,
+            Err(home::CommandError::NotFound) => {
+                return json(
+                    StatusCode::NOT_FOUND,
+                    &serde_json::json!({ "error": "not found" }),
+                )
+            }
+            Err(home::CommandError::Rejected(reason)) => {
+                return json(
+                    StatusCode::BAD_REQUEST,
+                    &serde_json::json!({ "error": "session", "detail": short_detail(&reason) }),
+                )
+            }
         }
     };
     // The name is derived here, from the kind and the resolved directory; the
     // body never carries text. The response echoes the daemon's copy so an
     // older daemon (which drops it) keeps the page consistent.
-    let title = home::title_for(&kind, &app.projects, cwd.as_deref().unwrap_or(&server_cwd));
+    let title = forced_title
+        .or_else(|| home::title_for(&kind, &app.projects, cwd.as_deref().unwrap_or(&server_cwd)));
     let mut params = serde_json::json!({
         "command": command,
         "cols": 120,
@@ -1444,6 +1517,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/receipts/{id}", get(api_receipt))
         .route("/api/search", get(api_search))
         .route("/api/github", get(api_github))
+        .route("/api/reopen", get(api_reopen))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
         .route("/browser.js", get(browser::js))

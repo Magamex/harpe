@@ -19,6 +19,8 @@ const banner = document.getElementById("banner");
 const statusEl = document.getElementById("status");
 const treeEl = document.getElementById("tree");
 const sessionsEl = document.getElementById("sessions");
+const reopenEl = document.getElementById("reopen");
+const reopenEmpty = document.getElementById("reopen-empty");
 const sessionsEmpty = document.getElementById("sessions-empty");
 const botsEl = document.getElementById("bots-list");
 const botsEmpty = document.getElementById("bots-empty");
@@ -326,6 +328,51 @@ function renderSessions() {
   });
 }
 
+/// One row per saved session: title, tooltip with cwd and command, and a
+/// button disabled without `--allow-start` or when the cwd is gone.
+function renderReopen(entries) {
+  reopenEl.textContent = "";
+  reopenEmpty.hidden = entries.length > 0;
+  entries.forEach((entry) => {
+    const item = el("li");
+    const button = el("button", entry.title || entry.command.join(" "), "");
+    button.type = "button";
+    const parts = [entry.cwd, entry.command.join(" ")];
+    if (entry.reason) parts.push(entry.reason);
+    if (!caps.start) parts.push("requiere --allow-start");
+    button.title = parts.join(" · ");
+    button.disabled = !caps.start || !entry.reopenable;
+    button.addEventListener("click", () => reopenSession(entry.id));
+    item.appendChild(button);
+    reopenEl.appendChild(item);
+  });
+}
+
+async function loadReopen() {
+  try {
+    const data = await getJSON("/api/reopen");
+    renderReopen(data.entries || []);
+  } catch (_) {
+    reopenEmpty.hidden = false;
+  }
+}
+
+/// The page sends only the entry id: command, cwd and title come from the
+/// sidecar on the server.
+async function reopenSession(id) {
+  try {
+    const data = await getJSON("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "reopen", entry: id }),
+    });
+    await loadState();
+    addTab(data.id);
+  } catch (error) {
+    if (error.status === 403) setBanner("requiere --allow-start", true);
+    else setBanner(error.message, true);
+  }
+}
 async function loadState() {
   try {
     const data = await getJSON("/api/state");
@@ -618,7 +665,13 @@ async function refreshAll() {
     .map((value) => String(value).padStart(2, "0"))
     .join(":");
   setStatus(`actualizado ${stamp}`);
-  await Promise.all([loadState(), loadEvidence(), loadGit(), loadGithub(true)]);
+  await Promise.all([
+    loadState(),
+    loadEvidence(),
+    loadGit(),
+    loadGithub(true),
+    loadReopen(),
+  ]);
 }
 
 /// The help overlay is painted from `boot.shortcuts`: what it says is what the
@@ -1657,6 +1710,7 @@ async function poll() {
   tick += 1;
   if (tick % 2 === 0) await loadEvidence();
   if (tick % 3 === 0) await loadGit();
+  if (tick % 3 === 0) await loadReopen();
   if (tick % 3 === 0) await loadGithub();
 }
 
@@ -1767,6 +1821,7 @@ async function init() {
   await loadGit();
   await loadGithub();
   await loadState();
+  await loadReopen();
   // Once, at load: the poll never asks for receipts.
   await loadReceipts();
   tabs = tabsFromStore();
