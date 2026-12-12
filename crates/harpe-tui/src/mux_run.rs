@@ -4520,22 +4520,43 @@ pub async fn run_mux(
                                 picker = None;
                             }
                             PickerInput::Confirm(ids) => {
+                                // The reason has to be read before the picker goes.
+                                let blocked = picker.as_ref().and_then(Picker::blocked_reason);
                                 picker = None;
                                 // Saved sessions are reopened from the sidecar:
                                 // the entry id is not a live session id.
                                 if mode == PickerMode::Reopen {
+                                    // One row at a time: a disabled row opens
+                                    // nothing and says why.
+                                    if ids.is_empty() {
+                                        let text = blocked.map_or_else(
+                                            || "sin selección".to_owned(),
+                                            |reason| format!("no se puede reabrir: {reason}"),
+                                        );
+                                        set_notice(&mut notice, text);
+                                        continue;
+                                    }
                                     let saved = ids.first().and_then(|id| {
                                         mux_last::load(&profile_dir)
                                             .into_iter()
                                             .find(|entry| &entry.id == id)
                                     });
-                                    match saved {
-                                        Some(entry) if Path::new(&entry.cwd).is_dir() => {
+                                    // The sidecar stores a canonical cwd; resolving
+                                    // it again means the spawn directory is the one
+                                    // that was checked, never a relative guess.
+                                    let ready = saved.map(|entry| {
+                                        let cwd = std::fs::canonicalize(&entry.cwd)
+                                            .ok()
+                                            .filter(|path| path.is_dir());
+                                        (entry, cwd)
+                                    });
+                                    match ready {
+                                        Some((entry, Some(cwd))) => {
                                             let params = json!({
                                                 "command": entry.command,
                                                 "cols": cols,
                                                 "rows": rows,
-                                                "cwd": entry.cwd,
+                                                "cwd": cwd.to_string_lossy(),
                                                 "title": entry.title,
                                             });
                                             match control
@@ -4609,7 +4630,7 @@ pub async fn run_mux(
                                                 ),
                                             }
                                         }
-                                        Some(_) => set_notice(&mut notice, "cwd no existe"),
+                                        Some((_, None)) => set_notice(&mut notice, "cwd no existe"),
                                         None => set_notice(&mut notice, "sesión desconocida"),
                                     }
                                     continue;
@@ -6802,7 +6823,10 @@ pub async fn run_mux(
                                         .title
                                         .clone()
                                         .unwrap_or_else(|| entry.command.join(" "));
-                                    let exists = Path::new(&entry.cwd).is_dir();
+                                    // The same resolution the spawn uses: a
+                                    // stored canonical cwd always matches.
+                                    let exists = std::fs::canonicalize(&entry.cwd)
+                                        .is_ok_and(|path| path.is_dir());
                                     let row = PickerEntry::new(
                                         entry.id.clone(),
                                         label,
@@ -10517,12 +10541,19 @@ mod tests {
         assert!(tail.contains("deshabilitada: cwd no existe"), "{tail}");
         let picker = Picker::new(PickerMode::Reopen, vec![entry]);
         assert_eq!(PickerMode::Reopen.title(), " Reabrir sesión ");
-        // The row stays visible, but Enter can never pick it.
+        // The row stays visible with its reason, and Enter can never pick it.
+        assert_eq!(picker.blocked_reason().as_deref(), Some("cwd no existe"));
         assert!(picker.ids().is_empty());
-        let open = Picker::new(
+
+        // One entry at a time: a stale multi-selection never reopens the rest.
+        let mut open = Picker::new(
             PickerMode::Reopen,
-            vec![PickerEntry::new("guardada", "shell", "guardada")],
+            vec![
+                PickerEntry::new("guardada", "shell", "guardada"),
+                PickerEntry::new("otra", "shell", "guardada"),
+            ],
         );
+        open.selected = vec!["guardada".to_owned(), "otra".to_owned()];
         assert_eq!(open.ids(), vec!["guardada".to_owned()]);
     }
 

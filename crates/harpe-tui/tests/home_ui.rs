@@ -606,6 +606,11 @@ fn home_lists_and_reopens_a_saved_session() {
         "#reopen li button",
         "--expect-text",
         "guardada web",
+        // The tooltip carries the saved cwd and command.
+        "--expect-selector",
+        "#reopen li button[title*='harpe-home-ui']",
+        "--expect-selector",
+        "#reopen li button[title*='HOME_OK']",
         "--click",
         "#reopen li button",
         "--wait-selector",
@@ -622,6 +627,28 @@ fn home_lists_and_reopens_a_saved_session() {
         "390x844",
         "--expect-visible",
         "#reopen li button",
+    ]);
+    assert_ok(&output);
+
+    // A saved cwd that is gone stays listed, disabled and with its reason.
+    let gone = serde_json::json!({
+        "schema": "harpe-mux-last/v1",
+        "sessions": [{
+            "id": "perdida",
+            "title": "perdida",
+            "cwd": sandbox.root.join("gone").display().to_string(),
+            "command": shell(),
+            "saved_at": 12,
+        }],
+    });
+    fs::write(sandbox.root.join(".harpe/mux-last.json"), gone.to_string()).expect("sidecar");
+    let output = sandbox.check(&[
+        "--expect-text",
+        "perdida",
+        "--expect-selector",
+        "#reopen li button[disabled]",
+        "--expect-selector",
+        "#reopen li button[title*='cwd no existe']",
     ]);
     assert_ok(&output);
 }

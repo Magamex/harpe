@@ -82,37 +82,57 @@ pub fn load(root: &Path) -> Vec<LastSession> {
         .into_iter()
         .take(MAX_ENTRIES)
         .filter(valid)
+        // A hand-edited file must not put an unbounded or control-laden title
+        // into `/api/reopen` or the picker: the same rule as capture.
+        .map(|mut session| {
+            session.title = session
+                .title
+                .as_deref()
+                .map(bounded_title)
+                .filter(|title| !title.is_empty());
+            session
+        })
         .collect()
 }
 
 /// Freeze the live human sessions: the ones in the mux tree first, in tree
 /// order, then any other live session the daemon knows. Delegated, closed and
-/// command-less sessions are skipped, and ids never repeat.
+/// command-less sessions are skipped, ids never repeat, and an entry only goes
+/// in if the whole pretty-printed file still fits [`MAX_BYTES`].
 pub fn capture(tree: &Workspaces, infos: &HashMapOfInfos, saved_at: u64) -> (LastFile, usize) {
     let mut seen = HashSet::new();
     let mut sessions = Vec::new();
     let mut omitted = 0usize;
-    let mut add = |id: &str, sessions: &mut Vec<LastSession>, omitted: &mut usize| {
-        if !seen.insert(id.to_owned()) {
-            return;
-        }
-        if let Some(entry) = entry_for(id, infos, saved_at) {
-            if sessions.len() < MAX_ENTRIES && fits(&entry) {
-                sessions.push(entry);
-            } else {
-                *omitted += 1;
+    {
+        let mut add = |id: &str| {
+            if !seen.insert(id.to_owned()) {
+                return;
+            }
+            let Some(entry) = entry_for(id, infos, saved_at) else {
+                return;
+            };
+            if sessions.len() >= MAX_ENTRIES {
+                omitted += 1;
+                return;
+            }
+            sessions.push(entry);
+            // `write` pretty-prints the file: cap that size here so one big
+            // batch is trimmed with a notice instead of failing the save.
+            if file_len(&sessions) > MAX_BYTES {
+                sessions.pop();
+                omitted += 1;
+            }
+        };
+        for workspace in &tree.workspaces {
+            for tab in &workspace.tabs {
+                for pane in &tab.state.panes {
+                    add(&pane.id);
+                }
             }
         }
-    };
-    for workspace in &tree.workspaces {
-        for tab in &workspace.tabs {
-            for pane in &tab.state.panes {
-                add(&pane.id, &mut sessions, &mut omitted);
-            }
+        for id in infos.keys() {
+            add(id);
         }
-    }
-    for id in infos.keys() {
-        add(id, &mut sessions, &mut omitted);
     }
     (
         LastFile {
@@ -127,10 +147,17 @@ type HashMapOfInfos = std::collections::HashMap<String, SessionInfo>;
 
 fn entry_for(id: &str, infos: &HashMapOfInfos, saved_at: u64) -> Option<LastSession> {
     let info = infos.get(id)?;
+    // A daemon of this same version reports `delegated`; an older one omits it
+    // and a delegated panel could be stored. Same-version daemon is the limit.
     if !info.alive || info.delegated || info.command.is_empty() {
         return None;
     }
-    let cwd = info.cwd.as_deref()?.to_string_lossy().to_string();
+    // Stored absolute and canonical: the mux and the web then validate the
+    // same directory they will spawn in, whatever their own cwd is.
+    let cwd = fs::canonicalize(info.cwd.as_deref()?)
+        .ok()?
+        .to_string_lossy()
+        .to_string();
     if cwd.is_empty() || cwd.len() > MAX_CWD_BYTES {
         return None;
     }
@@ -164,11 +191,14 @@ fn bounded_title(text: &str) -> String {
     trimmed.chars().take(MAX_TITLE_CHARS).collect()
 }
 
-fn fits(entry: &LastSession) -> bool {
-    valid(entry)
-        && serde_json::to_string(entry)
-            .map(|text| text.len() <= MAX_BYTES)
-            .unwrap_or(false)
+/// Exact size `write` would publish: the pretty file plus its trailing newline.
+fn file_len(sessions: &[LastSession]) -> usize {
+    serde_json::to_string_pretty(&LastFile {
+        schema: SCHEMA.to_owned(),
+        sessions: sessions.to_vec(),
+    })
+    .map(|text| text.len() + 1)
+    .unwrap_or(usize::MAX)
 }
 
 fn valid(entry: &LastSession) -> bool {
@@ -252,46 +282,164 @@ mod tests {
 
     /// AC-1: a round trip keeps cwd, command and title of the live human tree
     /// sessions in tree order, skips delegated/closed/command-less ones, and
-    /// never repeats an id.
+    /// never repeats an id. The stored cwd is the canonical absolute path.
     #[test]
     fn last_sessions_round_trip_and_skip_delegated() {
+        let dir = std::env::temp_dir().join(format!("harpe-last-rt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut paths = std::collections::HashMap::new();
+        for name in ["a", "b", "c", "d", "e", "f"] {
+            let path = dir.join("cwd").join(name);
+            fs::create_dir_all(&path).expect("cwd");
+            paths.insert(name, path.to_string_lossy().into_owned());
+        }
+        let path = |name: &str| paths[name].as_str();
+
         let tree = tree(&["a", "b"]);
         let mut infos = std::collections::HashMap::new();
         infos.insert(
             "a".to_owned(),
-            info("a", Some("/tmp/a"), false, true, &["sh"]),
+            info("a", Some(path("a")), false, true, &["sh"]),
         );
         infos.insert(
             "b".to_owned(),
-            info("b", Some("/tmp/b"), true, true, &["sh"]),
+            info("b", Some(path("b")), true, true, &["sh"]),
         );
         infos.insert(
             "c".to_owned(),
-            info("c", Some("/tmp/c"), false, false, &["sh"]),
+            info("c", Some(path("c")), false, false, &["sh"]),
         );
         infos.insert("d".to_owned(), info("d", None, false, true, &["sh"]));
         infos.insert(
             "e".to_owned(),
-            info("e", Some("/tmp/e"), false, true, &["sh"]),
+            info("e", Some(path("e")), false, true, &["sh"]),
         );
-        infos.insert("f".to_owned(), info("f", Some("/tmp/f"), false, true, &[]));
+        infos.insert("f".to_owned(), info("f", Some(path("f")), false, true, &[]));
         let (file, omitted) = capture(&tree, &infos, 7);
         assert_eq!(omitted, 0, "{file:?}");
         let ids: Vec<&str> = file.sessions.iter().map(|s| s.id.as_str()).collect();
         // Tree order first, then the loose session, no duplicates, and b/c/d/f
         // skipped for their own reasons.
         assert_eq!(ids, vec!["a", "e"], "{file:?}");
-        assert_eq!(file.sessions[0].cwd, "/tmp/a");
+        let canonical = fs::canonicalize(path("a")).expect("canonical");
+        assert_eq!(file.sessions[0].cwd, canonical.to_string_lossy());
         assert_eq!(file.sessions[0].command, vec!["sh".to_owned()]);
         assert_eq!(file.sessions[0].title.as_deref(), Some("sesión a"));
         assert_eq!(file.sessions[0].saved_at, 7);
 
-        let dir = std::env::temp_dir().join(format!("harpe-last-rt-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("dir");
         write(&dir, &file).expect("write");
         let back = load(&dir);
         assert_eq!(back, file.sessions);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// AC-1/AC-2: the caps trim or skip entries instead of failing the save,
+    /// and a hand-edited title is sanitized on load.
+    #[test]
+    fn caps_trim_titles_skip_oversize_and_keep_the_file_writable() {
+        let dir = std::env::temp_dir().join(format!("harpe-last-caps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cwd = dir.join("sala");
+        fs::create_dir_all(&cwd).expect("cwd");
+        let cwd_text = cwd.to_string_lossy().into_owned();
+
+        // 52 sessions; one carries a 17th argument and is skipped, another sits
+        // exactly at 16 x 200 and stays. The first 50 fit MAX_ENTRIES.
+        let ids: Vec<String> = (0..52).map(|index| format!("s{index}")).collect();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let first_tree = tree(&refs);
+        let mut infos = std::collections::HashMap::new();
+        for (index, id) in ids.iter().enumerate() {
+            let mut entry = info(id, Some(&cwd_text), false, true, &["sh"]);
+            if index == 0 {
+                entry.title = Some(format!("{}\u{7}", "t".repeat(MAX_TITLE_CHARS + 50)));
+            }
+            if index == 1 {
+                entry.command = vec!["a".repeat(MAX_ARG_BYTES); MAX_ARGS + 1];
+            }
+            if index == 2 {
+                entry.command = vec!["a".repeat(MAX_ARG_BYTES); MAX_ARGS];
+            }
+            infos.insert(id.clone(), entry);
+        }
+        let (file, omitted) = capture(&first_tree, &infos, 1);
+        assert_eq!(file.sessions.len(), MAX_ENTRIES);
+        assert_eq!(omitted, 1, "{file:?}");
+        assert!(!file.sessions.iter().any(|entry| entry.id == "s1"));
+        let first = &file.sessions[0];
+        assert_eq!(
+            first.title.as_deref().unwrap().chars().count(),
+            MAX_TITLE_CHARS
+        );
+        assert!(!first.title.as_deref().unwrap().contains('\u{7}'));
+        assert_eq!(
+            file.sessions
+                .iter()
+                .find(|entry| entry.id == "s2")
+                .unwrap()
+                .command
+                .len(),
+            MAX_ARGS
+        );
+
+        // The total-size cap: entries with the largest command fill 64 KB
+        // before reaching 50, and the file still gets written.
+        let big: Vec<String> = (0..20).map(|index| format!("b{index}")).collect();
+        let big_refs: Vec<&str> = big.iter().map(String::as_str).collect();
+        let big_tree = tree(&big_refs);
+        let mut big_infos = std::collections::HashMap::new();
+        for id in &big {
+            let mut entry = info(id, Some(&cwd_text), false, true, &["sh"]);
+            entry.command = vec!["a".repeat(MAX_ARG_BYTES); MAX_ARGS];
+            big_infos.insert(id.clone(), entry);
+        }
+        let (big_file, big_omitted) = capture(&big_tree, &big_infos, 1);
+        assert!(big_omitted > 0, "{big_file:?}");
+        assert!(file_len(&big_file.sessions) <= MAX_BYTES);
+        write(&dir, &big_file).expect("write under the cap");
+        assert_eq!(load(&dir).len(), big_file.sessions.len());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// AC-1: an entry at the cwd cap is valid; one byte more is not.
+    #[test]
+    fn cwd_cap_is_enforced_on_entry() {
+        let entry = LastSession {
+            id: "x".to_owned(),
+            title: None,
+            cwd: "c".repeat(MAX_CWD_BYTES),
+            command: vec!["sh".to_owned()],
+            saved_at: 1,
+        };
+        assert!(valid(&entry));
+        let mut longer = entry;
+        longer.cwd.push('c');
+        assert!(!valid(&longer));
+    }
+
+    /// AC-1: a hand-edited file reaches the page with a bounded, clean title.
+    #[test]
+    fn load_sanitizes_a_hand_edited_title() {
+        let dir = std::env::temp_dir().join(format!("harpe-last-title-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let title = format!("{}{}", "\u{7}", "t".repeat(MAX_TITLE_CHARS + 40));
+        let text = serde_json::json!({
+            "schema": SCHEMA,
+            "sessions": [{
+                "id": "a",
+                "title": title,
+                "cwd": "/tmp/a",
+                "command": ["sh"],
+                "saved_at": 1,
+            }],
+        });
+        fs::write(path(&dir), text.to_string()).expect("write");
+        let back = load(&dir);
+        assert_eq!(back.len(), 1);
+        let title = back[0].title.as_deref().expect("title");
+        assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+        assert!(!title.chars().any(char::is_control), "{title:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

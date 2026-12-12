@@ -1364,6 +1364,16 @@ impl Picker {
             .copied()
             .find(|index| *index == self.cursor)
             .unwrap_or(visible[0]);
+        // Reopen works one entry at a time: the focused row, never a stale
+        // multi-selection, and never a disabled row.
+        if self.mode == PickerMode::Reopen {
+            return self
+                .entries
+                .get(focus)
+                .filter(|entry| entry.disabled.is_none())
+                .map(|entry| vec![entry.id.clone()])
+                .unwrap_or_default();
+        }
         let mut ids: Vec<String> = visible
             .iter()
             .filter_map(|index| self.entries.get(*index))
@@ -1380,6 +1390,20 @@ impl Picker {
             }
         }
         ids
+    }
+
+    /// Why the focused row cannot be confirmed, when it cannot: the mux shows
+    /// it instead of a generic "sin selección".
+    pub fn blocked_reason(&self) -> Option<String> {
+        let visible = self.filter.visible();
+        let focus = visible
+            .iter()
+            .copied()
+            .find(|index| *index == self.cursor)
+            .or_else(|| visible.first().copied())?;
+        self.entries
+            .get(focus)
+            .and_then(|entry| entry.disabled.clone())
     }
 
     /// Ids in filter order, for contracts and the overlay footer only.

@@ -2960,17 +2960,16 @@ fn github_keeps_the_cached_state_until_a_refresh() {
     assert_eq!(checks_state(&fresh), "fail", "{fresh}");
 }
 
-/// A command that stays alive long enough to be seen in `/api/state`.
+/// A command that stays alive long enough to be seen in `/api/state` and writes
+/// nothing, so a fresh session really starts with no scrollback.
 fn quiet_command() -> Vec<String> {
     #[cfg(windows)]
     {
+        // `set /p` waits for a line on the PTY and prints nothing.
         vec![
             "cmd.exe".to_owned(),
             "/c".to_owned(),
-            "ping".to_owned(),
-            "-n".to_owned(),
-            "20".to_owned(),
-            "127.0.0.1".to_owned(),
+            "set /p x=".to_owned(),
         ]
     }
     #[cfg(not(windows))]
@@ -2994,6 +2993,55 @@ fn write_sidecar(dir: &Path, cwd: &Path, command: &[String]) {
     fs::write(dir.join("mux-last.json"), text.to_string()).expect("sidecar");
 }
 
+/// The daemon's own view of one session: `/api/state` omits command and cwd.
+fn session_info(pipe: &str, id: &str) -> serde_json::Value {
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let mut client = harpe_server::client::Client::open_retry(pipe, 3)
+            .await
+            .expect("daemon");
+        let response = client
+            .request(harpe_server::client::request(
+                "session.list",
+                serde_json::json!({}),
+            ))
+            .await
+            .expect("session.list");
+        response
+            .as_array()
+            .expect("array")
+            .iter()
+            .find(|session| session["id"] == id)
+            .cloned()
+            .expect("sesión en el daemon")
+    })
+}
+
+/// Create a session straight on the daemon, the way a client does, and return
+/// its first `SessionInfo`.
+fn create_on_daemon(pipe: &str, command: &[String], cwd: &Path) -> serde_json::Value {
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let mut client = harpe_server::client::Client::open_retry(pipe, 3)
+            .await
+            .expect("daemon");
+        let response = client
+            .request(harpe_server::client::request(
+                "session.create",
+                serde_json::json!({
+                    "command": command,
+                    "cols": 120,
+                    "rows": 50,
+                    "cwd": cwd.to_string_lossy(),
+                }),
+            ))
+            .await
+            .expect("session.create");
+        assert!(response.get("error").is_none(), "{response}");
+        response
+    })
+}
+
 /// AC-4: the reopen list needs the token, tolerates a broken sidecar and only
 /// marks entries inside a creatable project as reopenable.
 #[test]
@@ -3005,6 +3053,11 @@ fn reopen_list_needs_token_and_tolerates_a_bad_sidecar() {
     let repo_arg = repo.to_string_lossy().into_owned();
     let mut harness = Harness::start_with("reopen-list", &["--project", &repo_arg]);
     let dir = harness.dir.path.join(".harpe");
+    // AC-4: with no sidecar yet the list is empty, not an error.
+    let (status, body) = harness.get("/api/reopen", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["entries"].as_array().map(Vec::len), Some(0));
     write_sidecar(&dir, &repo, &quiet_command());
     let (status, _) = harness.get("/api/reopen", None);
     assert_eq!(status, 401);
@@ -3055,14 +3108,19 @@ fn reopen_creates_a_fresh_session_from_the_sidecar_only() {
         r#"{"kind":"reopen","entry":"saved-1","cwd":"C:/"}"#,
         r#"{"kind":"reopen","entry":"saved-1","path":"x"}"#,
         r#"{"kind":"reopen"}"#,
-        r#"{"kind":"reopen","entry":"nope"}"#,
+        r#"{"kind":"shell","entry":"saved-1"}"#,
     ] {
         let (status, _, _) = harness.request_with_body("POST", "/api/sessions", &headers, body);
-        assert!(
-            status == 400 || (body.contains("nope") && status == 404),
-            "{body}: {status}"
-        );
+        assert_eq!(status, 400, "{body}");
     }
+    // The unknown entry, with everything else valid, is exactly 404.
+    let (status, _, _) = harness.request_with_body(
+        "POST",
+        "/api/sessions",
+        &headers,
+        r#"{"kind":"reopen","entry":"nope"}"#,
+    );
+    assert_eq!(status, 404, "entrada desconocida");
 
     // A cwd outside the declared project is refused.
     write_sidecar(&dir, &outside, &quiet_command());
@@ -3100,15 +3158,84 @@ fn reopen_creates_a_fresh_session_from_the_sidecar_only() {
         }
     }
     sessions.extend(value["loose"].as_array().expect("loose").clone());
-    let opened = sessions
+    let opened_state = sessions
         .iter()
         .find(|session| session["id"] == id.as_str())
         .expect("sesión reabierta");
-    assert_eq!(opened["state"], "Unknown", "{opened}");
-    assert_eq!(opened["needs_decision"], false, "{opened}");
-    assert!(opened["declared"].is_null(), "{opened}");
+    assert_eq!(opened_state["state"], "Unknown", "{opened_state}");
+    assert_eq!(opened_state["needs_decision"], false, "{opened_state}");
+    assert!(opened_state["declared"].is_null(), "{opened_state}");
+    // AC-5: the sidecar's command and cwd are the ones that opened it, and the
+    // session starts with no scrollback.
+    let opened = session_info(&harness.pipe, &id);
+    assert_eq!(
+        opened["command"],
+        serde_json::json!(quiet_command()),
+        "{opened}"
+    );
+    let canonical = fs::canonicalize(&repo).expect("canonical");
+    assert_eq!(
+        opened["cwd"],
+        serde_json::json!(canonical.to_string_lossy().to_string()),
+        "{opened}"
+    );
+    // A fresh PTY starts with nothing but the child's own startup: the reopened
+    // session matches a control session opened the same way, so no saved
+    // scrollback came along. The wait lets both processes finish starting.
+    let control = create_on_daemon(&harness.pipe, &quiet_command(), &canonical);
+    let control_id = control["id"].as_str().expect("id").to_owned();
+    let (status, _) = harness.get("/api/state", Some("test-token"));
+    assert_eq!(status, 200);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let opened = session_info(&harness.pipe, &id);
+    let control = session_info(&harness.pipe, &control_id);
+    assert_eq!(opened["lines"], control["lines"], "{opened} {control}");
+    assert_eq!(opened["bytes"], control["bytes"], "{opened} {control}");
     let after = fs::read(dir.join("mux-last.json")).expect("sidecar");
     assert_eq!(before, after, "serve no escribe el sidecar");
+    harness.stop();
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-5/I-1: a relative cwd is resolved against this server and the session is
+/// created in the same canonical directory that was validated. The daemon's
+/// own cwd never decides where it opens.
+#[test]
+fn reopen_resolves_a_relative_cwd_before_creating() {
+    let bucket = std::env::temp_dir().join(format!("harpe-reopen-rel-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&bucket);
+    let mut harness = Harness::start_with("reopen-rel", &["--allow-start"]);
+    // The serve child runs in the harness temp dir, and `--dir` declares its
+    // parent as a creatable project; the daemon keeps the test's cwd.
+    let inside = harness.dir.path.join("repo");
+    fs::create_dir_all(&inside).expect("inside");
+    let dir = harness.dir.path.join(".harpe");
+    write_sidecar(&dir, std::path::Path::new("repo"), &quiet_command());
+    let origin = format!("http://127.0.0.1:{}", harness.port);
+    let headers = [
+        ("Authorization", "Bearer test-token"),
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, _, body) = harness.request_with_body(
+        "POST",
+        "/api/sessions",
+        &headers,
+        r#"{"kind":"reopen","entry":"saved-1"}"#,
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let id = value["id"].as_str().expect("id").to_owned();
+
+    // The daemon spawned it in the canonical directory this server validated,
+    // not in its own cwd joined with the relative sidecar path.
+    let opened = session_info(&harness.pipe, &id);
+    let canonical = fs::canonicalize(&inside).expect("canonical");
+    assert_eq!(
+        opened["cwd"],
+        serde_json::json!(canonical.to_string_lossy().to_string()),
+        "{opened}"
+    );
     harness.stop();
     let _ = fs::remove_dir_all(&bucket);
 }

@@ -555,12 +555,14 @@ async fn api_search(State(app): State<Arc<App>>, request: Request) -> Response {
 }
 
 /// Whether a saved cwd can be reopened here: it must exist and sit inside a
-/// project this run declared with `--project`/`--dir`. A project known only
-/// through a delegated session is not a creation target.
+/// project this run declared with `--project`/`--dir`. Returns the canonical
+/// directory that was validated, so the session is created there and not in
+/// whatever a relative path happens to mean for the daemon. A project known
+/// only through a delegated session is not a creation target.
 fn reopen_ready(
     session: &mux_last::LastSession,
     projects: &[projects::Project],
-) -> Result<(), String> {
+) -> Result<std::path::PathBuf, String> {
     let cwd = std::fs::canonicalize(&session.cwd).map_err(|_| "cwd no existe".to_owned())?;
     if !cwd.is_dir() {
         return Err("cwd no existe".to_owned());
@@ -576,7 +578,7 @@ fn reopen_ready(
                 .unwrap_or(false)
     });
     if inside {
-        Ok(())
+        Ok(cwd)
     } else {
         Err("cwd fuera de un proyecto".to_owned())
     }
@@ -1061,14 +1063,17 @@ async fn api_session_create(State(app): State<Arc<App>>, http: Request) -> Respo
                 &serde_json::json!({ "error": "not found" }),
             );
         };
-        if let Err(reason) = reopen_ready(&saved, &app.projects) {
-            return json(
-                StatusCode::BAD_REQUEST,
-                &serde_json::json!({ "error": "session", "detail": reason }),
-            );
-        }
+        let cwd = match reopen_ready(&saved, &app.projects) {
+            Ok(cwd) => cwd,
+            Err(reason) => {
+                return json(
+                    StatusCode::BAD_REQUEST,
+                    &serde_json::json!({ "error": "session", "detail": reason }),
+                );
+            }
+        };
         forced_title = saved.title.clone();
-        (saved.command, Some(std::path::PathBuf::from(&saved.cwd)))
+        (saved.command, Some(cwd))
     } else {
         match home::command_for(&kind, &app.dir, &repo, &server_cwd, &app.projects) {
             Ok(pair) => pair,
