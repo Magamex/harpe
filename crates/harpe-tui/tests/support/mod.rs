@@ -134,6 +134,14 @@ pub fn path_without_gh() -> String {
         .iter()
         .any(|entry| Path::new(entry).join(git).is_file())
     {
+        // The first `git` on a cold runner (the macOS Xcode shim is the worst
+        // case) can take longer than the 300 ms the remote probe gets. Warm it
+        // once from the test process; the child then hits a warm cache.
+        let _ = Command::new(git)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         return kept.join(&separator.to_string());
     }
     let shim = git_shim().display().to_string();

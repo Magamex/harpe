@@ -2834,9 +2834,10 @@ fn github_reports_missing_gh_and_missing_session() {
         &["--allow-github", "--project", &repo_arg],
         &[("PATH", &no_gh)],
     );
-    let (status, body) = harness.get("/api/github", Some("test-token"));
-    assert_eq!(status, 200);
-    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    // A cold runner (macOS Xcode shim, suite in parallel) can take longer than
+    // the 300 ms the remote probe gets and answer `deadline`; this AC is the
+    // row's word, not the budget, so ask again a few times before failing.
+    let value = github_until_resolved(&harness);
     assert!(
         value["projects"]
             .as_array()
@@ -2854,9 +2855,7 @@ fn github_reports_missing_gh_and_missing_session() {
         "4",
         "0",
     );
-    let (status, body) = harness.get("/api/github", Some("test-token"));
-    assert_eq!(status, 200);
-    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let value = github_until_resolved(&harness);
     assert!(
         value["projects"]
             .as_array()
@@ -2865,6 +2864,28 @@ fn github_reports_missing_gh_and_missing_session() {
             .any(|row| row["state"] == "sin sesión"),
         "{value}"
     );
+}
+
+/// `GET /api/github?refresh=1` until no eligible row is `deadline`, bounded.
+/// A slow remote probe is the budget, not the vocabulary: the caller still
+/// asserts the exact word it expects.
+fn github_until_resolved(harness: &Harness) -> serde_json::Value {
+    let mut last = serde_json::Value::Null;
+    for _ in 0..8 {
+        let (status, body) = harness.get("/api/github?refresh=1", Some("test-token"));
+        assert_eq!(status, 200);
+        last = serde_json::from_slice(&body).expect("JSON");
+        let pending = last["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["state"] == "deadline");
+        if !pending {
+            return last;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    panic!("el sondeo del remoto no salió de `deadline`: {last}");
 }
 
 /// AC-9: the batch is cached for sixty seconds; `refresh=1` replaces it.
