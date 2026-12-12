@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.30.0` (2026-12-11), **publicada**: el instalador per-user y el
+Versión `v0.31.0` (2026-12-12), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.30.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.31.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.30.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.31.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.30.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.30.0](https://github.com/Magamex/harpe/releases/tag/v0.30.0).
+`harpe-v0.31.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.31.0](https://github.com/Magamex/harpe/releases/tag/v0.31.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.30.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.31.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.30.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.31.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.29.0 · última 0.30.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.30.0 · última 0.31.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -137,7 +137,8 @@ agente. `↑/↓` o `j/k` seleccionan, clic en la lista selecciona, `Enter` adju
 a la sesión elegida y `q` sale. La notificación aparece cuando un agente pasa a
 esperar una decisión; avisar de nuevo requiere una nueva transición. Las
 sesiones delegadas se marcan `[delegado]` en la fila y el detalle añade
-`delegado: sí`.
+`delegado: sí`. Un agente puede declarar su propio estado por `OSC 7501`; ver
+«Declarar estado desde un agente» más abajo.
 
 Para ver agentes en paneles simultáneos:
 
@@ -212,8 +213,8 @@ edad de la última salida y la última línea del tab activo; un tab oculto dice
 `Prefijo + K` muestra las capacidades del panel enfocado: agente detectado,
 pegado, mouse, foco, pantalla alterna y cursor; instrucciones, skills y prompt
 inicial con su fuente (`runtime`, `verificado`, `manual` o `?`), más permisos,
-delegación y token. `r` refresca. No inventa: sólo OpenCode está verificado y
-`?` no es `no`. Ver `docs/decisions/0133`.
+bloqueo, delegación y token. `r` refresca. No inventa: sólo OpenCode está
+verificado y `?` no es `no`. Ver `docs/decisions/0133`.
 
 `Prefijo + Y` cambia la confianza de entrada de un panel delegado: `asistido`
 (pide la primera vez), `autónomo 15 min` (pase con badge `[pase 14m]`) o
@@ -428,6 +429,55 @@ mux. Las sesiones humanas siguen igual. Ver `docs/decisions/0029`.
 ```powershell
 .\target\release\harpe.exe mux --token panel-1=abc --tab 'work:panel-1,humano'
 ```
+
+## Declarar estado desde un agente
+
+Un programa puede decir en qué estado está por su salida estándar, sin plugin:
+`OSC 7501`. La secuencia es `ESC ] 7501 ; body ST`, con `ESC` = `0x1b` y `ST` =
+`ESC \` (también se acepta `BEL`). El `body` va en pares `clave=valor` separados
+por `:` (también se acepta `;`):
+
+- `state=idle`, `working`, `done`, `blocked`, `error` o `clear`. `idle` y `done`
+  se ven como `Done`; `clear` borra la declaración.
+- `kind=permission`, `question` o `auth`; sólo cuenta junto a `blocked`.
+- `msg` y `title` en base64 UTF-8, así que `;`, `=` o acentos no rompen el
+  parser. Se recortan a 120 caracteres; esta versión muestra `msg`, y `title` se
+  acepta y valida pero no se pinta.
+
+Para preguntar si el terminal lo soporta, `OSC 7501;?`:
+
+```powershell
+$e = [char]27
+[Console]::Write("$e]7501;?$e\")
+```
+
+`harpe` responde en el PTY con el mismo `OSC 7501` y la lista fija
+`states=idle,working,done,blocked,error:kinds=permission,question,auth`. Un
+bloqueo con motivo y mensaje (el mensaje va en base64):
+
+```powershell
+$e = [char]27
+$msg = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('¿Permito el deploy?'))
+[Console]::Write("$e]7501;state=blocked:kind=permission:msg=$msg$e\")
+```
+
+La secuencia literal queda `ESC ] 7501 ; state=blocked:kind=permission:msg=… ST`.
+En bytes: `\x1b]7501;state=blocked:kind=permission:msg=wr9QZXJtaXRvIGVsIGRlcGxveT8=\x1b\\`,
+con `\x1b` = `ESC` y `\x1b\\` = `ESC \` (`ST`).
+
+Con la declaración:
+
+- Manda sobre la heurística de pantalla y pierde ante un evento del plugin:
+  `plugin > declarado > heurística`.
+- `blocked` es un estado propio (`Blocked`), no un permiso: la bandeja lo muestra
+  como `bloqueo`, con el orden `permiso > bloqueo > error`, y el workflow lo
+  trata como «necesita decisión» con la regla `blocked`. No concede permisos.
+- La home marca la fila con `declarado` y deja `kind`, el mensaje y la edad en el
+  tooltip (`hace 45s`, `hace 3m`); `Prefijo + K` suma `bloqueo: sí/no`.
+- `state=clear`, la muerte del proceso (`working` y `blocked` se descartan;
+  `done` y `error` quedan) o 10 minutos sin reafirmar devuelven la sesión a la
+  heurística. Si el agente no declara nada, todo sigue por heurística, como
+  antes.
 
 ## Panel web local (`harpe serve`)
 
@@ -1261,7 +1311,9 @@ Es de sólo lectura: no crea worktrees, no lanza paneles y no escribe. Ver
 `harpe compat` informa binario, protocolo, daemon (`none`, `legacy`, `version` o
 `newer`) y los schemas de layout y ratios, sin escribir nada. `server.info` y
 `ping` exponen `version` y `protocol`, y `session.list` sigue siendo un array para
-los clientes viejos. Un daemon más nuevo que la CLI avisa y no se usa; uno
+los clientes viejos. El campo `declared` de cada sesión es aditivo (con
+`serde(default)`): un daemon viejo lo omite y un cliente viejo lo ignora, así que
+`protocol` sigue en 1. Un daemon más nuevo que la CLI avisa y no se usa; uno
 anterior a `0.2.0` se acepta como legacy con aviso. Un `v2` de layout se rechaza
 sin reescribir: no hay migración automática. Ver `docs/decisions/0148`.
 

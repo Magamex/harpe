@@ -5,6 +5,63 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.31.0] - 2026-12-12
+
+### Añadido
+
+- **Estado declarado por el agente (`OSC 7501`).** Un programa puede decir en qué
+  estado está por salida estándar: `ESC ] 7501 ; state=… ST`, con `idle`,
+  `working`, `done`, `blocked`, `error` y `state=clear`. Las claves van en pares
+  `clave=valor` separados por `:` (también se acepta `;`), y `msg`/`title` en
+  base64 UTF-8 para que `;`, `=` o acentos no rompan el parser. Sirve para
+  agentes sin plugin: el detector deja de adivinar por pantalla mientras haya
+  declaración. El cuerpo se topa a 4096 bytes y el texto a 120 caracteres.
+- **Detección de soporte.** `OSC 7501;?` pregunta si el terminal entiende el
+  protocolo; `harpe` responde en el PTY con la lista fija de estados y kinds, una
+  sola vez y aunque la consulta venga partida entre chunks. Si el agente no
+  pregunta ni declara, todo sigue por heurística, como antes.
+- **`Blocked`, un estado propio.** Una declaración `blocked` no se convierte en
+  `WaitingPermission`: la bandeja la muestra como motivo `bloqueo` (orden
+  `permiso > bloqueo > error`), `harpe agents` le da su icono y su detalle, y el
+  workflow la trata como «necesita decisión» con la regla y el gate `blocked`,
+  que arranca encendido y se suma sin romper configuraciones viejas. No concede
+  ni quita permisos.
+- **`declared` en `SessionInfo`, aditivo.** El campo lleva estado, `kind`, `msg`
+  y `at`, con `serde(default)`; `PROTOCOL` sigue en 1 y un lector viejo lo
+  ignora.
+- **Web.** La fila de sesión marca `declarado` y deja `kind`, `msg` y la edad en
+  el tooltip (`hace 45s` bajo el minuto, `hace Nm` después); a 390 px la fila
+  envuelve sin scroll horizontal. El texto se limpia de controles y se recorta
+  otra vez del lado del servidor.
+
+### Cambiado
+
+- **Precedencia explícita: `plugin > declarado > heurística`.** Un permiso del
+  plugin no lo tapa una declaración (sigue visible en el detalle, pero el estado
+  es el del plugin) y la declaración gana sobre la pantalla.
+- **Caducidad y vuelta a la heurística.** `state=clear`, la muerte del proceso
+  (`working` y `blocked` se descartan; `done` y `error` quedan) o 10 minutos sin
+  reafirmar la declaración devuelven la sesión a la heurística.
+- **`Prefijo + K`.** `permisos` pasa a ser sólo el permiso del plugin y suma una
+  fila `bloqueo: sí/no`; una sesión `Blocked` ya no dice `permisos: sí`.
+
+### Notas
+
+- **Límite conocido (ConPTY).** En Windows a veces se come el `ESC` de `ESC BEL`
+  y trata `ESC X` como SOS; por eso los reportes malformados se juzgan a nivel de
+  bytes (descartan sin declarar y no llegan a pantalla) y los tests de PTY real
+  usan reportes bien formados.
+- **La respuesta a `OSC 7501;?` no es observable con un programa PTY real** (sin
+  salto de línea, consola bufferizada): la cubre
+  `a_support_query_is_answered_on_the_pty`.
+- Sólo el registro raíz: un reporte con `id=` se descarta, y `app` y `progress`
+  se ignoran en este slice. `kind` sólo cuenta junto a `blocked`; uno desconocido
+  se muestra como `other`. `idle` y `done` se ven como `Done`.
+- Tests: `declared_osc_edges` (bordes `ESC BEL` y `ESC X`+BEL) sube el target a
+  **160**. El PTY real cubre el reporte entero y partido, con el corte afirmado.
+  La suite de GitHub corre en serie y `path_without_gh` usa el `git` real cuando
+  está: estabilización de suite, no feature.
+
 ## [0.30.0] - 2026-12-11
 
 ### Añadido
