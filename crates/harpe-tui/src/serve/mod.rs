@@ -578,7 +578,9 @@ fn reopen_ready(
                 .unwrap_or(false)
     });
     if inside {
-        Ok(cwd)
+        // A verbatim `\\?\` path is refused by cmd.exe as a working directory:
+        // hand the daemon the normal form of the directory just validated.
+        Ok(projects::share_path(cwd))
     } else {
         Err("cwd fuera de un proyecto".to_owned())
     }

@@ -90,6 +90,9 @@ pub fn load(root: &Path) -> Vec<LastSession> {
                 .as_deref()
                 .map(bounded_title)
                 .filter(|title| !title.is_empty());
+            // An older sidecar may hold a verbatim `\\?\` cwd: the page, the
+            // picker and the tooltip always get the normal form.
+            session.cwd = shareable_cwd(std::mem::take(&mut session.cwd));
             session
         })
         .collect()
@@ -181,7 +184,7 @@ fn entry_for(id: &str, infos: &HashMapOfInfos, saved_at: u64) -> Draft {
     else {
         return Draft::Omitted;
     };
-    let cwd = cwd.to_string_lossy().to_string();
+    let cwd = shareable_cwd(cwd.to_string_lossy().to_string());
     if cwd.is_empty() || cwd.len() > MAX_CWD_BYTES {
         return Draft::Omitted;
     }
@@ -204,6 +207,14 @@ fn entry_for(id: &str, infos: &HashMapOfInfos, saved_at: u64) -> Draft {
         command: info.command.clone(),
         saved_at,
     })
+}
+
+/// Windows `canonicalize` yields `\\?\D:\…`; a child process (and the page,
+/// the picker and the tooltip) needs the normal form. Unix is a no-op.
+fn shareable_cwd(cwd: String) -> String {
+    crate::serve::projects::share_path(PathBuf::from(cwd))
+        .to_string_lossy()
+        .to_string()
 }
 
 fn bounded_title(text: &str) -> String {
@@ -347,8 +358,14 @@ mod tests {
         // Tree order first, then the loose session, no duplicates, and b/c/d/f
         // skipped for their own reasons.
         assert_eq!(ids, vec!["a", "e"], "{file:?}");
-        let canonical = fs::canonicalize(path("a")).expect("canonical");
+        let canonical =
+            crate::serve::projects::share_path(fs::canonicalize(path("a")).expect("canonical"));
         assert_eq!(file.sessions[0].cwd, canonical.to_string_lossy());
+        assert!(
+            !file.sessions[0].cwd.starts_with(r"\\?\"),
+            "sin prefijo verbatim: {}",
+            file.sessions[0].cwd
+        );
         assert_eq!(file.sessions[0].command, vec!["sh".to_owned()]);
         assert_eq!(file.sessions[0].title.as_deref(), Some("sesión a"));
         assert_eq!(file.sessions[0].saved_at, 7);

@@ -3042,6 +3042,38 @@ fn create_on_daemon(pipe: &str, command: &[String], cwd: &Path) -> serde_json::V
     })
 }
 
+/// The form Windows `canonicalize` returns; a no-op elsewhere.
+fn verbatim(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(format!(r"\\?\{}", path.display()))
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
+/// A command that writes the directory it starts in to `out` and exits.
+fn cwd_command(out: &Path) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec![
+            "cmd.exe".to_owned(),
+            "/c".to_owned(),
+            format!("cd > {}", out.display()),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            format!("pwd > '{}'", out.display()),
+        ]
+    }
+}
+
 /// AC-4: the reopen list needs the token, tolerates a broken sidecar and only
 /// marks entries inside a creatable project as reopenable.
 #[test]
@@ -3068,6 +3100,11 @@ fn reopen_list_needs_token_and_tolerates_a_bad_sidecar() {
     assert_eq!(entries.len(), 1, "{value}");
     assert_eq!(entries[0]["id"], "saved-1");
     assert_eq!(entries[0]["title"], "shell guardado");
+    let cwd = entries[0]["cwd"].as_str().expect("cwd");
+    assert!(
+        !cwd.starts_with(r"\\?\"),
+        "cwd sin prefijo verbatim: {value}"
+    );
     assert_eq!(entries[0]["reopenable"], true, "{value}");
     assert!(entries[0]["reason"].is_null(), "{value}");
 
@@ -3174,15 +3211,22 @@ fn reopen_creates_a_fresh_session_from_the_sidecar_only() {
         "{opened}"
     );
     let canonical = fs::canonicalize(&repo).expect("canonical");
+    let cwd = opened["cwd"].as_str().expect("cwd");
+    assert!(
+        !cwd.starts_with(r"\\?\"),
+        "cwd sin prefijo verbatim: {opened}"
+    );
     assert_eq!(
-        opened["cwd"],
-        serde_json::json!(canonical.to_string_lossy().to_string()),
+        fs::canonicalize(cwd).expect("canonical"),
+        canonical,
         "{opened}"
     );
     // A fresh PTY starts with nothing but the child's own startup: the reopened
     // session matches a control session opened the same way, so no saved
     // scrollback came along. The wait lets both processes finish starting.
-    let control = create_on_daemon(&harness.pipe, &quiet_command(), &canonical);
+    // The control starts in the same directory, in the normal (non-verbatim)
+    // form the reopened session now gets.
+    let control = create_on_daemon(&harness.pipe, &quiet_command(), &repo);
     let control_id = control["id"].as_str().expect("id").to_owned();
     let (status, _) = harness.get("/api/state", Some("test-token"));
     assert_eq!(status, 200);
@@ -3231,10 +3275,72 @@ fn reopen_resolves_a_relative_cwd_before_creating() {
     // not in its own cwd joined with the relative sidecar path.
     let opened = session_info(&harness.pipe, &id);
     let canonical = fs::canonicalize(&inside).expect("canonical");
+    let cwd = opened["cwd"].as_str().expect("cwd");
+    assert!(
+        !cwd.starts_with(r"\\?\"),
+        "cwd sin prefijo verbatim: {opened}"
+    );
     assert_eq!(
-        opened["cwd"],
-        serde_json::json!(canonical.to_string_lossy().to_string()),
+        fs::canonicalize(cwd).expect("canonical"),
+        canonical,
         "{opened}"
+    );
+    harness.stop();
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-5/I-1: the reopened child really starts in the saved cwd. The sidecar is
+/// written in the verbatim form 0.32 v2 stored on Windows; before the fix the
+/// web handed that form to `session.create` and `cmd.exe` started in
+/// `C:\Windows`, so the probe file named the wrong directory.
+#[test]
+fn reopen_starts_the_child_in_the_saved_cwd() {
+    let bucket = std::env::temp_dir().join(format!("harpe-reopen-cwd-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&bucket);
+    let repo = bucket.join("repo");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let mut harness = Harness::start_with("reopen-cwd", &["--allow-start", "--project", &repo_arg]);
+    let dir = harness.dir.path.join(".harpe");
+    let out = bucket.join("cwd.txt");
+    write_sidecar(&dir, &verbatim(&repo), &cwd_command(&out));
+
+    // The list already shows the normal form, never `\\?\`.
+    let (status, body) = harness.get("/api/reopen", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let cwd = value["entries"][0]["cwd"].as_str().expect("cwd");
+    assert!(!cwd.starts_with(r"\\?\"), "{value}");
+    assert_eq!(
+        fs::canonicalize(cwd).expect("canonical"),
+        fs::canonicalize(&repo).expect("canonical")
+    );
+
+    let origin = format!("http://127.0.0.1:{}", harness.port);
+    let headers = [
+        ("Authorization", "Bearer test-token"),
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, _, body) = harness.request_with_body(
+        "POST",
+        "/api/sessions",
+        &headers,
+        r#"{"kind":"reopen","entry":"saved-1"}"#,
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !out.is_file() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(out.is_file(), "el hijo no dejó su cwd");
+    let effective = fs::read_to_string(&out).expect("cwd del hijo");
+    assert_eq!(
+        fs::canonicalize(effective.trim()).expect("canonical del hijo"),
+        fs::canonicalize(&repo).expect("canonical"),
+        "el hijo arrancó en {:?}",
+        effective.trim()
     );
     harness.stop();
     let _ = fs::remove_dir_all(&bucket);

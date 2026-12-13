@@ -4547,7 +4547,10 @@ pub async fn run_mux(
                                     let ready = saved.map(|entry| {
                                         let cwd = std::fs::canonicalize(&entry.cwd)
                                             .ok()
-                                            .filter(|path| path.is_dir());
+                                            .filter(|path| path.is_dir())
+                                            // cmd.exe rejects `\\?\` as its
+                                            // working directory.
+                                            .map(crate::serve::projects::share_path);
                                         (entry, cwd)
                                     });
                                     match ready {
