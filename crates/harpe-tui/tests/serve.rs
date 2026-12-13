@@ -3054,14 +3054,17 @@ fn verbatim(path: &Path) -> PathBuf {
     }
 }
 
-/// A command that writes the directory it starts in to `out` and exits.
-fn cwd_command(out: &Path) -> Vec<String> {
+/// A command that writes the directory it starts in to `cwd.txt` there and
+/// exits. The target is relative on purpose: a quoted absolute path does not
+/// survive the daemon's `Command` quoting on Windows, and a `TEMP` with spaces
+/// must still work.
+fn cwd_command() -> Vec<String> {
     #[cfg(windows)]
     {
         vec![
             "cmd.exe".to_owned(),
             "/c".to_owned(),
-            format!("cd > {}", out.display()),
+            "cd > cwd.txt".to_owned(),
         ]
     }
     #[cfg(not(windows))]
@@ -3069,7 +3072,7 @@ fn cwd_command(out: &Path) -> Vec<String> {
         vec![
             "/bin/sh".to_owned(),
             "-c".to_owned(),
-            format!("pwd > '{}'", out.display()),
+            "pwd > cwd.txt".to_owned(),
         ]
     }
 }
@@ -3302,8 +3305,8 @@ fn reopen_starts_the_child_in_the_saved_cwd() {
     let repo_arg = repo.to_string_lossy().into_owned();
     let mut harness = Harness::start_with("reopen-cwd", &["--allow-start", "--project", &repo_arg]);
     let dir = harness.dir.path.join(".harpe");
-    let out = bucket.join("cwd.txt");
-    write_sidecar(&dir, &verbatim(&repo), &cwd_command(&out));
+    let out = repo.join("cwd.txt");
+    write_sidecar(&dir, &verbatim(&repo), &cwd_command());
 
     // The list already shows the normal form, never `\\?\`.
     let (status, body) = harness.get("/api/reopen", Some("test-token"));
