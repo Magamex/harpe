@@ -18,8 +18,8 @@ use crate::serve::projects::{self, Project};
 pub const SCHEMA: &str = "harpe-github/v1";
 pub const REFRESH: Duration = Duration::from_secs(60);
 pub const MAX_PROJECTS: usize = 8;
-pub const BUDGET_MS: u64 = 3_600;
-pub const PROCESS_MS: u64 = 3_400;
+pub const BUDGET_MS: u64 = 4_200;
+pub const PROCESS_MS: u64 = 4_000;
 pub const REMOTE_TIMEOUT_MS: u64 = 300;
 /// The eligibility phase (`git config` per project) has its own slice, so
 /// eight slow repositories can never eat the whole budget.
@@ -459,9 +459,9 @@ pub enum Slot {
 
 /// Per-alias outcome of one `gh` run, from its exit code and stdout.
 ///
-/// Each alias is one project: its `list`, `detail` and `issues` fields share it.`n/// A `data` payload
-/// is used even when the exit code is 1 (a repository that does not exist comes
-/// back as data plus a per-alias error).
+/// Each alias is one project: its `list`, `detail` and `issues` fields share it.
+/// A `data` payload is used even when the exit code is 1 (a repository that does
+/// not exist comes back as data plus a per-alias error).
 pub fn parse_batch(text: &str, aliases: &[String]) -> Option<HashMap<String, Slot>> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let errors = value.get("errors").and_then(|list| list.as_array());
