@@ -277,6 +277,21 @@ pub fn batch(entries: &[(&str, u64, &str, bool, &str, &str)]) -> String {
                 }
             }),
         );
+        // The short-list alias: same PRs, no checks, with the total.
+        data.insert(
+            format!("l{}", &alias[1..]),
+            serde_json::json!({
+                "pullRequests": {
+                    "totalCount": 1,
+                    "nodes": [{
+                        "number": number,
+                        "title": title,
+                        "url": format!("https://github.com/o/r/pull/{number}"),
+                        "isDraft": draft
+                    }]
+                }
+            }),
+        );
     }
     serde_json::json!({"data": data}).to_string()
 }
@@ -313,12 +328,22 @@ pub fn lists(
             })
         })
         .collect();
+    let detail: Vec<serde_json::Value> = pulls
+        .first()
+        .map(|first| vec![first.clone()])
+        .unwrap_or_default();
     let mut data = serde_json::Map::new();
     data.insert(
         alias.to_owned(),
         serde_json::json!({
-            "pullRequests": {"totalCount": pulls_total, "nodes": pulls},
+            "pullRequests": {"nodes": detail},
             "issues": {"totalCount": issues_total, "nodes": issues}
+        }),
+    );
+    data.insert(
+        format!("l{}", &alias[1..]),
+        serde_json::json!({
+            "pullRequests": {"totalCount": pulls_total, "nodes": pulls}
         }),
     );
     serde_json::json!({"data": data}).to_string()
