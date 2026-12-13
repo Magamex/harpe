@@ -16,6 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const STUB: &str = r#"
 use std::io::{Read, Write};
+
+fn var(prefix: &str, name: &str) -> Option<String> {
+    std::env::var(format!("{prefix}_{name}")).ok()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let line = args.join(" ");
@@ -29,8 +34,12 @@ fn main() {
             writeln!(file, "{}", line).expect("write");
         }
     }
-    let sleep = std::env::var("HARPE_GH_SLEEP_MS")
-        .ok()
+    // `gh pr view` has its own fixture, exit, stderr and sleep; the batch keeps
+    // the HARPE_GH_* ones.
+    let pull = args.get(1).map(|arg| arg == "pr").unwrap_or(false)
+        && args.get(2).map(|arg| arg == "view").unwrap_or(false);
+    let prefix = if pull { "HARPE_GH_PULL" } else { "HARPE_GH" };
+    let sleep = var(prefix, "SLEEP_MS")
         .and_then(|text| text.parse::<u64>().ok())
         .unwrap_or(0);
     if sleep > 0 {
@@ -43,15 +52,17 @@ fn main() {
             let _ = std::fs::write(format!("{log}.after"), b"late");
         }
     }
-    let raw = std::env::var("HARPE_GH_FIXTURE").unwrap_or_default();
+    let raw = var(prefix, "FIXTURE").unwrap_or_default();
     let body = std::fs::read_to_string(&raw).unwrap_or(raw);
     if std::env::var("HARPE_GH_STDIN").is_ok() {
         let mut sink = String::new();
         let _ = std::io::stdin().read_to_string(&mut sink);
     }
+    if let Some(text) = var(prefix, "STDERR") {
+        eprint!("{}", text);
+    }
     print!("{}", body);
-    let code = std::env::var("HARPE_GH_EXIT")
-        .ok()
+    let code = var(prefix, "EXIT")
         .and_then(|text| text.parse::<i32>().ok())
         .unwrap_or(0);
     std::process::exit(code);
@@ -242,6 +253,14 @@ pub fn clear_log() {
     let _ = fs::write(log, "");
 }
 
+/// How many `gh pr view` runs the stub logged.
+pub fn pull_calls(path: &Path) -> usize {
+    invocations_at(path)
+        .iter()
+        .filter(|line| line.starts_with("gh pr view"))
+        .count()
+}
+
 /// A GitHub GraphQL answer for the given aliases: one PR, its checks, one
 /// issue, and a full list of five-or-fewer per alias (the batch shape the page
 /// reads).
@@ -335,6 +354,36 @@ pub fn lists(
         }),
     );
     serde_json::json!({"data": data}).to_string()
+}
+
+/// A `gh pr view --json …` answer: one pull and its flat check rollup.
+#[allow(clippy::too_many_arguments)]
+pub fn pull(
+    number: u64,
+    title: &str,
+    state: &str,
+    draft: bool,
+    mergeable: &str,
+    review: &str,
+    head: &str,
+    checks: &[(&str, &str)],
+) -> String {
+    let rollup: Vec<serde_json::Value> = checks
+        .iter()
+        .map(|(name, conclusion)| serde_json::json!({"name": name, "conclusion": conclusion}))
+        .collect();
+    serde_json::json!({
+        "number": number,
+        "title": title,
+        "state": state,
+        "isDraft": draft,
+        "mergeable": mergeable,
+        "reviewDecision": review,
+        "headRefName": head,
+        "url": format!("https://github.com/o/r/pull/{number}"),
+        "statusCheckRollup": rollup
+    })
+    .to_string()
 }
 
 /// A batch answer with one PR per alias and no status check rollup.

@@ -2958,6 +2958,186 @@ fn github_reports_missing_gh_and_missing_session() {
     );
 }
 
+/// A harness with the batch fixture unused and one `gh pr view` fixture: the
+/// pull detail has its own env names on the stub.
+fn github_pull_harness(
+    label: &str,
+    pull_fixture: &str,
+    exit: &str,
+    sleep_ms: &str,
+    stderr: &str,
+    allow: bool,
+) -> (Harness, PathBuf) {
+    let log = support::log_for(label);
+    let path = support::path_with_stub();
+    let dir = std::env::temp_dir().join(format!("harpe-gh-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let repo = dir.join("uno");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let fixture = support::fixture(&format!("{label}-pull.json"), pull_fixture);
+    let mut extra: Vec<&str> = vec!["--project", &repo_arg];
+    if allow {
+        extra.insert(0, "--allow-github");
+    }
+    let harness = Harness::start_env(
+        label,
+        &extra,
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_PULL_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_PULL_EXIT", exit),
+            ("HARPE_GH_PULL_SLEEP_MS", sleep_ms),
+            ("HARPE_GH_PULL_STDERR", stderr),
+        ],
+    );
+    (harness, log)
+}
+
+/// The id of the project row that is not the `--dir` parent.
+fn github_project_id(harness: &Harness) -> String {
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    value["projects"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["state"] != "sin repo")
+        .and_then(|row| row["id"].as_str())
+        .expect("project id")
+        .to_owned()
+}
+
+/// AC-1/AC-2/AC-4: one detail per click with its own cache and checks.
+#[test]
+fn github_pull_detail_is_on_demand_and_cached() {
+    let _guard = github_guard();
+    let fixture = support::pull(
+        12,
+        "arregla el poll",
+        "OPEN",
+        true,
+        "MERGEABLE",
+        "APPROVED",
+        "topic",
+        &[("lint", "SUCCESS"), ("test", "PENDING")],
+    );
+    let (harness, log) = github_pull_harness("github-pull", &fixture, "0", "0", "", true);
+    let id = github_project_id(&harness);
+    let url = format!("/api/github/pull?project={id}&number=12");
+    let (status, body) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["schema"], "harpe-github-pull/v1", "{value}");
+    assert_eq!(value["state"], "ok");
+    assert_eq!(value["pull"]["number"], 12);
+    assert_eq!(value["pull"]["title"], "arregla el poll");
+    assert_eq!(value["pull"]["state"], "OPEN");
+    assert_eq!(value["pull"]["isDraft"], true);
+    assert_eq!(value["pull"]["mergeable"], "MERGEABLE");
+    assert_eq!(value["pull"]["review"], "aprobado");
+    assert_eq!(value["pull"]["head"], "topic");
+    assert_eq!(value["checks"]["state"], "pending");
+    assert_eq!(
+        value["checks"]["items"].as_array().map(Vec::len),
+        Some(2),
+        "{value}"
+    );
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("git@"), "{text}");
+    assert!(!text.contains("test-token"), "{text}");
+    assert_eq!(support::pull_calls(&log), 1);
+    // The second click is the cache: no second process.
+    let (status, _) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    assert_eq!(support::pull_calls(&log), 1, "caché de 30 s");
+}
+
+/// AC-1/AC-3/AC-4: the words, the gate and the invalid inputs.
+#[test]
+fn github_pull_words_gate_and_invalid_input() {
+    let _guard = github_guard();
+    let fixture = support::pull(12, "x", "OPEN", false, "MERGEABLE", "", "main", &[]);
+    let stderr = "GraphQL: Could not resolve to a PullRequest with the number of 12.";
+    let (harness, log) = github_pull_harness("github-pull-words", &fixture, "1", "0", stderr, true);
+    let (status, _) = harness.get("/api/github/pull?project=x&number=12", None);
+    assert_eq!(status, 401);
+    let id = github_project_id(&harness);
+    let (status, body) = harness.get(
+        &format!("/api/github/pull?project={id}&number=12"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "sin PR", "{value}");
+    assert!(value["pull"].is_null());
+    let calls = support::pull_calls(&log);
+    for url in [
+        "/api/github/pull?project=nope&number=3".to_owned(),
+        format!("/api/github/pull?project={id}&number=0"),
+        format!("/api/github/pull?project={id}&number=1000001"),
+        format!("/api/github/pull?project={id}&number=abc"),
+    ] {
+        let (status, body) = harness.get(&url, Some("test-token"));
+        assert_eq!(status, 200, "{url}");
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(value["state"], "error", "{url}: {value}");
+    }
+    assert_eq!(support::pull_calls(&log), calls, "sin invocar gh");
+
+    // No flag: gated, no pull and no process at all.
+    let (gated, gated_log) =
+        github_pull_harness("github-pull-gated", &fixture, "0", "0", "", false);
+    let (status, body) = gated.get("/api/github/pull?project=x&number=12", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["gated"], true, "{value}");
+    assert!(value["pull"].is_null());
+    assert_eq!(support::pull_calls(&gated_log), 0);
+
+    // Exit 4 keeps its own word.
+    let (session, _) = github_pull_harness("github-pull-session", &fixture, "4", "0", "", true);
+    let id = github_project_id(&session);
+    let (_, body) = session.get(
+        &format!("/api/github/pull?project={id}&number=12"),
+        Some("test-token"),
+    );
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "sin sesión", "{value}");
+}
+
+/// AC-3/AC-4: a slow `gh pr view` is cut at its own 3 s and reaped.
+#[test]
+fn github_pull_times_out_and_is_reaped() {
+    let _guard = github_guard();
+    let fixture = support::pull(12, "tarde", "OPEN", false, "MERGEABLE", "", "main", &[]);
+    let (harness, log) = github_pull_harness("github-pull-slow", &fixture, "0", "3600", "", true);
+    let id = github_project_id(&harness);
+    let after = format!("{}.after", log.display());
+    // The batch call already wrote the marker; a killed pull must not rewrite it.
+    let before = std::fs::metadata(&after)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let started = Instant::now();
+    let (status, body) = harness.get(
+        &format!("/api/github/pull?project={id}&number=12"),
+        Some("test-token"),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(status, 200);
+    assert!(elapsed >= Duration::from_millis(2800), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "deadline", "{value}");
+    let later = std::fs::metadata(&after)
+        .and_then(|meta| meta.modified())
+        .ok();
+    assert_eq!(before, later, "se mata y se reapea");
+}
+
 /// `GET /api/github?refresh=1` until no eligible row is `deadline`, bounded.
 /// A slow remote probe is the budget, not the vocabulary: the caller still
 /// asserts the exact word it expects.

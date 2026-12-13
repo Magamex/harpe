@@ -927,6 +927,397 @@ impl Cache {
     }
 }
 
+pub const PULL_SCHEMA: &str = "harpe-github-pull/v1";
+pub const PULL_BUDGET_MS: u64 = 3_000;
+pub const PULL_REFRESH: Duration = Duration::from_secs(30);
+pub const MAX_CHECK_ITEMS: usize = 20;
+pub const MAX_HEAD_CHARS: usize = 80;
+/// What `gh pr view` is asked for: one flat JSON, no `detailsUrl`.
+const PULL_FIELDS: &str =
+    "number,title,state,isDraft,mergeable,reviewDecision,headRefName,url,statusCheckRollup";
+const PULL_BUDGET: Duration = Duration::from_millis(PULL_BUDGET_MS);
+
+/// The first PR of a project, as the modal shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PullDetail {
+    pub number: u64,
+    pub title: Option<String>,
+    /// `OPEN`, `CLOSED`, `MERGED` or `UNKNOWN`.
+    pub state: &'static str,
+    #[serde(rename = "isDraft")]
+    pub draft: bool,
+    pub mergeable: Option<String>,
+    pub review: &'static str,
+    pub url: Option<String>,
+    pub head: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckItem {
+    pub name: String,
+    /// `ok`, `fail`, `pending` or `skip`.
+    pub state: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PullChecks {
+    pub state: &'static str,
+    pub ok: usize,
+    pub fail: usize,
+    pub pending: usize,
+    pub skip: usize,
+    pub total: usize,
+    pub truncated: bool,
+    pub items: Vec<CheckItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PullReport {
+    pub schema: &'static str,
+    pub project: String,
+    pub number: u64,
+    /// `ok`, `sin gh`, `sin sesión`, `sin repo`, `sin remoto`, `sin permiso`,
+    /// `rate`, `deadline`, `error`, `sin PR` or `gated`.
+    pub state: &'static str,
+    pub gated: bool,
+    pub pull: Option<PullDetail>,
+    pub checks: Option<PullChecks>,
+}
+
+/// A report with no pull: the gate, an unknown project or any failure.
+pub fn pull_empty(project: &str, number: u64, gated: bool, state: &'static str) -> PullReport {
+    PullReport {
+        schema: PULL_SCHEMA,
+        project: project.to_owned(),
+        number,
+        state,
+        gated,
+        pull: None,
+        checks: None,
+    }
+}
+
+/// Text from GitHub, bounded and without control characters.
+fn pull_text(value: Option<&serde_json::Value>, max: usize) -> Option<String> {
+    let raw = value?.as_str()?;
+    let clean: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let text = clean.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.chars().take(max).collect())
+}
+
+fn pull_state(value: Option<&serde_json::Value>) -> &'static str {
+    match value.and_then(serde_json::Value::as_str) {
+        Some("OPEN") => "OPEN",
+        Some("CLOSED") => "CLOSED",
+        Some("MERGED") => "MERGED",
+        _ => "UNKNOWN",
+    }
+}
+
+/// One check item's state, from a check run's conclusion or a status context.
+fn check_state(item: &serde_json::Value) -> &'static str {
+    if let Some(conclusion) = item.get("conclusion").and_then(serde_json::Value::as_str) {
+        return match conclusion {
+            "SUCCESS" => "ok",
+            "SKIPPED" | "NEUTRAL" => "skip",
+            "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => "fail",
+            _ => "pending",
+        };
+    }
+    match item.get("state").and_then(serde_json::Value::as_str) {
+        Some("SUCCESS") => "ok",
+        Some("FAILURE" | "ERROR") => "fail",
+        Some("PENDING" | "EXPECTED") => "pending",
+        Some(_) => "skip",
+        None => "pending",
+    }
+}
+
+/// Counts and shows the rollup: at most [`MAX_CHECK_ITEMS`] rows.
+pub fn pull_checks(rollup: Option<&serde_json::Value>) -> PullChecks {
+    let all = rollup
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut counts = [0usize; 4]; // ok, fail, pending, skip
+    let mut items = Vec::new();
+    for item in all {
+        let state = check_state(item);
+        let bucket = match state {
+            "ok" => 0,
+            "fail" => 1,
+            "pending" => 2,
+            _ => 3,
+        };
+        counts[bucket] += 1;
+        if items.len() >= MAX_CHECK_ITEMS {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .or_else(|| item.get("context"))
+            .and_then(serde_json::Value::as_str)
+            .map(|raw| {
+                raw.chars()
+                    .map(|ch| if ch.is_control() { ' ' } else { ch })
+                    .collect::<String>()
+                    .trim()
+                    .to_owned()
+            })
+            .filter(|name| !name.is_empty())
+            .map(|name| name.chars().take(MAX_HEAD_CHARS).collect())
+            .unwrap_or_else(|| "check".to_owned());
+        items.push(CheckItem { name, state });
+    }
+    let total = all.len();
+    let state = if total == 0 {
+        "none"
+    } else if counts[1] > 0 {
+        "fail"
+    } else if counts[2] > 0 {
+        "pending"
+    } else if counts[0] > 0 {
+        "ok"
+    } else {
+        "skip"
+    };
+    PullChecks {
+        state,
+        ok: counts[0],
+        fail: counts[1],
+        pending: counts[2],
+        skip: counts[3],
+        total,
+        truncated: total > MAX_CHECK_ITEMS,
+        items,
+    }
+}
+
+/// The pull and its checks from `gh pr view --json` output.
+pub fn pull_detail(value: &serde_json::Value) -> Option<(PullDetail, PullChecks)> {
+    let number = value.get("number").and_then(serde_json::Value::as_u64)?;
+    let mergeable = pull_text(value.get("mergeable"), 32);
+    Some((
+        PullDetail {
+            number,
+            title: value.get("title").and_then(title_of),
+            state: pull_state(value.get("state")),
+            draft: value
+                .get("isDraft")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            mergeable,
+            review: review(
+                value
+                    .get("reviewDecision")
+                    .and_then(serde_json::Value::as_str),
+            ),
+            url: github_url(value.get("url")),
+            head: pull_text(value.get("headRefName"), MAX_HEAD_CHARS),
+        },
+        pull_checks(value.get("statusCheckRollup")),
+    ))
+}
+
+/// One `gh pr view`: its stdout, its stderr (never shown) and the timeout flag.
+pub struct GhPullRun {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub deadline: bool,
+}
+
+/// Runs `gh pr view <n> -R <owner>/<repo> --json …` with no prompt, no pager
+/// and a hard timeout that kills and reaps the child.
+pub fn run_pr_view(owner: &str, repo: &str, number: u64, budget: Duration) -> GhPullRun {
+    let mut child = match Command::new("gh")
+        .args([
+            "pr",
+            "view",
+            &number.to_string(),
+            "-R",
+            &format!("{owner}/{repo}"),
+            "--json",
+            PULL_FIELDS,
+        ])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_PAGER", "")
+        .env("NO_COLOR", "1")
+        .env("GH_HOST", "github.com")
+        .env_remove("GH_REPO")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => {
+            return GhPullRun {
+                code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                deadline: false,
+            }
+        }
+    };
+    let stdout = child.stdout.take().map(capped);
+    let stderr = child.stderr.take().map(capped);
+    let deadline = Instant::now() + budget;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = stdout
+                    .and_then(|handle| handle.join().ok())
+                    .unwrap_or_default();
+                let stderr = stderr
+                    .and_then(|handle| handle.join().ok())
+                    .unwrap_or_default();
+                return GhPullRun {
+                    code: status.code(),
+                    stdout,
+                    stderr,
+                    deadline: false,
+                };
+            }
+            Ok(None) => {}
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return GhPullRun {
+                    code: None,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    deadline: false,
+                };
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return GhPullRun {
+                code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                deadline: true,
+            };
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// The failure word for a failed `gh pr view`, from its exit code and stderr.
+fn pull_failure(code: Option<i32>, stderr: &str) -> &'static str {
+    match code {
+        None => "sin gh",
+        Some(4) => "sin sesión",
+        _ if stderr.contains("Could not resolve to a PullRequest") => "sin PR",
+        _ if stderr.contains("HTTP 403")
+            || stderr.contains("insufficient")
+            || stderr.contains("forbidden")
+            || stderr.contains("Forbidden") =>
+        {
+            "sin permiso"
+        }
+        _ if stderr.contains("rate limit") || stderr.contains("API rate") => "rate",
+        _ => "error",
+    }
+}
+
+/// One pull detail for the modal. `runner` gets owner, repo, number and the
+/// time left; a missing remote, a gated run or a failure returns its word.
+pub fn pull_report(
+    project: &Project,
+    number: u64,
+    gated: bool,
+    resolver: &dyn Fn(&Path, Duration) -> Remote,
+    runner: &dyn Fn(&str, &str, u64, Duration) -> GhPullRun,
+) -> PullReport {
+    if gated {
+        return pull_empty(&project.id, number, true, "gated");
+    }
+    if projects::git_root(project).is_none() {
+        return pull_empty(&project.id, number, false, "sin repo");
+    }
+    let started = Instant::now();
+    let left = PULL_BUDGET.saturating_sub(started.elapsed());
+    match resolver(&project.root, left.min(REMOTE_TIMEOUT)) {
+        Remote::Url(remote) => match owner_repo(&remote) {
+            Some((owner, repo)) => {
+                let left = PULL_BUDGET.saturating_sub(started.elapsed());
+                let run = runner(&owner, &repo, number, left);
+                if run.deadline {
+                    return pull_empty(&project.id, number, false, "deadline");
+                }
+                match run.code {
+                    Some(0) => match serde_json::from_str::<serde_json::Value>(&run.stdout)
+                        .ok()
+                        .as_ref()
+                        .and_then(pull_detail)
+                    {
+                        Some((pull, checks)) => PullReport {
+                            schema: PULL_SCHEMA,
+                            project: project.id.clone(),
+                            number,
+                            state: "ok",
+                            gated: false,
+                            pull: Some(pull),
+                            checks: Some(checks),
+                        },
+                        None => pull_empty(&project.id, number, false, "error"),
+                    },
+                    code => pull_empty(&project.id, number, false, pull_failure(code, &run.stderr)),
+                }
+            }
+            None => pull_empty(&project.id, number, false, "sin remoto"),
+        },
+        Remote::None => pull_empty(&project.id, number, false, "sin remoto"),
+        Remote::Timeout => pull_empty(&project.id, number, false, "deadline"),
+    }
+}
+
+/// One detail cached for [`PULL_REFRESH`] per `(project, number)`.
+#[derive(Default)]
+pub struct PullCache {
+    entries: HashMap<(String, u64), (Instant, PullReport)>,
+    #[cfg(test)]
+    pub runs: usize,
+}
+
+impl PullCache {
+    pub fn current(
+        &mut self,
+        project: &str,
+        number: u64,
+        now: Instant,
+        build: impl FnOnce() -> PullReport,
+    ) -> PullReport {
+        let key = (project.to_owned(), number);
+        if let Some((at, report)) = self.entries.get(&key) {
+            if now.saturating_duration_since(*at) < PULL_REFRESH {
+                return report.clone();
+            }
+        }
+        #[cfg(test)]
+        {
+            self.runs += 1;
+        }
+        let report = build();
+        if self.entries.len() > 32 {
+            self.entries
+                .retain(|_, (at, _)| now.saturating_duration_since(*at) < PULL_REFRESH);
+        }
+        self.entries.insert(key, (now, report.clone()));
+        report
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1131,6 +1522,138 @@ mod tests {
             github_url(Some(&serde_json::json!("http://github.com/o/r/pull/1"))),
             None
         );
+    }
+
+    #[test]
+    fn pull_detail_parses_and_caps_the_checks() {
+        let mut items: Vec<serde_json::Value> = vec![
+            serde_json::json!({"name": "ok uno", "conclusion": "SUCCESS"}),
+            serde_json::json!({"name": "falla", "conclusion": "FAILURE"}),
+            serde_json::json!({"context": "espera", "state": "PENDING"}),
+            serde_json::json!({"name": "salteado", "conclusion": "SKIPPED"}),
+        ];
+        for index in 0..24 {
+            items.push(serde_json::json!({
+                "name": format!("extra {index}\u{1}"),
+                "state": "SUCCESS"
+            }));
+        }
+        let value = serde_json::json!({
+            "number": 12,
+            "title": "t".repeat(300),
+            "state": "OPEN",
+            "isDraft": true,
+            "mergeable": "MERGEABLE",
+            "reviewDecision": "",
+            "headRefName": format!("{}\u{1}", "b".repeat(100)),
+            "url": "https://github.com/o/r/pull/12",
+            "statusCheckRollup": items
+        });
+        let (pull, checks) = pull_detail(&value).expect("pull");
+        assert_eq!(pull.title.as_deref().unwrap().chars().count(), 120);
+        assert_eq!((pull.state, pull.draft), ("OPEN", true));
+        assert_eq!(pull.review, "sin revisión");
+        assert_eq!(pull.mergeable.as_deref(), Some("MERGEABLE"));
+        assert_eq!(
+            pull.head.as_deref().unwrap().chars().count(),
+            MAX_HEAD_CHARS
+        );
+        assert!(!pull.head.as_deref().unwrap().chars().any(char::is_control));
+        assert_eq!(pull.url.as_deref(), Some("https://github.com/o/r/pull/12"));
+        assert_eq!(checks.items.len(), MAX_CHECK_ITEMS);
+        assert_eq!(checks.total, 28);
+        assert!(checks.truncated);
+        assert_eq!(checks.items[0].state, "ok");
+        assert_eq!(checks.items[1].state, "fail");
+        assert_eq!(checks.items[2].state, "pending");
+        assert_eq!(checks.items[2].name, "espera");
+        assert_eq!(checks.items[3].state, "skip");
+        assert_eq!(checks.state, "fail");
+        assert!(!checks
+            .items
+            .iter()
+            .any(|item| item.name.chars().any(char::is_control)));
+
+        let value = serde_json::json!({"number": 1, "statusCheckRollup": null});
+        let (pull, checks) = pull_detail(&value).expect("pull");
+        assert_eq!(pull.review, "sin revisión");
+        assert_eq!(checks.state, "none");
+        assert!(checks.items.is_empty());
+
+        // A foreign URL is dropped, never rendered as a link.
+        let value = serde_json::json!({
+            "number": 2,
+            "url": "https://evil.example/pull/2",
+            "statusCheckRollup": []
+        });
+        let (pull, checks) = pull_detail(&value).expect("pull");
+        assert_eq!(pull.url, None);
+        assert_eq!(checks.state, "none");
+    }
+
+    #[test]
+    fn pull_report_gate_words_and_no_extra_work() {
+        let root = std::env::temp_dir().join(format!("harpe-gh-pull-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).expect("git dir");
+        let project = project("a", root.to_str().expect("path"));
+        let resolver =
+            |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
+        let calls = std::cell::Cell::new(0u32);
+        let gated = pull_report(&project, 12, true, &resolver, &|_o, _r, _n, _b| {
+            calls.set(calls.get() + 1);
+            GhPullRun {
+                code: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+                deadline: false,
+            }
+        });
+        assert!(gated.gated);
+        assert_eq!(gated.state, "gated");
+        assert!(gated.pull.is_none());
+        assert_eq!(calls.get(), 0, "el gate no invoca gh");
+
+        let not_found = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
+            GhPullRun {
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "GraphQL: Could not resolve to a PullRequest with the number of 12."
+                    .to_owned(),
+                deadline: false,
+            }
+        });
+        assert_eq!(not_found.state, "sin PR");
+        let missing = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
+            GhPullRun {
+                code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                deadline: false,
+            }
+        });
+        assert_eq!(missing.state, "sin gh");
+        let late = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
+            GhPullRun {
+                code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                deadline: true,
+            }
+        });
+        assert_eq!(late.state, "deadline");
+        let ok = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
+            GhPullRun {
+                code: Some(0),
+                stdout: serde_json::json!({"number": 12, "title": "hola", "state": "MERGED"})
+                    .to_string(),
+                stderr: "[tar] basura".to_owned(),
+                deadline: false,
+            }
+        });
+        assert_eq!(ok.state, "ok");
+        assert_eq!(ok.pull.as_ref().map(|pull| pull.state), Some("MERGED"));
+        assert!(!serde_json::to_string(&ok).unwrap().contains("basura"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

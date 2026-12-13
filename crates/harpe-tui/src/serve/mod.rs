@@ -111,6 +111,8 @@ pub(crate) struct App {
     /// GitHub has its own cache and lock: one gh run must never block the
     /// poll, and its 60 s answer is reused across tabs.
     pub(crate) github: Mutex<github::Cache>,
+    /// The on-demand PR detail: its own 30 s cache, apart from the batch.
+    pub(crate) github_pull: Mutex<github::PullCache>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -635,6 +637,65 @@ async fn api_github(State(app): State<Arc<App>>, request: Request) -> Response {
         // A panicking worker answers with an empty, non-partial report: never a
         // 500, and never a `partial` flag for a batch that didn't run.
         Err(_) => json(StatusCode::OK, &github::empty(false)),
+    }
+}
+
+/// `GET /api/github/pull?project=<id>&number=<n>`: one PR detail for the modal.
+/// Always 200 for the GitHub outcomes; an unknown project or an out-of-range
+/// number is `error` without invoking `gh`. The gate answers `gated:true` with
+/// no pull and never runs `gh` either.
+async fn api_github_pull(State(app): State<Arc<App>>, request: Request) -> Response {
+    let query = request.uri().query().unwrap_or("");
+    let project_id = query_value(query, "project").unwrap_or_default();
+    let number = query_value(query, "number").and_then(|text| text.trim().parse::<u64>().ok());
+    if !app.allow_github {
+        return json(
+            StatusCode::OK,
+            &github::pull_empty(&project_id, number.unwrap_or(0), true, "gated"),
+        );
+    }
+    let Some(number) = number.filter(|value| (1..=1_000_000).contains(value)) else {
+        return json(
+            StatusCode::OK,
+            &github::pull_empty(&project_id, number.unwrap_or(0), false, "error"),
+        );
+    };
+    let Some(project) = app
+        .projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .cloned()
+    else {
+        return json(
+            StatusCode::OK,
+            &github::pull_empty(&project_id, number, false, "error"),
+        );
+    };
+    let app = app.clone();
+    let project_id = project.id.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        let mut cache = app
+            .github_pull
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.current(&project.id, number, Instant::now(), || {
+            github::pull_report(
+                &project,
+                number,
+                false,
+                &github::remote_of,
+                &github::run_pr_view,
+            )
+        })
+    })
+    .await;
+    match report {
+        Ok(report) => json(StatusCode::OK, &report),
+        // A panicking worker is one generic failure, never a 500.
+        Err(_) => json(
+            StatusCode::OK,
+            &github::pull_empty(&project_id, number, false, "error"),
+        ),
     }
 }
 
@@ -1524,6 +1585,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/receipts/{id}", get(api_receipt))
         .route("/api/search", get(api_search))
         .route("/api/github", get(api_github))
+        .route("/api/github/pull", get(api_github_pull))
         .route("/api/reopen", get(api_reopen))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
@@ -1629,6 +1691,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         receipts: Mutex::new(receipts::Cache::default()),
         search: Mutex::new(search::Cache::default()),
         github: Mutex::new(github::Cache::default()),
+        github_pull: Mutex::new(github::PullCache::default()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");
