@@ -43,9 +43,12 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 - Sin endpoint, flags ni escrituras nuevas: sigue detrás de `--allow-github` y,
   sin el flag, la home muestra `github: off` y no invoca a `gh`.
 - **Límite de 8+ proyectos.** Con ocho proyectos cargados el batch se midió en
-  `2,87 s (7 ok, 1 deadline)`, `3,22 s (8 ok)` y `3,23 s (7 ok, 1 deadline)`; el techo sigue en 4,2 s y una
-  corrida que lo pase deja la fila en `deadline` y el reporte en `partial`. No se
-  sube más el presupuesto; con menos proyectos y con la caché el bloque funciona.
+  `2,87 s (7 ok, 1 deadline)`, `3,22 s (8 ok)` y `3,23 s (7 ok, 1 deadline)`. Los
+  `deadline` no fueron del techo del batch: fue una fila por el sondeo de remoto
+  de 300 ms por repo. El techo de 4,2 s sigue siendo el límite del proceso
+  completo: si una corrida lo pasa, la fila restante queda `deadline` y el
+  reporte `partial`. No se sube más el presupuesto; con menos proyectos y con la
+  caché el bloque funciona.
 - Se piden 5 PRs y 5 issues por proyecto y sin labels; los totales y
   `truncated` dicen cuánto queda afuera. Sólo `github.com`: una URL de otro host
   o ausente se muestra como texto, sin enlace.

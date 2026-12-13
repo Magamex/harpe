@@ -699,8 +699,9 @@ El bloque no se repinta en el poll de 5 s: se actualiza con `r` (que fuerza
 foco. La respuesta sigue siendo una sola llamada por refresh, con caché de 60 s
 y presupuesto de 4,2 s (4,0 s para `gh`), y el tope de ocho proyectos no cambia.
 Límite de 8+ proyectos: el batch se midió en `2,87 s (7 ok, 1 deadline)`, `3,22 s (8 ok)` y
-`3,23 s (7 ok, 1 deadline)`; una corrida que pase el techo deja la fila en `deadline` y el
-reporte en `partial`.
+`3,23 s (7 ok, 1 deadline)`. Los `deadline` fueron de una fila por el sondeo de remoto de
+300 ms por repo, no por el techo: 4,2 s sigue siendo el límite del proceso completo (si una
+corrida lo pasa, la fila restante queda `deadline` y el reporte `partial`).
 
 A 390 px el bloque se oculta con bandeja y tareas; en la pestaña evidencia sigue
 visible. Ver `docs/decisions/0196`.

@@ -91,9 +91,11 @@ junto con bandeja y tareas, y sigue visible en evidencia.
 
 El total sube a 4,2 s y el proceso `gh` a 4,0 s; la elegibilidad sigue con 500 ms
 y la reserva con 50 ms. La justificación es medida, no teórica: con 8 proyectos
-cargados el batch se midió en `2,87 s (7 ok, 1 deadline)`, `3,22 s (8 ok)` y `3,23 s (7 ok, 1 deadline)`, y
-4,2 s es el techo fijado para esa carga, sin dejar la request sin límite. No se
-sube más: un presupuesto que crece con cada feature deja de ser un presupuesto.
+cargados el batch se midió en `2,87 s (7 ok, 1 deadline)`, `3,22 s (8 ok)` y `3,23 s (7 ok, 1 deadline)`.
+Los `deadline` de esas corridas fueron de una fila por el sondeo de remoto de
+300 ms por repo, no por el techo del batch; 4,2 s es el techo fijado para esa
+carga, sin dejar la request sin límite. No se sube más: un presupuesto que crece
+con cada feature deja de ser un presupuesto.
 
 El costo aceptado es un `deadline` cuando una corrida pasa el techo: esa fila
 queda `deadline`, el reporte `partial`, y con menos proyectos o con la caché el
@@ -135,8 +137,11 @@ bloque funciona. El tope de ocho proyectos y la caché de 60 s no cambian.
 ## Límites
 
 - **8+ proyectos cargados.** El batch se midió en `2,87 s (7 ok, 1 deadline)`,
-  `3,22 s (8 ok)` y `3,23 s (7 ok, 1 deadline)`; una corrida que pase el techo de 4,2 s deja su
-  fila en `deadline` y el reporte en `partial`. No se sube más el presupuesto.
+  `3,22 s (8 ok)` y `3,23 s (7 ok, 1 deadline)`. Los `deadline` fueron de una fila
+  por el sondeo de remoto de 300 ms por repo, no por el techo del batch; el techo
+  de 4,2 s sigue siendo el límite del proceso completo (si una corrida lo pasa,
+  la fila restante queda `deadline` y el reporte `partial`). No se sube más el
+  presupuesto.
 - **Listas cortas.** 5 PRs y 5 issues por proyecto, sin labels ni autores;
   `pulls_total`/`issues_total` y `*_truncated` son el resto.
 - **Sólo el PR más reciente trae checks.** Los cinco de la lista no piden
