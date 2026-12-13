@@ -60,6 +60,36 @@ pub struct Pull {
     pub checks: Checks,
 }
 
+/// One open pull request of the list, with the URL as GitHub returned it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PullRef {
+    pub number: u64,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub draft: bool,
+}
+
+/// One open issue of the list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IssueRef {
+    pub number: u64,
+    pub title: Option<String>,
+    pub url: Option<String>,
+}
+
+/// The short lists of one project plus their totals and nested error.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lists {
+    pub pulls: Vec<PullRef>,
+    pub pulls_total: u64,
+    pub pulls_truncated: bool,
+    pub issues: Vec<IssueRef>,
+    pub issues_total: u64,
+    pub issues_truncated: bool,
+    /// A GraphQL error under `<alias>.issues` degrades only that list.
+    pub issues_error: Option<&'static str>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row {
     pub id: String,
@@ -67,6 +97,44 @@ pub struct Row {
     /// `rate`, `deadline` or `error`.
     pub state: &'static str,
     pub pull: Option<Pull>,
+    pub pulls: Vec<PullRef>,
+    pub pulls_total: u64,
+    pub pulls_truncated: bool,
+    pub issues: Vec<IssueRef>,
+    pub issues_total: u64,
+    pub issues_truncated: bool,
+    pub issues_error: Option<&'static str>,
+}
+
+/// A row that carries no lists, for every state but `ok`.
+fn row(id: &str, state: &'static str) -> Row {
+    Row {
+        id: id.to_owned(),
+        state,
+        pull: None,
+        pulls: Vec::new(),
+        pulls_total: 0,
+        pulls_truncated: false,
+        issues: Vec::new(),
+        issues_total: 0,
+        issues_truncated: false,
+        issues_error: None,
+    }
+}
+
+fn ok_row(id: &str, pull: Option<Pull>, lists: Lists) -> Row {
+    Row {
+        id: id.to_owned(),
+        state: "ok",
+        pull,
+        pulls: lists.pulls,
+        pulls_total: lists.pulls_total,
+        pulls_truncated: lists.pulls_truncated,
+        issues: lists.issues,
+        issues_total: lists.issues_total,
+        issues_truncated: lists.issues_truncated,
+        issues_error: lists.issues_error,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -155,9 +223,10 @@ pub fn query_for(entries: &[(String, String)]) -> String {
         // interpolated raw.
         fields.push_str(&format!(
             "  p{index}: repository(owner: \"{owner}\", name: \"{repo}\") {{\n\
-             \x20   pullRequests(states: OPEN, first: 1, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
+             \x20   pullRequests(states: OPEN, first: 5, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
+             \x20     totalCount\n\
              \x20     nodes {{\n\
-             \x20       number title isDraft reviewDecision\n\
+             \x20       number title url isDraft reviewDecision\n\
              \x20       commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{\n\
              \x20         state\n\
              \x20         contexts(first: 20) {{ pageInfo {{ hasNextPage }} nodes {{\n\
@@ -167,6 +236,10 @@ pub fn query_for(entries: &[(String, String)]) -> String {
              \x20         }} }}\n\
              \x20       }} }} }} }}\n\
              \x20     }}\n\
+             \x20   }}\n\
+             \x20   issues(states: OPEN, first: 5, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
+             \x20     totalCount\n\
+             \x20     nodes {{ number title url }}\n\
              \x20   }}\n\
              \x20 }}\n"
         ));
@@ -199,6 +272,79 @@ pub fn review(decision: Option<&str>) -> &'static str {
         "CHANGES_REQUESTED" => "cambios pedidos",
         "REVIEW_REQUIRED" => "revisión requerida",
         _ => "sin revisión",
+    }
+}
+
+/// Only a GitHub web URL is kept, so neither the page nor the API ever shows a
+/// foreign link. `null`, another host and control characters are `None`.
+fn github_url(value: Option<&serde_json::Value>) -> Option<String> {
+    let raw = value?.as_str()?;
+    if raw.len() > 512 || raw.chars().any(char::is_control) {
+        return None;
+    }
+    raw.starts_with("https://github.com/")
+        .then(|| raw.to_owned())
+}
+
+fn total_of(list: &serde_json::Value, len: usize) -> u64 {
+    list.get("totalCount")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(len as u64)
+}
+
+/// The short lists of one alias. Missing pieces are empty lists, never an
+/// error; `issues_error` is filled in by the batch from its own GraphQL error.
+pub fn lists_of(node: &serde_json::Value) -> Lists {
+    let pulls_list = node.get("pullRequests");
+    let pulls: Vec<PullRef> = pulls_list
+        .and_then(|list| list.get("nodes"))
+        .and_then(|nodes| nodes.as_array())
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|pull| {
+                    let number = pull.get("number").and_then(serde_json::Value::as_u64)?;
+                    Some(PullRef {
+                        number,
+                        title: pull.get("title").and_then(title_of),
+                        url: github_url(pull.get("url")),
+                        draft: pull
+                            .get("isDraft")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let issues_list = node.get("issues");
+    let issues: Vec<IssueRef> = issues_list
+        .and_then(|list| list.get("nodes"))
+        .and_then(|nodes| nodes.as_array())
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|issue| {
+                    let number = issue.get("number").and_then(serde_json::Value::as_u64)?;
+                    Some(IssueRef {
+                        number,
+                        title: issue.get("title").and_then(title_of),
+                        url: github_url(issue.get("url")),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let pulls_total = pulls_list.map_or(0, |list| total_of(list, pulls.len()));
+    let issues_total = issues_list.map_or(0, |list| total_of(list, issues.len()));
+    Lists {
+        pulls_total,
+        pulls_truncated: pulls_total > pulls.len() as u64,
+        issues_total,
+        issues_truncated: issues_total > issues.len() as u64,
+        pulls,
+        issues,
+        issues_error: None,
     }
 }
 
@@ -296,9 +442,9 @@ pub fn pull_of(node: &serde_json::Value) -> Option<Pull> {
     })
 }
 
-/// What the batch says about one alias: a pull request or a failure state.
+/// What the batch says about one alias: its row data or a failure state.
 pub enum Slot {
-    Pull(Option<Pull>),
+    Row { pull: Option<Pull>, lists: Lists },
     Failed(&'static str),
 }
 
@@ -333,28 +479,50 @@ pub fn parse_batch(text: &str, aliases: &[String]) -> Option<HashMap<String, Slo
     let data = value.get("data")?.as_object()?;
     let mut slots = HashMap::new();
     for alias in aliases {
-        let failure = errors.and_then(|list| {
-            list.iter().find(|error| {
-                error
-                    .get("path")
-                    .and_then(|path| path.as_array())
-                    .and_then(|path| path.first())
-                    .and_then(|first| first.as_str())
-                    == Some(alias.as_str())
-            })
-        });
-        if let Some(error) = failure {
+        // The errors that belong to this alias, by the first path segment.
+        let mut row_error: Option<&'static str> = None;
+        let mut issues_error: Option<&'static str> = None;
+        for error in errors.into_iter().flatten().filter(|error| {
+            error
+                .get("path")
+                .and_then(|path| path.as_array())
+                .and_then(|path| path.first())
+                .and_then(|first| first.as_str())
+                == Some(alias.as_str())
+        }) {
             let kind = error
                 .get("type")
                 .and_then(|kind| kind.as_str())
                 .unwrap_or("");
             let state = classify_error(kind);
-            slots.insert(alias.clone(), Slot::Failed(state));
+            let under_issues = error
+                .get("path")
+                .and_then(|path| path.as_array())
+                .and_then(|path| path.get(1))
+                .and_then(|second| second.as_str())
+                == Some("issues");
+            if under_issues {
+                // Only the issue list is degraded; `pull`/`pulls` stay.
+                issues_error = Some(state);
+            } else if row_error.is_none() {
+                row_error = Some(state);
+            }
+        }
+        if let Some(reason) = row_error {
+            slots.insert(alias.clone(), Slot::Failed(reason));
             continue;
         }
         match data.get(alias) {
             Some(node) if !node.is_null() => {
-                slots.insert(alias.clone(), Slot::Pull(pull_of(node)));
+                let mut lists = lists_of(node);
+                lists.issues_error = issues_error;
+                slots.insert(
+                    alias.clone(),
+                    Slot::Row {
+                        pull: pull_of(node),
+                        lists,
+                    },
+                );
             }
             _ => {
                 slots.insert(alias.clone(), Slot::Failed("error"));
@@ -559,21 +727,13 @@ pub fn targets(
     let mut stalled = false;
     for project in projects.iter().take(MAX_PROJECTS) {
         if projects::git_root(project).is_none() {
-            rows.push(Row {
-                id: project.id.clone(),
-                state: "sin repo",
-                pull: None,
-            });
+            rows.push(row(&project.id, "sin repo"));
             continue;
         }
         let left = deadline.saturating_duration_since(clock());
         if left.is_zero() {
             stalled = true;
-            rows.push(Row {
-                id: project.id.clone(),
-                state: "deadline",
-                pull: None,
-            });
+            rows.push(row(&project.id, "deadline"));
             continue;
         }
         match resolver(&project.root, left.min(REMOTE_TIMEOUT)) {
@@ -583,24 +743,12 @@ pub fn targets(
                     owner,
                     repo,
                 }),
-                None => rows.push(Row {
-                    id: project.id.clone(),
-                    state: "sin remoto",
-                    pull: None,
-                }),
+                None => rows.push(row(&project.id, "sin remoto")),
             },
-            Remote::None => rows.push(Row {
-                id: project.id.clone(),
-                state: "sin remoto",
-                pull: None,
-            }),
+            Remote::None => rows.push(row(&project.id, "sin remoto")),
             Remote::Timeout => {
                 stalled = true;
-                rows.push(Row {
-                    id: project.id.clone(),
-                    state: "deadline",
-                    pull: None,
-                });
+                rows.push(row(&project.id, "deadline"));
             }
         }
     }
@@ -652,11 +800,7 @@ pub fn report_at(
         .saturating_sub(RESERVE);
     if targets.is_empty() || left.is_zero() {
         for target in &targets {
-            rows.push(Row {
-                id: target.id.clone(),
-                state: "deadline",
-                pull: None,
-            });
+            rows.push(row(&target.id, "deadline"));
         }
         return Report {
             schema: SCHEMA,
@@ -688,11 +832,7 @@ pub fn report_at(
             "error"
         };
         for target in &targets {
-            rows.push(Row {
-                id: target.id.clone(),
-                state: fallback,
-                pull: None,
-            });
+            rows.push(row(&target.id, fallback));
         }
     } else {
         match parse_batch(&run.stdout, &aliases) {
@@ -700,37 +840,24 @@ pub fn report_at(
                 for (index, target) in targets.iter().enumerate() {
                     let alias = format!("p{index}");
                     match slots.get(&alias) {
-                        Some(Slot::Pull(pull)) => rows.push(Row {
-                            id: target.id.clone(),
-                            state: "ok",
-                            pull: pull.clone(),
-                        }),
-                        Some(Slot::Failed(reason)) => rows.push(Row {
-                            id: target.id.clone(),
-                            state: reason,
-                            pull: None,
-                        }),
-                        None => rows.push(Row {
-                            id: target.id.clone(),
-                            state: "error",
-                            pull: None,
-                        }),
+                        Some(Slot::Row { pull, lists }) => {
+                            rows.push(ok_row(&target.id, pull.clone(), lists.clone()))
+                        }
+                        Some(Slot::Failed(reason)) => rows.push(row(&target.id, reason)),
+                        None => rows.push(row(&target.id, "error")),
                     }
                 }
             }
             None => {
                 // Exit 0/1 without a readable body is one generic failure.
                 for target in &targets {
-                    rows.push(Row {
-                        id: target.id.clone(),
-                        state: "error",
-                        pull: None,
-                    });
+                    rows.push(row(&target.id, "error"));
                 }
             }
         }
     }
     let partial = stalled
+        || rows.iter().any(|row| row.issues_error.is_some())
         || rows
             .iter()
             .any(|row| targets.iter().any(|target| target.id == row.id) && row.state != "ok");
@@ -855,7 +982,9 @@ mod tests {
         let aliases: Vec<String> = (0..3).map(|index| format!("p{index}")).collect();
         let slots = parse_batch(text, &aliases).expect("batch");
         match slots.get("p0") {
-            Some(Slot::Pull(Some(pull))) => {
+            Some(Slot::Row {
+                pull: Some(pull), ..
+            }) => {
                 assert_eq!(pull.number, 12);
                 assert_eq!(pull.review, "aprobado");
                 assert_eq!(pull.checks.ok, 1);
@@ -864,6 +993,103 @@ mod tests {
         }
         assert!(matches!(slots.get("p1"), Some(Slot::Failed("sin permiso"))));
         assert!(matches!(slots.get("p2"), Some(Slot::Failed("rate"))));
+    }
+
+    #[test]
+    fn query_asks_for_five_pulls_and_five_issues() {
+        let query = query_for(&[("o".to_owned(), "r".to_owned())]);
+        assert!(
+            query.contains(
+                "pullRequests(states: OPEN, first: 5, orderBy: {field: UPDATED_AT, direction: DESC})"
+            ),
+            "{query}"
+        );
+        assert!(
+            query.contains(
+                "issues(states: OPEN, first: 5, orderBy: {field: UPDATED_AT, direction: DESC})"
+            ),
+            "{query}"
+        );
+        assert_eq!(query.matches("totalCount").count(), 2, "{query}");
+        let (pulls, issues) = query.split_once("issues(states: OPEN").expect("issues");
+        assert!(
+            pulls.contains("number title url isDraft reviewDecision"),
+            "{query}"
+        );
+        assert!(issues.contains("nodes { number title url }"), "{query}");
+        assert!(!issues.contains("isDraft"), "{query}");
+        // One alias per project and one call: the lists share the batch.
+        assert_eq!(query.matches("p0: repository").count(), 1, "{query}");
+    }
+
+    #[test]
+    fn parse_keeps_the_lists_totals_and_a_nested_error() {
+        let text = r#"{
+            "data": {
+                "p0": {
+                    "pullRequests": {"totalCount": 12, "nodes": [
+                        {"number": 9, "title": "nueve", "url": "https://github.com/o/r/pull/9", "isDraft": true, "reviewDecision": null},
+                        {"number": 8, "title": "ocho", "url": "https://evil.example/pr/8", "isDraft": false}
+                    ]},
+                    "issues": {"totalCount": 3, "nodes": [
+                        {"number": 40, "title": "issue cuarenta", "url": "https://github.com/o/r/issues/40"}
+                    ]}
+                },
+                "p1": {
+                    "pullRequests": {"totalCount": 1, "nodes": [{"number": 3, "title": "tres"}]},
+                    "issues": null
+                }
+            },
+            "errors": [
+                {"type": "RATE_LIMITED", "path": ["p1", "issues", "nodes"], "message": "tarde"}
+            ]
+        }"#;
+        let aliases: Vec<String> = (0..2).map(|index| format!("p{index}")).collect();
+        let slots = parse_batch(text, &aliases).expect("batch");
+        match slots.get("p0") {
+            Some(Slot::Row { pull, lists }) => {
+                assert_eq!(pull.as_ref().map(|pull| pull.number), Some(9));
+                assert_eq!(lists.pulls.len(), 2);
+                assert_eq!(lists.pulls_total, 12);
+                assert!(lists.pulls_truncated);
+                assert_eq!(
+                    lists.pulls[0].url.as_deref(),
+                    Some("https://github.com/o/r/pull/9")
+                );
+                assert!(lists.pulls[0].draft);
+                // A foreign URL is dropped, never shown.
+                assert_eq!(lists.pulls[1].url, None);
+                assert_eq!(lists.issues.len(), 1);
+                assert_eq!(lists.issues_total, 3);
+                assert!(lists.issues_truncated);
+                assert_eq!(
+                    lists.issues[0].url.as_deref(),
+                    Some("https://github.com/o/r/issues/40")
+                );
+                assert_eq!(lists.issues_error, None);
+            }
+            _ => panic!("p0 debía traer sus listas"),
+        }
+        match slots.get("p1") {
+            Some(Slot::Row { pull, lists }) => {
+                assert_eq!(pull.as_ref().map(|pull| pull.number), Some(3));
+                assert!(lists.issues.is_empty());
+                assert_eq!(lists.issues_error, Some("rate"));
+            }
+            _ => panic!("p1 conserva pull aunque falle issues"),
+        }
+
+        // An error under `pullRequests` still fails the row.
+        let text = r#"{
+            "data": {"p0": {"pullRequests": null, "issues": {"totalCount": 0, "nodes": []}}},
+            "errors": [{"type": "FORBIDDEN", "path": ["p0", "pullRequests"], "message": "no"}]
+        }"#;
+        let slots = parse_batch(text, &aliases[..1]).expect("batch");
+        assert!(matches!(slots.get("p0"), Some(Slot::Failed("sin permiso"))));
+        assert_eq!(
+            github_url(Some(&serde_json::json!("http://github.com/o/r/pull/1"))),
+            None
+        );
     }
 
     #[test]

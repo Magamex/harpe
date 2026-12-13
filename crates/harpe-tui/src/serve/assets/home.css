@@ -370,10 +370,12 @@ body {
   #app[data-tab="tasks"] #right { display: flex; flex-direction: column; }
   #app[data-tab="inbox"] #evidence-block,
   #app[data-tab="inbox"] #diff-block,
+  #app[data-tab="inbox"] #github-block,
   #app[data-tab="inbox"] #receipts-block,
   #app[data-tab="inbox"] #tasks-block { display: none; }
   #app[data-tab="tasks"] #evidence-block,
   #app[data-tab="tasks"] #diff-block,
+  #app[data-tab="tasks"] #github-block,
   #app[data-tab="tasks"] #receipts-block,
   #app[data-tab="tasks"] #inbox-block { display: none; }
   #app[data-tab="right"] #tasks-block { display: none; }
@@ -423,6 +425,10 @@ body {
 #receipts-block h2 button { font-size: 0.7rem; }
 #receipts { list-style: none; margin: 0; padding: 0; }
 #receipts li { padding: 0; }
+/* The short lists wrap inside the column: no horizontal scroll at 390 px. */
+#github-pulls, #github-issues { list-style: none; margin: 0; padding: 0; }
+#github-pulls li, #github-issues li { padding: 2px 0; overflow-wrap: anywhere; }
+#github-pulls a, #github-issues a { color: var(--accent); }
 #receipts button.receipt {
   width: 100%;
   display: flex;

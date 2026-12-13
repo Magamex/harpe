@@ -242,28 +242,85 @@ pub fn clear_log() {
     let _ = fs::write(log, "");
 }
 
-/// A GitHub GraphQL answer for the given aliases, one PR each.
+/// A GitHub GraphQL answer for the given aliases: one PR, its checks, one
+/// issue, and a full list of five-or-fewer per alias (the batch shape the page
+/// reads).
 pub fn batch(entries: &[(&str, u64, &str, bool, &str, &str)]) -> String {
     let mut data = serde_json::Map::new();
     for (alias, number, title, draft, review, conclusion) in entries {
         data.insert(
             (*alias).to_owned(),
             serde_json::json!({
-                "pullRequests": {"nodes": [{
-                    "number": number,
-                    "title": title,
-                    "isDraft": draft,
-                    "reviewDecision": review,
-                    "commits": {"nodes": [{"commit": {"statusCheckRollup": {
-                        "state": if *conclusion == "SUCCESS" { "SUCCESS" } else { "FAILURE" },
-                        "contexts": {"pageInfo": {"hasNextPage": false}, "nodes": [
-                            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": conclusion}
-                        ]}
-                    }}}]}
-                }]}
+                "pullRequests": {
+                    "totalCount": 1,
+                    "nodes": [{
+                        "number": number,
+                        "title": title,
+                        "url": format!("https://github.com/o/r/pull/{number}"),
+                        "isDraft": draft,
+                        "reviewDecision": review,
+                        "commits": {"nodes": [{"commit": {"statusCheckRollup": {
+                            "state": if *conclusion == "SUCCESS" { "SUCCESS" } else { "FAILURE" },
+                            "contexts": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                                {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": conclusion}
+                            ]}
+                        }}}]}
+                    }]
+                },
+                "issues": {
+                    "totalCount": 1,
+                    "nodes": [{
+                        "number": number + 100,
+                        "title": format!("issue de {title}"),
+                        "url": format!("https://github.com/o/r/issues/{}", number + 100)
+                    }]
+                }
             }),
         );
     }
+    serde_json::json!({"data": data}).to_string()
+}
+
+/// A batch for one alias with explicit PR and issue lists, so a test can show
+/// more than one row and a truncated total.
+pub fn lists(
+    alias: &str,
+    pulls: &[(u64, &str, bool)],
+    pulls_total: u64,
+    issues: &[(u64, &str)],
+    issues_total: u64,
+) -> String {
+    let pulls: Vec<serde_json::Value> = pulls
+        .iter()
+        .map(|(number, title, draft)| {
+            serde_json::json!({
+                "number": number,
+                "title": title,
+                "url": format!("https://github.com/o/r/pull/{number}"),
+                "isDraft": draft,
+                "reviewDecision": null,
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
+            })
+        })
+        .collect();
+    let issues: Vec<serde_json::Value> = issues
+        .iter()
+        .map(|(number, title)| {
+            serde_json::json!({
+                "number": number,
+                "title": title,
+                "url": format!("https://github.com/o/r/issues/{number}")
+            })
+        })
+        .collect();
+    let mut data = serde_json::Map::new();
+    data.insert(
+        alias.to_owned(),
+        serde_json::json!({
+            "pullRequests": {"totalCount": pulls_total, "nodes": pulls},
+            "issues": {"totalCount": issues_total, "nodes": issues}
+        }),
+    );
     serde_json::json!({"data": data}).to_string()
 }
 

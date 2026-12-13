@@ -2373,6 +2373,8 @@ fn home_shows_the_pr_line_and_the_gated_note() {
         "github: off",
         "--expect-hidden",
         "#projects-github",
+        "--expect-selector",
+        "#github-lists-note:not([hidden])",
     ]);
     assert_ok(&output);
 
@@ -2409,6 +2411,133 @@ fn home_shows_the_pr_line_and_the_gated_note() {
         // Without a project open there is no git line: no separator either.
         "--expect-hidden",
         "#projects-git-sep",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-5: the right column lists the project's PRs and then its issues, links
+/// only to GitHub, and stays hidden in bandeja/tareas at 390 px.
+#[test]
+fn home_lists_prs_and_issues_with_github_links() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-lists");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let fixture = support::fixture(
+        "home-lists.json",
+        &support::lists(
+            "p0",
+            &[(12, "arregla el poll", false), (9, "otra cosa", true)],
+            12,
+            &[(40, "rompe el poll")],
+            3,
+        ),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-lists");
+    let sandbox = Sandbox::start_env(
+        "github-lists-ui",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li a",
+        "--expect-text",
+        "PR #12 arregla el poll",
+        "--expect-text",
+        "PR #9 otra cosa",
+        "--expect-text",
+        "issue #40 rompe el poll",
+        "--expect-selector",
+        "#github-pulls li a[target=_blank][rel='noopener noreferrer']",
+        "--expect-selector",
+        "#github-pulls li a[href^='https://github.com/']",
+        "--expect-selector",
+        "#github-issues li a[href='https://github.com/o/r/issues/40']",
+    ]);
+    assert_ok(&output);
+
+    // 390: hidden with bandeja and tareas, visible in its own section.
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--click",
+        "#tree",
+        "--press",
+        "4",
+        "--expect-hidden",
+        "#github-block",
+    ]);
+    assert_ok(&output);
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--click",
+        "#tree",
+        "--press",
+        "3",
+        "--expect-visible",
+        "#github-block",
+        "--expect-selector",
+        "#github-pulls li a",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-5: with no open lists the block says so instead of staying silent.
+#[test]
+fn home_github_lists_say_when_there_is_nothing() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-lists-empty");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let fixture = support::fixture(
+        "home-lists-empty.json",
+        &support::lists("p0", &[], 0, &[], 0),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-lists-empty");
+    let sandbox = Sandbox::start_env(
+        "github-lists-empty-ui",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-text",
+        "sin PRs ni issues abiertos",
+        "--expect-visible",
+        "#github-lists-empty",
+        "--expect-hidden",
+        "#github-pulls",
+        "--expect-hidden",
+        "#github-issues",
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);

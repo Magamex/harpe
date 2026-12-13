@@ -2687,11 +2687,103 @@ fn github_returns_the_open_pr_and_checks() {
     assert_eq!(second["pull"]["draft"], true);
     assert_eq!(second["pull"]["review"], "cambios pedidos");
     assert_eq!(second["pull"]["checks"]["fail"], 1);
+    // AC-1/AC-2: the same answer carries the short lists, with GitHub's URLs.
+    assert_eq!(first["pulls"][0]["number"], 12);
+    assert_eq!(first["pulls_total"], 1);
+    assert_eq!(first["pulls_truncated"], false);
+    assert_eq!(first["issues"][0]["number"], 112);
+    assert_eq!(first["issues_total"], 1);
+    assert!(first["pulls"][0]["url"]
+        .as_str()
+        .expect("url")
+        .starts_with("https://github.com/"));
+    // The remote, the token and the stub's path never travel in the body.
     let text = String::from_utf8_lossy(&body);
-    assert!(!text.contains("github.com/o/r"), "{text}");
     assert!(!text.contains("git@github.com"), "{text}");
     assert!(!text.contains("test-token"), "{text}");
     assert!(!text.contains("harpe-gh-"), "{text}");
+    assert!(!text.contains(".git"), "{text}");
+}
+
+/// AC-2: the lists come in the same batched answer, keep only GitHub URLs and
+/// mark truncation from `totalCount`; a nested `issues` error degrades only
+/// that list and leaves the pull.
+#[test]
+fn github_lists_pulls_and_issues_and_degrades_only_issues() {
+    let _guard = github_guard();
+    let fixture = support::lists(
+        "p0",
+        &[(12, "arregla el poll", false), (9, "otra cosa", true)],
+        12,
+        &[(40, "rompe el poll")],
+        3,
+    );
+    let (harness, _log) = github_repo(
+        "github-lists",
+        &[("uno", "https://github.com/o/a.git")],
+        &fixture,
+        "0",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["partial"], false, "{value}");
+    let row = value["projects"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["pull"]["number"] == 12)
+        .expect("fila del PR");
+    assert_eq!(row["state"], "ok", "{value}");
+    assert_eq!(row["pulls"].as_array().map(Vec::len), Some(2), "{value}");
+    assert_eq!(row["pulls_total"], 12);
+    assert_eq!(row["pulls_truncated"], true);
+    assert_eq!(row["issues"].as_array().map(Vec::len), Some(1));
+    assert_eq!(row["issues_total"], 3);
+    assert_eq!(row["issues_truncated"], true);
+    assert!(row["issues_error"].is_null());
+    for key in ["pulls", "issues"] {
+        for item in row[key].as_array().expect(key) {
+            assert!(
+                item["url"]
+                    .as_str()
+                    .expect("url")
+                    .starts_with("https://github.com/"),
+                "{value}"
+            );
+        }
+    }
+
+    // The same batch with the issue list refused: only that list is lost.
+    let mut nested: serde_json::Value = serde_json::from_str(&fixture).expect("fixture");
+    nested["data"]["p0"]["issues"] = serde_json::Value::Null;
+    nested["errors"] = serde_json::json!([
+        {"type": "RATE_LIMITED", "path": ["p0", "issues"], "message": "tarde"}
+    ]);
+    let nested_body = nested.to_string();
+    let (nest, _log) = github_repo(
+        "github-lists-nested",
+        &[("uno", "https://github.com/o/a.git")],
+        &nested_body,
+        "1",
+        "0",
+    );
+    let (status, body) = nest.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["partial"], true, "{value}");
+    let row = value["projects"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["pull"]["number"] == 12)
+        .expect("fila del PR");
+    assert_eq!(row["state"], "ok", "{value}");
+    assert_eq!(row["pull"]["number"], 12);
+    assert_eq!(row["pulls"].as_array().map(Vec::len), Some(2));
+    assert_eq!(row["issues"].as_array().map(Vec::is_empty), Some(true));
+    assert_eq!(row["issues_error"], "rate");
 }
 
 /// AC-4: a project with no repo or no GitHub remote is skipped, not batched.

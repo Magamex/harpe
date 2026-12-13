@@ -46,6 +46,11 @@ const searchScope = document.getElementById("search-scope");
 const receiptsEl = document.getElementById("receipts");
 const receiptsEmpty = document.getElementById("receipts-empty");
 const receiptsReload = document.getElementById("receipts-reload");
+const githubPulls = document.getElementById("github-pulls");
+const githubIssues = document.getElementById("github-issues");
+const githubScope = document.getElementById("github-scope");
+const githubListsEmpty = document.getElementById("github-lists-empty");
+const githubListsNote = document.getElementById("github-lists-note");
 const receiptView = document.getElementById("receipt-view");
 const receiptTitle = document.getElementById("receipt-title");
 const receiptBody = document.getElementById("receipt-body");
@@ -620,7 +625,7 @@ function applyGithub() {
   syncHeadSeparator();
 }
 
-async function loadGithub(refresh) {
+async function loadGithub(refresh, withLists) {
   try {
     const data = await getJSON(refresh ? "/api/github?refresh=1" : "/api/github");
     // Before overwriting the rows: the answer feeds the change notices.
@@ -628,9 +633,97 @@ async function loadGithub(refresh) {
     githubRows = data.projects || [];
     githubGated = data.gated === true;
     applyGithub();
+    // On demand only: the 5 s poll never repaints the lists.
+    if (withLists) paintLists();
   } catch (_) {
     // Keep the last known line: a failed poll is not "no PR".
   }
+}
+
+/// The active project, or every project when none is open.
+function listsTarget() {
+  const active = projects.find((project) => project.id === store.project);
+  if (active) return active;
+  if (projects.length === 1) return projects[0];
+  return null;
+}
+
+function listRow(kind, ref, projectName) {
+  const item = el("li");
+  const text = `${kind} #${ref.number} ${ref.title || ""}`.trim();
+  const url = typeof ref.url === "string" ? ref.url : "";
+  let body;
+  if (url.startsWith("https://github.com/")) {
+    body = el("a", text);
+    body.href = url;
+    body.target = "_blank";
+    body.rel = "noopener noreferrer";
+  } else {
+    body = el("span", text);
+  }
+  item.appendChild(body);
+  if (projectName) item.appendChild(el("span", ` · ${projectName}`, "mark"));
+  return item;
+}
+
+let listsSignature = null;
+
+/// One block for the short lists of the project: pulls first, then issues.
+/// The signature guard keeps the focus when the poll or `r` repeats the same
+/// content.
+function paintLists() {
+  const target = listsTarget();
+  const rows = target
+    ? githubRows.filter((row) => row.id === target.id)
+    : githubRows;
+  const signature = [
+    target ? target.id : "all",
+    githubGated ? "off" : "on",
+    rows
+      .map((row) =>
+        [
+          row.id,
+          row.state,
+          row.issues_error || "",
+          (row.pulls || []).map((pull) => `${pull.number}:${pull.title}:${pull.url}`).join(","),
+          (row.issues || []).map((issue) => `${issue.number}:${issue.title}:${issue.url}`).join(","),
+        ].join("~"),
+      )
+      .join("|"),
+  ].join("#");
+  if (signature === listsSignature) return;
+  listsSignature = signature;
+  githubPulls.textContent = "";
+  githubIssues.textContent = "";
+  githubScope.textContent = target ? target.name : "todos";
+  if (githubGated) {
+    githubListsEmpty.hidden = true;
+    githubListsNote.hidden = false;
+    githubListsNote.textContent = "github: off";
+    return;
+  }
+  let pulls = 0;
+  let issues = 0;
+  const degraded = [];
+  rows.forEach((row) => {
+    const project = projects.find((entry) => entry.id === row.id);
+    const name = project ? project.name : row.id;
+    const label = rows.length > 1 ? name : "";
+    (row.pulls || []).forEach((ref) => {
+      githubPulls.appendChild(listRow("PR", ref, label));
+      pulls += 1;
+    });
+    (row.issues || []).forEach((ref) => {
+      githubIssues.appendChild(listRow("issue", ref, label));
+      issues += 1;
+    });
+    if (row.issues_error) degraded.push(`${name}: issues ${row.issues_error}`);
+  });
+  githubPulls.hidden = pulls === 0;
+  githubIssues.hidden = issues === 0;
+  githubListsEmpty.hidden = pulls + issues > 0;
+  githubListsNote.hidden = degraded.length === 0;
+  githubListsNote.textContent = degraded.join(" · ");
 }
 
 async function loadGit() {
@@ -669,7 +762,7 @@ async function refreshAll() {
     loadState(),
     loadEvidence(),
     loadGit(),
-    loadGithub(true),
+    loadGithub(true, true),
     loadReopen(),
   ]);
 }
@@ -919,6 +1012,7 @@ async function loadProjects() {
         renderNewShells();
         applyGit();
         applyGithub();
+        paintLists();
         if (open && !sub.childElementCount) await loadDir(project, "", sub);
       });
       item.appendChild(button);
@@ -1819,7 +1913,7 @@ async function init() {
   bind();
   await Promise.all([loadProjects(), loadBots(), loadEvidence()]);
   await loadGit();
-  await loadGithub();
+  await loadGithub(false, true);
   await loadState();
   await loadReopen();
   // Once, at load: the poll never asks for receipts.
