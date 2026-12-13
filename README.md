@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.31.0` (2026-12-12), **publicada**: el instalador per-user y el
+Versión `v0.32.0` (2026-12-13), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.31.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.32.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.31.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.32.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.31.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.31.0](https://github.com/Magamex/harpe/releases/tag/v0.31.0).
+`harpe-v0.32.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.32.0](https://github.com/Magamex/harpe/releases/tag/v0.32.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.31.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.32.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.31.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.32.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.30.0 · última 0.31.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.31.0 · última 0.32.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -413,10 +413,12 @@ cerrar. Ver `docs/decisions/0013`, `docs/decisions/0065`,
 El layout del mux ya se puede guardar y recuperar. Con el prefijo armado, `s`
 abre un modal `y/N`: `y` escribe `.harpe/mux-layout.json` con backup y reemplazo
 atómico, y también los ratios de los paneles en `.harpe/mux-ratios.json` (un
-sidecar para no cambiar el layout); `n` no toca archivos. Para volver al mismo
-workspace, tab, foco, layout y ratios, arranca con `harpe mux --restore-layout`;
-las sesiones que ya no estén vivas se omiten con aviso y no se crea ninguna
-nueva. Ver `docs/decisions/0048` y `docs/decisions/0146`.
+sidecar para no cambiar el layout) y `mux-last.json` con lo necesario para
+reabrir sesiones (ver «Reabrir sesiones guardadas»); `n` no toca archivos. Para
+volver al mismo workspace, tab, foco, layout y ratios, arranca con
+`harpe mux --restore-layout`; las sesiones que ya no estén vivas se omiten con
+aviso y no se crea ninguna nueva. Ver `docs/decisions/0048` y
+`docs/decisions/0146`.
 
 Los paneles delegados también pueden entrar al mux. Pasa cada token devuelto
 una sola vez por `harpe server delegate` con `--token ID=TOKEN` (repetible) antes
@@ -429,6 +431,34 @@ mux. Las sesiones humanas siguen igual. Ver `docs/decisions/0029`.
 ```powershell
 .\target\release\harpe.exe mux --token panel-1=abc --tab 'work:panel-1,humano'
 ```
+
+### Reabrir sesiones guardadas
+
+`Prefijo+s` también escribe `mux-last.json` (`harpe-mux-last/v1`) en el perfil:
+`cwd`, comando y título de las sesiones humanas vivas, con el árbol primero,
+sin duplicados y sin delegadas, cerradas ni sesiones sin comando. Los topes son
+50 entradas, 64 KB, 16 argumentos de 200 bytes, título de 120 caracteres y `cwd`
+de 1024; lo que no entra se omite y el aviso cuenta `N sin guardar`. Si el
+sidecar falla, el layout ya guardado queda y el aviso dice `reabrir no`.
+
+`Prefijo+o` (o `reabrir sesión` en la paleta) lista lo guardado y abre la fila
+enfocada en un tab nuevo. La sesión es nueva: id nuevo, `Unknown`, sin scrollback
+y sin decisión pendiente; hereda sólo comando, `cwd` y título. Una entrada cuyo
+`cwd` ya no existe se ve deshabilitada con el motivo.
+
+En la home, con `--allow-start`, el bloque `reabrir` lista las sesiones
+guardadas y un clic crea la sesión y abre su tab. La página manda sólo el id:
+`GET /api/reopen` lista y `POST /api/sessions` recibe
+`{kind:"reopen", entry:"<id>"}`. El comando y el `cwd` salen del sidecar del
+servidor; un cuerpo con `command`, `cwd` o `path` responde 400, y el `cwd` tiene
+que caer dentro de un proyecto creable (`--project` o `--dir`). Sin
+`--allow-start` los botones quedan deshabilitados.
+
+El sidecar sólo se actualiza al guardar, no en cada cambio: una sesión nueva no
+aparece hasta el próximo `s` y la misma entrada se puede reabrir varias veces.
+`--restore-layout` sigue siendo opt-in y no reabre sesiones: restaura layout y
+ratios y omite las sesiones muertas. El `cwd` se guarda sin el prefijo verbatim
+de Windows (`\\?\`), que hacía que `cmd.exe` arrancara en `C:\Windows`.
 
 ## Declarar estado desde un agente
 
@@ -513,9 +543,10 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 - `--panel-token <id|id8|label>=<token>` permite adjuntar un panel delegado; el
   token se resuelve contra `session.list` en cada attach y nunca sale del
   proceso.
-- `--allow-start` habilita iniciar bots desde `/config` y, en `/home`, **crear y
-  cerrar** sesiones (shell del sistema o un bot declarado). Sin el flag esos
-  controles quedan deshabilitados y el POST responde 403.
+- `--allow-start` habilita iniciar bots desde `/config` y, en `/home`, **crear,
+  reabrir y cerrar** sesiones (shell del sistema, un bot declarado o una sesión
+  guardada). Sin el flag esos controles quedan deshabilitados y el POST responde
+  403.
 - `--allow-github` habilita `GET /api/github` (`harpe-github/v1`): el PR abierto
   más reciente y sus checks por proyecto, en una sola llamada `gh api graphql`
   batcheada. Apagado por defecto: sin el flag la home muestra `github: off` y no
@@ -524,8 +555,8 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 - `/home` es el cockpit: árbol de proyectos con visor, sesiones, bots y hasta
   tres pestañas de terminal con una sola conexión viva (la oculta no reconecta;
   el contenido vuelve por snapshot). Crear no acepta texto libre: el cuerpo es
-  `{kind:"shell"}` o `{kind:"bot", id}` y el servidor resuelve el comando; un
-  panel delegado se cierra con su `--panel-token`.
+  `{kind:"shell"}`, `{kind:"bot", id}` o `{kind:"reopen", entry}` y el servidor
+  resuelve el comando; un panel delegado se cierra con su `--panel-token`.
 
 Cada fila del panel tiene un enlace `abrir terminal`. La página `/terminal`
 usa xterm.js vendorizado, se conecta por WebSocket al PTY, reconecta con

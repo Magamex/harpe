@@ -5,6 +5,51 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.32.0] - 2026-12-13
+
+### Añadido
+
+- **Sidecar `mux-last.json` (`harpe-mux-last/v1`).** `Prefijo+s` guarda, junto al
+  layout y los ratios, el `cwd`, el comando y el título de las sesiones humanas
+  vivas —el árbol primero, sin duplicados— para poder reabrirlas después de
+  reiniciar el daemon. Saltea delegadas, cerradas y sin comando. Topes: 50
+  entradas, 64 KB de archivo, 16 argumentos de 200 bytes, título de 120
+  caracteres y `cwd` de 1024; lo que no entra se omite y el aviso cuenta `N sin
+  guardar`. Escribe con guard+backup y temporal+rename; si el sidecar falla, el
+  layout ya guardado se conserva y el aviso dice `reabrir no`.
+- **Reabrir desde el mux.** `Prefijo+o` (o `reabrir sesión` en la paleta) lista lo
+  guardado y abre la fila enfocada en un **tab nuevo**. Una entrada cuyo `cwd` ya
+  no existe se ve deshabilitada (`cwd no existe`) y no se confirma.
+- **Reabrir desde la home.** Bloque `reabrir`: `GET /api/reopen` lista las
+  entradas (sólo lectura, con token) y el botón hace `POST /api/sessions` con
+  `{kind:"reopen", entry:"<id>"}`. Requiere `--allow-start`; el cuerpo es cerrado
+  (`command`, `cwd` o `path` → 400) y el servidor valida el `cwd` canónico dentro
+  de un proyecto creable (`--project`/`--dir`). La sesión es nueva: id nuevo,
+  `Unknown`, sin scrollback y sin decisión pendiente; hereda sólo comando, `cwd`
+  y título.
+
+### Cambiado
+
+- **`cwd` normal en Windows.** El sidecar guarda y pasa el `cwd` sin el prefijo
+  verbatim (`\\?\`), que hacía que el hijo arrancara en `C:\Windows`. En Unix no
+  cambia nada y los sidecars viejos con `\\?\` se normalizan al cargar.
+
+### Notas
+
+- `--restore-layout` sigue siendo opt-in y no reabre sesiones: restaura layout y
+  ratios y omite las sesiones muertas. El sidecar es aparte.
+- El sidecar sólo se actualiza al guardar con `Prefijo+s`, no en cada cambio:
+  entre dos guardados, una sesión nueva no aparece en la lista, y una entrada se
+  puede reabrir más de una vez (la lista no se consume).
+- Delegadas fuera: no se capturan ni se pueden reabrir. Tampoco se guardan
+  tokens, notas ni contenido de pantalla.
+- El comando guardado es el `argv` con el que se creó la sesión, tal como lo
+  mandó el usuario; no hay expansión de shell ni de variables.
+- Un `cwd` que ya no existe al guardar no se escribe (cuenta en `N sin guardar`);
+  si se borra después, la entrada queda deshabilitada y no se reabre.
+- No cambian `mux-layout/v1`, `mux-ratios/v1`, `PROTOCOL` (sigue 1), el daemon ni
+  los flags de `serve`; `serve` sólo lee el sidecar y no escribe el perfil.
+
 ## [0.31.0] - 2026-12-12
 
 ### Añadido
