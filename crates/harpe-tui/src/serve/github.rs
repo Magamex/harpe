@@ -18,8 +18,8 @@ use crate::serve::projects::{self, Project};
 pub const SCHEMA: &str = "harpe-github/v1";
 pub const REFRESH: Duration = Duration::from_secs(60);
 pub const MAX_PROJECTS: usize = 8;
-pub const BUDGET_MS: u64 = 3_400;
-pub const PROCESS_MS: u64 = 3_200;
+pub const BUDGET_MS: u64 = 3_600;
+pub const PROCESS_MS: u64 = 3_400;
 pub const REMOTE_TIMEOUT_MS: u64 = 300;
 /// The eligibility phase (`git config` per project) has its own slice, so
 /// eight slow repositories can never eat the whole budget.
