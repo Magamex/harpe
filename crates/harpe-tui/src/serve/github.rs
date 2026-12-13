@@ -18,8 +18,8 @@ use crate::serve::projects::{self, Project};
 pub const SCHEMA: &str = "harpe-github/v1";
 pub const REFRESH: Duration = Duration::from_secs(60);
 pub const MAX_PROJECTS: usize = 8;
-pub const BUDGET_MS: u64 = 2_500;
-pub const PROCESS_MS: u64 = 2_000;
+pub const BUDGET_MS: u64 = 3_200;
+pub const PROCESS_MS: u64 = 3_000;
 pub const REMOTE_TIMEOUT_MS: u64 = 300;
 /// The eligibility phase (`git config` per project) has its own slice, so
 /// eight slow repositories can never eat the whole budget.
@@ -232,7 +232,7 @@ pub fn query_for(entries: &[(String, String)]) -> String {
              \x20       number title url isDraft reviewDecision\n\
              \x20       commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{\n\
              \x20         state\n\
-             \x20         contexts(first: 20) {{ pageInfo {{ hasNextPage }} nodes {{\n\
+             \x20         contexts(first: 10) {{ pageInfo {{ hasNextPage }} nodes {{\n\
              \x20           __typename\n\
              \x20           ... on CheckRun {{ status conclusion }}\n\
              \x20           ... on StatusContext {{ state }}\n\
@@ -1057,7 +1057,7 @@ mod tests {
         );
         assert!(detail.contains("commits(last: 1)"), "{query}");
         assert!(detail.contains("statusCheckRollup"), "{query}");
-        assert!(detail.contains("contexts(first: 20)"), "{query}");
+        assert!(detail.contains("contexts(first: 10)"), "{query}");
         assert!(
             detail.contains(
                 "issues(states: OPEN, first: 5, orderBy: {field: UPDATED_AT, direction: DESC})"
@@ -1301,13 +1301,19 @@ mod tests {
         let resolver =
             |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
         let started = Instant::now();
-        // Inside the eligibility slice first, then past it: `gh` only sees what
-        // is left after the reserve.
+        // Inside the eligibility slice first, then close to the end: `gh` only
+        // sees what is left after the reserve.
+        let almost = BUDGET.saturating_sub(Duration::from_millis(300));
         let calls = std::cell::Cell::new(0u32);
         let clock = move || {
             let n = calls.get();
             calls.set(n + 1);
-            started + Duration::from_millis(if n == 0 { 100 } else { 2_200 })
+            started
+                + if n == 0 {
+                    Duration::from_millis(100)
+                } else {
+                    almost
+                }
         };
         let seen = std::cell::Cell::new(Duration::ZERO);
         let runner = |_query: &str, budget: Duration| {

@@ -2884,7 +2884,7 @@ fn github_times_out_with_a_partial_answer() {
         &[("uno", "https://github.com/o/a.git")],
         &support::batch(&[("p0", 1, "tarde", false, "", "SUCCESS")]),
         "0",
-        "2600",
+        "3600",
     );
     let after = format!("{}.after", log.display());
     assert!(!std::path::Path::new(&after).exists());
@@ -2892,8 +2892,8 @@ fn github_times_out_with_a_partial_answer() {
     let (status, body) = harness.get("/api/github", Some("test-token"));
     let elapsed = started.elapsed();
     assert_eq!(status, 200);
-    assert!(elapsed >= Duration::from_millis(1800), "{elapsed:?}");
-    assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
+    assert!(elapsed >= Duration::from_millis(2800), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(7), "{elapsed:?}");
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["partial"], true, "{value}");
     assert!(
