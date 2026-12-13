@@ -2499,6 +2499,102 @@ fn home_lists_prs_and_issues_with_github_links() {
     let _ = fs::remove_dir_all(&bucket);
 }
 
+/// AC-5: a "detalle" button per PR opens the pull modal on demand, and Esc
+/// closes it. The link keeps opening GitHub in another tab.
+#[test]
+fn home_opens_the_pull_detail_and_closes_with_escape() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-pull-ui");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let batch = support::fixture(
+        "home-pull-batch.json",
+        &support::lists("p0", &[(12, "arregla el poll", false)], 1, &[], 0),
+    );
+    let pull = support::fixture(
+        "home-pull.json",
+        &support::pull(
+            12,
+            "arregla el poll",
+            "OPEN",
+            true,
+            "MERGEABLE",
+            "APPROVED",
+            "topic",
+            &[("lint", "SUCCESS"), ("test", "FAILURE")],
+        ),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-pull-ui");
+    let sandbox = Sandbox::start_env(
+        "github-pull-ui",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", batch.to_str().expect("batch")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_PULL_FIXTURE", pull.to_str().expect("pull")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li button.pull-open",
+        "--expect-selector",
+        "#github-pulls li a[target=_blank]",
+        "--click",
+        "#github-pulls li button.pull-open",
+        "--expect-selector",
+        "#pull-view:not([hidden])",
+        "--expect-text",
+        "PR #12",
+        "--expect-text",
+        "aprobado",
+        "--expect-text",
+        "borrador",
+        "--expect-selector",
+        "#pull-view .receipt-check.fallo",
+        "--expect-text",
+        "test",
+    ]);
+    assert_ok(&output);
+
+    // Escape closes it, even with the fetch still in flight.
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li button.pull-open",
+        "--click",
+        "#github-pulls li button.pull-open",
+        "--press",
+        "Escape",
+        "--expect-hidden",
+        "#pull-view",
+    ]);
+    assert_ok(&output);
+
+    // 390: the row keeps its button; the modal is the shared, already
+    // responsive `.modal-box`.
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--click",
+        "#tree",
+        "--press",
+        "3",
+        "--expect-visible",
+        "#github-pulls li button.pull-open",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
 /// AC-5: with no open lists the block says so instead of staying silent.
 #[test]
 fn home_github_lists_say_when_there_is_nothing() {

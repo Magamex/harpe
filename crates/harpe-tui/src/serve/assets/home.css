@@ -428,7 +428,9 @@ body {
 /* The short lists wrap inside the column: no horizontal scroll at 390 px. */
 #github-pulls, #github-issues { list-style: none; margin: 0; padding: 0; }
 #github-pulls li, #github-issues li { padding: 2px 0; overflow-wrap: anywhere; }
+#github-pulls li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 #github-pulls a, #github-issues a { color: var(--accent); }
+button.pull-open { padding: 0 6px; font-size: 0.75rem; }
 #receipts button.receipt {
   width: 100%;
   display: flex;

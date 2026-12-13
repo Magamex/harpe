@@ -55,6 +55,10 @@ const receiptView = document.getElementById("receipt-view");
 const receiptTitle = document.getElementById("receipt-title");
 const receiptBody = document.getElementById("receipt-body");
 const receiptClose = document.getElementById("receipt-close");
+const pullView = document.getElementById("pull-view");
+const pullTitle = document.getElementById("pull-title");
+const pullBody = document.getElementById("pull-body");
+const pullClose = document.getElementById("pull-close");
 const notifyButton = document.getElementById("inbox-notify");
 const inboxEl = document.getElementById("inbox");
 const inboxEmpty = document.getElementById("inbox-empty");
@@ -648,7 +652,7 @@ function listsTarget() {
   return null;
 }
 
-function listRow(kind, ref, projectName) {
+function listRow(kind, ref, projectName, projectId) {
   const item = el("li");
   const text = `${kind} #${ref.number} ${ref.title || ""}`.trim();
   const url = typeof ref.url === "string" ? ref.url : "";
@@ -663,6 +667,15 @@ function listRow(kind, ref, projectName) {
   }
   item.appendChild(body);
   if (projectName) item.appendChild(el("span", ` · ${projectName}`, "mark"));
+  // The link still opens GitHub in another tab; the button asks the server for
+  // the detail, one process per click.
+  if (kind === "PR" && projectId) {
+    const detail = el("button", "detalle", "pull-open");
+    detail.type = "button";
+    detail.title = `detalle del PR #${ref.number}`;
+    detail.addEventListener("click", () => openPull(projectId, ref.number));
+    item.appendChild(detail);
+  }
   return item;
 }
 
@@ -710,7 +723,7 @@ function paintLists() {
     const name = project ? project.name : row.id;
     const label = rows.length > 1 ? name : "";
     (row.pulls || []).forEach((ref) => {
-      githubPulls.appendChild(listRow("PR", ref, label));
+      githubPulls.appendChild(listRow("PR", ref, label, row.id));
       pulls += 1;
     });
     (row.issues || []).forEach((ref) => {
@@ -891,10 +904,18 @@ function onKeydown(event) {
 
   const helpOpen = !helpView.hidden;
   const receiptOpen = !receiptView.hidden;
-  if (helpOpen || receiptOpen || !fileView.hidden || !newMenu.hidden) {
+  const pullOpen = !pullView.hidden;
+  if (
+    helpOpen ||
+    receiptOpen ||
+    pullOpen ||
+    !fileView.hidden ||
+    !newMenu.hidden
+  ) {
     if (event.key === "Escape") {
       if (helpOpen) toggleHelp(false);
       else if (receiptOpen) closeReceipt();
+      else if (pullOpen) closePull();
       else if (!fileView.hidden) fileView.hidden = true;
       else closeMenu();
       event.preventDefault();
@@ -1367,6 +1388,64 @@ function closeReceipt() {
   receiptBody.textContent = "";
 }
 
+/// The PR detail is on demand: one request per click, cached 30 s on the
+/// server. The poll never touches this modal.
+async function openPull(projectId, number) {
+  pullTitle.textContent = `PR #${number}`;
+  pullBody.textContent = "cargando…";
+  pullView.hidden = false;
+  try {
+    const data = await getJSON(
+      `/api/github/pull?project=${encodeURIComponent(projectId)}&number=${encodeURIComponent(number)}`,
+    );
+    paintPull(data);
+  } catch (error) {
+    pullBody.textContent = `no se pudo leer: ${error.message}`;
+  }
+}
+
+function paintPull(data) {
+  pullBody.textContent = "";
+  const pull = data.pull;
+  if (!pull) {
+    pullBody.appendChild(el("p", data.state || "sin dato", "empty"));
+    return;
+  }
+  const meta = [pull.state, pull.review];
+  if (pull.isDraft) meta.push("borrador");
+  if (pull.mergeable && pull.mergeable !== "UNKNOWN") {
+    meta.push(String(pull.mergeable).toLowerCase());
+  }
+  pullTitle.textContent = `PR #${pull.number}`;
+  pullBody.appendChild(el("p", meta.join(" · "), "receipt-head"));
+  if (pull.title) pullBody.appendChild(el("p", pull.title, "line"));
+  if (pull.head) pullBody.appendChild(el("p", `rama: ${pull.head}`, "empty"));
+  if (pull.url && String(pull.url).startsWith("https://github.com/")) {
+    const link = el("a", "abrir en GitHub");
+    link.href = pull.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    pullBody.appendChild(link);
+  }
+  const checks = data.checks || { items: [] };
+  const items = checks.items || [];
+  if (!items.length) pullBody.appendChild(el("p", "sin checks", "empty"));
+  items.forEach((check) => {
+    const tone = check.state === "ok" ? "ok" : check.state === "fail" ? "fallo" : "";
+    const block = el("div", null, `receipt-check ${tone}`.trim());
+    block.appendChild(el("p", `${check.state} · ${check.name}`, "receipt-head"));
+    pullBody.appendChild(block);
+  });
+  if (checks.truncated) {
+    pullBody.appendChild(el("p", "checks recortados; el PR tiene más", "empty"));
+  }
+}
+
+function closePull() {
+  pullView.hidden = true;
+  pullBody.textContent = "";
+}
+
 /// Search is of one project: the active one, or the only one there is.
 function searchProject() {
   const active = projects.find((project) => project.id === store.project);
@@ -1824,6 +1903,10 @@ function bind() {
   receiptClose.addEventListener("click", () => closeReceipt());
   receiptView.addEventListener("click", (event) => {
     if (event.target === receiptView) closeReceipt();
+  });
+  pullClose.addEventListener("click", () => closePull());
+  pullView.addEventListener("click", (event) => {
+    if (event.target === pullView) closePull();
   });
   receiptsReload.addEventListener("click", () => loadReceipts());
   // A press outside closes the menu. It listens for the press starting, not for
