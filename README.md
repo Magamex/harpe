@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.32.0` (2026-12-13), **publicada**: el instalador per-user y el
+Versión `v0.33.0` (2026-12-13), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.32.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.33.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.32.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.33.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.32.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.32.0](https://github.com/Magamex/harpe/releases/tag/v0.32.0).
+`harpe-v0.33.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.33.0](https://github.com/Magamex/harpe/releases/tag/v0.33.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.32.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.33.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.32.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.33.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.31.0 · última 0.32.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.32.0 · última 0.33.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -547,11 +547,12 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
   reabrir y cerrar** sesiones (shell del sistema, un bot declarado o una sesión
   guardada). Sin el flag esos controles quedan deshabilitados y el POST responde
   403.
-- `--allow-github` habilita `GET /api/github` (`harpe-github/v1`): el PR abierto
-  más reciente y sus checks por proyecto, en una sola llamada `gh api graphql`
-  batcheada. Apagado por defecto: sin el flag la home muestra `github: off` y no
-  invoca a `gh`. Usa `gh` y su sesión; sólo `github.com`, sólo lectura, caché de
-  60 s (`?refresh=1`) y presupuesto de 2,5 s.
+- `--allow-github` habilita `GET /api/github` (`harpe-github/v1`): por proyecto,
+  el PR abierto más reciente con sus checks y revisión, y las listas cortas de
+  PRs e issues, en una sola llamada `gh api graphql` batcheada. Apagado por
+  defecto: sin el flag la home muestra `github: off` y no invoca a `gh`. Usa `gh`
+  y su sesión; sólo `github.com`, sólo lectura, caché de 60 s (`?refresh=1`) y
+  presupuesto de 4,2 s (4,0 s para `gh`).
 - `/home` es el cockpit: árbol de proyectos con visor, sesiones, bots y hasta
   tres pestañas de terminal con una sola conexión viva (la oculta no reconecta;
   el contenido vuelve por snapshot). Crear no acepta texto libre: el cuerpo es
@@ -670,12 +671,39 @@ cuenta los pendientes y se adapta a móvil:
   `proyecto · PR #n · checks · revisión`. La cola vive en `/avisos.js` y se
   prueba sin navegador con `node scripts/avisos-queue.mjs` (28 casos).
 - **GitHub** muestra `PR #n · checks · revisión` en la cabecera y en cada
-  proyecto, o `sin PR`/`(borrador)`; requiere `--allow-github` y una sesión de
-  `gh`. Sin el flag queda la nota `github: off`.
+  proyecto, o `sin PR`/`(borrador)`, y en la columna derecha las listas de PRs e
+  issues con enlace; requiere `--allow-github` y una sesión de `gh`. Sin el flag
+  queda la nota `github: off`.
 
 No expone rutas del proyecto, la URL del remoto, snapshot ni última línea, y no
 corre git en cada poll: el resumen se cachea 5 s. Ver `docs/decisions/0155` y
 `docs/decisions/0156`.
+
+### PRs e issues en la home
+
+Con `--allow-github` y una sesión de `gh`, la columna derecha (pestaña
+evidencia) suma un bloque «PRs e issues» con lo abierto del proyecto activo —si
+no hay activo y hay uno solo, ése; si no, de todos—: primero hasta cinco PRs y
+después hasta cinco issues, como `PR #12 título` e `issue #40 título`. El enlace
+abre GitHub en otra pestaña (`target="_blank"` y `rel="noopener noreferrer"`) y
+sólo se crea si la URL es `https://github.com/…`; una URL de otro host o ausente
+se muestra como texto. Con las listas vacías dice `sin PRs ni issues abiertos`.
+
+Los totales `pulls_total`/`issues_total` y los `*_truncated` dicen cuánto queda
+fuera de las cinco filas. Los títulos se recortan a 120 caracteres y las URLs a
+512. Si falla sólo la conexión de issues, la fila conserva el PR y el bloque
+anota `<proyecto>: issues <estado>`; el reporte queda `partial`.
+
+El bloque no se repinta en el poll de 5 s: se actualiza con `r` (que fuerza
+`?refresh=1`) y al cambiar de proyecto, con guarda de firma para no perder el
+foco. La respuesta sigue siendo una sola llamada por refresh, con caché de 60 s
+y presupuesto de 4,2 s (4,0 s para `gh`), y el tope de ocho proyectos no cambia.
+Límite de 8+ proyectos: el batch se midió en `2,87 s (7 ok, 1 deadline)`, `3,22 s (8 ok)` y
+`3,23 s (7 ok, 1 deadline)`; una corrida que pase el techo deja la fila en `deadline` y el
+reporte en `partial`.
+
+A 390 px el bloque se oculta con bandeja y tareas; en la pestaña evidencia sigue
+visible. Ver `docs/decisions/0196`.
 
 ## Memoria de proyecto
 

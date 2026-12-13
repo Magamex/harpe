@@ -5,6 +5,51 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.33.0] - 2026-12-13
+
+### Añadido
+
+- **PRs e issues por proyecto en la home.** `GET /api/github`
+  (`harpe-github/v1`, aditivo) suma por proyecto `pulls`, `pulls_total`,
+  `pulls_truncated`, `issues`, `issues_total`, `issues_truncated` y
+  `issues_error`; el `pull` más reciente con sus checks y su revisión sigue
+  igual. Un error de GraphQL sólo bajo `issues` degrada esa lista y marca
+  `partial`, sin perder el PR.
+- **Una sola llamada por refresh.** Cada proyecto entra como un `repository` con
+  `list` (5 PRs, sin checks), `detail` (el PR más reciente con checks, hasta 10
+  contextos) e `issues` (5), ordenados por `UPDATED_AT DESC` y con `totalCount`.
+  Los títulos se recortan a 120 caracteres y sólo se guardan URLs
+  `https://github.com/...` de hasta 512.
+- **Bloque «PRs e issues».** En la columna derecha (pestaña evidencia): PRs
+  primero y después issues del proyecto activo —o del único proyecto si no hay
+  activo, o de todos si hay varios—, con `PR #12 título` / `issue #40 título` y
+  enlace real (`target="_blank" rel="noopener noreferrer"`) sólo si la URL es de
+  GitHub; si no, texto sin enlace. Estado vacío (`sin PRs ni issues abiertos`) y
+  aviso de las listas de issues degradadas. Se repinta con `r` y al cambiar de
+  proyecto, no en el poll de 5 s; a 390 px se oculta con bandeja y tareas y sigue
+  visible en evidencia.
+
+### Cambiado
+
+- **Presupuesto de `/api/github`.** Sube a 4,2 s de total y 4,0 s para `gh`, con
+  la elegibilidad de 500 ms y la reserva de 50 ms; el tope sigue en ocho
+  proyectos y la caché en 60 s. El detalle del PR pide hasta 10 contextos de
+  checks y `truncated` avisa si hay más.
+
+### Notas
+
+- Aditivo: `harpe-github/v1` no cambia de nombre y `pull` conserva su forma; un
+  cliente viejo ignora las listas nuevas.
+- Sin endpoint, flags ni escrituras nuevas: sigue detrás de `--allow-github` y,
+  sin el flag, la home muestra `github: off` y no invoca a `gh`.
+- **Límite de 8+ proyectos.** Con ocho proyectos cargados el batch se midió en
+  `2,87 s (7 ok, 1 deadline)`, `3,22 s (8 ok)` y `3,23 s (7 ok, 1 deadline)`; el techo sigue en 4,2 s y una
+  corrida que lo pase deja la fila en `deadline` y el reporte en `partial`. No se
+  sube más el presupuesto; con menos proyectos y con la caché el bloque funciona.
+- Se piden 5 PRs y 5 issues por proyecto y sin labels; los totales y
+  `truncated` dicen cuánto queda afuera. Sólo `github.com`: una URL de otro host
+  o ausente se muestra como texto, sin enlace.
+
 ## [0.32.0] - 2026-12-13
 
 ### Añadido
