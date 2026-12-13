@@ -18,8 +18,8 @@ use crate::serve::projects::{self, Project};
 pub const SCHEMA: &str = "harpe-github/v1";
 pub const REFRESH: Duration = Duration::from_secs(60);
 pub const MAX_PROJECTS: usize = 8;
-pub const BUDGET_MS: u64 = 3_200;
-pub const PROCESS_MS: u64 = 3_000;
+pub const BUDGET_MS: u64 = 3_400;
+pub const PROCESS_MS: u64 = 3_200;
 pub const REMOTE_TIMEOUT_MS: u64 = 300;
 /// The eligibility phase (`git config` per project) has its own slice, so
 /// eight slow repositories can never eat the whole budget.
@@ -222,12 +222,16 @@ pub fn query_for(entries: &[(String, String)]) -> String {
         // The owner and repo were validated by `owner_repo`; they are never
         // interpolated raw.
         //
-        // `pN` carries the detail (one PR with its checks and the issue list);
-        // `lN` carries the short list, whose five PRs never ask for commits or
-        // contexts. Both aliases ride in the same `gh api graphql` call.
+        // One `repository` per project, with two field aliases: `list` is the
+        // short list (five PRs, no checks) and `detail` the first PR with its
+        // checks. Both ride in the same `gh api graphql` call.
         fields.push_str(&format!(
             "  p{index}: repository(owner: \"{owner}\", name: \"{repo}\") {{\n\
-             \x20   pullRequests(states: OPEN, first: 1, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
+             \x20   list: pullRequests(states: OPEN, first: 5, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
+             \x20     totalCount\n\
+             \x20     nodes {{ number title url isDraft }}\n\
+             \x20   }}\n\
+             \x20   detail: pullRequests(states: OPEN, first: 1, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
              \x20     nodes {{\n\
              \x20       number title url isDraft reviewDecision\n\
              \x20       commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{\n\
@@ -244,18 +248,11 @@ pub fn query_for(entries: &[(String, String)]) -> String {
              \x20     totalCount\n\
              \x20     nodes {{ number title url }}\n\
              \x20   }}\n\
-             \x20 }}\n\
-             \x20 l{index}: repository(owner: \"{owner}\", name: \"{repo}\") {{\n\
-             \x20   pullRequests(states: OPEN, first: 5, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
-             \x20     totalCount\n\
-             \x20     nodes {{ number title url isDraft }}\n\
-             \x20   }}\n\
              \x20 }}\n"
         ));
     }
     format!("query {{\n{fields}}}")
 }
-
 fn title_of(value: &serde_json::Value) -> Option<String> {
     let raw = value.as_str()?;
     let clean: String = raw
@@ -301,10 +298,10 @@ fn total_of(list: &serde_json::Value, len: usize) -> u64 {
         .unwrap_or(len as u64)
 }
 
-/// The short PR list from the `lN` alias. Missing pieces are empty, never an
+/// The short PR list from the `list` field. Missing pieces are empty, never an
 /// error.
-fn pulls_of(list: Option<&serde_json::Value>) -> (Vec<PullRef>, u64, bool) {
-    let Some(list) = list else {
+fn pulls_of(node: Option<&serde_json::Value>) -> (Vec<PullRef>, u64, bool) {
+    let Some(list) = node.and_then(|node| node.get("list")) else {
         return (Vec::new(), 0, false);
     };
     let pulls: Vec<PullRef> = list
@@ -430,7 +427,7 @@ pub fn checks(rollup: Option<&serde_json::Value>) -> Checks {
 /// One project's pull request, from the node GraphQL returned for its alias.
 pub fn pull_of(node: &serde_json::Value) -> Option<Pull> {
     let pull = node
-        .get("pullRequests")
+        .get("detail")
         .and_then(|list| list.get("nodes"))
         .and_then(|nodes| nodes.as_array())
         .and_then(|nodes| nodes.first())?;
@@ -462,10 +459,10 @@ pub enum Slot {
 
 /// Per-alias outcome of one `gh` run, from its exit code and stdout.
 ///
-/// `aliases` pairs the detail alias with its short-list alias. A `data` payload
+/// Each alias is one project: its `list`, `detail` and `issues` fields share it.`n/// A `data` payload
 /// is used even when the exit code is 1 (a repository that does not exist comes
 /// back as data plus a per-alias error).
-pub fn parse_batch(text: &str, aliases: &[(String, String)]) -> Option<HashMap<String, Slot>> {
+pub fn parse_batch(text: &str, aliases: &[String]) -> Option<HashMap<String, Slot>> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let errors = value.get("errors").and_then(|list| list.as_array());
     // A top-level error has no `path`: GitHub answers `data: null` when it
@@ -484,7 +481,7 @@ pub fn parse_batch(text: &str, aliases: &[(String, String)]) -> Option<HashMap<S
             return Some(
                 aliases
                     .iter()
-                    .map(|(alias, _)| (alias.clone(), Slot::Failed(state)))
+                    .map(|alias| (alias.clone(), Slot::Failed(state)))
                     .collect(),
             );
         }
@@ -499,7 +496,7 @@ pub fn parse_batch(text: &str, aliases: &[(String, String)]) -> Option<HashMap<S
             .map(str::to_owned)
     };
     let mut slots = HashMap::new();
-    for (alias, list_alias) in aliases {
+    for alias in aliases {
         // The errors that belong to this project, by the first path segment.
         let mut row_error: Option<&'static str> = None;
         let mut issues_error: Option<&'static str> = None;
@@ -526,32 +523,13 @@ pub fn parse_batch(text: &str, aliases: &[(String, String)]) -> Option<HashMap<S
                 row_error = Some(state);
             }
         }
-        // An error fetching the short list leaves it empty: the row cannot
-        // promise its lists, so it is a failure too.
-        if row_error.is_none() {
-            if let Some(error) = errors
-                .into_iter()
-                .flatten()
-                .find(|error| path_first(error).as_deref() == Some(list_alias.as_str()))
-            {
-                let kind = error
-                    .get("type")
-                    .and_then(|kind| kind.as_str())
-                    .unwrap_or("");
-                row_error = Some(classify_error(kind));
-            }
-        }
         if let Some(reason) = row_error {
             slots.insert(alias.clone(), Slot::Failed(reason));
             continue;
         }
         match data.get(alias) {
             Some(node) if !node.is_null() => {
-                let pulls_node = data
-                    .get(list_alias)
-                    .and_then(|node| node.get("pullRequests"))
-                    .filter(|list| !list.is_null());
-                let (pulls, pulls_total, pulls_truncated) = pulls_of(pulls_node);
+                let (pulls, pulls_total, pulls_truncated) = pulls_of(Some(node));
                 let (issues, issues_total, issues_truncated) = issues_of(Some(node));
                 let lists = Lists {
                     pulls,
@@ -862,8 +840,8 @@ pub fn report_at(
         .iter()
         .map(|target| (target.owner.clone(), target.repo.clone()))
         .collect();
-    let aliases: Vec<(String, String)> = (0..targets.len())
-        .map(|index| (format!("p{index}"), format!("l{index}")))
+    let aliases: Vec<String> = (0..targets.len())
+        .map(|index| format!("p{index}"))
         .collect();
     let run = runner(&query_for(&entries), left.min(PROCESS));
     let out_of_time = run.deadline;
@@ -1015,7 +993,7 @@ mod tests {
     #[test]
     fn parse_partial_batch() {
         let text = r#"{
-            "data": {"p0": {"pullRequests": {"nodes": [
+            "data": {"p0": {"detail": {"nodes": [
                 {"number": 12, "title": "algo", "isDraft": false, "reviewDecision": "APPROVED",
                  "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS",
                    "contexts": {"pageInfo": {"hasNextPage": false}, "nodes": [
@@ -1025,9 +1003,7 @@ mod tests {
                 {"type": "RATE_LIMITED", "path": ["p2"], "message": "tarde"}
             ]
         }"#;
-        let aliases: Vec<(String, String)> = (0..3)
-            .map(|index| (format!("p{index}"), format!("l{index}")))
-            .collect();
+        let aliases: Vec<String> = (0..3).map(|index| format!("p{index}")).collect();
         let slots = parse_batch(text, &aliases).expect("batch");
         match slots.get("p0") {
             Some(Slot::Row {
@@ -1044,17 +1020,34 @@ mod tests {
     }
 
     #[test]
-    fn query_splits_the_list_from_the_first_pr_detail() {
+    fn query_has_one_alias_with_list_detail_and_issues() {
         let query = query_for(&[("o".to_owned(), "r".to_owned())]);
-        let (detail, list) = query.split_once("l0: repository").expect("list alias");
-        // Detail: one PR with its checks, plus the issue list.
-        assert!(detail.contains("p0: repository"), "{query}");
+        // One alias per project: no second `repository` lookup.
+        assert_eq!(query.matches("p0: repository").count(), 1, "{query}");
+        assert!(!query.contains("l0:"), "{query}");
         assert!(
-            detail.contains(
-                "pullRequests(states: OPEN, first: 1, orderBy: {field: UPDATED_AT, direction: DESC})"
+            query.contains(
+                "list: pullRequests(states: OPEN, first: 5, orderBy: {field: UPDATED_AT, direction: DESC})"
             ),
             "{query}"
         );
+        assert!(
+            query.contains(
+                "detail: pullRequests(states: OPEN, first: 1, orderBy: {field: UPDATED_AT, direction: DESC})"
+            ),
+            "{query}"
+        );
+        // The list asks for five PRs and no commits, rollup or contexts.
+        let (list, detail) = query.split_once("detail: pullRequests").expect("detail");
+        assert!(list.contains("totalCount"), "{query}");
+        assert!(
+            list.contains("nodes { number title url isDraft }"),
+            "{query}"
+        );
+        assert!(!list.contains("commits"), "{query}");
+        assert!(!list.contains("statusCheckRollup"), "{query}");
+        assert!(!list.contains("contexts"), "{query}");
+        // The detail asks for the first PR with its checks and the issues.
         assert!(detail.contains("commits(last: 1)"), "{query}");
         assert!(detail.contains("statusCheckRollup"), "{query}");
         assert!(detail.contains("contexts(first: 10)"), "{query}");
@@ -1064,24 +1057,6 @@ mod tests {
             ),
             "{query}"
         );
-        // List: five PRs and no commits, rollup or contexts at all.
-        assert!(
-            list.contains(
-                "pullRequests(states: OPEN, first: 5, orderBy: {field: UPDATED_AT, direction: DESC})"
-            ),
-            "{query}"
-        );
-        assert!(list.contains("totalCount"), "{query}");
-        assert!(
-            list.contains("nodes { number title url isDraft }"),
-            "{query}"
-        );
-        assert!(!list.contains("commits"), "{query}");
-        assert!(!list.contains("statusCheckRollup"), "{query}");
-        assert!(!list.contains("contexts"), "{query}");
-        // One detail alias and one list alias per project, in one call.
-        assert_eq!(query.matches("p0: repository").count(), 1, "{query}");
-        assert_eq!(query.matches("l0: repository").count(), 1, "{query}");
         assert_eq!(query.matches("totalCount").count(), 2, "{query}");
     }
 
@@ -1090,30 +1065,27 @@ mod tests {
         let text = r#"{
             "data": {
                 "p0": {
-                    "pullRequests": {"nodes": [
+                    "list": {"totalCount": 12, "nodes": [
+                        {"number": 9, "title": "nueve", "url": "https://github.com/o/r/pull/9", "isDraft": true},
+                        {"number": 8, "title": "ocho", "url": "https://evil.example/pr/8", "isDraft": false}
+                    ]},
+                    "detail": {"nodes": [
                         {"number": 9, "title": "nueve", "url": "https://github.com/o/r/pull/9", "isDraft": true, "reviewDecision": null}
                     ]},
                     "issues": {"totalCount": 3, "nodes": [
                         {"number": 40, "title": "issue cuarenta", "url": "https://github.com/o/r/issues/40"}
                     ]}
                 },
-                "l0": {"pullRequests": {"totalCount": 12, "nodes": [
-                    {"number": 9, "title": "nueve", "url": "https://github.com/o/r/pull/9", "isDraft": true},
-                    {"number": 8, "title": "ocho", "url": "https://evil.example/pr/8", "isDraft": false}
-                ]}},
                 "p1": {
-                    "pullRequests": {"nodes": [{"number": 3, "title": "tres"}]},
+                    "detail": {"nodes": [{"number": 3, "title": "tres"}]},
                     "issues": null
-                },
-                "l1": {"pullRequests": {"totalCount": 1, "nodes": [{"number": 3, "title": "tres"}]}}
+                }
             },
             "errors": [
                 {"type": "RATE_LIMITED", "path": ["p1", "issues", "nodes"], "message": "tarde"}
             ]
         }"#;
-        let aliases: Vec<(String, String)> = (0..2)
-            .map(|index| (format!("p{index}"), format!("l{index}")))
-            .collect();
+        let aliases: Vec<String> = (0..2).map(|index| format!("p{index}")).collect();
         let slots = parse_batch(text, &aliases).expect("batch");
         match slots.get("p0") {
             Some(Slot::Row { pull, lists }) => {
@@ -1150,8 +1122,8 @@ mod tests {
 
         // An error under `pullRequests` still fails the row.
         let text = r#"{
-            "data": {"p0": {"pullRequests": null, "issues": {"totalCount": 0, "nodes": []}}},
-            "errors": [{"type": "FORBIDDEN", "path": ["p0", "pullRequests"], "message": "no"}]
+            "data": {"p0": {"detail": null, "issues": {"totalCount": 0, "nodes": []}}},
+            "errors": [{"type": "FORBIDDEN", "path": ["p0", "detail"], "message": "no"}]
         }"#;
         let slots = parse_batch(text, &aliases[..1]).expect("batch");
         assert!(matches!(slots.get("p0"), Some(Slot::Failed("sin permiso"))));
@@ -1173,14 +1145,14 @@ mod tests {
 
     #[test]
     fn pr_selection_and_review_labels() {
-        let node = serde_json::json!({"pullRequests": {"nodes": [
+        let node = serde_json::json!({"detail": {"nodes": [
             {"number": 7, "title": "hola", "isDraft": true, "reviewDecision": null}
         ]}});
         let pull = pull_of(&node).expect("pull");
         assert_eq!((pull.number, pull.draft), (7, true));
         assert_eq!(pull.review, "sin revisión");
         assert_eq!(pull.checks.state, "none");
-        assert!(pull_of(&serde_json::json!({"pullRequests": {"nodes": []}})).is_none());
+        assert!(pull_of(&serde_json::json!({"detail": {"nodes": []}})).is_none());
         assert_eq!(review(Some("CHANGES_REQUESTED")), "cambios pedidos");
         assert_eq!(review(Some("REVIEW_REQUIRED")), "revisión requerida");
         assert_eq!(review(Some("RARO")), "sin revisión");
@@ -1320,7 +1292,7 @@ mod tests {
             seen.set(budget);
             GhRun {
                 code: Some(0),
-                stdout: r#"{"data":{"p0":{"pullRequests":{"nodes":[{"number":1}]}}}}"#.to_owned(),
+                stdout: r#"{"data":{"p0":{"detail":{"nodes":[{"number":1}]}}}}"#.to_owned(),
                 deadline: false,
             }
         };
@@ -1363,7 +1335,7 @@ mod tests {
             for index in 0..5 {
                 data.insert(
                     format!("p{index}"),
-                    serde_json::json!({"pullRequests": {"nodes": []}}),
+                    serde_json::json!({"detail": {"nodes": []}}),
                 );
             }
             GhRun {
@@ -1404,9 +1376,7 @@ mod tests {
 
     #[test]
     fn top_level_errors_are_rate_and_permission() {
-        let aliases: Vec<(String, String)> = (0..2)
-            .map(|index| (format!("p{index}"), format!("l{index}")))
-            .collect();
+        let aliases: Vec<String> = (0..2).map(|index| format!("p{index}")).collect();
         for (kind, state) in [
             ("RATE_LIMITED", "rate"),
             ("RATE_LIMIT", "rate"),

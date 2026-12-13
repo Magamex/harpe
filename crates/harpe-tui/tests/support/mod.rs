@@ -251,8 +251,16 @@ pub fn batch(entries: &[(&str, u64, &str, bool, &str, &str)]) -> String {
         data.insert(
             (*alias).to_owned(),
             serde_json::json!({
-                "pullRequests": {
+                "list": {
                     "totalCount": 1,
+                    "nodes": [{
+                        "number": number,
+                        "title": title,
+                        "url": format!("https://github.com/o/r/pull/{number}"),
+                        "isDraft": draft
+                    }]
+                },
+                "detail": {
                     "nodes": [{
                         "number": number,
                         "title": title,
@@ -273,21 +281,6 @@ pub fn batch(entries: &[(&str, u64, &str, bool, &str, &str)]) -> String {
                         "number": number + 100,
                         "title": format!("issue de {title}"),
                         "url": format!("https://github.com/o/r/issues/{}", number + 100)
-                    }]
-                }
-            }),
-        );
-        // The short-list alias: same PRs, no checks, with the total.
-        data.insert(
-            format!("l{}", &alias[1..]),
-            serde_json::json!({
-                "pullRequests": {
-                    "totalCount": 1,
-                    "nodes": [{
-                        "number": number,
-                        "title": title,
-                        "url": format!("https://github.com/o/r/pull/{number}"),
-                        "isDraft": draft
                     }]
                 }
             }),
@@ -336,14 +329,9 @@ pub fn lists(
     data.insert(
         alias.to_owned(),
         serde_json::json!({
-            "pullRequests": {"nodes": detail},
+            "list": {"totalCount": pulls_total, "nodes": pulls},
+            "detail": {"nodes": detail},
             "issues": {"totalCount": issues_total, "nodes": issues}
-        }),
-    );
-    data.insert(
-        format!("l{}", &alias[1..]),
-        serde_json::json!({
-            "pullRequests": {"totalCount": pulls_total, "nodes": pulls}
         }),
     );
     serde_json::json!({"data": data}).to_string()
@@ -356,7 +344,7 @@ pub fn pr_without_checks(entries: &[(&str, u64)]) -> String {
         data.insert(
             (*alias).to_owned(),
             serde_json::json!({
-                "pullRequests": {"nodes": [{
+                "detail": {"nodes": [{
                     "number": number, "title": "t", "isDraft": false,
                     "reviewDecision": null,
                     "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
@@ -373,7 +361,10 @@ pub fn no_pr(aliases: &[&str]) -> String {
     for alias in aliases {
         data.insert(
             (*alias).to_owned(),
-            serde_json::json!({"pullRequests": {"nodes": []}}),
+            serde_json::json!({
+                "list": {"totalCount": 0, "nodes": []},
+                "detail": {"nodes": []}
+            }),
         );
     }
     serde_json::json!({"data": data}).to_string()
@@ -386,7 +377,7 @@ pub fn partial(entries: &[(&str, u64)], errors: &[(&str, &str)]) -> String {
         data.insert(
             (*alias).to_owned(),
             serde_json::json!({
-                "pullRequests": {"nodes": [{
+                "detail": {"nodes": [{
                     "number": number, "title": "t", "isDraft": false, "reviewDecision": null,
                     "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
                 }]}
