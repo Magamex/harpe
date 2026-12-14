@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-client"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -748,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-delegate"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "harpe-guard",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-detector"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-emulator"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-guard"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -793,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-instructions"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "harpe-memory",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-memory"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -813,7 +813,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-profile"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-pty"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-receipts"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-review"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "harpe-guard",
@@ -857,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-server"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "harpe-client",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-skills"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "harpe-delegate",
@@ -888,7 +888,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-tasks"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "harpe-memory",
@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-tui"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "harpe-workflow"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "serde",
  "serde_json",
