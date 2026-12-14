@@ -1453,7 +1453,17 @@ function searchProject() {
   return projects.length === 1 ? projects[0] : null;
 }
 
+let searchSeq = 0;
+
+/// Whether an answer may paint: it belongs to the current request and the
+/// project it was asked for is still the active one. A newer search, `Esc` or
+/// a project change bumps the sequence and leaves the box clean.
+function shouldPaintSearch(seq, current, projectId, activeProjectId) {
+  return seq === current && projectId === activeProjectId;
+}
+
 function clearSearch() {
+  searchSeq += 1;
   searchInput.value = "";
   searchResults.hidden = true;
   searchResults.textContent = "";
@@ -1471,6 +1481,8 @@ function paintSearchPlaceholder() {
 async function runSearch() {
   const q = searchInput.value.trim();
   const project = searchProject();
+  // A newer search (or a clear) invalidates this answer before it returns.
+  const seq = ++searchSeq;
   if (!project) {
     searchResults.hidden = false;
     searchResults.textContent = "";
@@ -1484,8 +1496,12 @@ async function runSearch() {
   try {
     const query = `project=${encodeURIComponent(project.id)}&q=${encodeURIComponent(q)}`;
     const data = await getJSON(`/api/search?${query}`);
+    const active = searchProject();
+    if (!shouldPaintSearch(seq, searchSeq, project.id, active ? active.id : null)) return;
     paintSearch(data, project);
   } catch (error) {
+    const active = searchProject();
+    if (!shouldPaintSearch(seq, searchSeq, project.id, active ? active.id : null)) return;
     searchResults.textContent = "";
     searchResults.appendChild(el("li", `no se pudo buscar: ${error.message}`, "empty"));
   }
