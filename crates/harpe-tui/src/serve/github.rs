@@ -2071,6 +2071,52 @@ mod tests {
         assert_eq!(cache.entries.len(), 1);
     }
 
+    /// AC-4: `sin repo` (no `.git`, remote not consulted) and `sin remoto`
+    /// (resolver None or a non-GitHub remote) for both details, with no `gh`.
+    #[test]
+    fn detail_reports_say_sin_repo_and_sin_remoto_without_running_gh() {
+        let runner = |_: &str, _: &str, _: u64, _: Duration| -> GhPullRun {
+            panic!("no debe invocar gh");
+        };
+        let no_repo = project("p", "C:/ruta-que-no-existe-harpe-038");
+        let resolver_called = std::cell::Cell::new(false);
+        let resolver = |_: &Path, _: Duration| {
+            resolver_called.set(true);
+            Remote::None
+        };
+        let pull = pull_report(&no_repo, 12, false, &resolver, &runner);
+        assert_eq!(pull.state, "sin repo");
+        assert!(pull.pull.is_none());
+        let issue = issue_report(&no_repo, 7, false, &resolver, &runner);
+        assert_eq!(issue.state, "sin repo");
+        assert!(issue.issue.is_none());
+        assert!(!resolver_called.get(), "sin repo no consulta el remoto");
+
+        let root =
+            std::env::temp_dir().join(format!("harpe-detalle-sin-remoto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git")).expect("dir");
+        let with_repo = Project {
+            id: "p".to_owned(),
+            name: "p".to_owned(),
+            root: root.clone(),
+            sources: vec![],
+        };
+        for remote in [
+            Remote::None,
+            Remote::Url("https://example.com/o/r.git".to_owned()),
+        ] {
+            let resolver = |_: &Path, _: Duration| remote.clone();
+            let pull = pull_report(&with_repo, 12, false, &resolver, &runner);
+            assert_eq!(pull.state, "sin remoto");
+            assert!(pull.pull.is_none());
+            let issue = issue_report(&with_repo, 7, false, &resolver, &runner);
+            assert_eq!(issue.state, "sin remoto");
+            assert!(issue.issue.is_none());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn classify_generic_failure() {
         assert_eq!(classify(None, false, false), "sin gh");
