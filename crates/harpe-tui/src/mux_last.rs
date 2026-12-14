@@ -33,6 +33,114 @@ pub const MAX_ARGS: usize = 16;
 pub const MAX_TITLE_CHARS: usize = 120;
 /// Bounded cwd, in bytes.
 pub const MAX_CWD_BYTES: usize = 1024;
+/// A session that is no longer live stays in the sidecar this long, measured
+/// from its `saved_at`: the autosave merges instead of replacing.
+pub const KEEP_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Epoch seconds, the unit of `saved_at`.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+/// The autosave's set, fused with the file it replaces: the live entries come
+/// first (in tree order, as `capture` built them), the previous ones follow
+/// unless a live entry has their id, and one older than [`KEEP_SECS`] is
+/// dropped. A set with no live entries never empties the file. Caps apply
+/// after merging and the dropped ones are counted.
+pub fn merge(
+    previous: &[LastSession],
+    live: Vec<LastSession>,
+    now: u64,
+) -> (Vec<LastSession>, usize) {
+    let live_ids: HashSet<String> = live.iter().map(|session| session.id.clone()).collect();
+    let mut merged = live;
+    for old in previous {
+        if live_ids.contains(&old.id) {
+            continue;
+        }
+        if now.saturating_sub(old.saved_at) > KEEP_SECS {
+            continue;
+        }
+        merged.push(old.clone());
+    }
+    let mut kept = Vec::new();
+    let mut omitted = 0;
+    for entry in merged {
+        kept.push(entry);
+        if kept.len() > MAX_ENTRIES || file_len(&kept) > MAX_BYTES {
+            kept.pop();
+            omitted += 1;
+        }
+    }
+    (kept, omitted)
+}
+
+/// A cheap signature of the live human set: ids, cwd, command and title. The
+/// autosave compares it once per poll and only writes when it changes.
+pub fn signature(tree: &Workspaces, infos: &HashMapOfInfos) -> String {
+    const FIELD: char = '\u{1f}';
+    const ARG: char = '\u{1e}';
+    let mut parts: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    let add = |id: &str, parts: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if !seen.insert(id.to_owned()) {
+            return;
+        }
+        let Some(info) = infos.get(id) else {
+            return;
+        };
+        if !info.alive || info.delegated {
+            return;
+        }
+        let cwd = info
+            .cwd
+            .as_deref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        parts.push(format!(
+            "{id}{FIELD}{cwd}{FIELD}{}{FIELD}{}",
+            info.command.join(&ARG.to_string()),
+            info.title.as_deref().unwrap_or(""),
+        ));
+    };
+    for workspace in &tree.workspaces {
+        for tab in &workspace.tabs {
+            for pane in &tab.state.panes {
+                add(&pane.id, &mut parts, &mut seen);
+            }
+        }
+    }
+    for id in infos.keys() {
+        add(id, &mut parts, &mut seen);
+    }
+    parts.join(&FIELD.to_string())
+}
+
+/// Seeds on the first observation and answers whether the next autosave must
+/// run: the first set is never written (it is what the file already has).
+#[derive(Default)]
+pub struct Signature {
+    current: Option<String>,
+}
+
+impl Signature {
+    pub fn observe(&mut self, signature: String) -> bool {
+        match &self.current {
+            None => {
+                self.current = Some(signature);
+                false
+            }
+            Some(previous) if *previous == signature => false,
+            Some(_) => {
+                self.current = Some(signature);
+                true
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -517,5 +625,101 @@ mod tests {
         fs::write(path(&dir), big).expect("write");
         assert!(load(&dir).is_empty(), "demasiado grande");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// AC-4: the merge keeps a closed entry until its TTL, the live entry wins
+    /// by id, an expired one is dropped and an empty live set never empties it.
+    #[test]
+    fn merge_keeps_closed_until_ttl_and_the_live_wins() {
+        fn saved(id: &str, title: &str, saved_at: u64) -> LastSession {
+            LastSession {
+                id: id.to_owned(),
+                title: Some(title.to_owned()),
+                cwd: "/tmp/x".to_owned(),
+                command: vec!["sh".to_owned()],
+                saved_at,
+            }
+        }
+        let now = 1_000_000u64;
+        let previous = vec![
+            saved("a", "viejo", now - 10),
+            saved("c", "cerrada", now - 100),
+            saved("d", "vieja", now - KEEP_SECS - 1),
+        ];
+        let (merged, omitted) = merge(&previous, vec![saved("a", "nuevo", now)], now);
+        let ids: Vec<&str> = merged.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "c"], "{merged:?}");
+        assert_eq!(merged[0].title.as_deref(), Some("nuevo"));
+        assert_eq!(omitted, 0);
+
+        let (kept, _) = merge(&previous, Vec::new(), now);
+        let ids: Vec<&str> = kept.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "c"], "sin vivas no se borra");
+    }
+
+    /// AC-4: the 50/64 KiB caps apply after merging.
+    #[test]
+    fn merge_caps_after_joining() {
+        let now = 1_000_000u64;
+        let previous: Vec<LastSession> = (0..MAX_ENTRIES)
+            .map(|index| LastSession {
+                id: format!("old{index}"),
+                title: Some("t".to_owned()),
+                cwd: "/tmp/x".to_owned(),
+                command: vec!["sh".to_owned()],
+                saved_at: now,
+            })
+            .collect();
+        let live = vec![LastSession {
+            id: "nueva".to_owned(),
+            title: None,
+            cwd: "/tmp/y".to_owned(),
+            command: vec!["sh".to_owned()],
+            saved_at: now,
+        }];
+        let (merged, omitted) = merge(&previous, live, now);
+        assert_eq!(merged.len(), MAX_ENTRIES);
+        assert_eq!(omitted, 1);
+        assert!(file_len(&merged) <= MAX_BYTES);
+    }
+
+    /// AC-1: the first set only seeds; the same set never writes, and a change
+    /// writes once until it changes again.
+    #[test]
+    fn signature_seeds_and_debounces() {
+        let tree = tree(&["a"]);
+        let mut infos = std::collections::HashMap::new();
+        infos.insert(
+            "a".to_owned(),
+            info("a", Some("/tmp/a"), false, true, &["sh"]),
+        );
+        let mut state = Signature::default();
+        assert!(!state.observe(signature(&tree, &infos)), "siembra");
+        assert!(!state.observe(signature(&tree, &infos)), "misma firma");
+        infos.get_mut("a").expect("a").title = Some("otro".to_owned());
+        assert!(state.observe(signature(&tree, &infos)), "cambio");
+        assert!(
+            !state.observe(signature(&tree, &infos)),
+            "dos cambios seguidos no duplican"
+        );
+        infos.get_mut("a").expect("a").alive = false;
+        assert!(state.observe(signature(&tree, &infos)), "viva cambió");
+    }
+
+    /// AC-1: delegated and dead sessions stay out of the signature.
+    #[test]
+    fn signature_ignores_non_humans() {
+        let tree = tree(&["a"]);
+        let mut infos = std::collections::HashMap::new();
+        infos.insert(
+            "a".to_owned(),
+            info("a", Some("/tmp/a"), true, true, &["sh"]),
+        );
+        let base = signature(&tree, &infos);
+        infos.insert(
+            "b".to_owned(),
+            info("b", Some("/tmp/b"), false, false, &["sh"]),
+        );
+        assert_eq!(signature(&tree, &infos), base);
     }
 }
