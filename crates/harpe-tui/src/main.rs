@@ -852,6 +852,12 @@ enum BrowserCommand {
         /// Text to wait for; repeatable.
         #[arg(long = "wait-text")]
         wait_text: Vec<String>,
+        /// Selector to wait for after the keys and before `--click-after`.
+        #[arg(long = "wait-after-selector")]
+        wait_after_selector: Vec<String>,
+        /// Text to wait for after the keys and before `--click-after`.
+        #[arg(long = "wait-after-text")]
+        wait_after_text: Vec<String>,
         /// CSS selector that must exist at the end; repeatable.
         #[arg(long = "expect-selector")]
         expect_selector: Vec<String>,
@@ -2235,6 +2241,8 @@ async fn cli_main() -> Result<()> {
                 url,
                 wait_selector,
                 wait_text,
+                wait_after_selector,
+                wait_after_text,
                 expect_selector,
                 expect_text,
                 expect_visible,
@@ -2279,6 +2287,17 @@ async fn cli_main() -> Result<()> {
                         .map(harpe_tui::browser::Wait::Selector),
                 );
                 waits.extend(wait_text.into_iter().map(harpe_tui::browser::Wait::Text));
+                let mut waits_after = Vec::new();
+                waits_after.extend(
+                    wait_after_selector
+                        .into_iter()
+                        .map(harpe_tui::browser::Wait::Selector),
+                );
+                waits_after.extend(
+                    wait_after_text
+                        .into_iter()
+                        .map(harpe_tui::browser::Wait::Text),
+                );
                 let mut expects = Vec::new();
                 expects.extend(
                     expect_selector
@@ -2318,6 +2337,7 @@ async fn cli_main() -> Result<()> {
                 let options = harpe_tui::browser::CheckOptions {
                     url,
                     waits,
+                    waits_after,
                     expects,
                     clicks: click,
                     presses,

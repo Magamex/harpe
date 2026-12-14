@@ -53,6 +53,9 @@ pub struct ParsedUrl {
 pub struct CheckOptions {
     pub url: ParsedUrl,
     pub waits: Vec<Wait>,
+    /// Waits that run after the presses, before `clicks_after`: a result that
+    /// only exists once the page reacted to the typing.
+    pub waits_after: Vec<Wait>,
     pub expects: Vec<Expect>,
     /// Real pointer clicks on these selectors, in order, after the waits.
     pub clicks: Vec<String>,
@@ -1384,6 +1387,40 @@ pub async fn check(options: CheckOptions) -> Outcome {
             collector.problem(format!(
                 "tecla: no se pudo pulsar {}",
                 bounded_text(&key.name, 40)
+            ));
+        }
+    }
+    // Waits that belong after the keys (a search result painted by Enter) and
+    // before a click that would otherwise race the layout change.
+    for wait in &options.waits_after {
+        let (kind, value, expression) = match wait {
+            Wait::Selector(selector) => (
+                "wait-after-selector",
+                selector.clone(),
+                selector_expression(selector),
+            ),
+            Wait::Text(text) => ("wait-after-text", text.clone(), text_expression(text)),
+        };
+        let ok = if navigation_failed {
+            false
+        } else {
+            match wait_for(&mut cdp, expression, deadline).await {
+                Ok(ok) => ok,
+                Err(error) => {
+                    collector.problem(format!("{kind}: {error}"));
+                    false
+                }
+            }
+        };
+        checks.push(CheckRow {
+            kind: kind.to_owned(),
+            value: bounded_text(&value, MAX_TEXT),
+            ok,
+        });
+        if !ok {
+            collector.problem(format!(
+                "{kind}: no apareció '{}'",
+                bounded_text(&value, 80)
             ));
         }
     }

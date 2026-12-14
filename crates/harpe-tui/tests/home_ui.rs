@@ -2172,6 +2172,8 @@ fn home_search_clears_when_the_project_changes() {
         "a",
         "--press",
         "Enter",
+        "--wait-after-selector",
+        "#search-results .search-line",
         "--click-after",
         "#tree li:nth-child(2) button.dir",
         "--wait-ms",
