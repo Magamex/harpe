@@ -5,6 +5,46 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.36.0] - 2026-12-14
+
+### Añadido
+
+- **Esperas después de las teclas en `harpe browser check`.**
+  `--wait-after-selector` y `--wait-after-text` (repetibles) esperan después de
+  `--press` y antes de `--click-after`, para un resultado que sólo existe tras
+  tipear. Corren en ese orden real, dejan su propia fila en la evidencia
+  (`wait-after-selector`/`wait-after-text`) y un fallo se reporta. Son aditivos:
+  sin los flags no agregan filas ni cambian el check. `--wait-selector` y
+  `--wait-text` siguen corriendo antes de interactuar.
+
+### Corregido
+
+- **La búsqueda en vuelo ya no repinta sobre el proyecto o el texto equivocados.**
+  `runSearch` captura la secuencia, el proyecto y el texto antes del `await` y
+  sólo pinta —también en el `catch`— si siguen siendo los actuales: `Esc` y el
+  cambio de proyecto invalidan por `clearSearch`, dos Enter dejan ganar al último
+  y tipear sin Enter no invalida nada. Antes, una respuesta que llegaba después de
+  cambiar de proyecto volvía a mostrar resultados del proyecto anterior.
+- **El test del flake de búsqueda queda sincronizado.**
+  `home_search_clears_when_the_project_changes` espera con
+  `--wait-after-selector "#search-results .search-line"` después del Enter y
+  antes del clic; los `--expect-*` quedan idénticos, así que sigue probando que se
+  limpian resultados con contenido. Loop 20/20 en Windows; la confirmación final
+  en Ubuntu la da el CI.
+
+### Notas
+
+- La respuesta tardía de `/api/search` no tiene test automatizado: se validó a
+  mano con CDP reteniendo la respuesta, porque `home_ui` no puede simularla.
+- Tras Enter, si se edita el texto sin Enter, el panel queda en «buscando…» hasta
+  el próximo Enter o `Esc`; no aparecen resultados viejos (observación Baja del
+  Tester, aceptada como refinamiento aparte).
+- `/slow` como primer chequeo del proceso de `browser check` puede perder
+  `Page.loadEventFired` (artefacto preexistente del harness); por eso el caso sin
+  flag de los tests nuevos usa `/clean`.
+- El README de `browser check` lista los flags nuevos y que cada espera deja su
+  fila. `serve`, `PROTOCOL`, layout y ratios y `Cargo.toml` no cambian.
+
 ## [0.35.0] - 2026-12-14
 
 ### Añadido
