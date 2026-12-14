@@ -2522,12 +2522,12 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
         "home-pull.json",
         &support::pull(
             12,
-            "arregla el poll",
+            "arreglaelpollarreglaelpollarreglaelpollarreglaelpollarreglaelpollx",
             "OPEN",
             true,
             "MERGEABLE",
             "APPROVED",
-            "topic",
+            "rama-sin-espacios-rama-sin-espacios-rama-sin-espacios-rama-sin-espacios",
             &[
                 ("lint", "SUCCESS"),
                 ("test", "FAILURE"),
@@ -2596,6 +2596,11 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
         "check 20",
         "--expect-text",
         "checks recortados; el PR tiene más",
+        // A 70-char title and head without spaces must wrap, not widen the box.
+        "--expect-text",
+        "arreglaelpollarreglaelpoll",
+        "--expect-text",
+        "rama-sin-espacios-rama-sin-espacios",
     ]);
     assert_ok(&output);
 

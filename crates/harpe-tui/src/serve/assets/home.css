@@ -308,6 +308,8 @@ body {
   max-height: 90vh;
   /* A long modal (20 checks) scrolls inside the box instead of overflowing. */
   overflow: auto;
+  /* A branch or check name without spaces wraps instead of widening the box. */
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
 }

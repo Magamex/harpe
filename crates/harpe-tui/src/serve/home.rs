@@ -450,6 +450,7 @@ mod tests {
             .expect("regla .modal-box");
         assert!(block.contains("max-height: 90vh;"), "{block}");
         assert!(block.contains("overflow: auto;"), "{block}");
+        assert!(block.contains("overflow-wrap: anywhere;"), "{block}");
     }
 
     fn options(input: bool, resize: bool, start: bool, write: bool) -> ServeOptions {
