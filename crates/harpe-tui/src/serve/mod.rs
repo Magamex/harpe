@@ -113,6 +113,8 @@ pub(crate) struct App {
     pub(crate) github: Mutex<github::Cache>,
     /// The on-demand PR detail: its own 30 s cache, apart from the batch.
     pub(crate) github_pull: Mutex<github::PullCache>,
+    /// The on-demand issue detail: its own cache and mutex, apart from the pull's.
+    pub(crate) github_issue: Mutex<github::IssueCache>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -695,6 +697,66 @@ async fn api_github_pull(State(app): State<Arc<App>>, request: Request) -> Respo
         Err(_) => json(
             StatusCode::OK,
             &github::pull_empty(&project_id, number, false, "error"),
+        ),
+    }
+}
+
+/// `GET /api/github/issue?project=<id>&number=<n>`: one issue detail for the
+/// modal, the twin of [`api_github_pull`]. Gate first, then `number`
+/// (1..=1_000_000), then the project by id; invalid input is `error` with no
+/// `gh` run. With a valid token every GitHub outcome is 200 with the state in
+/// the JSON.
+async fn api_github_issue(State(app): State<Arc<App>>, request: Request) -> Response {
+    let query = request.uri().query().unwrap_or("");
+    let project_id = query_value(query, "project").unwrap_or_default();
+    let number = query_value(query, "number").and_then(|text| text.trim().parse::<u64>().ok());
+    if !app.allow_github {
+        return json(
+            StatusCode::OK,
+            &github::issue_empty(&project_id, number.unwrap_or(0), true, "gated"),
+        );
+    }
+    let Some(number) = number.filter(|value| (1..=1_000_000).contains(value)) else {
+        return json(
+            StatusCode::OK,
+            &github::issue_empty(&project_id, number.unwrap_or(0), false, "error"),
+        );
+    };
+    let Some(project) = app
+        .projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .cloned()
+    else {
+        return json(
+            StatusCode::OK,
+            &github::issue_empty(&project_id, number, false, "error"),
+        );
+    };
+    let app = app.clone();
+    let project_id = project.id.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        let mut cache = app
+            .github_issue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.current(&project.id, number, Instant::now(), || {
+            github::issue_report(
+                &project,
+                number,
+                false,
+                &github::remote_of,
+                &github::run_issue_view,
+            )
+        })
+    })
+    .await;
+    match report {
+        Ok(report) => json(StatusCode::OK, &report),
+        // A panicking worker is one generic failure, never a 500.
+        Err(_) => json(
+            StatusCode::OK,
+            &github::issue_empty(&project_id, number, false, "error"),
         ),
     }
 }
@@ -1586,6 +1648,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/search", get(api_search))
         .route("/api/github", get(api_github))
         .route("/api/github/pull", get(api_github_pull))
+        .route("/api/github/issue", get(api_github_issue))
         .route("/api/reopen", get(api_reopen))
         .route("/browser", get(browser::page))
         .route("/browser.css", get(browser::css))
@@ -1692,6 +1755,7 @@ pub async fn run(options: ServeOptions) -> anyhow::Result<()> {
         search: Mutex::new(search::Cache::default()),
         github: Mutex::new(github::Cache::default()),
         github_pull: Mutex::new(github::PullCache::default()),
+        github_issue: Mutex::new(github::IssueCache::default()),
         warnings,
     });
     let url = format!("http://127.0.0.1:{port}/?t={token}");

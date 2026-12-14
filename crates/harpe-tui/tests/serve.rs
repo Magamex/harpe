@@ -3138,6 +3138,293 @@ fn github_pull_times_out_and_is_reaped() {
     assert_eq!(before, later, "se mata y se reapea");
 }
 
+/// A harness with one `gh issue view` fixture (the batch stays unused).
+fn github_issue_harness(
+    label: &str,
+    issue_fixture: &str,
+    exit: &str,
+    sleep_ms: &str,
+    stderr: &str,
+    allow: bool,
+) -> (Harness, PathBuf) {
+    let log = support::log_for(label);
+    let path = support::path_with_stub();
+    let dir = std::env::temp_dir().join(format!("harpe-gh-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let repo = dir.join("uno");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let fixture = support::fixture(&format!("{label}-issue.json"), issue_fixture);
+    let mut extra: Vec<&str> = vec!["--project", &repo_arg];
+    if allow {
+        extra.insert(0, "--allow-github");
+    }
+    let harness = Harness::start_env(
+        label,
+        &extra,
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_ISSUE_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_ISSUE_EXIT", exit),
+            ("HARPE_GH_ISSUE_SLEEP_MS", sleep_ms),
+            ("HARPE_GH_ISSUE_STDERR", stderr),
+        ],
+    );
+    (harness, log)
+}
+
+/// AC-1/AC-2: one issue per click, cached 30 s (also failures), 401/405.
+#[test]
+fn github_issue_detail_is_on_demand_and_cached() {
+    let _guard = github_guard();
+    let fixture = support::issue(
+        7,
+        "arregla el issue",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/7",
+        "vilmibm",
+        &["bug", "docs"],
+        "cuerpo\nlinea",
+    );
+    let (harness, log) = github_issue_harness("github-issue", &fixture, "0", "0", "", true);
+    let id = github_project_id(&harness);
+    let url = format!("/api/github/issue?project={id}&number=7");
+    let (status, _) = harness.get(&url, None);
+    assert_eq!(status, 401);
+    let headers = [("Content-Type", "application/json")];
+    let (status, _, _) = harness.request_with_body("POST", &url, &headers, "{}");
+    assert_eq!(status, 405);
+    let (status, body) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["schema"], "harpe-github-issue/v1", "{value}");
+    assert_eq!(value["project"], id.as_str());
+    assert_eq!(value["number"], 7);
+    assert_eq!(value["state"], "ok");
+    assert_eq!(value["gated"], false);
+    let issue = &value["issue"];
+    assert_eq!(issue["number"], 7);
+    assert_eq!(issue["title"], "arregla el issue");
+    assert_eq!(issue["state"], "OPEN");
+    assert!(issue["stateReason"].is_null(), "{value}");
+    assert_eq!(issue["url"], "https://github.com/o/r/issues/7");
+    assert_eq!(issue["author"], "vilmibm");
+    assert_eq!(issue["labels"], serde_json::json!(["bug", "docs"]));
+    assert_eq!(issue["labelsTruncated"], false);
+    assert_eq!(issue["body"], "cuerpo\nlinea");
+    assert_eq!(issue["bodyTruncated"], false);
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("git@"), "{text}");
+    assert!(!text.contains("test-token"), "{text}");
+    assert!(!text.contains("harpe-gh-"), "{text}");
+    assert_eq!(support::issue_calls(&log), 1);
+    // The second click is the cache: no second process.
+    let (status, _) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    assert_eq!(support::issue_calls(&log), 1, "caché de 30 s");
+
+    // A failure is cached too: `sin issue` does not spawn `gh` again either.
+    let missing = "GraphQL: Could not resolve to an issue or pull request with the number of 9.";
+    let (harness, log) =
+        github_issue_harness("github-issue-missing", &fixture, "1", "0", missing, true);
+    let id = github_project_id(&harness);
+    let url = format!("/api/github/issue?project={id}&number=9");
+    for _ in 0..2 {
+        let (status, body) = harness.get(&url, Some("test-token"));
+        assert_eq!(status, 200);
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(value["state"], "sin issue", "{value}");
+        assert!(value["issue"].is_null());
+    }
+    assert_eq!(support::issue_calls(&log), 1, "el fallo también se cachea");
+}
+
+/// AC-3/AC-4: the words, the gate, invalid inputs and a disguised PR.
+#[test]
+fn github_issue_words_gate_and_invalid_input() {
+    let _guard = github_guard();
+    let fixture = support::issue(
+        3,
+        "x",
+        "CLOSED",
+        "COMPLETED",
+        "https://github.com/o/r/issues/3",
+        "o",
+        &[],
+        "",
+    );
+    let missing = "Could not resolve to an issue or pull request with the number of 3.";
+    let (harness, log) =
+        github_issue_harness("github-issue-words", &fixture, "1", "0", missing, true);
+    let id = github_project_id(&harness);
+    let (status, body) = harness.get(
+        &format!("/api/github/issue?project={id}&number=3"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "sin issue", "{value}");
+    assert!(value["issue"].is_null());
+    let calls = support::issue_calls(&log);
+    for url in [
+        "/api/github/issue?project=nope&number=3".to_owned(),
+        format!("/api/github/issue?project={id}&number=0"),
+        format!("/api/github/issue?project={id}&number=1000001"),
+        format!("/api/github/issue?project={id}&number=abc"),
+        format!("/api/github/issue?project={id}"),
+    ] {
+        let (status, body) = harness.get(&url, Some("test-token"));
+        assert_eq!(status, 200, "{url}");
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(value["state"], "error", "{url}: {value}");
+        assert!(value["issue"].is_null());
+    }
+    assert_eq!(support::issue_calls(&log), calls, "sin invocar gh");
+
+    // Gate: 200 gated, no issue, no process.
+    let (gated, gated_log) =
+        github_issue_harness("github-issue-gated", &fixture, "0", "0", "", false);
+    let (status, body) = gated.get("/api/github/issue?project=x&number=3", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["gated"], true, "{value}");
+    assert_eq!(value["state"], "gated", "{value}");
+    assert!(value["issue"].is_null());
+    assert_eq!(support::issue_calls(&gated_log), 0);
+
+    // A disguised PR (gh issue view resolves it with exit 0) is `sin issue`.
+    let disguised = support::issue_with_url(12, "https://github.com/o/r/pull/12", "MERGED");
+    let (pr, _) = github_issue_harness("github-issue-pr", &disguised, "0", "0", "", true);
+    let id = github_project_id(&pr);
+    let (status, body) = pr.get(
+        &format!("/api/github/issue?project={id}&number=12"),
+        Some("test-token"),
+    );
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "sin issue", "{value}");
+    assert!(value["issue"].is_null());
+
+    // Exit 4 keeps its own word; 403 and rate keep theirs.
+    let (session, _) = github_issue_harness("github-issue-session", &fixture, "4", "0", "", true);
+    let id = github_project_id(&session);
+    let (_, body) = session.get(
+        &format!("/api/github/issue?project={id}&number=3"),
+        Some("test-token"),
+    );
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "sin sesión", "{value}");
+    for (label, stderr, word) in [
+        (
+            "github-issue-forbidden",
+            "HTTP 403: Resource not accessible",
+            "sin permiso",
+        ),
+        ("github-issue-rate", "API rate limit exceeded", "rate"),
+    ] {
+        let (other, _) = github_issue_harness(label, &fixture, "1", "0", stderr, true);
+        let id = github_project_id(&other);
+        let (_, body) = other.get(
+            &format!("/api/github/issue?project={id}&number=3"),
+            Some("test-token"),
+        );
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(value["state"], word, "{label}: {value}");
+    }
+
+    // No gh on PATH is `sin gh`.
+    let log = support::log_for("github-issue-nogh");
+    let dir = std::env::temp_dir().join(format!("harpe-gh-issue-nogh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let repo = dir.join("uno");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let no_gh = support::path_without_gh();
+    let harness = Harness::start_env(
+        "github-issue-nogh",
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &no_gh),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let value = github_until_resolved_issue(&harness);
+    assert_eq!(value["state"], "sin gh", "{value}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The project id and the state of an issue request, retrying a slow remote
+/// probe like [`github_until_resolved`] does for the batch.
+fn github_until_resolved_issue(harness: &Harness) -> serde_json::Value {
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let rows: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    let id = rows["projects"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["state"] != "sin repo")
+        .and_then(|row| row["id"].as_str())
+        .expect("project id")
+        .to_owned();
+    let mut last = serde_json::Value::Null;
+    for _ in 0..8 {
+        let (status, body) = harness.get(
+            &format!("/api/github/issue?project={id}&number=3"),
+            Some("test-token"),
+        );
+        assert_eq!(status, 200);
+        last = serde_json::from_slice(&body).expect("JSON");
+        if last["state"] != "deadline" {
+            return last;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    panic!("el issue no salió de deadline: {last}");
+}
+
+/// AC-5: a slow `gh issue view` is cut at its own 3 s and reaped.
+#[test]
+fn github_issue_times_out_and_is_reaped() {
+    let _guard = github_guard();
+    let fixture = support::issue(
+        7,
+        "tarde",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/7",
+        "o",
+        &[],
+        "",
+    );
+    let (harness, log) = github_issue_harness("github-issue-slow", &fixture, "0", "3600", "", true);
+    let id = github_project_id(&harness);
+    let after = format!("{}.after", log.display());
+    let before = std::fs::metadata(&after)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let started = Instant::now();
+    let (status, body) = harness.get(
+        &format!("/api/github/issue?project={id}&number=7"),
+        Some("test-token"),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(status, 200);
+    assert!(elapsed >= Duration::from_millis(2800), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "deadline", "{value}");
+    assert!(value["issue"].is_null());
+    let later = std::fs::metadata(&after)
+        .and_then(|meta| meta.modified())
+        .ok();
+    assert_eq!(before, later, "se mata y se reapea");
+}
+
 /// `GET /api/github?refresh=1` until no eligible row is `deadline`, bounded.
 /// A slow remote probe is the budget, not the vocabulary: the caller still
 /// asserts the exact word it expects.

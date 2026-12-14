@@ -34,11 +34,15 @@ fn main() {
             writeln!(file, "{}", line).expect("write");
         }
     }
-    // `gh pr view` has its own fixture, exit, stderr and sleep; the batch keeps
-    // the HARPE_GH_* ones.
-    let pull = args.get(1).map(|arg| arg == "pr").unwrap_or(false)
-        && args.get(2).map(|arg| arg == "view").unwrap_or(false);
-    let prefix = if pull { "HARPE_GH_PULL" } else { "HARPE_GH" };
+    // `gh pr view` and `gh issue view` each have their own fixture, exit, stderr
+    // and sleep; the batch keeps the HARPE_GH_* ones.
+    let command = args.get(1).map(String::as_str).unwrap_or("");
+    let view = args.get(2).map(String::as_str) == Some("view");
+    let prefix = match (command, view) {
+        ("pr", true) => "HARPE_GH_PULL",
+        ("issue", true) => "HARPE_GH_ISSUE",
+        _ => "HARPE_GH",
+    };
     let sleep = var(prefix, "SLEEP_MS")
         .and_then(|text| text.parse::<u64>().ok())
         .unwrap_or(0);
@@ -261,6 +265,14 @@ pub fn pull_calls(path: &Path) -> usize {
         .count()
 }
 
+/// How many `gh issue view` runs the stub logged.
+pub fn issue_calls(path: &Path) -> usize {
+    invocations_at(path)
+        .iter()
+        .filter(|line| line.starts_with("gh issue view"))
+        .count()
+}
+
 /// A GitHub GraphQL answer for the given aliases: one PR, its checks, one
 /// issue, and a full list of five-or-fewer per alias (the batch shape the page
 /// reads).
@@ -382,6 +394,51 @@ pub fn pull(
         "headRefName": head,
         "url": format!("https://github.com/o/r/pull/{number}"),
         "statusCheckRollup": rollup
+    })
+    .to_string()
+}
+
+/// A `gh issue view --json …` answer: one issue with author, labels and body.
+#[allow(clippy::too_many_arguments)]
+pub fn issue(
+    number: u64,
+    title: &str,
+    state: &str,
+    state_reason: &str,
+    url: &str,
+    author: &str,
+    labels: &[&str],
+    body: &str,
+) -> String {
+    let labels: Vec<serde_json::Value> = labels
+        .iter()
+        .map(|name| serde_json::json!({"name": name}))
+        .collect();
+    serde_json::json!({
+        "number": number,
+        "title": title,
+        "state": state,
+        "stateReason": state_reason,
+        "url": url,
+        "author": {"login": author},
+        "labels": labels,
+        "body": body
+    })
+    .to_string()
+}
+
+/// A `gh issue view --json …` answer whose raw URL is whatever `url` says: a
+/// PR URL is how the disguised-PR case is built.
+pub fn issue_with_url(number: u64, url: &str, state: &str) -> String {
+    serde_json::json!({
+        "number": number,
+        "title": "disfrazado",
+        "state": state,
+        "stateReason": "",
+        "url": url,
+        "author": {"login": "o"},
+        "labels": [],
+        "body": ""
     })
     .to_string()
 }

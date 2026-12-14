@@ -1133,18 +1133,35 @@ pub struct GhPullRun {
     pub deadline: bool,
 }
 
-/// Runs `gh pr view <n> -R <owner>/<repo> --json …` with no prompt, no pager
-/// and a hard timeout that kills and reaps the child.
+/// The `gh pr view` runner: kept signature for the pull detail.
 pub fn run_pr_view(owner: &str, repo: &str, number: u64, budget: Duration) -> GhPullRun {
+    run_view("pr", PULL_FIELDS, owner, repo, number, budget)
+}
+
+/// The `gh issue view` twin of [`run_pr_view`].
+pub fn run_issue_view(owner: &str, repo: &str, number: u64, budget: Duration) -> GhPullRun {
+    run_view("issue", ISSUE_FIELDS, owner, repo, number, budget)
+}
+
+/// Runs `gh <kind> view <n> -R <owner>/<repo> --json <fields>` with no prompt,
+/// no pager and a hard timeout that kills and reaps the child.
+pub fn run_view(
+    kind: &str,
+    fields: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    budget: Duration,
+) -> GhPullRun {
     let mut child = match Command::new("gh")
         .args([
-            "pr",
+            kind,
             "view",
             &number.to_string(),
             "-R",
             &format!("{owner}/{repo}"),
             "--json",
-            PULL_FIELDS,
+            fields,
         ])
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -1212,12 +1229,13 @@ pub fn run_pr_view(owner: &str, repo: &str, number: u64, budget: Duration) -> Gh
     }
 }
 
-/// The failure word for a failed `gh pr view`, from its exit code and stderr.
-fn pull_failure(code: Option<i32>, stderr: &str) -> &'static str {
+/// The failure word for a failed `gh <kind> view`, from its exit code and
+/// stderr. `missing` is the (stderr marker, word) of the "does not exist" case.
+fn view_failure(code: Option<i32>, stderr: &str, missing: (&str, &'static str)) -> &'static str {
     match code {
         None => "sin gh",
         Some(4) => "sin sesión",
-        _ if stderr.contains("Could not resolve to a PullRequest") => "sin PR",
+        _ if stderr.contains(missing.0) => missing.1,
         _ if stderr.contains("HTTP 403")
             || stderr.contains("insufficient")
             || stderr.contains("forbidden")
@@ -1229,6 +1247,9 @@ fn pull_failure(code: Option<i32>, stderr: &str) -> &'static str {
         _ => "error",
     }
 }
+
+const PR_MISSING: (&str, &str) = ("Could not resolve to a PullRequest", "sin PR");
+const ISSUE_MISSING: (&str, &str) = ("Could not resolve to an issue or pull request", "sin issue");
 
 /// One pull detail for the modal. `runner` gets owner, repo, number and the
 /// time left; a missing remote, a gated run or a failure returns its word.
@@ -1272,7 +1293,12 @@ pub fn pull_report(
                         },
                         None => pull_empty(&project.id, number, false, "error"),
                     },
-                    code => pull_empty(&project.id, number, false, pull_failure(code, &run.stderr)),
+                    code => pull_empty(
+                        &project.id,
+                        number,
+                        false,
+                        view_failure(code, &run.stderr, PR_MISSING),
+                    ),
                 }
             }
             None => pull_empty(&project.id, number, false, "sin remoto"),
@@ -1282,22 +1308,35 @@ pub fn pull_report(
     }
 }
 
-/// One detail cached for [`PULL_REFRESH`] per `(project, number)`.
-#[derive(Default)]
-pub struct PullCache {
-    entries: HashMap<(String, u64), (Instant, PullReport)>,
+/// One detail cached for [`PULL_REFRESH`] per `(project, number)`, failures
+/// included.
+pub struct DetailCache<T> {
+    entries: HashMap<(String, u64), (Instant, T)>,
     #[cfg(test)]
     pub runs: usize,
 }
 
-impl PullCache {
+impl<T> Default for DetailCache<T> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            #[cfg(test)]
+            runs: 0,
+        }
+    }
+}
+
+pub type PullCache = DetailCache<PullReport>;
+pub type IssueCache = DetailCache<IssueReport>;
+
+impl<T: Clone> DetailCache<T> {
     pub fn current(
         &mut self,
         project: &str,
         number: u64,
         now: Instant,
-        build: impl FnOnce() -> PullReport,
-    ) -> PullReport {
+        build: impl FnOnce() -> T,
+    ) -> T {
         let key = (project.to_owned(), number);
         if let Some((at, report)) = self.entries.get(&key) {
             if now.saturating_duration_since(*at) < PULL_REFRESH {
@@ -1315,6 +1354,218 @@ impl PullCache {
         }
         self.entries.insert(key, (now, report.clone()));
         report
+    }
+}
+
+pub const ISSUE_SCHEMA: &str = "harpe-github-issue/v1";
+/// The issue detail shares the pull's 3 s budget.
+pub const ISSUE_BUDGET_MS: u64 = PULL_BUDGET_MS;
+const ISSUE_FIELDS: &str = "number,title,state,stateReason,url,author,labels,body";
+const MAX_AUTHOR_CHARS: usize = 40;
+const MAX_LABELS: usize = 10;
+const MAX_LABEL_CHARS: usize = 50;
+const MAX_BODY_CHARS: usize = 2000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueDetail {
+    pub number: u64,
+    pub title: Option<String>,
+    /// `OPEN`, `CLOSED` or `UNKNOWN`.
+    pub state: &'static str,
+    /// `completado`, `no planificado`, `reabierto` or null.
+    pub state_reason: Option<&'static str>,
+    pub url: Option<String>,
+    pub author: Option<String>,
+    pub labels: Vec<String>,
+    pub labels_truncated: bool,
+    pub body: Option<String>,
+    pub body_truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IssueReport {
+    pub schema: &'static str,
+    pub project: String,
+    pub number: u64,
+    /// `ok`, `sin issue`, `sin gh`, `sin sesión`, `sin repo`, `sin remoto`,
+    /// `sin permiso`, `rate`, `deadline`, `error` or `gated`.
+    pub state: &'static str,
+    pub gated: bool,
+    pub issue: Option<IssueDetail>,
+}
+
+pub fn issue_empty(project: &str, number: u64, gated: bool, state: &'static str) -> IssueReport {
+    IssueReport {
+        schema: ISSUE_SCHEMA,
+        project: project.to_owned(),
+        number,
+        state,
+        gated,
+        issue: None,
+    }
+}
+
+fn issue_state(value: Option<&serde_json::Value>) -> &'static str {
+    match value.and_then(serde_json::Value::as_str) {
+        Some("OPEN") => "OPEN",
+        Some("CLOSED") => "CLOSED",
+        _ => "UNKNOWN",
+    }
+}
+
+fn state_reason(value: Option<&serde_json::Value>) -> Option<&'static str> {
+    match value.and_then(serde_json::Value::as_str) {
+        Some("COMPLETED") => Some("completado"),
+        Some("NOT_PLANNED") => Some("no planificado"),
+        Some("REOPENED") => Some("reabierto"),
+        _ => None,
+    }
+}
+
+fn clean_text(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// The issue from `gh issue view --json` output. A PR URL (gh resolves pull
+/// requests with exit 0) is `sin issue`, before any field is read.
+pub fn issue_detail(value: &serde_json::Value) -> Result<IssueDetail, &'static str> {
+    if value
+        .get("url")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|url| url.contains("/pull/"))
+    {
+        return Err("sin issue");
+    }
+    let number = value
+        .get("number")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("error")?;
+    let author = value
+        .get("author")
+        .and_then(|author| author.get("login"))
+        .and_then(serde_json::Value::as_str)
+        .map(clean_text)
+        .filter(|login| !login.is_empty())
+        .map(|login| login.chars().take(MAX_AUTHOR_CHARS).collect());
+    let raw_labels = value
+        .get("labels")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut labels = Vec::new();
+    let mut label_total = 0usize;
+    for label in raw_labels {
+        let name = label
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(clean_text)
+            .unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        label_total += 1;
+        if labels.len() < MAX_LABELS {
+            labels.push(name.chars().take(MAX_LABEL_CHARS).collect());
+        }
+    }
+    let labels_truncated = label_total > MAX_LABELS;
+    let body_raw = value
+        .get("body")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let normalized = body_raw.replace("\r\n", "\n").replace('\r', "\n");
+    let clean: String = normalized
+        .chars()
+        .map(|ch| {
+            if ch == '\n' || ch == '\t' || !ch.is_control() {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let trimmed = clean.trim();
+    let (body, body_truncated) = if trimmed.is_empty() {
+        (None, false)
+    } else {
+        let count = trimmed.chars().count();
+        (
+            Some(trimmed.chars().take(MAX_BODY_CHARS).collect()),
+            count > MAX_BODY_CHARS,
+        )
+    };
+    Ok(IssueDetail {
+        number,
+        title: value.get("title").and_then(title_of),
+        state: issue_state(value.get("state")),
+        state_reason: state_reason(value.get("stateReason")),
+        url: github_url(value.get("url")),
+        author,
+        labels,
+        labels_truncated,
+        body,
+        body_truncated,
+    })
+}
+
+/// One issue detail for the modal, mirroring [`pull_report`].
+pub fn issue_report(
+    project: &Project,
+    number: u64,
+    gated: bool,
+    resolver: &dyn Fn(&Path, Duration) -> Remote,
+    runner: &dyn Fn(&str, &str, u64, Duration) -> GhPullRun,
+) -> IssueReport {
+    if gated {
+        return issue_empty(&project.id, number, true, "gated");
+    }
+    if projects::git_root(project).is_none() {
+        return issue_empty(&project.id, number, false, "sin repo");
+    }
+    let started = Instant::now();
+    let left = PULL_BUDGET.saturating_sub(started.elapsed());
+    match resolver(&project.root, left.min(REMOTE_TIMEOUT)) {
+        Remote::Url(remote) => match owner_repo(&remote) {
+            Some((owner, repo)) => {
+                let left = PULL_BUDGET.saturating_sub(started.elapsed());
+                let run = runner(&owner, &repo, number, left);
+                if run.deadline {
+                    return issue_empty(&project.id, number, false, "deadline");
+                }
+                match run.code {
+                    Some(0) => match serde_json::from_str::<serde_json::Value>(&run.stdout)
+                        .ok()
+                        .as_ref()
+                        .map(issue_detail)
+                    {
+                        Some(Ok(issue)) => IssueReport {
+                            schema: ISSUE_SCHEMA,
+                            project: project.id.clone(),
+                            number,
+                            state: "ok",
+                            gated: false,
+                            issue: Some(issue),
+                        },
+                        Some(Err(word)) => issue_empty(&project.id, number, false, word),
+                        None => issue_empty(&project.id, number, false, "error"),
+                    },
+                    code => issue_empty(
+                        &project.id,
+                        number,
+                        false,
+                        view_failure(code, &run.stderr, ISSUE_MISSING),
+                    ),
+                }
+            }
+            None => issue_empty(&project.id, number, false, "sin remoto"),
+        },
+        Remote::None => issue_empty(&project.id, number, false, "sin remoto"),
+        Remote::Timeout => issue_empty(&project.id, number, false, "deadline"),
     }
 }
 
@@ -1654,6 +1905,141 @@ mod tests {
         assert_eq!(ok.pull.as_ref().map(|pull| pull.state), Some("MERGED"));
         assert!(!serde_json::to_string(&ok).unwrap().contains("basura"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn issue_detail_sanitizes_and_caps_body_labels_and_author() {
+        let mut labels: Vec<serde_json::Value> =
+            vec![serde_json::json!({"name": format!("{}\u{1}", "L".repeat(60))})];
+        for index in 0..9 {
+            labels.push(serde_json::json!({"name": format!("etiqueta {index}")}));
+        }
+        labels.push(serde_json::json!({"name": " ".to_owned()}));
+        labels.push(serde_json::json!({"name": "extra"}));
+        let body = format!(
+            "  <script>alert(1)</script>\r\n{}\u{7}\r  ",
+            "x".repeat(2100)
+        );
+        let value = serde_json::json!({
+            "number": 7,
+            "title": "t".repeat(300),
+            "state": "CLOSED",
+            "stateReason": "NOT_PLANNED",
+            "url": "https://github.com/o/r/issues/7",
+            "author": {"login": format!("{}\u{1}", "a".repeat(60))},
+            "labels": labels,
+            "body": body
+        });
+        let issue = issue_detail(&value).expect("issue");
+        assert_eq!(issue.title.as_deref().unwrap().chars().count(), 120);
+        assert_eq!(issue.state, "CLOSED");
+        assert_eq!(issue.state_reason, Some("no planificado"));
+        assert_eq!(
+            issue.url.as_deref(),
+            Some("https://github.com/o/r/issues/7")
+        );
+        let author = issue.author.as_deref().expect("author");
+        assert_eq!(author.chars().count(), 40);
+        assert!(!author.chars().any(char::is_control));
+        assert_eq!(issue.labels.len(), 10);
+        assert!(issue.labels_truncated);
+        let first = issue.labels.first().expect("first");
+        assert_eq!(first.chars().count(), 50);
+        assert!(!first.chars().any(char::is_control));
+        let body = issue.body.as_deref().expect("body");
+        assert_eq!(body.chars().count(), 2000);
+        assert!(issue.body_truncated);
+        assert!(!body.contains('\r'));
+        assert!(body.contains('\n'));
+        assert!(body.contains("<script>alert(1)</script>"));
+        assert!(!body
+            .chars()
+            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t'));
+
+        // Empty body, odd states and a foreign URL.
+        let value = serde_json::json!({
+            "number": 8,
+            "state": "MERGED",
+            "stateReason": "RARO",
+            "url": "https://evil.example/issues/8",
+            "labels": [],
+            "body": "   \r\n "
+        });
+        let issue = issue_detail(&value).expect("issue");
+        assert_eq!(issue.state, "UNKNOWN");
+        assert_eq!(issue.state_reason, None);
+        assert_eq!(issue.url, None);
+        assert_eq!(issue.body, None);
+        assert!(!issue.body_truncated);
+        assert_eq!(issue.author, None);
+
+        assert_eq!(
+            issue_detail(&serde_json::json!({"title": "sin número"})),
+            Err("error")
+        );
+    }
+
+    /// AC-4: a pull request resolved by `gh issue view` is `sin issue`.
+    #[test]
+    fn issue_detail_rejects_a_pull_url() {
+        let value = serde_json::json!({
+            "number": 12,
+            "title": "es un PR",
+            "state": "MERGED",
+            "stateReason": "",
+            "url": "https://github.com/o/r/pull/12",
+            "author": {"login": "o"},
+            "labels": [],
+            "body": ""
+        });
+        assert_eq!(issue_detail(&value), Err("sin issue"));
+        let value = issue_with_url_value("https://github.com/o/r/pull/12");
+        assert_eq!(issue_detail(&value), Err("sin issue"));
+    }
+
+    fn issue_with_url_value(url: &str) -> serde_json::Value {
+        serde_json::json!({
+            "number": 2,
+            "title": "x",
+            "state": "MERGED",
+            "stateReason": "",
+            "url": url,
+            "author": {"login": "o"},
+            "labels": [],
+            "body": ""
+        })
+    }
+
+    /// AC-2: the issue cache keeps a failure for 30 s and prunes stale entries
+    /// when it grows past 32.
+    #[test]
+    fn issue_cache_keeps_failures_for_30s_and_prunes_stale_entries() {
+        let mut cache: IssueCache = IssueCache::default();
+        let now = Instant::now();
+        let calls = std::cell::Cell::new(0u32);
+        let build = || {
+            calls.set(calls.get() + 1);
+            issue_empty("p", 1, false, "rate")
+        };
+        let first = cache.current("p", 1, now, build);
+        assert_eq!(first.state, "rate");
+        let cached = cache.current("p", 1, now + Duration::from_secs(29), build);
+        assert_eq!(cached.state, "rate");
+        assert_eq!(calls.get(), 1, "un fallo también se cachea");
+        let again = cache.current("p", 1, now + Duration::from_secs(31), build);
+        assert_eq!(again.state, "rate");
+        assert_eq!(calls.get(), 2, "pasados 30 s se repite");
+
+        let mut cache: IssueCache = IssueCache::default();
+        for number in 0..33u64 {
+            cache.current("p", number, now, || issue_empty("p", number, false, "ok"));
+        }
+        assert_eq!(cache.entries.len(), 33);
+        cache.current("otro", 1, now + Duration::from_secs(31), || {
+            issue_empty("otro", 1, false, "ok")
+        });
+        // The 33 old entries were stale: prune left only the fresh one.
+        assert_eq!(cache.entries.len(), 1);
     }
 
     #[test]
