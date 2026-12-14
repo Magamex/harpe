@@ -5,6 +5,24 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.37.0] - 2026-12-14
+
+### Añadido
+
+- **Detalle de un issue bajo demanda en la home.** `GET /api/github/issue`
+  (`harpe-github-issue/v1`), espejo de `/api/github/pull`: gate `--allow-github`
+  primero, luego `number` (1..=1.000.000) y el proyecto por id; con token válido
+  siempre 200 y el estado en el JSON. Un `gh issue view` por clic (caché de 30 s
+  por proyecto y número, fallos incluidos; presupuesto de 3 s con kill+reap).
+  Campos del issue: número, título (≤120), estado, motivo (`completado`,
+  `no planificado`, `reabierto`), URL sólo `https://github.com/`, autor (≤40),
+  etiquetas (≤10 de ≤50) y cuerpo de texto (≤2000, `\r\n`→`\n`) con sus notas de
+  recorte; un PR resuelto por `gh issue view` o uno inexistente es `sin issue`.
+  Cada fila de issue tiene su botón «detalle» y un modal propio `#issue-view`
+  con estado, autor, etiquetas, enlace y cuerpo como texto plano; cierra con
+  botón, `Esc` o clic afuera, y el poll no lo toca. El detalle de PR, el batch de
+  0.33 y la caché de 60 s no cambian.
+
 ## [0.36.0] - 2026-12-14
 
 ### Añadido

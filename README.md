@@ -562,10 +562,12 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
 - `--allow-github` habilita `GET /api/github` (`harpe-github/v1`): por proyecto,
   el PR abierto más reciente con sus checks y revisión, y las listas cortas de
   PRs e issues, en una sola llamada `gh api graphql` batcheada. También habilita
-  `GET /api/github/pull` (`harpe-github-pull/v1`), el detalle bajo demanda de un
-  PR. Apagado por defecto: sin el flag la home muestra `github: off` y no invoca
-  a `gh`. Usa `gh` y su sesión; sólo `github.com`, sólo lectura, caché de 60 s
-  (`?refresh=1`, 30 s para el detalle) y presupuesto de 4,2 s (4,0 s para `gh`,
+  `GET /api/github/pull` (`harpe-github-pull/v1`) y `GET /api/github/issue`
+  (`harpe-github-issue/v1`), los detalles bajo demanda de un PR y de un issue
+  (un `gh pr view` / `gh issue view` por clic, modal propio en la home). Apagado
+  por defecto: sin el flag la home muestra `github: off` y no invoca a `gh`. Usa
+  `gh` y su sesión; sólo `github.com`, sólo lectura, caché de 60 s
+  (`?refresh=1`, 30 s para cada detalle) y presupuesto de 4,2 s (4,0 s para `gh`,
   3 s para el detalle).
 - `/home` es el cockpit: árbol de proyectos con visor, sesiones, bots y hasta
   tres pestañas de terminal con una sola conexión viva (la oculta no reconecta;

@@ -2470,6 +2470,14 @@ fn home_lists_prs_and_issues_with_github_links() {
         "#github-pulls li a[href^='https://github.com/']",
         "--expect-selector",
         "#github-issues li a[href='https://github.com/o/r/issues/40']",
+        // AC-7: the issue row has its own "detalle" button and tooltip; the PR
+        // row keeps `pull-open`.
+        "--expect-selector",
+        "#github-issues li a[target=_blank][rel='noopener noreferrer']",
+        "--expect-selector",
+        "#github-issues li button.issue-open[title='detalle del issue #40']",
+        "--expect-selector",
+        "#github-pulls li button.pull-open",
     ]);
     assert_ok(&output);
 
@@ -2630,6 +2638,209 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
         "3",
         "--expect-visible",
         "#github-pulls li button.pull-open",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-8/AC-9: the issue "detalle" opens its own modal with state, author,
+/// labels, a literal body and the truncation notes; Esc and the close button
+/// close it; at 390 the row keeps its button.
+#[test]
+fn home_opens_the_issue_detail_and_closes_with_escape() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-issue-ui");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let batch = support::fixture(
+        "home-issue-batch.json",
+        &support::lists(
+            "p0",
+            &[(12, "arregla el poll", false)],
+            1,
+            &[(40, "rompe el poll")],
+            1,
+        ),
+    );
+    let labels = [
+        "bug", "docs", "ui", "api", "home", "github", "alpha", "beta", "gamma", "delta", "extra11",
+        "extra12",
+    ];
+    let body = format!(
+        "<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n{}",
+        "y".repeat(2100)
+    );
+    let issue = support::fixture(
+        "home-issue.json",
+        &support::issue(
+            40,
+            "rompe el poll",
+            "CLOSED",
+            "COMPLETED",
+            "https://github.com/o/r/issues/40",
+            "vilmibm",
+            &labels,
+            &body,
+        ),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-issue-ui");
+    let sandbox = Sandbox::start_env(
+        "github-issue-ui",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", batch.to_str().expect("batch")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_ISSUE_FIXTURE", issue.to_str().expect("issue")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--expect-selector",
+        "#github-issues li a[target=_blank][rel='noopener noreferrer']",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--expect-selector",
+        "#issue-view:not([hidden])",
+        "--expect-text",
+        "issue #40",
+        "--expect-text",
+        "CLOSED",
+        "--expect-text",
+        "completado",
+        "--expect-text",
+        "por vilmibm",
+        "--expect-text",
+        "rompe el poll",
+        "--expect-text",
+        "etiquetas: bug, docs, ui, api, home, github, alpha, beta, gamma, delta",
+        "--expect-selector",
+        "#issue-body a[target=_blank][rel='noopener noreferrer'][href='https://github.com/o/r/issues/40']",
+        // HTML and Markdown from the body travel as literal text.
+        "--expect-text",
+        "<script>alert(1)</script>",
+        "--expect-text",
+        "<img src=x onerror=alert(1)>",
+        "--expect-selector",
+        "#issue-body p.issue-body",
+        "--expect-text",
+        "cuerpo recortado; abrir en GitHub para verlo completo",
+        "--expect-text",
+        "etiquetas recortadas; el issue tiene más",
+        "--expect-selector",
+        "#pull-view[hidden]",
+    ]);
+    assert_ok(&output);
+
+    // Esc closes it.
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--press",
+        "Escape",
+        "--expect-hidden",
+        "#issue-view",
+    ]);
+    assert_ok(&output);
+
+    // The close button closes it too.
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-close",
+        "--expect-hidden",
+        "#issue-view",
+    ]);
+    assert_ok(&output);
+
+    // 390: the issue row keeps its button in the evidence tab.
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--click",
+        "#tree",
+        "--press",
+        "3",
+        "--expect-visible",
+        "#github-issues li button.issue-open",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-8: without an issue the modal shows the state word and no detail.
+#[test]
+fn home_issue_modal_shows_the_state_word() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let bucket = git_bucket("github-issue-none");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let batch = support::fixture(
+        "home-issue-none-batch.json",
+        &support::lists(
+            "p0",
+            &[(12, "arregla el poll", false)],
+            1,
+            &[(40, "rompe el poll")],
+            1,
+        ),
+    );
+    let empty = support::fixture("home-issue-none.json", "");
+    let path = support::path_with_stub();
+    let log = support::log_for("home-issue-none");
+    let sandbox = Sandbox::start_env(
+        "github-issue-none",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", batch.to_str().expect("batch")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_ISSUE_FIXTURE", empty.to_str().expect("empty")),
+            ("HARPE_GH_ISSUE_EXIT", "1"),
+            (
+                "HARPE_GH_ISSUE_STDERR",
+                "Could not resolve to an issue or pull request with the number of 40.",
+            ),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--expect-selector",
+        "#issue-view:not([hidden])",
+        "--expect-text",
+        "sin issue",
+        "--expect-selector",
+        "#issue-body .empty",
+        "--expect-hidden",
+        "#issue-body a",
+        "--expect-hidden",
+        "#issue-body p.issue-body",
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);

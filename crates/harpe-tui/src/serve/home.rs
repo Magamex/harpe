@@ -453,6 +453,20 @@ mod tests {
         assert!(block.contains("overflow-wrap: anywhere;"), "{block}");
     }
 
+    /// AC-9: the issue body keeps its line breaks and wraps a long word inside
+    /// the modal.
+    #[test]
+    fn issue_body_wraps_long_text() {
+        let css = include_str!("assets/home.css");
+        let block = css
+            .split(".issue-body {")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("regla .issue-body");
+        assert!(block.contains("white-space: pre-wrap;"), "{block}");
+        assert!(block.contains("overflow-wrap: anywhere;"), "{block}");
+    }
+
     fn options(input: bool, resize: bool, start: bool, write: bool) -> ServeOptions {
         ServeOptions {
             pipe: String::new(),

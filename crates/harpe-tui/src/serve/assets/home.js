@@ -59,6 +59,10 @@ const pullView = document.getElementById("pull-view");
 const pullTitle = document.getElementById("pull-title");
 const pullBody = document.getElementById("pull-body");
 const pullClose = document.getElementById("pull-close");
+const issueView = document.getElementById("issue-view");
+const issueTitle = document.getElementById("issue-title");
+const issueBody = document.getElementById("issue-body");
+const issueClose = document.getElementById("issue-close");
 const notifyButton = document.getElementById("inbox-notify");
 const inboxEl = document.getElementById("inbox");
 const inboxEmpty = document.getElementById("inbox-empty");
@@ -676,6 +680,13 @@ function listRow(kind, ref, projectName, projectId) {
     detail.addEventListener("click", () => openPull(projectId, ref.number));
     item.appendChild(detail);
   }
+  if (kind === "issue" && projectId) {
+    const detail = el("button", "detalle", "issue-open");
+    detail.type = "button";
+    detail.title = `detalle del issue #${ref.number}`;
+    detail.addEventListener("click", () => openIssue(projectId, ref.number));
+    item.appendChild(detail);
+  }
   return item;
 }
 
@@ -727,7 +738,7 @@ function paintLists() {
       pulls += 1;
     });
     (row.issues || []).forEach((ref) => {
-      githubIssues.appendChild(listRow("issue", ref, label));
+      githubIssues.appendChild(listRow("issue", ref, label, row.id));
       issues += 1;
     });
     if (row.issues_error) degraded.push(`${name}: issues ${row.issues_error}`);
@@ -905,10 +916,12 @@ function onKeydown(event) {
   const helpOpen = !helpView.hidden;
   const receiptOpen = !receiptView.hidden;
   const pullOpen = !pullView.hidden;
+  const issueOpen = !issueView.hidden;
   if (
     helpOpen ||
     receiptOpen ||
     pullOpen ||
+    issueOpen ||
     !fileView.hidden ||
     !newMenu.hidden
   ) {
@@ -916,6 +929,7 @@ function onKeydown(event) {
       if (helpOpen) toggleHelp(false);
       else if (receiptOpen) closeReceipt();
       else if (pullOpen) closePull();
+      else if (issueOpen) closeIssue();
       else if (!fileView.hidden) fileView.hidden = true;
       else closeMenu();
       event.preventDefault();
@@ -1446,6 +1460,69 @@ function closePull() {
   pullBody.textContent = "";
 }
 
+/// The issue detail is on demand, its own modal: one request per click,
+/// cached 30 s on the server, and the poll never touches it.
+async function openIssue(projectId, number) {
+  issueTitle.textContent = `issue #${number}`;
+  issueBody.textContent = "cargando…";
+  issueView.hidden = false;
+  try {
+    const data = await getJSON(
+      `/api/github/issue?project=${encodeURIComponent(projectId)}&number=${encodeURIComponent(number)}`,
+    );
+    paintIssue(data);
+  } catch (error) {
+    issueBody.textContent = `no se pudo leer: ${error.message}`;
+  }
+}
+
+/// Built with textContent/el() only: a body with HTML or Markdown is shown as
+/// literal text, never parsed.
+function paintIssue(data) {
+  issueBody.textContent = "";
+  const issue = data.issue;
+  if (!issue) {
+    issueBody.appendChild(el("p", data.state || "sin dato", "empty"));
+    return;
+  }
+  issueTitle.textContent = `issue #${issue.number}`;
+  const meta = [issue.state];
+  if (issue.stateReason) meta.push(issue.stateReason);
+  if (issue.author) meta.push(`por ${issue.author}`);
+  issueBody.appendChild(el("p", meta.join(" · "), "receipt-head"));
+  if (issue.title) issueBody.appendChild(el("p", issue.title, "line"));
+  if (issue.labels && issue.labels.length) {
+    issueBody.appendChild(el("p", `etiquetas: ${issue.labels.join(", ")}`, "empty"));
+  }
+  if (issue.url && String(issue.url).startsWith("https://github.com/")) {
+    const link = el("a", "abrir en GitHub");
+    link.href = issue.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    issueBody.appendChild(link);
+  }
+  if (issue.body) {
+    issueBody.appendChild(el("p", issue.body, "issue-body"));
+  } else {
+    issueBody.appendChild(el("p", "sin cuerpo", "empty"));
+  }
+  if (issue.bodyTruncated) {
+    issueBody.appendChild(
+      el("p", "cuerpo recortado; abrir en GitHub para verlo completo", "empty"),
+    );
+  }
+  if (issue.labelsTruncated) {
+    issueBody.appendChild(
+      el("p", "etiquetas recortadas; el issue tiene más", "empty"),
+    );
+  }
+}
+
+function closeIssue() {
+  issueView.hidden = true;
+  issueBody.textContent = "";
+}
+
 /// Search is of one project: the active one, or the only one there is.
 function searchProject() {
   const active = projects.find((project) => project.id === store.project);
@@ -1957,6 +2034,10 @@ function bind() {
   pullClose.addEventListener("click", () => closePull());
   pullView.addEventListener("click", (event) => {
     if (event.target === pullView) closePull();
+  });
+  issueClose.addEventListener("click", () => closeIssue());
+  issueView.addEventListener("click", (event) => {
+    if (event.target === issueView) closeIssue();
   });
   receiptsReload.addEventListener("click", () => loadReceipts());
   // A press outside closes the menu. It listens for the press starting, not for
