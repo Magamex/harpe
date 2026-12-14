@@ -1455,11 +1455,23 @@ function searchProject() {
 
 let searchSeq = 0;
 
-/// Whether an answer may paint: it belongs to the current request and the
-/// project it was asked for is still the active one. A newer search, `Esc` or
-/// a project change bumps the sequence and leaves the box clean.
-function shouldPaintSearch(seq, current, projectId, activeProjectId) {
-  return seq === current && projectId === activeProjectId;
+/// Whether an answer may paint: it belongs to the current request, the project
+/// it was asked for is still the active one, and the box still holds the same
+/// text (Enter with "a" and typing "b" before the answer must not paint "a"
+/// under "b"). A newer search, `Esc` or a project change bumps the sequence.
+function shouldPaintSearch(
+  seq,
+  current,
+  projectId,
+  activeProjectId,
+  asked,
+  currentQuery,
+) {
+  return (
+    seq === current &&
+    projectId === activeProjectId &&
+    asked === currentQuery
+  );
 }
 
 function clearSearch() {
@@ -1497,11 +1509,33 @@ async function runSearch() {
     const query = `project=${encodeURIComponent(project.id)}&q=${encodeURIComponent(q)}`;
     const data = await getJSON(`/api/search?${query}`);
     const active = searchProject();
-    if (!shouldPaintSearch(seq, searchSeq, project.id, active ? active.id : null)) return;
+    if (
+      !shouldPaintSearch(
+        seq,
+        searchSeq,
+        project.id,
+        active ? active.id : null,
+        q,
+        searchInput.value.trim(),
+      )
+    ) {
+      return;
+    }
     paintSearch(data, project);
   } catch (error) {
     const active = searchProject();
-    if (!shouldPaintSearch(seq, searchSeq, project.id, active ? active.id : null)) return;
+    if (
+      !shouldPaintSearch(
+        seq,
+        searchSeq,
+        project.id,
+        active ? active.id : null,
+        q,
+        searchInput.value.trim(),
+      )
+    ) {
+      return;
+    }
     searchResults.textContent = "";
     searchResults.appendChild(el("li", `no se pudo buscar: ${error.message}`, "empty"));
   }

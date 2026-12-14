@@ -577,6 +577,85 @@ fn wait_after_flags_run_between_keys_and_late_click() {
     );
 }
 
+/// AC-2: the text form of the after-key wait, with its own evidence row.
+#[test]
+fn wait_after_text_runs_after_keys_before_the_click() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !browser_available() {
+        return;
+    }
+    let temp = TempDir::new("wait-after-text");
+    let server = LocalServer::start();
+    let slow = server.url("/slow");
+    let output = harpe(&[
+        "browser",
+        "check",
+        "--url",
+        &slow,
+        "--dir",
+        temp.dir().to_str().expect("dir"),
+        "--json",
+        "--press",
+        "Tab",
+        "--wait-after-text",
+        "late",
+        "--click-after",
+        "#late",
+        "--expect-text",
+        "late",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let value = evidence(&output);
+    let kinds: Vec<&str> = value["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .filter_map(|check| check["kind"].as_str())
+        .collect();
+    let press = kinds
+        .iter()
+        .position(|kind| *kind == "press")
+        .expect("press");
+    let wait = kinds
+        .iter()
+        .position(|kind| *kind == "wait-after-text")
+        .expect("wait-after-text");
+    let click = kinds
+        .iter()
+        .position(|kind| *kind == "click")
+        .expect("click");
+    assert!(press < wait && wait < click, "{kinds:?}");
+
+    // Without the flag, no row of that kind: the same additive rule as the
+    // selector form.
+    let clean = server.url("/clean");
+    let output = harpe(&[
+        "browser",
+        "check",
+        "--url",
+        &clean,
+        "--dir",
+        temp.dir().to_str().expect("dir"),
+        "--json",
+        "--press",
+        "Tab",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let value = evidence(&output);
+    let kinds: Vec<&str> = value["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .filter_map(|check| check["kind"].as_str())
+        .collect();
+    assert!(
+        kinds.iter().all(|kind| !kind.starts_with("wait-after")),
+        "{kinds:?}"
+    );
+}
+
 #[test]
 fn candidate_match_and_mismatch_mark_stale() {
     let _guard = SERIAL

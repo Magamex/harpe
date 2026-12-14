@@ -657,6 +657,9 @@ harpe browser list
 - Recoge consola, excepciones, red y expectativas (`--expect-selector`,
   `--expect-text`, `--expect-visible`, `--expect-hidden`, `--expect-title`,
   `--status`); también interactúa con `--click`, `--press` y `--click-after`.
+  Las esperas `--wait-selector`/`--wait-text` corren antes de interactuar;
+  `--wait-after-selector`/`--wait-after-text` corren después de las teclas y
+  antes de `--click-after` (un resultado que sólo existe tras tipear).
   Exit `0` si está ok, `1` si falla, `2` si no se puede verificar.
 - Sólo `http(s)`; `http` fuera de loopback requiere `--allow-http`.
 - Evidencia JSON (+PNG) en `.harpe/evidence/browser/`, sin cookies, cabeceras,
