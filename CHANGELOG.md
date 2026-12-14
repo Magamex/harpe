@@ -5,6 +5,42 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.35.0] - 2026-12-14
+
+### Añadido
+
+- **Autoguardado del sidecar de sesiones.** Con el mux abierto,
+  `mux-last.json` se mantiene solo: en el poll de estado (1 s) se compara una
+  firma barata (ids, `cwd`, comando y título de las humanas vivas no delegadas,
+  saneados y en orden estable), la primera observación siembra sin escribir, la
+  misma firma no escribe y un cambio escribe una vez. Además se escribe al salir
+  (`Prefijo+d`, `Prefijo+q`) y al cerrarse el último panel, así que el último
+  estado no depende de la ventana del poll.
+- **Fusión con TTL de 7 días.** El autoguardado fusiona el archivo previo con el
+  set vivo por `id` (el vivo gana) y conserva las cerradas 7 días; una que el mux
+  ve cerrarse arranca su TTL en la hora del cierre. Los topes de 50 entradas y
+  64 KiB se aplican después de fusionar, con cero sesiones vivas no se borra el
+  archivo y las delegadas quedan fuera.
+
+### Cambiado
+
+- **El sidecar se escribe solo.** `Prefijo+s` sigue siendo la foto explícita de
+  layout, ratios y sidecar, con el mismo texto y el mismo guard. El autoguardado
+  sólo toca `mux-last.json`, con guard+backup y temporal+rename, y falla en
+  silencio: nunca corta el mux.
+
+### Notas
+
+- **El manual no fusiona.** `Prefijo+s` guarda sólo las vivas y descarta las
+  cerradas, aunque el automático las conserve; es una foto, no una fusión.
+- Una sesión creada y cerrada entre el último poll y la salida (~1 s) puede no
+  quedar registrada; una que ya estaba viva al arrancar el mux no entra hasta un
+  cambio o una salida limpia.
+- Un archivo editado a mano con una delegada no se puede filtrar: el formato no
+  guarda la marca. El TTL corre por `saved_at`, que se actualiza al escribir.
+- `serve` sigue sin escribir; schema `harpe-mux-last/v1`, `PROTOCOL`, layout y
+  ratios y flags no cambian.
+
 ## [0.34.0] - 2026-12-13
 
 ### Añadido

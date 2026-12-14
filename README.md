@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.34.0` (2026-12-13), **publicada**: el instalador per-user y el
+Versión `v0.35.0` (2026-12-14), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.34.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.35.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.34.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.35.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.34.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.34.0](https://github.com/Magamex/harpe/releases/tag/v0.34.0).
+`harpe-v0.35.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.35.0](https://github.com/Magamex/harpe/releases/tag/v0.35.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.34.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.35.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.34.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.35.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.33.0 · última 0.34.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.34.0 · última 0.35.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -434,12 +434,22 @@ mux. Las sesiones humanas siguen igual. Ver `docs/decisions/0029`.
 
 ### Reabrir sesiones guardadas
 
-`Prefijo+s` también escribe `mux-last.json` (`harpe-mux-last/v1`) en el perfil:
-`cwd`, comando y título de las sesiones humanas vivas, con el árbol primero,
-sin duplicados y sin delegadas, cerradas ni sesiones sin comando. Los topes son
-50 entradas, 64 KB, 16 argumentos de 200 bytes, título de 120 caracteres y `cwd`
-de 1024; lo que no entra se omite y el aviso cuenta `N sin guardar`. Si el
-sidecar falla, el layout ya guardado queda y el aviso dice `reabrir no`.
+El sidecar `mux-last.json` (`harpe-mux-last/v1`, en el perfil) se mantiene solo
+mientras el mux está abierto: guarda `cwd`, comando y título de las sesiones
+humanas vivas, con el árbol primero, sin duplicados y sin delegadas. El
+autoguardado corre en el poll de estado (1 s) y sólo escribe cuando cambia una
+firma barata (ids, `cwd`, comando y título saneados); además escribe al salir
+(`Prefijo+d`, `Prefijo+q`) y al cerrarse el último panel. Escribe con
+guard+backup y tmp+rename, y un fallo no corta el mux.
+
+`Prefijo+s` sigue siendo la foto explícita: escribe layout, ratios y sidecar en
+un paso, con `y/N` y el mismo guard. El guardado manual **no fusiona**: deja sólo
+las vivas y descarta las cerradas. El autoguardado sí fusiona por `id` (el vivo
+gana) y conserva las cerradas **7 días**; una que el mux ve cerrarse arranca su
+TTL en ese momento. Los topes son 50 entradas, 64 KB, 16 argumentos de 200 bytes,
+título de 120 caracteres y `cwd` de 1024, y se aplican después de fusionar; con
+cero sesiones vivas no se borra el archivo. Si el manual falla, el layout ya
+guardado queda y el aviso dice `reabrir no`.
 
 `Prefijo+o` (o `reabrir sesión` en la paleta) lista lo guardado y abre la fila
 enfocada en un tab nuevo. La sesión es nueva: id nuevo, `Unknown`, sin scrollback
@@ -454,11 +464,13 @@ servidor; un cuerpo con `command`, `cwd` o `path` responde 400, y el `cwd` tiene
 que caer dentro de un proyecto creable (`--project` o `--dir`). Sin
 `--allow-start` los botones quedan deshabilitados.
 
-El sidecar sólo se actualiza al guardar, no en cada cambio: una sesión nueva no
-aparece hasta el próximo `s` y la misma entrada se puede reabrir varias veces.
-`--restore-layout` sigue siendo opt-in y no reabre sesiones: restaura layout y
-ratios y omite las sesiones muertas. El `cwd` se guarda sin el prefijo verbatim
-de Windows (`\\?\`), que hacía que `cmd.exe` arrancara en `C:\Windows`.
+Una sesión que ya estaba viva al arrancar el mux no entra hasta un cambio o una
+salida limpia, y una que se crea y se cierra entre el último poll y la salida
+(~1 s) puede no quedar registrada. Un archivo editado a mano con una delegada no
+se puede filtrar: el formato no guarda la marca. `--restore-layout` sigue siendo
+opt-in y no reabre sesiones: restaura layout y ratios y omite las sesiones
+muertas. El `cwd` se guarda sin el prefijo verbatim de Windows (`\\?\`), que hacía
+que `cmd.exe` arrancara en `C:\Windows`.
 
 ## Declarar estado desde un agente
 
