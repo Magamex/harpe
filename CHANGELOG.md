@@ -5,6 +5,46 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.34.0] - 2026-12-13
+
+### Añadido
+
+- **Detalle de un PR bajo demanda.** `GET /api/github/pull?project=<id>&number=<n>`
+  (`harpe-github-pull/v1`), con token y detrás de `--allow-github`. Con el token,
+  siempre responde 200 con el desenlace en el JSON: `project` se resuelve contra
+  los proyectos del `serve` (nunca con un owner/repo del cliente) y `number` va
+  de 1 a 1.000.000. Sin el flag, `gated:true` y no se invoca a `gh`.
+- **Qué devuelve.** `pull` con número, título (≤120), estado, borrador,
+  `mergeable`, revisión, URL (sólo `https://github.com/`) y rama (≤80), y `checks`
+  con `state`, los cuatro conteos, `total`, `truncated` e `items` con hasta 20
+  pares `name`/`state` (`ok`, `fail`, `pending` o `skip`; nombre ≤80). Sin
+  `detailsUrl`.
+- **Estado `sin PR`.** El PR que se cerró o renombró entre la lista y el clic
+  devuelve `sin PR` (sale del `Could not resolve to a PullRequest` de `gh`); el
+  resto del vocabulario sigue: `sin gh`, `sin sesión`, `sin repo`, `sin remoto`,
+  `sin permiso`, `rate`, `deadline` y `error`.
+- **Modal en la home.** Cada fila de PR suma un botón `detalle` sin reemplazar el
+  enlace, que sigue abriendo GitHub en otra pestaña. El modal muestra
+  «cargando…», estado, revisión, borrador, mergeable, rama, la lista de checks y
+  una nota si están recortados; se cierra con el botón, `Esc` o un clic afuera, y
+  el poll no lo pisa. A 390 px el texto largo envuelve y la caja scrollea.
+
+### Notas
+
+- Endpoint y schema nuevos; `harpe-github/v1`, el batch de 0.33, `Pull`/`PullRef`,
+  los flags, el daemon y `PROTOCOL` no cambian.
+- Coste: un `gh pr view` por clic (~700 ms medido), con presupuesto propio de 3 s
+  (mata y reapea el proceso) y caché de 30 s por `(project, number)`. Una
+  segunda consulta seguida no lanza otro proceso. El batch y sus presupuestos
+  quedan igual.
+- La caché guarda también los fallos 30 s: reintentar el mismo PR enseguida
+  devuelve la misma palabra, incluido `sin PR`.
+- Sólo `github.com`; la respuesta no lleva `detailsUrl`, ni stderr, ni token, ni
+  rutas, ni remoto. No escribe en GitHub.
+- Límites de texto y checks: título ≤120, rama ≤80, checks ≤20 con nombre ≤80 y
+  los conteos/totales sobre todos los checks del PR, no sólo sobre los 20
+  mostrados.
+
 ## [0.33.0] - 2026-12-13
 
 ### Añadido

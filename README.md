@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.33.0` (2026-12-13), **publicada**: el instalador per-user y el
+Versión `v0.34.0` (2026-12-13), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.33.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.34.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.33.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.34.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.33.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.33.0](https://github.com/Magamex/harpe/releases/tag/v0.33.0).
+`harpe-v0.34.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.34.0](https://github.com/Magamex/harpe/releases/tag/v0.34.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.33.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.34.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.33.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.34.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.32.0 · última 0.33.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.33.0 · última 0.34.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -549,10 +549,12 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
   403.
 - `--allow-github` habilita `GET /api/github` (`harpe-github/v1`): por proyecto,
   el PR abierto más reciente con sus checks y revisión, y las listas cortas de
-  PRs e issues, en una sola llamada `gh api graphql` batcheada. Apagado por
-  defecto: sin el flag la home muestra `github: off` y no invoca a `gh`. Usa `gh`
-  y su sesión; sólo `github.com`, sólo lectura, caché de 60 s (`?refresh=1`) y
-  presupuesto de 4,2 s (4,0 s para `gh`).
+  PRs e issues, en una sola llamada `gh api graphql` batcheada. También habilita
+  `GET /api/github/pull` (`harpe-github-pull/v1`), el detalle bajo demanda de un
+  PR. Apagado por defecto: sin el flag la home muestra `github: off` y no invoca
+  a `gh`. Usa `gh` y su sesión; sólo `github.com`, sólo lectura, caché de 60 s
+  (`?refresh=1`, 30 s para el detalle) y presupuesto de 4,2 s (4,0 s para `gh`,
+  3 s para el detalle).
 - `/home` es el cockpit: árbol de proyectos con visor, sesiones, bots y hasta
   tres pestañas de terminal con una sola conexión viva (la oculta no reconecta;
   el contenido vuelve por snapshot). Crear no acepta texto libre: el cuerpo es
@@ -672,8 +674,8 @@ cuenta los pendientes y se adapta a móvil:
   prueba sin navegador con `node scripts/avisos-queue.mjs` (28 casos).
 - **GitHub** muestra `PR #n · checks · revisión` en la cabecera y en cada
   proyecto, o `sin PR`/`(borrador)`, y en la columna derecha las listas de PRs e
-  issues con enlace; requiere `--allow-github` y una sesión de `gh`. Sin el flag
-  queda la nota `github: off`.
+  issues con enlace y un botón `detalle` por PR; requiere `--allow-github` y una
+  sesión de `gh`. Sin el flag queda la nota `github: off`.
 
 No expone rutas del proyecto, la URL del remoto, snapshot ni última línea, y no
 corre git en cada poll: el resumen se cachea 5 s. Ver `docs/decisions/0155` y
@@ -705,6 +707,23 @@ corrida lo pasa, la fila restante queda `deadline` y el reporte `partial`).
 
 A 390 px el bloque se oculta con bandeja y tareas; en la pestaña evidencia sigue
 visible. Ver `docs/decisions/0196`.
+
+### Detalle de un PR
+
+Cada PR del bloque tiene un botón `detalle` además del enlace a GitHub. El botón
+pide `GET /api/github/pull?project=<id>&number=<n>` (`harpe-github-pull/v1`) y
+abre un modal con «cargando…», el estado, la revisión, el borrador, el
+`mergeable`, la rama, los checks (hasta 20, con nombre y estado) y una nota si
+están recortados. Se cierra con `cerrar`, `Esc` o un clic afuera; el poll de 5 s
+no lo pisa y a 390 px el texto largo envuelve y la caja scrollea.
+
+El detalle es bajo demanda: un `gh pr view` por clic (~700 ms medido), con
+presupuesto propio de 3 s (se mata y se reap) y caché de 30 s por PR, que también
+guarda los fallos. `project` sale de los proyectos del `serve` y `number` va de 1
+a 1.000.000. Necesita el token del panel y `--allow-github`: sin el flag responde
+`gated:true` y no invoca a `gh`. Los estados incluyen `sin PR` para un PR que se
+cerró o renombró entre la lista y el clic. Sólo `github.com`; sin `detailsUrl` ni
+stderr. Ver `docs/decisions/0197`.
 
 ## Memoria de proyecto
 
