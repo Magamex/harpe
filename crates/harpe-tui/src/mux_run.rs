@@ -884,8 +884,15 @@ fn bound_reason(text: &str, max: usize) -> String {
 }
 
 /// In-flight panic guard: the tree was pruned to nothing, so leave with an
-/// error instead of letting `tab()` index empty vectors.
-fn empty_tree_exit(notice: &mut NoticeLog) -> Result<()> {
+/// error instead of letting `tab()` index empty vectors. The sidecar is
+/// flushed first, so the last state is not lost on this exit either.
+fn empty_tree_exit(
+    notice: &mut NoticeLog,
+    profile_dir: &Path,
+    tree: &Workspaces,
+    infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+) -> Result<()> {
+    flush_last(profile_dir, tree, infos);
     set_notice(notice, "no queda ningún panel; saliendo");
     bail!("no queda ningún panel; saliendo")
 }
@@ -1128,6 +1135,50 @@ fn save_ratios(repo: &Path, dir: &Path, tree: &Workspaces) -> Result<PathBuf> {
     let check = harpe_guard::require_safe(repo, &relative, false)?;
     let _backup = harpe_guard::backup(&check.path)?;
     ratios_store::write(dir, &ratios_store::capture(tree))
+}
+
+/// The silent autosave: only the sidecar, fused with the file it replaces so a
+/// closed session survives its TTL. The guard and one backup are the manual
+/// save's; the caller swallows a failure, the mux never stops for it.
+fn autosave_last(
+    repo: &Path,
+    dir: &Path,
+    tree: &Workspaces,
+    infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+    saved_at: u64,
+) -> Result<()> {
+    let relative = mux_last::path(dir);
+    let check = harpe_guard::require_safe(repo, &relative, false)?;
+    let _backup = harpe_guard::backup(&check.path)?;
+    let (live, _) = mux_last::capture(tree, infos, saved_at);
+    let previous = mux_last::load(dir);
+    let (sessions, _) = mux_last::merge(&previous, live.sessions, saved_at);
+    mux_last::write(
+        dir,
+        &mux_last::LastFile {
+            schema: mux_last::SCHEMA.to_owned(),
+            sessions,
+        },
+    )?;
+    Ok(())
+}
+
+/// Flush the sidecar before a path that leaves the mux. Silent: an unwritable
+/// profile never turns into a crash.
+fn flush_last(
+    profile_dir: &Path,
+    tree: &Workspaces,
+    infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+) {
+    if let Ok(repo) = std::env::current_dir() {
+        let _ = autosave_last(
+            repo.as_path(),
+            profile_dir,
+            tree,
+            infos,
+            mux_last::now_secs(),
+        );
+    }
 }
 
 /// Compact deterministic step for a pane title. Tmux-pure mode drops it along
@@ -2676,6 +2727,8 @@ pub async fn run_mux(
     let mut prev_states: HashMap<String, String> = HashMap::new();
     let mut rename: Option<RenameForm> = None;
     let mut last_state_poll = Some(Instant::now());
+    // The autosave compares this once per state poll; the first set seeds it.
+    let mut last_sidecar = mux_last::Signature::default();
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
     let mut terminal_focused = true;
@@ -2733,7 +2786,7 @@ pub async fn run_mux(
         // Safety net: a branch that pruned the last panel must exit cleanly,
         // never index an empty workspace tree.
         if tree.is_empty() {
-            empty_tree_exit(&mut notice)?;
+            empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
         }
         // A picker footer notice belongs to the same history as the toast,
         // even though it is not a toast itself.
@@ -2791,6 +2844,19 @@ pub async fn run_mux(
                     .map(|(id, info)| (id.clone(), info.state.clone()))
                     .collect();
                 activity.observe(&infos, now);
+                // The silent autosave: only on a changed live set, only the
+                // sidecar, and never fatal. The first set seeds the signature.
+                if last_sidecar.observe(mux_last::signature(&tree, &infos)) {
+                    if let Ok(repo) = std::env::current_dir() {
+                        let _ = autosave_last(
+                            repo.as_path(),
+                            &profile_dir,
+                            &tree,
+                            &infos,
+                            mux_last::now_secs(),
+                        );
+                    }
+                }
                 let dead: Vec<String> = queues
                     .keys()
                     .filter(|id| infos.get(*id).is_none_or(|info| !info.alive))
@@ -4724,7 +4790,7 @@ pub async fn run_mux(
                                 let pruned = tree.prune_empty();
                                 if removed > 0 || pruned > 0 {
                                     if tree.is_empty() {
-                                        empty_tree_exit(&mut notice)?;
+                                        empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
                                     }
                                     reattach_active(
                                         &mut panes,
@@ -4825,7 +4891,7 @@ pub async fn run_mux(
                                 if closed > 0 {
                                     picker = None;
                                     if tree.is_empty() {
-                                        empty_tree_exit(&mut notice)?;
+                                        empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
                                     }
                                     if in_tree > 0 || pruned > 0 {
                                         reattach_active(
@@ -4948,7 +5014,7 @@ pub async fn run_mux(
                                 tree.remove_session(&id);
                                 tree.prune_empty();
                                 if tree.is_empty() {
-                                    empty_tree_exit(&mut notice)?;
+                                    empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
                                 }
                                 reattach_active(
                                     &mut panes,
@@ -5210,7 +5276,7 @@ pub async fn run_mux(
                                     tree.remove_session(focused);
                                     tree.prune_empty();
                                     if tree.is_empty() {
-                                        empty_tree_exit(&mut notice)?;
+                                        empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
                                     }
                                     reattach_active(
                                         &mut panes,
@@ -6879,7 +6945,12 @@ pub async fn run_mux(
                             pending_confirm = Some(id);
                             continue;
                         }
-                        MuxAction::Detach | MuxAction::Quit => return Ok(()),
+                        MuxAction::Detach | MuxAction::Quit => {
+                            // Leave with the last state in the sidecar, before
+                            // the window of the 1 s poll can lose it.
+                            flush_last(&profile_dir, &tree, &infos);
+                            return Ok(());
+                        }
                         MuxAction::Ignored => {}
                     }
                 }
@@ -10142,6 +10213,75 @@ mod tests {
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].id, "aaa");
         assert_eq!(saved[0].title.as_deref(), Some("shell"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC-2/AC-4/AC-5: the autosave writes only the sidecar, fuses with the
+    /// previous file, and an empty live set does not empty it. The manual save
+    /// still writes the three.
+    #[test]
+    fn autosave_writes_only_the_sidecar_and_merges() {
+        let dir = std::env::temp_dir().join(format!("harpe-auto-last-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profile = dir.join(".harpe");
+        std::fs::create_dir_all(&profile).expect("profile");
+        let tree = Workspaces::from_specs(vec![parse_tab_spec("repo/tab1:aaa", 1).unwrap()])
+            .expect("tree");
+        let info = SessionInfo {
+            id: "aaa".to_owned(),
+            command: vec!["opencode".to_owned()],
+            alive: true,
+            cols: 80,
+            rows: 24,
+            state: "Working".to_owned(),
+            needs_decision: false,
+            lines: 0,
+            bytes: 0,
+            limit_lines: 0,
+            pid: None,
+            usage: Default::default(),
+            delegated: false,
+            worktree: None,
+            repo: None,
+            cwd: Some(dir.clone()),
+            title: Some("shell".to_owned()),
+            declared: None,
+        };
+        let infos = HashMap::from([("aaa".to_owned(), info)]);
+        autosave_last(&dir, &profile, &tree, &infos, 100).expect("autosave");
+        assert!(profile.join("mux-last.json").is_file());
+        assert!(!profile.join("mux-layout.json").exists(), "sólo el sidecar");
+        assert!(!profile.join("mux-ratios.json").exists(), "sólo el sidecar");
+        let saved = mux_last::load(&profile);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, "aaa");
+
+        // A previous closed entry survives the next autosave by id and TTL.
+        let closed = mux_last::LastSession {
+            id: "cerrada".to_owned(),
+            title: None,
+            cwd: dir.to_string_lossy().into_owned(),
+            command: vec!["sh".to_owned()],
+            saved_at: 100,
+        };
+        mux_last::write(
+            &profile,
+            &mux_last::LastFile {
+                schema: mux_last::SCHEMA.to_owned(),
+                sessions: vec![closed],
+            },
+        )
+        .expect("sidecar previo");
+        autosave_last(&dir, &profile, &tree, &infos, 200).expect("autosave fusionado");
+        let saved = mux_last::load(&profile);
+        let ids: Vec<&str> = saved.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, vec!["aaa", "cerrada"], "{saved:?}");
+
+        // No live sessions never wipes the file.
+        autosave_last(&dir, &profile, &tree, &HashMap::new(), 300).expect("autosave vacío");
+        let saved = mux_last::load(&profile);
+        let ids: Vec<&str> = saved.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, vec!["aaa", "cerrada"], "{saved:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
