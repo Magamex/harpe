@@ -3218,6 +3218,7 @@ fn github_issue_detail_is_on_demand_and_cached() {
     assert_eq!(issue["bodyTruncated"], false);
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("git@"), "{text}");
+    assert!(!text.contains(".git"), "{text}");
     assert!(!text.contains("test-token"), "{text}");
     assert!(!text.contains("harpe-gh-"), "{text}");
     assert_eq!(support::issue_calls(&log), 1);

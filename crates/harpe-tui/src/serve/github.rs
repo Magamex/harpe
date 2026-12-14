@@ -1431,13 +1431,23 @@ fn clean_text(raw: &str) -> String {
         .to_owned()
 }
 
+/// A GitHub **pull request** URL, by its path segment: `/<owner>/<repo>/pull/<n>`.
+/// A repository named `pull` (`/<owner>/pull/issues/<n>`) is not a PR.
+fn is_pull_url(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let segments: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
+    segments.len() == 4 && segments[2] == "pull" && segments[3].parse::<u64>().is_ok()
+}
+
 /// The issue from `gh issue view --json` output. A PR URL (gh resolves pull
 /// requests with exit 0) is `sin issue`, before any field is read.
 pub fn issue_detail(value: &serde_json::Value) -> Result<IssueDetail, &'static str> {
     if value
         .get("url")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|url| url.contains("/pull/"))
+        .is_some_and(is_pull_url)
     {
         return Err("sin issue");
     }
@@ -1979,7 +1989,8 @@ mod tests {
         );
     }
 
-    /// AC-4: a pull request resolved by `gh issue view` is `sin issue`.
+    /// AC-4: a pull request resolved by `gh issue view` is `sin issue`, decided
+    /// by the URL's `pull` segment; a repo named `pull` is a normal issue.
     #[test]
     fn issue_detail_rejects_a_pull_url() {
         let value = serde_json::json!({
@@ -1994,6 +2005,24 @@ mod tests {
         });
         assert_eq!(issue_detail(&value), Err("sin issue"));
         let value = issue_with_url_value("https://github.com/o/r/pull/12");
+        assert_eq!(issue_detail(&value), Err("sin issue"));
+
+        // A repository called `pull` is not a PR: it has an issue path.
+        let value = serde_json::json!({
+            "number": 5,
+            "title": "issue en un repo pull",
+            "state": "OPEN",
+            "stateReason": "",
+            "url": "https://github.com/o/pull/issues/5",
+            "author": {"login": "o"},
+            "labels": [],
+            "body": ""
+        });
+        let issue = issue_detail(&value).expect("issue normal");
+        assert_eq!(issue.number, 5);
+        assert_eq!(issue.state, "OPEN");
+        // A PR inside a repo called `pull` still has the `/pull/<n>` tail.
+        let value = issue_with_url_value("https://github.com/o/pull/pull/12");
         assert_eq!(issue_detail(&value), Err("sin issue"));
     }
 

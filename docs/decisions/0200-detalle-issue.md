@@ -22,7 +22,7 @@ El gate `--allow-github` va primero (`gated:true`, `state:"gated"`, `issue:null`
 sin invocar `gh`); después `number` (1..=1.000.000) y el proyecto por id exacto
 en `app.projects` (desconocido o número inválido → 200 `state:"error"`, sin
 `gh`). Con token válido es siempre 200 y el estado viaja en el JSON; 401 sin
-token y 405 con otro método los pone el middleware. El `serve` sigue sin
+token y 405 con otro método los pone el router. El `serve` sigue sin
 escribir y el batch de 0.33 no cambia.
 
 Un `gh issue view <n> -R <owner>/<repo> --json

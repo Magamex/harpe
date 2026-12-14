@@ -1461,8 +1461,12 @@ function closePull() {
 }
 
 /// The issue detail is on demand, its own modal: one request per click,
-/// cached 30 s on the server, and the poll never touches it.
+/// cached 30 s on the server, and the poll never touches it. A sequence makes
+/// the last click win over an earlier answer still in flight.
+let issueSeq = 0;
+
 async function openIssue(projectId, number) {
+  const seq = ++issueSeq;
   issueTitle.textContent = `issue #${number}`;
   issueBody.textContent = "cargando…";
   issueView.hidden = false;
@@ -1470,8 +1474,10 @@ async function openIssue(projectId, number) {
     const data = await getJSON(
       `/api/github/issue?project=${encodeURIComponent(projectId)}&number=${encodeURIComponent(number)}`,
     );
+    if (seq !== issueSeq) return;
     paintIssue(data);
   } catch (error) {
+    if (seq !== issueSeq) return;
     issueBody.textContent = `no se pudo leer: ${error.message}`;
   }
 }
@@ -1519,6 +1525,7 @@ function paintIssue(data) {
 }
 
 function closeIssue() {
+  issueSeq += 1;
   issueView.hidden = true;
   issueBody.textContent = "";
 }
