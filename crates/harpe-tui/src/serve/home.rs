@@ -438,6 +438,20 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// AC-5: the modal box must scroll its own content; the PR detail with 20
+    /// checks does not fit in 90vh.
+    #[test]
+    fn modal_box_scrolls_its_content() {
+        let css = include_str!("assets/home.css");
+        let block = css
+            .split(".modal-box {")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("regla .modal-box");
+        assert!(block.contains("max-height: 90vh;"), "{block}");
+        assert!(block.contains("overflow: auto;"), "{block}");
+    }
+
     fn options(input: bool, resize: bool, start: bool, write: bool) -> ServeOptions {
         ServeOptions {
             pipe: String::new(),

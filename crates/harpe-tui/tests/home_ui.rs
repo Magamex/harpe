@@ -2528,7 +2528,30 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
             "MERGEABLE",
             "APPROVED",
             "topic",
-            &[("lint", "SUCCESS"), ("test", "FAILURE")],
+            &[
+                ("lint", "SUCCESS"),
+                ("test", "FAILURE"),
+                ("check 03", "SUCCESS"),
+                ("check 04", "SUCCESS"),
+                ("check 05", "SUCCESS"),
+                ("check 06", "SUCCESS"),
+                ("check 07", "SUCCESS"),
+                ("check 08", "SUCCESS"),
+                ("check 09", "SUCCESS"),
+                ("check 10", "SUCCESS"),
+                ("check 11", "SUCCESS"),
+                ("check 12", "SUCCESS"),
+                ("check 13", "SUCCESS"),
+                ("check 14", "SUCCESS"),
+                ("check 15", "SUCCESS"),
+                ("check 16", "SUCCESS"),
+                ("check 17", "SUCCESS"),
+                ("check 18", "SUCCESS"),
+                ("check 19", "SUCCESS"),
+                ("check 20", "SUCCESS"),
+                ("check 21", "SUCCESS"),
+                ("check 22", "SUCCESS"),
+            ],
         ),
     );
     let path = support::path_with_stub();
@@ -2563,6 +2586,16 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
         "#pull-view .receipt-check.fallo",
         "--expect-text",
         "test",
+        // The 20-check cap fills the 90vh box: the last one must exist and be
+        // laid out (the box scrolls it into reach; see the CSS unit test).
+        "--expect-selector",
+        "#pull-body .receipt-check:last-of-type",
+        "--expect-visible",
+        "#pull-body .receipt-check:last-of-type",
+        "--expect-text",
+        "check 20",
+        "--expect-text",
+        "checks recortados; el PR tiene más",
     ]);
     assert_ok(&output);
 
