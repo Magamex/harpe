@@ -11,17 +11,46 @@ el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 - **Detalle de un issue bajo demanda en la home.** `GET /api/github/issue`
   (`harpe-github-issue/v1`), espejo de `/api/github/pull`: gate `--allow-github`
-  primero, luego `number` (1..=1.000.000) y el proyecto por id; con token válido
-  siempre 200 y el estado en el JSON. Un `gh issue view` por clic (caché de 30 s
-  por proyecto y número, fallos incluidos; presupuesto de 3 s con kill+reap).
-  Campos del issue: número, título (≤120), estado, motivo (`completado`,
-  `no planificado`, `reabierto`), URL sólo `https://github.com/`, autor (≤40),
-  etiquetas (≤10 de ≤50) y cuerpo de texto (≤2000, `\r\n`→`\n`) con sus notas de
-  recorte; un PR resuelto por `gh issue view` o uno inexistente es `sin issue`.
-  Cada fila de issue tiene su botón «detalle» y un modal propio `#issue-view`
-  con estado, autor, etiquetas, enlace y cuerpo como texto plano; cierra con
-  botón, `Esc` o clic afuera, y el poll no lo toca. El detalle de PR, el batch de
-  0.33 y la caché de 60 s no cambian.
+  primero (`gated:true`, sin invocar a `gh`), después `number` (1..=1.000.000) y
+  el proyecto por id; con token válido siempre 200 y el estado en el JSON (401
+  sin token y 405 con otro método los pone el router). Un `gh issue view` por
+  clic, con presupuesto de 3 s (kill+reap) y caché propia de 30 s por proyecto y
+  número, fallos incluidos.
+- **Qué devuelve.** `issue` (null salvo `ok`) con número, título (≤120), estado
+  (`OPEN`/`CLOSED`/`UNKNOWN`), motivo (`completado`, `no planificado`,
+  `reabierto` o null), URL sólo `https://github.com/` (≤512), autor (≤40),
+  etiquetas (≤10 de ≤50 con `labelsTruncated`) y cuerpo de texto plano (≤2000
+  con `bodyTruncated`): `\r\n`/`\r` → `\n`, controles fuera salvo `\n` y `\t`,
+  vacío → null. Sin fechas, comentarios, `detailsUrl`, stderr, token, rutas ni
+  remoto.
+- **PR disfrazado y vocabulario.** `sin issue` cubre el inexistente (desde
+  `Could not resolve to an issue or pull request`) y el PR que `gh issue view`
+  resuelve con exit 0, detectado por segmento de la URL
+  (`/<owner>/<repo>/pull/<n>`): un repo llamado `pull` con `/issues/5` es un
+  issue normal. El resto: `sin gh`, `sin sesión`, `sin repo`, `sin remoto`,
+  `sin permiso`, `rate`, `deadline`, `error`, `gated`; `sin PR` sigue siendo
+  sólo del detalle de PR.
+- **Modal propio.** Cada fila de issue suma un botón `detalle` (`.issue-open`)
+  sin reemplazar el enlace a GitHub. El modal `#issue-view` muestra estado y
+  motivo, `por <autor>`, título, `etiquetas: …`, enlace sólo si la URL es de
+  GitHub, cuerpo literal con `white-space: pre-wrap` (nunca `innerHTML`) o
+  `sin cuerpo`, y las notas de recorte; sin `issue` muestra la palabra del
+  estado. Cierra con botón, `Esc` o clic afuera, el poll no lo toca y una
+  secuencia (`issueSeq`) hace ganar al último clic e invalida lo que estaba en
+  vuelo al cerrar.
+
+### Notas
+
+- `GET /api/github/pull`, el batch de 0.33, la caché de 60 s, `serve`,
+  `PROTOCOL`, layout/ratios y `Cargo.toml` no cambian.
+- Los fallos se cachean 30 s igual que en el detalle de PR; un cuerpo gigante
+  (JSON de `gh` de más de 1 MiB, el tope de stdout) no parsea y da `error`.
+- `issueSeq` y el `scrollWidth` a 390 se validaron a mano (CDP: 390/390, modal
+  356/356, cuerpo 356/356); el harness no evalúa JS. El detalle de PR no tiene
+  esa guarda de secuencia (sugerencia abierta del Reviewer, refinamiento
+  aparte).
+- El `\t` del cuerpo se conserva como texto; el resto de los controles pasa a
+  espacio.
 
 ## [0.36.0] - 2026-12-14
 

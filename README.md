@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.36.0` (2026-12-14), **publicada**: el instalador per-user y el
+Versión `v0.37.0` (2026-12-14), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.36.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.37.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.36.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.37.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.36.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.36.0](https://github.com/Magamex/harpe/releases/tag/v0.36.0).
+`harpe-v0.37.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.37.0](https://github.com/Magamex/harpe/releases/tag/v0.37.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.36.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.37.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.36.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.37.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.35.0 · última 0.36.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.36.0 · última 0.37.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -693,8 +693,8 @@ cuenta los pendientes y se adapta a móvil:
   prueba sin navegador con `node scripts/avisos-queue.mjs` (28 casos).
 - **GitHub** muestra `PR #n · checks · revisión` en la cabecera y en cada
   proyecto, o `sin PR`/`(borrador)`, y en la columna derecha las listas de PRs e
-  issues con enlace y un botón `detalle` por PR; requiere `--allow-github` y una
-  sesión de `gh`. Sin el flag queda la nota `github: off`.
+  issues con enlace y un botón `detalle` por PR y por issue; requiere
+  `--allow-github` y una sesión de `gh`. Sin el flag queda la nota `github: off`.
 
 No expone rutas del proyecto, la URL del remoto, snapshot ni última línea, y no
 corre git en cada poll: el resumen se cachea 5 s. Ver `docs/decisions/0155` y
@@ -743,6 +743,27 @@ a 1.000.000. Necesita el token del panel y `--allow-github`: sin el flag respond
 `gated:true` y no invoca a `gh`. Los estados incluyen `sin PR` para un PR que se
 cerró o renombró entre la lista y el clic. Sólo `github.com`; sin `detailsUrl` ni
 stderr. Ver `docs/decisions/0197`.
+
+### Detalle de un issue
+
+Cada issue del bloque tiene un botón `detalle` además del enlace a GitHub. El
+botón pide `GET /api/github/issue?project=<id>&number=<n>`
+(`harpe-github-issue/v1`) y abre un modal propio con «cargando…»: estado y
+motivo (`completado`, `no planificado`, `reabierto`), `por <autor>`, título,
+`etiquetas: …`, enlace a GitHub sólo si la URL es de `https://github.com/`, y el
+cuerpo como texto plano —HTML o Markdown se ven literales— o `sin cuerpo`, con
+las notas si el cuerpo o las etiquetas están recortados. Si no hay issue, el
+modal muestra la palabra del estado (`sin issue`, `deadline`, `gated`, …).
+
+Se cierra con botón, `Esc` o un clic afuera; el poll de 5 s no lo toca. Igual
+que el detalle de PR: un `gh issue view` por clic, presupuesto de 3 s (se mata y
+se reap) y caché de 30 s por issue, que también guarda los fallos. Necesita el
+token del panel y `--allow-github`; sin el flag responde `gated:true` y no invoca
+a `gh`. Sólo se devuelven etiquetas (hasta 10), autor (40), título (120) y cuerpo
+(2000 caracteres; `\n` y `\t` se conservan y el resto de los controles pasa a
+espacio); un cuerpo enorme que haga que `gh` pase de 1 MiB de salida da `error`.
+Un PR no es un issue: si la URL tiene el segmento `/pull/<n>`, la respuesta es
+`sin issue`. Ver `docs/decisions/0200`.
 
 ## Memoria de proyecto
 

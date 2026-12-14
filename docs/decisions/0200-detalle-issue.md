@@ -1,7 +1,7 @@
 # 0200 — Detalle de un issue bajo demanda en la home
 
 Fecha: 2026-12-14
-Estado: implementado; commiteado en `d2bf994` (servidor) y el commit siguiente (web y docs)
+Estado: implementado; commiteado en `d2bf994` (servidor), `93a365d` (web y docs) y `e35ae00` (vuelta 1)
 
 Base: `770a568` (0.36.0 publicada).
 
@@ -36,8 +36,8 @@ bloquea el detalle de PR ni `/api/state`.
 
 `PullCache` pasó a `DetailCache<T>` con alias `PullCache` e `IssueCache`: 30 s
 por `(project, number)`, fallos incluidos, poda al pasar 32 entradas. Así un
-`sin issue`, un `rate` o un `deadline` no lanzan otro proceso en el mismo
-minuto; pasados los 30 s se repite.
+`sin issue`, un `rate` o un `deadline` no lanzan otro proceso en los 30 s
+siguientes; pasada esa ventana se repite.
 
 ### 3. Vocabulario y PR disfrazado
 
@@ -45,10 +45,16 @@ minuto; pasados los 30 s se repite.
 `sin permiso` (403/insufficient/forbidden), `rate`, `deadline`, `error`,
 `gated`. `sin PR` sigue siendo sólo del endpoint de PR. `sin issue` cubre
 `Could not resolve to an issue or pull request` y el PR disfrazado: `gh issue
-view` resuelve pull requests con exit 0 (`url` con `/pull/`, `state:"MERGED"`),
-y si la URL cruda contiene `/pull/` se responde `sin issue` con `issue:null`
-antes de armar el detalle. Los issues cerrados son `ok` con `state:"CLOSED"`.
-Nunca viajan stderr, token, rutas ni el remoto.
+view` resuelve pull requests con exit 0 (`url` con `/pull/`, `state:"MERGED"`).
+
+El PR disfrazado se detecta por **segmento** de la URL, no por subcadena:
+`https://github.com/<owner>/<repo>/pull/<n>` tiene que tener cuatro segmentos,
+el tercero `pull` y el cuarto numérico. Si es así, se responde `sin issue` con
+`issue:null` antes de armar el detalle. Un issue de un repositorio llamado `pull`
+(`https://github.com/o/pull/issues/5`) es un issue normal; un PR dentro de ese
+repo (`https://github.com/o/pull/pull/12`) sigue siendo `sin issue`. Los issues
+cerrados son `ok` con `state:"CLOSED"`. Nunca viajan stderr, token, rutas ni el
+remoto.
 
 ### 4. Saneado y topes
 
@@ -76,21 +82,42 @@ Sin `issue`, una línea con el estado (`sin issue`, `deadline`, `gated`, …).
 Cierra con botón, `Esc` y clic de fondo; el poll no lo toca y con el modal
 abierto los atajos de la página no disparan.
 
+Una secuencia (`issueSeq`) hace que gane el último clic: `openIssue` la
+incrementa y sólo pinta (también en el `catch`) si sigue siendo la suya;
+`closeIssue` la incrementa para invalidar respuestas en vuelo. El detalle de PR
+no tiene esa guarda; queda como sugerencia abierta del Reviewer, refinamiento
+aparte.
+
 ## Límites
 
 - **Sin `detailsUrl` ni fechas, comentarios o autores múltiples.** Sólo lo que
   el modal muestra; el resto queda en GitHub.
 - **El detalle de un issue no refresca el batch.** Como el de PR: es una
   lectura puntual con su propia caché de 30 s.
+- **Los fallos se cachean 30 s.** Un `sin issue`, un `rate` o un `deadline` se
+  repiten durante esa ventana; no hay `refresh` en este endpoint.
+- **Un cuerpo gigante da `error`.** El stdout de `gh` se lee capado a 1 MiB
+  (`OUTPUT_LIMIT`); si el JSON lo supera, no parsea y el estado queda `error`.
+- **El `\t` se conserva.** En el cuerpo se permiten `\n` y `\t`; el resto de los
+  controles pasa a espacio. Un tabulador se muestra como texto (con
+  `white-space: pre-wrap`), no es un bug ni se normaliza a espacios.
 - **El estado de un issue cerrado como "no planificado"** se muestra con su
   palabra (`no planificado`), no con un ícono.
+- **`issueSeq` y el ancho a 390 se validaron a mano.** El harness no evalúa JS:
+  la carrera de dos clics se revisó con respuestas retenidas por CDP y el
+  `scrollWidth` a 390 lo midió el Tester por CDP (`390/390`, modal `356/356`,
+  cuerpo `356/356`). No hay test automatizado de esas dos cosas.
+- **El detalle de PR no tiene guarda de secuencia.** La sugerencia del Reviewer
+  queda abierta para un refinamiento aparte.
 
 ## Verificación
 
 - `cargo test -p harpe-tui --lib issue`, `--test serve github_issue`,
   `--test home_ui home_opens_the_issue_detail_and_closes_with_escape` y
-  `home_issue_modal_shows_the_state_word`.
+  `home_issue_modal_shows_the_state_word`, más `issue_body_wraps_long_text` en
+  `home`.
 - Suite completa: `lib`, `serve`, `home_ui`, `browser`, `layout_store`,
   `fmt --check`, `clippy -D warnings`, `build --release` y `verify-all`.
 - Manual con `serve --allow-github`: issue con etiquetas y cuerpo largo, uno
-  cerrado, uno inexistente y 390 px.
+  cerrado, uno inexistente, un PR disfrazado, un repo llamado `pull`, la carrera
+  de dos clics con CDP y 390 px (`scrollWidth` 390/390).
