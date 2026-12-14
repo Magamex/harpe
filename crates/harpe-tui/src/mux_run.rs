@@ -891,8 +891,9 @@ fn empty_tree_exit(
     profile_dir: &Path,
     tree: &Workspaces,
     infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+    previously_live: &std::collections::HashSet<String>,
 ) -> Result<()> {
-    flush_last(profile_dir, tree, infos);
+    flush_last(profile_dir, tree, infos, previously_live);
     set_notice(notice, "no queda ningún panel; saliendo");
     bail!("no queda ningún panel; saliendo")
 }
@@ -1145,6 +1146,7 @@ fn autosave_last(
     dir: &Path,
     tree: &Workspaces,
     infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+    previously_live: &std::collections::HashSet<String>,
     saved_at: u64,
 ) -> Result<()> {
     let relative = mux_last::path(dir);
@@ -1152,7 +1154,7 @@ fn autosave_last(
     let _backup = harpe_guard::backup(&check.path)?;
     let (live, _) = mux_last::capture(tree, infos, saved_at);
     let previous = mux_last::load(dir);
-    let (sessions, _) = mux_last::merge(&previous, live.sessions, saved_at);
+    let (sessions, _) = mux_last::merge(&previous, live.sessions, previously_live, saved_at);
     mux_last::write(
         dir,
         &mux_last::LastFile {
@@ -1169,6 +1171,7 @@ fn flush_last(
     profile_dir: &Path,
     tree: &Workspaces,
     infos: &std::collections::HashMap<String, harpe_server::session::SessionInfo>,
+    previously_live: &std::collections::HashSet<String>,
 ) {
     if let Ok(repo) = std::env::current_dir() {
         let _ = autosave_last(
@@ -1176,6 +1179,7 @@ fn flush_last(
             profile_dir,
             tree,
             infos,
+            previously_live,
             mux_last::now_secs(),
         );
     }
@@ -2729,6 +2733,9 @@ pub async fn run_mux(
     let mut last_state_poll = Some(Instant::now());
     // The autosave compares this once per state poll; the first set seeds it.
     let mut last_sidecar = mux_last::Signature::default();
+    // Live ids at the previous observation: one that leaves this set is stamped
+    // with the closure time by the autosave.
+    let mut last_live: HashSet<String> = HashSet::new();
     // crossterm can report a spurious FocusLost. Any real input means the
     // terminal is focused again, so re-announce it before forwarding keys.
     let mut terminal_focused = true;
@@ -2786,7 +2793,7 @@ pub async fn run_mux(
         // Safety net: a branch that pruned the last panel must exit cleanly,
         // never index an empty workspace tree.
         if tree.is_empty() {
-            empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
+            empty_tree_exit(&mut notice, &profile_dir, &tree, &infos, &last_live)?;
         }
         // A picker footer notice belongs to the same history as the toast,
         // even though it is not a toast itself.
@@ -2846,6 +2853,7 @@ pub async fn run_mux(
                 activity.observe(&infos, now);
                 // The silent autosave: only on a changed live set, only the
                 // sidecar, and never fatal. The first set seeds the signature.
+                let live_ids = mux_last::live_ids(&tree, &infos);
                 if last_sidecar.observe(mux_last::signature(&tree, &infos)) {
                     if let Ok(repo) = std::env::current_dir() {
                         let _ = autosave_last(
@@ -2853,10 +2861,12 @@ pub async fn run_mux(
                             &profile_dir,
                             &tree,
                             &infos,
+                            &last_live,
                             mux_last::now_secs(),
                         );
                     }
                 }
+                last_live = live_ids;
                 let dead: Vec<String> = queues
                     .keys()
                     .filter(|id| infos.get(*id).is_none_or(|info| !info.alive))
@@ -4790,7 +4800,13 @@ pub async fn run_mux(
                                 let pruned = tree.prune_empty();
                                 if removed > 0 || pruned > 0 {
                                     if tree.is_empty() {
-                                        empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
+                                        empty_tree_exit(
+                                            &mut notice,
+                                            &profile_dir,
+                                            &tree,
+                                            &infos,
+                                            &last_live,
+                                        )?;
                                     }
                                     reattach_active(
                                         &mut panes,
@@ -4891,7 +4907,13 @@ pub async fn run_mux(
                                 if closed > 0 {
                                     picker = None;
                                     if tree.is_empty() {
-                                        empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
+                                        empty_tree_exit(
+                                            &mut notice,
+                                            &profile_dir,
+                                            &tree,
+                                            &infos,
+                                            &last_live,
+                                        )?;
                                     }
                                     if in_tree > 0 || pruned > 0 {
                                         reattach_active(
@@ -5014,7 +5036,13 @@ pub async fn run_mux(
                                 tree.remove_session(&id);
                                 tree.prune_empty();
                                 if tree.is_empty() {
-                                    empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
+                                    empty_tree_exit(
+                                        &mut notice,
+                                        &profile_dir,
+                                        &tree,
+                                        &infos,
+                                        &last_live,
+                                    )?;
                                 }
                                 reattach_active(
                                     &mut panes,
@@ -5276,7 +5304,13 @@ pub async fn run_mux(
                                     tree.remove_session(focused);
                                     tree.prune_empty();
                                     if tree.is_empty() {
-                                        empty_tree_exit(&mut notice, &profile_dir, &tree, &infos)?;
+                                        empty_tree_exit(
+                                            &mut notice,
+                                            &profile_dir,
+                                            &tree,
+                                            &infos,
+                                            &last_live,
+                                        )?;
                                     }
                                     reattach_active(
                                         &mut panes,
@@ -6948,7 +6982,7 @@ pub async fn run_mux(
                         MuxAction::Detach | MuxAction::Quit => {
                             // Leave with the last state in the sidecar, before
                             // the window of the 1 s poll can lose it.
-                            flush_last(&profile_dir, &tree, &infos);
+                            flush_last(&profile_dir, &tree, &infos, &last_live);
                             return Ok(());
                         }
                         MuxAction::Ignored => {}
@@ -10248,7 +10282,7 @@ mod tests {
             declared: None,
         };
         let infos = HashMap::from([("aaa".to_owned(), info)]);
-        autosave_last(&dir, &profile, &tree, &infos, 100).expect("autosave");
+        autosave_last(&dir, &profile, &tree, &infos, &HashSet::new(), 100).expect("autosave");
         assert!(profile.join("mux-last.json").is_file());
         assert!(!profile.join("mux-layout.json").exists(), "sólo el sidecar");
         assert!(!profile.join("mux-ratios.json").exists(), "sólo el sidecar");
@@ -10272,16 +10306,27 @@ mod tests {
             },
         )
         .expect("sidecar previo");
-        autosave_last(&dir, &profile, &tree, &infos, 200).expect("autosave fusionado");
+        autosave_last(&dir, &profile, &tree, &infos, &HashSet::new(), 200)
+            .expect("autosave fusionado");
         let saved = mux_last::load(&profile);
         let ids: Vec<&str> = saved.iter().map(|entry| entry.id.as_str()).collect();
         assert_eq!(ids, vec!["aaa", "cerrada"], "{saved:?}");
 
         // No live sessions never wipes the file.
-        autosave_last(&dir, &profile, &tree, &HashMap::new(), 300).expect("autosave vacío");
+        autosave_last(
+            &dir,
+            &profile,
+            &tree,
+            &HashMap::new(),
+            &HashSet::from(["aaa".to_owned()]),
+            300,
+        )
+        .expect("autosave vacío");
         let saved = mux_last::load(&profile);
         let ids: Vec<&str> = saved.iter().map(|entry| entry.id.as_str()).collect();
         assert_eq!(ids, vec!["aaa", "cerrada"], "{saved:?}");
+        let closed_now = saved.iter().find(|entry| entry.id == "aaa").expect("aaa");
+        assert_eq!(closed_now.saved_at, 300, "TTL desde el cierre");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

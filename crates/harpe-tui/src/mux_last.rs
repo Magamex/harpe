@@ -45,14 +45,43 @@ pub fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// The set of live human ids the autosave keeps, in the same filter as
+/// [`signature`]: alive, not delegated.
+pub fn live_ids(tree: &Workspaces, infos: &HashMapOfInfos) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let add = |id: &str, ids: &mut HashSet<String>| {
+        let Some(info) = infos.get(id) else {
+            return;
+        };
+        if !info.alive || info.delegated {
+            return;
+        }
+        ids.insert(id.to_owned());
+    };
+    for workspace in &tree.workspaces {
+        for tab in &workspace.tabs {
+            for pane in &tab.state.panes {
+                add(&pane.id, &mut ids);
+            }
+        }
+    }
+    for id in infos.keys() {
+        add(id, &mut ids);
+    }
+    ids
+}
+
 /// The autosave's set, fused with the file it replaces: the live entries come
 /// first (in tree order, as `capture` built them), the previous ones follow
-/// unless a live entry has their id, and one older than [`KEEP_SECS`] is
-/// dropped. A set with no live entries never empties the file. Caps apply
-/// after merging and the dropped ones are counted.
+/// unless a live entry has their id, and one kept by the previous snapshot and
+/// already closed is stamped with `now`, so its TTL runs from the closure. Any
+/// other previous entry is dropped once it is older than [`KEEP_SECS`]. A set
+/// with no live entries never empties the file. Caps apply after merging and
+/// the dropped ones are counted.
 pub fn merge(
     previous: &[LastSession],
     live: Vec<LastSession>,
+    previously_live: &HashSet<String>,
     now: u64,
 ) -> (Vec<LastSession>, usize) {
     let live_ids: HashSet<String> = live.iter().map(|session| session.id.clone()).collect();
@@ -61,10 +90,16 @@ pub fn merge(
         if live_ids.contains(&old.id) {
             continue;
         }
-        if now.saturating_sub(old.saved_at) > KEEP_SECS {
+        // The file does not keep a delegated mark, so a previous entry cannot
+        // be filtered by it: that is the declared limit of this sidecar.
+        let mut kept = old.clone();
+        if previously_live.contains(&old.id) {
+            // It was live in the previous snapshot and is not now: just closed.
+            kept.saved_at = now;
+        } else if now.saturating_sub(old.saved_at) > KEEP_SECS {
             continue;
         }
-        merged.push(old.clone());
+        merged.push(kept);
     }
     let mut kept = Vec::new();
     let mut omitted = 0;
@@ -100,11 +135,20 @@ pub fn signature(tree: &Workspaces, infos: &HashMapOfInfos) -> String {
             .as_deref()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
-        parts.push(format!(
-            "{id}{FIELD}{cwd}{FIELD}{}{FIELD}{}",
-            info.command.join(&ARG.to_string()),
-            info.title.as_deref().unwrap_or(""),
-        ));
+        // Sanitized the same way `capture` stores them: an unbounded or
+        // control-laden title is not a reason for an extra write.
+        let title = info.title.as_deref().map(bounded_title).unwrap_or_default();
+        let command = if info.command.len() > MAX_ARGS
+            || info
+                .command
+                .iter()
+                .any(|argument| argument.len() > MAX_ARG_BYTES)
+        {
+            String::new()
+        } else {
+            info.command.join(&ARG.to_string())
+        };
+        parts.push(format!("{id}{FIELD}{cwd}{FIELD}{command}{FIELD}{title}"));
     };
     for workspace in &tree.workspaces {
         for tab in &workspace.tabs {
@@ -113,7 +157,11 @@ pub fn signature(tree: &Workspaces, infos: &HashMapOfInfos) -> String {
             }
         }
     }
-    for id in infos.keys() {
+    // The loose ids come from a map: a stable order keeps an unchanged set
+    // from looking changed after a rehash.
+    let mut loose: Vec<&String> = infos.keys().collect();
+    loose.sort();
+    for id in loose {
         add(id, &mut parts, &mut seen);
     }
     parts.join(&FIELD.to_string())
@@ -646,15 +694,53 @@ mod tests {
             saved("c", "cerrada", now - 100),
             saved("d", "vieja", now - KEEP_SECS - 1),
         ];
-        let (merged, omitted) = merge(&previous, vec![saved("a", "nuevo", now)], now);
+        let (merged, omitted) = merge(
+            &previous,
+            vec![saved("a", "nuevo", now)],
+            &HashSet::new(),
+            now,
+        );
         let ids: Vec<&str> = merged.iter().map(|entry| entry.id.as_str()).collect();
         assert_eq!(ids, vec!["a", "c"], "{merged:?}");
         assert_eq!(merged[0].title.as_deref(), Some("nuevo"));
         assert_eq!(omitted, 0);
 
-        let (kept, _) = merge(&previous, Vec::new(), now);
+        let (kept, _) = merge(&previous, Vec::new(), &HashSet::new(), now);
         let ids: Vec<&str> = kept.iter().map(|entry| entry.id.as_str()).collect();
         assert_eq!(ids, vec!["a", "c"], "sin vivas no se borra");
+    }
+
+    /// AC-4/vuelta 1: a session that was live in the previous snapshot and
+    /// closes now starts its 7-day TTL at the closure, however old its last
+    /// write was; an entry already closed 8 days ago is dropped.
+    #[test]
+    fn closed_now_starts_the_ttl_at_the_closure() {
+        fn saved(id: &str, saved_at: u64) -> LastSession {
+            LastSession {
+                id: id.to_owned(),
+                title: None,
+                cwd: "/tmp/x".to_owned(),
+                command: vec!["sh".to_owned()],
+                saved_at,
+            }
+        }
+        let now = 1_000_000u64;
+        let eight_days = 8 * 24 * 60 * 60;
+        let previous = vec![
+            saved("viva", now - eight_days),
+            saved("cerrada", now - eight_days),
+        ];
+        let previously_live: HashSet<String> = ["viva".to_owned()].into();
+        let (merged, _) = merge(&previous, Vec::new(), &previously_live, now);
+        let ids: Vec<&str> = merged.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, vec!["viva"], "la cerrada hace 8 días se descarta");
+        assert_eq!(merged[0].saved_at, now, "TTL desde el cierre");
+
+        // Seven days later it is still there; one second more, it is gone.
+        let (week, _) = merge(&merged, Vec::new(), &HashSet::new(), now + KEEP_SECS);
+        assert_eq!(week.len(), 1, "{week:?}");
+        let (after, _) = merge(&merged, Vec::new(), &HashSet::new(), now + KEEP_SECS + 1);
+        assert!(after.is_empty(), "{after:?}");
     }
 
     /// AC-4: the 50/64 KiB caps apply after merging.
@@ -677,7 +763,7 @@ mod tests {
             command: vec!["sh".to_owned()],
             saved_at: now,
         }];
-        let (merged, omitted) = merge(&previous, live, now);
+        let (merged, omitted) = merge(&previous, live, &HashSet::new(), now);
         assert_eq!(merged.len(), MAX_ENTRIES);
         assert_eq!(omitted, 1);
         assert!(file_len(&merged) <= MAX_BYTES);
@@ -704,6 +790,36 @@ mod tests {
         );
         infos.get_mut("a").expect("a").alive = false;
         assert!(state.observe(signature(&tree, &infos)), "viva cambió");
+    }
+
+    /// AC-1/vuelta 1: the loose ids are sorted and the values sanitized, so a
+    /// rehash or a control character does not look like a change.
+    #[test]
+    fn signature_is_stable_across_order() {
+        let tree = tree(&["z"]);
+        let mut first = std::collections::HashMap::new();
+        first.insert(
+            "b".to_owned(),
+            info("b", Some("/tmp/b"), false, true, &["sh"]),
+        );
+        first.insert(
+            "a".to_owned(),
+            info("a", Some("/tmp/a"), false, true, &["sh"]),
+        );
+        let mut second = std::collections::HashMap::new();
+        second.insert(
+            "a".to_owned(),
+            info("a", Some("/tmp/a"), false, true, &["sh"]),
+        );
+        second.insert(
+            "b".to_owned(),
+            info("b", Some("/tmp/b"), false, true, &["sh"]),
+        );
+        let sig = signature(&tree, &first);
+        assert_eq!(sig, signature(&tree, &second));
+        let a = sig.find("a\u{1f}").expect("a");
+        let b = sig.find("b\u{1f}").expect("b");
+        assert!(a < b, "ids sueltos ordenados: {sig:?}");
     }
 
     /// AC-1: delegated and dead sessions stay out of the signature.
