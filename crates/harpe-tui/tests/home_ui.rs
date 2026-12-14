@@ -2187,6 +2187,53 @@ fn home_search_clears_when_the_project_changes() {
     assert_ok(&output);
 }
 
+/// AC-2: editing the box after Enter hides "buscando…" and old results at once
+/// and invalidates the answer in flight; no line is left behind.
+#[test]
+fn home_search_edit_hides_results_and_invalidates_in_flight() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let sandbox = Sandbox::start("search-edit", true, &[]);
+    fs::write(sandbox.root.join("notas.txt"), "marca buscada\n").expect("file");
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#tree",
+        "--wait-selector",
+        "#search-input",
+        "--click",
+        "#tree",
+        "--press",
+        "/",
+        "--press",
+        "m",
+        "--press",
+        "a",
+        "--press",
+        "r",
+        "--press",
+        "c",
+        "--press",
+        "a",
+        "--press",
+        "Enter",
+        "--press",
+        "Backspace",
+        "--wait-ms",
+        "600",
+        "--expect-selector",
+        "#search-results[hidden]",
+        "--expect-hidden",
+        "#search-results .search-line",
+        "--expect-hidden",
+        "#search-results .empty",
+    ]);
+    assert_ok(&output);
+}
+
 /// A search that hits the cap with nothing found still says it was cut.
 #[test]
 fn home_search_says_truncated_when_nothing_matches() {
@@ -2841,6 +2888,231 @@ fn home_issue_modal_shows_the_state_word() {
         "#issue-body a",
         "--expect-hidden",
         "#issue-body p.issue-body",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// One GitHub sandbox with a PR #12 and an issue #40 in the batch, plus both
+/// detail fixtures; `sleep_ms` delays `gh issue view`.
+fn github_modal_sandbox(label: &str, issue_fixture: &str, sleep_ms: &str) -> (Sandbox, PathBuf) {
+    let bucket = git_bucket(label);
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let batch = support::fixture(
+        &format!("{label}-batch.json"),
+        &support::lists(
+            "p0",
+            &[(12, "arregla el poll", false)],
+            1,
+            &[(40, "rompe el poll")],
+            1,
+        ),
+    );
+    let pull = support::fixture(
+        &format!("{label}-pull.json"),
+        &support::pull(
+            12,
+            "arregla el poll",
+            "OPEN",
+            false,
+            "MERGEABLE",
+            "",
+            "main",
+            &[],
+        ),
+    );
+    let issue = support::fixture(&format!("{label}-issue.json"), issue_fixture);
+    let path = support::path_with_stub();
+    let log = support::log_for(label);
+    let sandbox = Sandbox::start_env(
+        label,
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", batch.to_str().expect("batch")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+            ("HARPE_GH_PULL_FIXTURE", pull.to_str().expect("pull")),
+            ("HARPE_GH_ISSUE_FIXTURE", issue.to_str().expect("issue")),
+            ("HARPE_GH_ISSUE_SLEEP_MS", sleep_ms),
+        ],
+    );
+    (sandbox, bucket)
+}
+
+/// AC-3: the 5 s poll never repaints an open issue or PR modal: they stay
+/// visible with their content after more than one poll cycle.
+#[test]
+fn home_poll_does_not_touch_an_open_modal() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let issue = support::issue(
+        40,
+        "rompe el poll",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/40",
+        "o",
+        &[],
+        "cuerpo que sobrevive al poll",
+    );
+    let (sandbox, bucket) = github_modal_sandbox("github-modal-poll", &issue, "0");
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-body p.line",
+        "--wait-ms",
+        "6500",
+        "--expect-selector",
+        "#issue-view:not([hidden])",
+        "--expect-text",
+        "rompe el poll",
+        "--expect-text",
+        "cuerpo que sobrevive al poll",
+    ]);
+    assert_ok(&output);
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li button.pull-open",
+        "--click",
+        "#github-pulls li button.pull-open",
+        "--click-after",
+        "#pull-body p.line",
+        "--wait-ms",
+        "6500",
+        "--expect-selector",
+        "#pull-view:not([hidden])",
+        "--expect-text",
+        "PR #12",
+        "--expect-text",
+        "arregla el poll",
+        "--expect-selector",
+        "#issue-view[hidden]",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-3: with the issue modal open, `/` and `?` do not focus the search box
+/// nor open the help modal; the issue modal stays open.
+#[test]
+fn home_modal_blocks_the_page_shortcuts() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let issue = support::issue(
+        40,
+        "rompe el poll",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/40",
+        "o",
+        &[],
+        "",
+    );
+    let (sandbox, bucket) = github_modal_sandbox("github-modal-shortcuts", &issue, "0");
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-body p.line",
+        "--press",
+        "/",
+        "--press",
+        "?",
+        "--expect-selector",
+        "#issue-view:not([hidden])",
+        "--expect-selector",
+        "#search-input:not(:focus)",
+        "--expect-selector",
+        "#help-view[hidden]",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-3: an issue without a body shows `sin cuerpo` and no body paragraph.
+#[test]
+fn home_issue_modal_says_sin_cuerpo() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let issue = support::issue(
+        40,
+        "sin cuerpo",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/40",
+        "o",
+        &[],
+        "",
+    );
+    let (sandbox, bucket) = github_modal_sandbox("github-issue-nobody", &issue, "0");
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-body p.line",
+        "--expect-text",
+        "sin cuerpo",
+        "--expect-selector",
+        "#issue-body .empty",
+        "--expect-hidden",
+        "#issue-body p.issue-body",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-3: while the issue request is in flight the modal says `cargando…`.
+#[test]
+fn home_issue_modal_shows_cargando_while_waiting() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let issue = support::issue(
+        40,
+        "tarda",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/40",
+        "o",
+        &[],
+        "cuerpo",
+    );
+    let (sandbox, bucket) = github_modal_sandbox("github-issue-cargando", &issue, "1500");
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--expect-selector",
+        "#issue-view:not([hidden])",
+        "--expect-text",
+        "cargando…",
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);

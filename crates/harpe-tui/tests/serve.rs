@@ -3117,6 +3117,7 @@ fn github_pull_times_out_and_is_reaped() {
     let (harness, log) = github_pull_harness("github-pull-slow", &fixture, "0", "3600", "", true);
     let id = github_project_id(&harness);
     let after = format!("{}.after", log.display());
+    let calls_before = support::pull_calls(&log);
     // The batch call already wrote the marker; a killed pull must not rewrite it.
     let before = std::fs::metadata(&after)
         .and_then(|meta| meta.modified())
@@ -3128,6 +3129,10 @@ fn github_pull_times_out_and_is_reaped() {
     );
     let elapsed = started.elapsed();
     assert_eq!(status, 200);
+    assert!(
+        support::pull_calls(&log) > calls_before,
+        "el stub arrancó: el log se escribe antes de dormir"
+    );
     assert!(elapsed >= Duration::from_millis(2800), "{elapsed:?}");
     assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
@@ -3405,6 +3410,7 @@ fn github_issue_times_out_and_is_reaped() {
     let (harness, log) = github_issue_harness("github-issue-slow", &fixture, "0", "3600", "", true);
     let id = github_project_id(&harness);
     let after = format!("{}.after", log.display());
+    let calls_before = support::issue_calls(&log);
     let before = std::fs::metadata(&after)
         .and_then(|meta| meta.modified())
         .ok();
@@ -3415,6 +3421,10 @@ fn github_issue_times_out_and_is_reaped() {
     );
     let elapsed = started.elapsed();
     assert_eq!(status, 200);
+    assert!(
+        support::issue_calls(&log) > calls_before,
+        "el stub arrancó: el log se escribe antes de dormir"
+    );
     assert!(elapsed >= Duration::from_millis(2800), "{elapsed:?}");
     assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");

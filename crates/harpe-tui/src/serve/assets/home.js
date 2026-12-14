@@ -1403,8 +1403,12 @@ function closeReceipt() {
 }
 
 /// The PR detail is on demand: one request per click, cached 30 s on the
-/// server. The poll never touches this modal.
+/// server. The poll never touches this modal. A sequence makes the last click
+/// win over an earlier answer still in flight, like the issue detail.
+let pullSeq = 0;
+
 async function openPull(projectId, number) {
+  const seq = ++pullSeq;
   pullTitle.textContent = `PR #${number}`;
   pullBody.textContent = "cargando…";
   pullView.hidden = false;
@@ -1412,8 +1416,10 @@ async function openPull(projectId, number) {
     const data = await getJSON(
       `/api/github/pull?project=${encodeURIComponent(projectId)}&number=${encodeURIComponent(number)}`,
     );
+    if (seq !== pullSeq) return;
     paintPull(data);
   } catch (error) {
+    if (seq !== pullSeq) return;
     pullBody.textContent = `no se pudo leer: ${error.message}`;
   }
 }
@@ -1456,6 +1462,7 @@ function paintPull(data) {
 }
 
 function closePull() {
+  pullSeq += 1;
   pullView.hidden = true;
   pullBody.textContent = "";
 }
@@ -2074,6 +2081,13 @@ function bind() {
       saveStore();
       paintTasks();
     });
+  });
+  // Editing the box after Enter hides "buscando…" and old results at once and
+  // invalidates any answer still in flight; the next Enter searches again.
+  searchInput.addEventListener("input", () => {
+    searchSeq += 1;
+    searchResults.hidden = true;
+    searchResults.textContent = "";
   });
   searchInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
