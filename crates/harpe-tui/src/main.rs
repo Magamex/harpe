@@ -883,6 +883,10 @@ enum BrowserCommand {
         /// reacted to them); repeatable.
         #[arg(long = "click-after")]
         click_after: Vec<String>,
+        /// Viewport coordinate `x,y` to click with real pointer input after
+        /// `--click-after`; repeatable.
+        #[arg(long = "click-at")]
+        click_at: Vec<String>,
         /// Wait this many milliseconds after the keys, before the expectations.
         #[arg(long = "wait-ms", default_value_t = 0)]
         wait_ms: u64,
@@ -2251,6 +2255,7 @@ async fn cli_main() -> Result<()> {
                 click,
                 press,
                 click_after,
+                click_at,
                 wait_ms,
                 status,
                 viewport,
@@ -2334,6 +2339,16 @@ async fn cli_main() -> Result<()> {
                         }
                     }
                 }
+                let mut clicks_at = Vec::new();
+                for raw in click_at {
+                    match harpe_tui::browser::parse_click_at(&raw) {
+                        Ok(point) => clicks_at.push(point),
+                        Err(reason) => {
+                            eprintln!("{reason}");
+                            std::process::exit(2);
+                        }
+                    }
+                }
                 let options = harpe_tui::browser::CheckOptions {
                     url,
                     waits,
@@ -2342,6 +2357,7 @@ async fn cli_main() -> Result<()> {
                     clicks: click,
                     presses,
                     clicks_after: click_after,
+                    clicks_at,
                     wait_ms,
                     status,
                     viewport,

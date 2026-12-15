@@ -131,6 +131,7 @@ fn handle_connection(mut stream: TcpStream) {
         "/clean" => (200, clean_page()),
         "/slow" => (200, slow_page()),
         "/hang" => (200, hang_page()),
+        "/at" => (200, at_page()),
         "/keys" => (200, keys_page()),
         "/redirect" => (302, String::new()),
         "/final" => (200, clean_page()),
@@ -188,6 +189,15 @@ fn hang_page() -> String {
     "<!doctype html><html><head><title>Hang</title></head><body>\
      <div id=\"start\">start</div>\
      <img src=\"/never\" alt=\"hung\"></body></html>"
+        .to_owned()
+}
+
+fn at_page() -> String {
+    "<!doctype html><html><head><title>At</title></head><body style=\"margin:0\">\
+     <div id=\"result\">no</div>\
+     <script>document.addEventListener('click', function (event) { \
+       document.getElementById('result').textContent = 'click ' + Math.round(event.clientX) + ',' + Math.round(event.clientY); \
+     });</script></body></html>"
         .to_owned()
 }
 
@@ -806,6 +816,55 @@ fn a_missing_browser_is_exit_two_and_list_skips_broken_files() {
     let value: Value = serde_json::from_slice(&output.stdout).expect("list JSON");
     assert_eq!(value.as_array().map(Vec::len), Some(1));
     assert_eq!(value[0]["ok"], true);
+}
+
+/// AC-5: `--click-at x,y` clicks at those viewport coordinates with real
+/// pointer input and leaves a `click-at` evidence row; bad values exit 2.
+#[test]
+fn click_at_clicks_at_coordinates_and_rejects_bad_values() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let server = LocalServer::start();
+    let temp = TempDir::new("click-at");
+    let url = server.url("/at");
+    let output = harpe(&[
+        "browser",
+        "check",
+        "--url",
+        &url,
+        "--dir",
+        temp.dir().to_str().expect("dir"),
+        "--json",
+        "--click-at",
+        "50,60",
+        "--expect-text",
+        "click 50,60",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let value = evidence(&output);
+    assert_eq!(value["ok"], true, "{value}");
+    let rows = value["checks"].as_array().expect("checks");
+    let row = rows
+        .iter()
+        .find(|row| row["kind"] == "click-at")
+        .expect("fila click-at");
+    assert_eq!(row["value"], "50,60", "{value}");
+    assert_eq!(row["ok"], true, "{value}");
+
+    for bad in ["abc", "1;2", "-1,2", "1,2,3", "NaN,3"] {
+        let flag = format!("--click-at={bad}");
+        let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
+            .args(["browser", "check", "--url", "http://127.0.0.1:1/", &flag])
+            .output()
+            .expect("harpe");
+        assert_eq!(output.status.code(), Some(2), "{bad}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("click-at"), "{bad}: {stderr}");
+    }
 }
 
 #[test]

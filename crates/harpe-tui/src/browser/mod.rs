@@ -57,7 +57,7 @@ pub struct ParsedUrl {
     pub host: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CheckOptions {
     pub url: ParsedUrl,
     pub waits: Vec<Wait>,
@@ -72,6 +72,9 @@ pub struct CheckOptions {
     /// Clicks after the keys: a result that only exists once the page reacted
     /// to the typing (a search) cannot be clicked before it.
     pub clicks_after: Vec<String>,
+    /// Real pointer clicks at fixed viewport coordinates `(x, y)`, after the
+    /// selector clicks and before `wait_ms`.
+    pub clicks_at: Vec<(f64, f64)>,
     /// Wait this long after the presses, before the expectations: it is how a
     /// test proves that a 5 s poll does not clear an open viewer.
     pub wait_ms: u64,
@@ -739,6 +742,28 @@ fn storable_url(url: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Parses one `--click-at x,y`: two finite non-negative numbers separated by
+/// a comma, with spaces around them tolerated.
+pub fn parse_click_at(raw: &str) -> Result<(f64, f64), String> {
+    let (x, y) = raw
+        .split_once(',')
+        .ok_or_else(|| "click-at inválido: usá x,y".to_owned())?;
+    if y.contains(',') {
+        return Err("click-at inválido: usá x,y".to_owned());
+    }
+    let parse = |part: &str, name: &str| -> Result<f64, String> {
+        let value: f64 = part
+            .trim()
+            .parse()
+            .map_err(|_| format!("click-at inválido: {name}"))?;
+        if !value.is_finite() || value < 0.0 {
+            return Err(format!("click-at inválido: {name}"));
+        }
+        Ok(value)
+    };
+    Ok((parse(x, "x")?, parse(y, "y")?))
 }
 
 pub fn parse_viewport(text: &str) -> Result<Viewport, String> {
@@ -1595,6 +1620,17 @@ pub async fn check(options: CheckOptions) -> Outcome {
             ));
         }
     }
+    for (x, y) in options.clicks_at.iter().filter(|_| !navigation_failed) {
+        let ok = dispatch_click(&mut cdp, *x, *y).await.is_ok();
+        checks.push(CheckRow {
+            kind: "click-at".to_owned(),
+            value: format!("{x},{y}"),
+            ok,
+        });
+        if !ok {
+            collector.problem(format!("click-at: no se pudo pulsar {x},{y}"));
+        }
+    }
     if options.wait_ms > 0 {
         tokio::time::sleep(Duration::from_millis(options.wait_ms)).await;
     }
@@ -1889,6 +1925,18 @@ mod tests {
         assert_eq!((viewport.w, viewport.h), (1280, 800));
         assert!(parse_viewport("100x800").is_err());
         assert!(parse_viewport("1280-800").is_err());
+    }
+
+    #[test]
+    fn click_at_parses_two_finite_non_negative_numbers() {
+        assert_eq!(parse_click_at("4,4").unwrap(), (4.0, 4.0));
+        assert_eq!(parse_click_at(" 10.5 , 20 ").unwrap(), (10.5, 20.0));
+        assert_eq!(parse_click_at("0,0").unwrap(), (0.0, 0.0));
+        for bad in [
+            "", "4", "a,b", "4,", ",4", "4,4,4", "-1,2", "4,-1", "NaN,2", "4,inf",
+        ] {
+            assert!(parse_click_at(bad).is_err(), "{bad:?} debía fallar");
+        }
     }
 
     #[test]

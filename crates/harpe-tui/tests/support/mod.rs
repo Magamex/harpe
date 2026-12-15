@@ -41,10 +41,10 @@ fn main() {
     // and sleep; the batch keeps the HARPE_GH_* ones.
     let command = args.get(1).map(String::as_str).unwrap_or("");
     let view = args.get(2).map(String::as_str) == Some("view");
-    let prefix = if command == "api"
+    let comments_role = command == "api"
         && args.get(2).map(String::as_str) == Some("graphql")
-        && line.contains("comments(last:")
-    {
+        && line.contains("comments(last:");
+    let prefix = if comments_role {
         "HARPE_GH_COMMENTS"
     } else {
         match (command, view) {
@@ -53,6 +53,38 @@ fn main() {
             _ => "HARPE_GH",
         }
     };
+    // Optional handshake for the parallel view/comments tests: each role
+    // writes its marker and waits for the other one. A sequential run makes the
+    // first process time out with a non-zero code instead of passing by luck.
+    let role = if comments_role {
+        Some("comments")
+    } else if view && (command == "pr" || command == "issue") {
+        Some("view")
+    } else {
+        None
+    };
+    if let Some(role) = role {
+        if let Ok(base) = std::env::var("HARPE_GH_BARRIER") {
+            if !base.is_empty() {
+                let other = if role == "view" { "comments" } else { "view" };
+                let own_path = format!("{base}.{role}");
+                let other_path = format!("{base}.{other}");
+                let _ = std::fs::write(&own_path, b"ready");
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+                let mut seen = false;
+                while std::time::Instant::now() < deadline {
+                    if std::path::Path::new(&other_path).exists() {
+                        seen = true;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                if !seen {
+                    std::process::exit(97);
+                }
+            }
+        }
+    }
     let sleep = var(prefix, "SLEEP_MS")
         .and_then(|text| text.parse::<u64>().ok())
         .unwrap_or(0);

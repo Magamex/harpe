@@ -2548,16 +2548,21 @@ mod tests {
             comments_left <= PULL_BUDGET && comments_left > Duration::ZERO,
             "{comments_left:?}"
         );
+        assert_eq!(view_left, comments_left, "mismo presupuesto restante");
+        let pull_view_thread = view_thread.lock().unwrap().expect("view thread");
+        let pull_comments_thread = comments_thread.lock().unwrap().expect("comments thread");
         assert_ne!(
-            *view_thread.lock().unwrap(),
-            *comments_thread.lock().unwrap(),
+            pull_view_thread, pull_comments_thread,
             "view y comentarios corren en hilos distintos"
         );
 
         *view_budget.lock().unwrap() = None;
         *comments_budget.lock().unwrap() = None;
+        *view_thread.lock().unwrap() = None;
+        *comments_thread.lock().unwrap() = None;
         let issue_view = |_o: &str, _r: &str, _n: u64, budget: Duration| {
             *view_budget.lock().unwrap() = Some(budget);
+            *view_thread.lock().unwrap() = Some(std::thread::current().id());
             GhPullRun {
                 code: Some(0),
                 stdout: serde_json::json!({"number": 7, "title": "hola", "state": "OPEN"})
@@ -2568,6 +2573,7 @@ mod tests {
         };
         let issue_comments = |_q: &str, budget: Duration| {
             *comments_budget.lock().unwrap() = Some(budget);
+            *comments_thread.lock().unwrap() = Some(std::thread::current().id());
             GhRun {
                 code: Some(0),
                 stdout: empty_comments_json("issue"),
@@ -2586,6 +2592,13 @@ mod tests {
         assert!(
             comments_left <= PULL_BUDGET && comments_left > Duration::ZERO,
             "{comments_left:?}"
+        );
+        assert_eq!(view_left, comments_left, "mismo presupuesto restante");
+        let issue_view_thread = view_thread.lock().unwrap().expect("view thread");
+        let issue_comments_thread = comments_thread.lock().unwrap().expect("comments thread");
+        assert_ne!(
+            issue_view_thread, issue_comments_thread,
+            "view y comentarios del issue corren en hilos distintos"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

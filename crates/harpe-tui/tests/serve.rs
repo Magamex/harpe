@@ -2984,6 +2984,10 @@ fn github_comments_harness(
     let repo_arg = repo.to_string_lossy().into_owned();
     let fixture = support::fixture(&format!("{label}-{kind}.json"), view_fixture);
     let comments = support::fixture(&format!("{label}-comments.json"), comments_fixture);
+    let barrier = dir.join("barrier");
+    let barrier_text = barrier.to_string_lossy().into_owned();
+    let _ = std::fs::remove_file(format!("{}.view", barrier.display()));
+    let _ = std::fs::remove_file(format!("{}.comments", barrier.display()));
     let mut extra: Vec<&str> = vec!["--project", &repo_arg];
     if allow {
         extra.insert(0, "--allow-github");
@@ -3014,6 +3018,7 @@ fn github_comments_harness(
             ("HARPE_GH_COMMENTS_EXIT", comments_exit),
             ("HARPE_GH_COMMENTS_SLEEP_MS", comments_sleep),
             ("HARPE_GH_COMMENTS_STDERR", comments_stderr),
+            ("HARPE_GH_BARRIER", barrier_text.as_str()),
         ],
     );
     (harness, log)
@@ -3589,8 +3594,9 @@ fn github_pr_comments_are_fetched_and_cached() {
     assert_eq!(support::comment_calls(&log), 1, "caché de 30 s");
 }
 
-/// AC-4: view and comments run in parallel with the same remaining budget:
-/// two 1500 ms runs return together in under the 3 s sequential time.
+/// AC-4: view and comments run in parallel with the same remaining budget.
+/// The stub handshake (`HARPE_GH_BARRIER`) makes a sequential run fail
+/// deterministically: the first process never sees its peer and exits 97.
 #[test]
 fn github_comments_run_in_parallel_with_the_detail() {
     let _guard = github_guard();
@@ -3610,11 +3616,11 @@ fn github_comments_run_in_parallel_with_the_detail() {
         "issue",
         &detail,
         "0",
-        "1500",
+        "0",
         "",
         &comments,
         "0",
-        "1500",
+        "0",
         "",
         true,
     );
@@ -3626,7 +3632,6 @@ fn github_comments_run_in_parallel_with_the_detail() {
     );
     let elapsed = started.elapsed();
     assert_eq!(status, 200);
-    assert!(elapsed >= Duration::from_millis(1500), "{elapsed:?}");
     assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["state"], "ok", "{value}");
