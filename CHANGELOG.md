@@ -5,6 +5,57 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.39.0] - 2026-12-14
+
+### Corregido
+
+- **El detalle de PR ya no pisa con dos clics (0.38).** `openPull` lleva una
+  secuencia (`pullSeq`) que espeja a `issueSeq`: la respuesta de un clic anterior
+  que llega tarde se descarta (también en el error) y cerrar el modal invalida lo
+  que estaba en vuelo.
+- **La búsqueda de la home se limpia al editar (0.38).** Un listener de `input`
+  incrementa `searchSeq`, oculta los resultados o el «buscando…» en el acto e
+  invalida la respuesta en vuelo, sin tocar el valor del campo ni lanzar una
+  búsqueda nueva (sigue haciendo falta `Enter`). `clearSearch` no cambia.
+- **Tests de los modales y de los detalles (0.38).** `home_ui` suma: editar
+  después de Enter oculta resultados y no deja línea atrás; el poll de 5 s no
+  repinta un modal abierto de PR ni de issue; con el modal abierto `/` y `?` no
+  disparan sus atajos; el issue sin cuerpo muestra `sin cuerpo` y mientras carga
+  dice «cargando…». `github` suma unitarios de `sin repo` y `sin remoto` para los
+  dos detalles sin invocar a `gh`, y los tests de timeout de `serve` afirman que
+  el stub llegó a arrancar.
+
+### Cambiado
+
+- **Navegación de `harpe browser check` con reintento acotado (0.39).** Si
+  `Page.navigate` vence su timeout de 10 s, se reintenta una vez (dos intentos
+  como máximo) sólo si queda al menos 1 s de presupuesto; antes de reintentar se
+  drenan los eventos del intento viejo al colector. Un error real (conexión
+  cerrada) o un `errorText` del navegador no se reintentan.
+- **Fallback de carga por `document.readyState` (0.39).** `Page.loadEventFired`
+  se espera en tramos de 2 s dentro de una ventana de hasta 30 s (o lo que quede
+  del deadline); si un tramo vence y `document.readyState === "complete"`, la
+  página se da por cargada con una nota en `problems`. `interactive`/`loading` o
+  una sonda fallida siguen esperando el evento; si la ventana se agota, el check
+  falla como antes. El reintento y el fallback dejan su nota en `problems`; el
+  fallback marca la carga como completa.
+
+### Notas
+
+- **0.38 no tiene release aparte.** La deuda de la home (0.38, item 49) y la
+  navegación robusta (0.39, item 50) viajan juntas en 0.39.0; el código está en
+  `d69c215` + `40e714d` (0.38) y `21b03b3` (0.39).
+- La evidencia sigue en `harpe-evidence-browser/v1` sin campos nuevos; no hay
+  flags, endpoints ni cambios en `PROTOCOL`, `serve`, layout/ratios o
+  `Cargo.toml`.
+- El fallback `complete` no se pudo reproducir con Edge real: lo cubren los
+  unitarios con `FakeDriver`. El reintento real se verificó con un servidor que
+  retiene el primer documento.
+- Los timeouts de `setup` (hasta 5 s antes de navegar) siguen fuera del deadline
+  del check: comportamiento preexistente, no se tocó.
+- `issueSeq`/`pullSeq` y el `scrollWidth` a 390 siguen validados a mano (el
+  harness no evalúa JS).
+
 ## [0.37.0] - 2026-12-14
 
 ### Añadido

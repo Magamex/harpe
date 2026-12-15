@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.37.0` (2026-12-14), **publicada**: el instalador per-user y el
+Versión `v0.39.0` (2026-12-14), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.37.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.39.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.37.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.39.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.37.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.37.0](https://github.com/Magamex/harpe/releases/tag/v0.37.0).
+`harpe-v0.39.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.39.0](https://github.com/Magamex/harpe/releases/tag/v0.39.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.37.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.39.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.37.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.39.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.36.0 · última 0.37.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.37.0 · última 0.39.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -664,6 +664,11 @@ harpe browser list
   antes de `--click-after` (un resultado que sólo existe tras tipear). Cada
   espera deja su fila (`wait-selector`, `wait-text`, `wait-after-selector`,
   `wait-after-text`) y un fallo se reporta.
+  La navegación es interna: si `Page.navigate` vence su timeout de 10 s se
+  reintenta una vez (con al menos 1 s de presupuesto), y si
+  `Page.loadEventFired` tarda se espera en tramos de 2 s con un fallback a
+  `document.readyState === "complete"`. El reintento y el fallback quedan como
+  notas en `problems`; la evidencia (`harpe-evidence-browser/v1`) no cambia.
   Exit `0` si está ok, `1` si falla, `2` si no se puede verificar.
 - Sólo `http(s)`; `http` fuera de loopback requiere `--allow-http`.
 - Evidencia JSON (+PNG) en `.harpe/evidence/browser/`, sin cookies, cabeceras,
@@ -699,6 +704,16 @@ cuenta los pendientes y se adapta a móvil:
 No expone rutas del proyecto, la URL del remoto, snapshot ni última línea, y no
 corre git en cada poll: el resumen se cachea 5 s. Ver `docs/decisions/0155` y
 `docs/decisions/0156`.
+
+### Buscar en la home
+
+La caja de búsqueda del árbol busca en el proyecto activo (o en el único que
+haya): `Enter` busca con 2+ caracteres y `Esc` limpia. Al editar el texto después
+de buscar, los resultados o el «buscando…» se ocultan en el acto y la respuesta
+en vuelo se descarta; un cambio de proyecto invalida y limpia igual. Una
+respuesta que llega tarde no pinta si el proyecto o el texto ya cambiaron, y dos
+`Enter` seguidos dejan ganar al último. `↓` pasa el foco a la lista de
+resultados. Ver `docs/decisions/0199`.
 
 ### PRs e issues en la home
 
@@ -742,7 +757,9 @@ guarda los fallos. `project` sale de los proyectos del `serve` y `number` va de 
 a 1.000.000. Necesita el token del panel y `--allow-github`: sin el flag responde
 `gated:true` y no invoca a `gh`. Los estados incluyen `sin PR` para un PR que se
 cerró o renombró entre la lista y el clic. Sólo `github.com`; sin `detailsUrl` ni
-stderr. Ver `docs/decisions/0197`.
+stderr. Dos clics seguidos dejan ganar al último: una respuesta que llega tarde no
+pisa el modal abierto ni el que se cerró. Ver `docs/decisions/0197` y
+`docs/decisions/0200`.
 
 ### Detalle de un issue
 

@@ -84,9 +84,9 @@ abierto los atajos de la página no disparan.
 
 Una secuencia (`issueSeq`) hace que gane el último clic: `openIssue` la
 incrementa y sólo pinta (también en el `catch`) si sigue siendo la suya;
-`closeIssue` la incrementa para invalidar respuestas en vuelo. El detalle de PR
-no tiene esa guarda; queda como sugerencia abierta del Reviewer, refinamiento
-aparte.
+`closeIssue` la incrementa para invalidar respuestas en vuelo. Desde 0.38 el
+detalle de PR espeja la guarda con `pullSeq` (`openPull`/`closePull`), así que
+la carrera de dos clics está cerrada en los dos modales.
 
 ## Límites
 
@@ -103,12 +103,11 @@ aparte.
   `white-space: pre-wrap`), no es un bug ni se normaliza a espacios.
 - **El estado de un issue cerrado como "no planificado"** se muestra con su
   palabra (`no planificado`), no con un ícono.
-- **`issueSeq` y el ancho a 390 se validaron a mano.** El harness no evalúa JS:
-  la carrera de dos clics se revisó con respuestas retenidas por CDP y el
-  `scrollWidth` a 390 lo midió el Tester por CDP (`390/390`, modal `356/356`,
-  cuerpo `356/356`). No hay test automatizado de esas dos cosas.
-- **El detalle de PR no tiene guarda de secuencia.** La sugerencia del Reviewer
-  queda abierta para un refinamiento aparte.
+- **`issueSeq`/`pullSeq` y el ancho a 390 se validaron a mano.** El harness no
+  evalúa JS: la carrera de dos clics se revisó con respuestas retenidas por CDP
+  (issue y PR) y el `scrollWidth` a 390 lo midió el Tester por CDP (`390/390`,
+  modal `356/356`, cuerpo `356/356`). No hay test automatizado de esas dos
+  cosas.
 
 ## Verificación
 

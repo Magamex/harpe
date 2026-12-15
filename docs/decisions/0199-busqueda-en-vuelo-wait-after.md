@@ -1,7 +1,7 @@
 # 0199 — Búsqueda en vuelo y esperas después de las teclas
 
 Fecha: 2026-12-14
-Estado: implementado; commiteado en `581aa4b` + `ca8359c` + `0672252`
+Estado: implementado; commiteado en `581aa4b` + `ca8359c` + `0672252`; ampliado en 0.38 (`d69c215`)
 
 Base: `c1bb8da` (0.35.0 publicada).
 
@@ -31,18 +31,20 @@ harness que lo prueba.
 la petición es la última, el proyecto sigue siendo el activo y el campo conserva
 el texto que se buscó. Cualquier otra cosa se descarta sin tocar el panel.
 
-`clearSearch` incrementa `searchSeq`; lo llaman `Esc` (en el campo y en la lista
+`clearSearch` incrementa `searchSeq` y lo llaman `Esc` (en el campo y en la lista
 de resultados) y el cambio de proyecto cuando el proyecto activo cambia de
-verdad. Dos Enter seguidos dejan ganar al último por la secuencia; el tipeo normal
-sin Enter no invalida nada, porque el pedido sigue siendo el que el usuario hizo.
+verdad. Dos Enter seguidos dejan ganar al último por la secuencia.
 
-La comparación del texto se hace **al pintar** y no con un listener en `input`:
-un listener por tecla acoplaría la invalidación al teclado, no cubriría cambios
-programáticos del valor y seguiría necesitando la comprobación final. Comparar
-contra el valor vivo cubre las dos cosas y no agrega trabajo por tecla.
+La 0.38 suma un listener de `input` en la caja: al editar el texto después de
+Enter incrementa `searchSeq`, oculta los resultados o el «buscando…» y limpia el
+panel, sin tocar `searchInput.value` y sin lanzar una búsqueda nueva (sigue
+haciendo falta Enter). Así lo que estaba en vuelo se invalida en el acto y no
+queda el indicador de una búsqueda abandonada.
 
-La secuencia también resuelve el orden entre dos búsquedas: la respuesta de la
-primera no puede pisar a la segunda aunque llegue más tarde.
+La comparación del texto al pintar se mantiene como segunda guarda: el listener
+de `input` cubre el teclado, y `shouldPaintSearch` cubre además los cambios
+programáticos del valor y la carrera entre dos búsquedas (dos Enter, una respuesta
+que llega después de la otra). `clearSearch` sigue igual.
 
 ### 2. Por qué no hay unitario de JS
 
@@ -102,7 +104,9 @@ Windows sin fallas; la confirmación final en Ubuntu la da el CI.
   aparece ninguna fila `wait-after-*`.
 - `home_ui`: el caso del flake espera los resultados tras el Enter, cambia de
   proyecto con clic y verifica que la lista se limpia; los `--expect-*` no
-  cambiaron.
+  cambiaron. La 0.38 suma
+  `home_search_edit_hides_results_and_invalidates_in_flight`: editar después de
+  Enter oculta resultados y «buscando…» y no deja líneas atrás.
 - Loop de 20 corridas del caso del flake en Windows sin fallas; la confirmación
   en Ubuntu queda en el CI.
 - Validación manual con CDP de la respuesta tardía: proyecto cambiado o `Esc`
@@ -120,14 +124,15 @@ Windows sin fallas; la confirmación final en Ubuntu la da el CI.
 ## Límites
 
 - **La respuesta tardía no tiene test automatizado.** Se validó a mano con CDP;
-  `home_ui` no puede retener `/api/search`.
-- **«buscando…» tras editar.** Si se edita el texto después de Enter sin volver a
-  Enter, el panel queda con el indicador de la búsqueda abandonada hasta el
-  próximo Enter o `Esc`; no aparecen resultados viejos. Observación Baja,
-  aceptada como refinamiento aparte.
+  `home_ui` no puede retener `/api/search`. La edición posterior a Enter sí tiene
+  test desde 0.38.
+- **«buscando…» tras editar: resuelto en 0.38.** El listener de `input` oculta el
+  indicador y los resultados en el acto; ya no queda el cartel de una búsqueda
+  abandonada hasta el próximo Enter.
 - **`/slow` como primer chequeo.** Usarlo como primera navegación del proceso
-  puede perder `Page.loadEventFired` (artefacto preexistente del harness); por eso
-  el caso sin flag de los tests nuevos usa `/clean`.
+  podía perder `Page.loadEventFired` (artefacto del harness). 0.39 agrega un
+  reintento acotado de `Page.navigate` y un fallback por `document.readyState`;
+  ver `docs/decisions/0201`.
 - **Sin cancelación real.** La request vieja se descarta al volver, no se aborta;
   el costo es una respuesta que se ignora.
 - **La guarda es de la página.** Un cliente que llame `/api/search` por su cuenta
