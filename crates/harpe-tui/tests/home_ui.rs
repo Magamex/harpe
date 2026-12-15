@@ -926,7 +926,9 @@ fn home_freeze_button_is_disabled_without_the_flag() {
     assert_ok(&output);
 }
 
-/// A stale candidate is a 409: nothing is written and the row still freezes.
+/// A stale freeze candidate is a 409: nothing is written and the row still
+/// freezes. The repository keeps its one change (README.md), so the candidate
+/// stays the same after the 5 s review cache and the row cannot turn stale.
 #[test]
 fn home_bandeja_keeps_the_row_when_the_freeze_candidate_changed() {
     let _guard = SERIAL
@@ -940,16 +942,30 @@ fn home_bandeja_keeps_the_row_when_the_freeze_candidate_changed() {
     sandbox.open_session();
     let candidate = sandbox.candidate();
     sandbox.write_receipt(&candidate);
-    fs::write(sandbox.root.join("OTRO.md"), "más\n").expect("change");
-
+    let stale = "e".repeat(64);
     let (status, value) = sandbox.post_freeze(&serde_json::json!({
         "session": sandbox.session_id(),
-        "candidate": candidate,
+        "candidate": stale,
     }));
     assert_eq!(status, 409, "{value}");
     assert_eq!(
         value["detail"],
         "el candidato cambió: recargá y congelá de nuevo"
+    );
+
+    // The fixture itself must already have an `acuse` row: a broken setup fails
+    // here in milliseconds instead of timing out the two 60 s browser checks.
+    let state = sandbox.http("/api/state");
+    let has_acuse = state["inbox"].as_array().is_some_and(|inbox| {
+        inbox.iter().any(|item| {
+            item["reasons"]
+                .as_array()
+                .is_some_and(|reasons| reasons.iter().any(|reason| reason == "acuse"))
+        })
+    });
+    assert!(
+        has_acuse,
+        "el fixture debe dejar una fila con acuse: {state}"
     );
 
     let output = sandbox.check(&[
@@ -2679,6 +2695,22 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
     ]);
     assert_ok(&output);
 
+    // A real click on the backdrop (4,4 at 1280x800, outside the centered box)
+    // closes the PR modal too.
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li button.pull-open",
+        "--click",
+        "#github-pulls li button.pull-open",
+        "--wait-after-selector",
+        "#pull-body p.line",
+        "--click-at",
+        "4,4",
+        "--expect-hidden",
+        "#pull-view",
+    ]);
+    assert_ok(&output);
+
     // 390: the row keeps its button; the modal is the shared, already
     // responsive `.modal-box`.
     let output = sandbox.check(&[
@@ -2815,14 +2847,33 @@ fn home_opens_the_issue_detail_and_closes_with_escape() {
     ]);
     assert_ok(&output);
 
-    // The close button closes it too.
+    // The close button closes it too; wait for the body to be painted so the
+    // modal stops growing and `#issue-close` stays where click-after finds it.
     let output = sandbox.check(&[
         "--wait-selector",
         "#github-issues li button.issue-open",
         "--click",
         "#github-issues li button.issue-open",
+        "--wait-after-selector",
+        "#issue-body p.issue-body",
         "--click-after",
         "#issue-close",
+        "--expect-hidden",
+        "#issue-view",
+    ]);
+    assert_ok(&output);
+
+    // A real click on the backdrop closes it: at 1280x800 the box starts near
+    // x=190, so (4,4) lands on `#issue-view` itself, outside `.modal-box`.
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--wait-after-selector",
+        "#issue-body p.issue-body",
+        "--click-at",
+        "4,4",
         "--expect-hidden",
         "#issue-view",
     ]);
@@ -3202,7 +3253,7 @@ fn home_issue_detail_shows_comments_with_caps() {
         "#github-issues li button.issue-open",
         "--click",
         "#github-issues li button.issue-open",
-        "--click-after",
+        "--wait-after-selector",
         "#issue-body .comment",
         "--expect-selector",
         "#issue-view:not([hidden])",
@@ -3412,7 +3463,7 @@ fn home_pull_detail_comments_empty_error_and_with_items() {
         "#github-pulls li button.pull-open",
         "--click",
         "#github-pulls li button.pull-open",
-        "--click-after",
+        "--wait-after-selector",
         "#pull-body .comment",
         "--expect-text",
         "comentarios (2 de 3)",
