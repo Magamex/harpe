@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.39.0` (2026-12-14), **publicada**: el instalador per-user y el
+Versión `v0.40.0` (2026-12-15), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.39.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.40.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.39.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.40.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.39.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.39.0](https://github.com/Magamex/harpe/releases/tag/v0.39.0).
+`harpe-v0.40.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.40.0](https://github.com/Magamex/harpe/releases/tag/v0.40.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.39.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.40.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.39.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.40.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.37.0 · última 0.39.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.39.0 · última 0.40.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -563,12 +563,13 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
   el PR abierto más reciente con sus checks y revisión, y las listas cortas de
   PRs e issues, en una sola llamada `gh api graphql` batcheada. También habilita
   `GET /api/github/pull` (`harpe-github-pull/v1`) y `GET /api/github/issue`
-  (`harpe-github-issue/v1`), los detalles bajo demanda de un PR y de un issue
-  (un `gh pr view` / `gh issue view` por clic, modal propio en la home). Apagado
-  por defecto: sin el flag la home muestra `github: off` y no invoca a `gh`. Usa
-  `gh` y su sesión; sólo `github.com`, sólo lectura, caché de 60 s
-  (`?refresh=1`, 30 s para cada detalle) y presupuesto de 4,2 s (4,0 s para `gh`,
-  3 s para el detalle).
+  (`harpe-github-issue/v1`), los detalles bajo demanda de un PR y de un issue:
+  por clic, un `gh pr view` / `gh issue view` y una consulta GraphQL acotada de
+  los últimos 5 comentarios, en paralelo y bajo el mismo presupuesto de 3 s y la
+  misma caché de 30 s, con modal propio en la home. Apagado por defecto: sin el
+  flag la home muestra `github: off` y no invoca a `gh`. Usa `gh` y su sesión;
+  sólo `github.com`, sólo lectura, caché de 60 s (`?refresh=1`, 30 s para cada
+  detalle) y presupuesto de 4,2 s (4,0 s para `gh`, 3 s para el detalle).
 - `/home` es el cockpit: árbol de proyectos con visor, sesiones, bots y hasta
   tres pestañas de terminal con una sola conexión viva (la oculta no reconecta;
   el contenido vuelve por snapshot). Crear no acepta texto libre: el cuerpo es
@@ -749,7 +750,8 @@ pide `GET /api/github/pull?project=<id>&number=<n>` (`harpe-github-pull/v1`) y
 abre un modal con «cargando…», el estado, la revisión, el borrador, el
 `mergeable`, la rama, los checks (hasta 20, con nombre y estado) y una nota si
 están recortados. Se cierra con `cerrar`, `Esc` o un clic afuera; el poll de 5 s
-no lo pisa y a 390 px el texto largo envuelve y la caja scrollea.
+no lo pisa y a 390 px el texto largo envuelve y la caja scrollea. Al final suma
+los comentarios de conversación (ver «Comentarios en los modales»).
 
 El detalle es bajo demanda: un `gh pr view` por clic (~700 ms medido), con
 presupuesto propio de 3 s (se mata y se reap) y caché de 30 s por PR, que también
@@ -770,7 +772,8 @@ motivo (`completado`, `no planificado`, `reabierto`), `por <autor>`, título,
 `etiquetas: …`, enlace a GitHub sólo si la URL es de `https://github.com/`, y el
 cuerpo como texto plano —HTML o Markdown se ven literales— o `sin cuerpo`, con
 las notas si el cuerpo o las etiquetas están recortados. Si no hay issue, el
-modal muestra la palabra del estado (`sin issue`, `deadline`, `gated`, …).
+modal muestra la palabra del estado (`sin issue`, `deadline`, `gated`, …). Al
+final suma los comentarios (ver «Comentarios en los modales»).
 
 Se cierra con botón, `Esc` o un clic afuera; el poll de 5 s no lo toca. Igual
 que el detalle de PR: un `gh issue view` por clic, presupuesto de 3 s (se mata y
@@ -781,6 +784,32 @@ a `gh`. Sólo se devuelven etiquetas (hasta 10), autor (40), título (120) y cue
 espacio); un cuerpo enorme que haga que `gh` pase de 1 MiB de salida da `error`.
 Un PR no es un issue: si la URL tiene el segmento `/pull/<n>`, la respuesta es
 `sin issue`. Ver `docs/decisions/0200`.
+
+### Comentarios en los modales
+
+Los modales de issue y de PR muestran al final los últimos cinco comentarios de
+conversación, en texto plano, bajo `comentarios (<n> de <total>)`: autor
+enlazado a GitHub si la URL es de `github.com` (o `ghost` si falta), marcas
+`· minimizado` y `· recortado`, y el cuerpo literal o `sin texto`. Vacío:
+`sin comentarios` (issue) o `sin comentarios de conversación` (PR); si hay más
+de cinco, `comentarios recortados; abrir en GitHub para ver más`. En un PR son
+sólo comentarios de conversación: no entran reviews ni comentarios inline.
+
+La respuesta del detalle suma el campo aditivo `comments` (`null` si el reporte
+no es `ok`; si no, `{state, total, truncated, items}` con hasta cinco ítems
+`{author, body, bodyTruncated, minimized, url}`): cuerpo ≤1000 caracteres
+(`\n` y `\t` se conservan; el resto de los controles pasa a espacio), autor
+≤40, URL sólo `https://github.com/` ≤512, sin fecha y sin HTML interpretado.
+`harpe-github-pull/v1` y `harpe-github-issue/v1` no cambian.
+
+La consulta es una GraphQL acotada `comments(last: 5)` con `totalCount` que corre
+en paralelo al `gh pr/issue view` bajo el mismo presupuesto de 3 s y la misma
+caché de 30 s (fallos incluidos): un clic paga las dos llamadas y el segundo no
+lanza ninguna. Si sólo fallan los comentarios, el issue o el PR se muestran
+iguales y el bloque dice `comentarios: <palabra>` (`sin gh`, `sin sesión`,
+`sin permiso`, `rate`, `deadline`, `error`); gate, número inválido, proyecto
+desconocido, `sin repo` y `sin remoto` no lanzan la consulta. Ver
+`docs/decisions/0202`.
 
 ## Memoria de proyecto
 

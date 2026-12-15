@@ -5,6 +5,64 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.40.0] - 2026-12-15
+
+### Añadido
+
+- **Comentarios en los modales de issue y PR.** `#issue-view` y `#pull-view`
+  muestran los últimos 5 comentarios de conversación, en texto plano, con autor,
+  cuerpo corto y marcas de `minimizado`/`recortado`, leídos bajo demanda al abrir
+  el detalle.
+- **Campo aditivo `comments`.** `GET /api/github/issue` y `GET /api/github/pull`
+  suman `comments`; los schemas `harpe-github-issue/v1` y
+  `harpe-github-pull/v1` no cambian y `issue`/`pull`/`checks` quedan intactos.
+  `comments` es `null` en todo reporte con `state != "ok"`; en `ok` es
+  `{state, total, truncated, items}` con `items` de hasta 5 en orden cronológico
+  (`{author|null, body|null, bodyTruncated, minimized, url|null}`), `total` del
+  `totalCount` de GraphQL y `truncated = total > items.len()`.
+- **Una consulta GraphQL acotada, en paralelo.** `comments(last: 5)` con
+  `totalCount` y nodos `author{login} body url isMinimized` vía
+  `gh api graphql -f query=…`, en paralelo (`std::thread::scope`) con el
+  `gh issue/pr view` existente; cada una recibe el restante del presupuesto de
+  3 s y las dos comparten la caché de 30 s por `(project, number)` (una entrada
+  cubre ambas llamadas; fallos incluidos). Se descartaron `gh view --json
+  comments` (trae el hilo completo: 231 comentarios = 3,66 s, daba `deadline`) y
+  REST (devuelve los más viejos y obliga a paginar).
+- **Bloque de comentarios en la UI.** Al final del modal: encabezado
+  `comentarios (<n> de <total>)`; cada comentario con el autor enlazado a GitHub
+  sólo si la URL es de `github.com` (o `ghost` si falta), marcas `· minimizado`
+  y `· recortado`, y el cuerpo literal o `sin texto`. Vacío:
+  `sin comentarios` (issue) o `sin comentarios de conversación` (PR). Si
+  `truncated`, `comentarios recortados; abrir en GitHub para ver más`. Un fallo
+  de comentarios con el detalle `ok` muestra `comentarios: <palabra>` sin perder
+  el issue o el PR; si el detalle falla, `comments` es `null` y no se dibuja.
+
+### Notas
+
+- Topes y saneado: 5 comentarios; cuerpo ≤1000 caracteres por comentario
+  (`\r\n`/`\r` → `\n`, controles fuera salvo `\n` y `\t`, vacío → `null`, nunca
+  truncado si quedó vacío); autor ≤40 sin controles (ausente, null o vacío →
+  `null`, la UI muestra `ghost`); `isMinimized` ausente → `false`; `url` sólo
+  `https://github.com/` ≤512; sin fecha. El cuerpo del issue sigue en 2000 y
+  comparte `clean_body`; HTML y Markdown viajan literales (la UI usa
+  `textContent`/`el()`, nunca `innerHTML`). Sólo comentarios de conversación: en
+  PR es `pullRequest.comments`, sin reviews ni comentarios inline.
+- Si el detalle falla (`sin issue`, `sin PR`, `deadline`, `sin permiso`, …) el
+  reporte es el de antes con `comments:null`. Gate, `number` inválido, proyecto
+  desconocido, `sin repo` y `sin remoto` no invocan la consulta de comentarios.
+  `sin gh` en comentarios sólo se cubre por unitario: si falta `gh`, el detalle
+  también falla y `comments` es `null`.
+- Los fallos de comentarios se cachean 30 s, como todo fallo. El `\t` se conserva
+  en el cuerpo.
+- `scrollWidth` a 390 no está automatizado (el harness no evalúa JS): el Tester
+  lo midió por CDP (documento 390/390, modal 356/356, comentario 356/356; cajas
+  con scroll al máximo, 1234 y 1510 px de contenido).
+- Sin cambios en `PROTOCOL`, en las rutas de `serve` (sólo pasa `&github::run_gh`
+  a los dos handlers), en flags, en el batch de 0.33 ni en `Cargo.toml`.
+- Suites: `lib` 449/449; `serve` 79/79; `home_ui` 60/60; `browser` 12/12;
+  `layout_store` 7/7; `verify-all` 160/160; `fmt`, clippy `-D warnings` y
+  `build --release` en 0.
+
 ## [0.39.0] - 2026-12-14
 
 ### Corregido
