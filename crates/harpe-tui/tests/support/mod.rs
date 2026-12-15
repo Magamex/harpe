@@ -31,7 +31,10 @@ fn main() {
                 .append(true)
                 .open(log)
                 .expect("log");
-            writeln!(file, "{}", line).expect("write");
+            // One write for the whole line: two parallel stub processes (view and
+            // comments) share the log, and separate writes could interleave.
+            let record = format!("{line}\n");
+            file.write_all(record.as_bytes()).expect("write");
         }
     }
     // `gh pr view` and `gh issue view` each have their own fixture, exit, stderr
