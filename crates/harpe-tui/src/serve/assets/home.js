@@ -1459,6 +1459,7 @@ function paintPull(data) {
   if (checks.truncated) {
     pullBody.appendChild(el("p", "checks recortados; el PR tiene más", "empty"));
   }
+  paintComments(pullBody, data.comments, "PR");
 }
 
 function closePull() {
@@ -1527,6 +1528,62 @@ function paintIssue(data) {
   if (issue.labelsTruncated) {
     issueBody.appendChild(
       el("p", "etiquetas recortadas; el issue tiene más", "empty"),
+    );
+  }
+  paintComments(issueBody, data.comments, "issue");
+}
+
+/// The comment block of an issue or PR modal, built as text only: HTML in a
+/// body is shown literally, and a link only for a github.com URL.
+function paintComments(container, comments, kind) {
+  if (!comments) return;
+  if (comments.state !== "ok") {
+    container.appendChild(el("p", `comentarios: ${comments.state}`, "empty"));
+    return;
+  }
+  const items = comments.items || [];
+  if (!items.length) {
+    container.appendChild(
+      el(
+        "p",
+        kind === "PR" ? "sin comentarios de conversación" : "sin comentarios",
+        "empty",
+      ),
+    );
+  } else {
+    container.appendChild(
+      el("p", `comentarios (${items.length} de ${comments.total})`, "receipt-head"),
+    );
+    items.forEach((comment) => {
+      const block = el("div", null, "receipt-check comment");
+      const head = el("p", null, "receipt-head");
+      const author = comment.author || "ghost";
+      if (
+        comment.url &&
+        String(comment.url).startsWith("https://github.com/")
+      ) {
+        const link = el("a", author);
+        link.href = comment.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        head.appendChild(link);
+      } else {
+        head.appendChild(document.createTextNode(author));
+      }
+      if (comment.minimized) head.appendChild(document.createTextNode(" · minimizado"));
+      if (comment.bodyTruncated) head.appendChild(document.createTextNode(" · recortado"));
+      block.appendChild(head);
+      if (comment.body) {
+        block.appendChild(el("p", comment.body, "issue-body"));
+      } else {
+        block.appendChild(el("p", "sin texto", "empty"));
+      }
+      container.appendChild(block);
+    });
+  }
+  if (comments.truncated) {
+    container.appendChild(
+      el("p", "comentarios recortados; abrir en GitHub para ver más", "empty"),
     );
   }
 }

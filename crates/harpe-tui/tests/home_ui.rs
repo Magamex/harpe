@@ -2611,6 +2611,7 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
             ],
         ),
     );
+    let comments = support::fixture("home-pull-comments.json", &support::comments("pr", 0, &[]));
     let path = support::path_with_stub();
     let log = support::log_for("home-pull-ui");
     let sandbox = Sandbox::start_env(
@@ -2622,6 +2623,10 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
             ("HARPE_GH_FIXTURE", batch.to_str().expect("batch")),
             ("HARPE_GH_LOG", log.to_str().expect("log")),
             ("HARPE_GH_PULL_FIXTURE", pull.to_str().expect("pull")),
+            (
+                "HARPE_GH_COMMENTS_FIXTURE",
+                comments.to_str().expect("comments"),
+            ),
         ],
     );
     let output = sandbox.check(&[
@@ -2737,6 +2742,10 @@ fn home_opens_the_issue_detail_and_closes_with_escape() {
             &body,
         ),
     );
+    let comments = support::fixture(
+        "home-issue-comments.json",
+        &support::comments("issue", 0, &[]),
+    );
     let path = support::path_with_stub();
     let log = support::log_for("home-issue-ui");
     let sandbox = Sandbox::start_env(
@@ -2748,6 +2757,10 @@ fn home_opens_the_issue_detail_and_closes_with_escape() {
             ("HARPE_GH_FIXTURE", batch.to_str().expect("batch")),
             ("HARPE_GH_LOG", log.to_str().expect("log")),
             ("HARPE_GH_ISSUE_FIXTURE", issue.to_str().expect("issue")),
+            (
+                "HARPE_GH_COMMENTS_FIXTURE",
+                comments.to_str().expect("comments"),
+            ),
         ],
     );
     let output = sandbox.check(&[
@@ -2894,8 +2907,22 @@ fn home_issue_modal_shows_the_state_word() {
 }
 
 /// One GitHub sandbox with a PR #12 and an issue #40 in the batch, plus both
-/// detail fixtures; `sleep_ms` delays `gh issue view`.
+/// detail fixtures and an empty comments thread; `sleep_ms` delays `gh issue
+/// view`.
 fn github_modal_sandbox(label: &str, issue_fixture: &str, sleep_ms: &str) -> (Sandbox, PathBuf) {
+    let empty = support::comments("issue", 0, &[]);
+    github_modal_sandbox_with_comments(label, issue_fixture, sleep_ms, &empty, "0", "0")
+}
+
+/// The same sandbox with its own comments fixture, exit code and sleep.
+fn github_modal_sandbox_with_comments(
+    label: &str,
+    issue_fixture: &str,
+    sleep_ms: &str,
+    comments_fixture: &str,
+    comments_exit: &str,
+    comments_sleep: &str,
+) -> (Sandbox, PathBuf) {
     let bucket = git_bucket(label);
     let repo = bucket.join("repo");
     git_init(&repo);
@@ -2925,6 +2952,7 @@ fn github_modal_sandbox(label: &str, issue_fixture: &str, sleep_ms: &str) -> (Sa
         ),
     );
     let issue = support::fixture(&format!("{label}-issue.json"), issue_fixture);
+    let comments = support::fixture(&format!("{label}-comments.json"), comments_fixture);
     let path = support::path_with_stub();
     let log = support::log_for(label);
     let sandbox = Sandbox::start_env(
@@ -2938,6 +2966,12 @@ fn github_modal_sandbox(label: &str, issue_fixture: &str, sleep_ms: &str) -> (Sa
             ("HARPE_GH_PULL_FIXTURE", pull.to_str().expect("pull")),
             ("HARPE_GH_ISSUE_FIXTURE", issue.to_str().expect("issue")),
             ("HARPE_GH_ISSUE_SLEEP_MS", sleep_ms),
+            (
+                "HARPE_GH_COMMENTS_FIXTURE",
+                comments.to_str().expect("comments"),
+            ),
+            ("HARPE_GH_COMMENTS_EXIT", comments_exit),
+            ("HARPE_GH_COMMENTS_SLEEP_MS", comments_sleep),
         ],
     );
     (sandbox, bucket)
@@ -3113,6 +3147,287 @@ fn home_issue_modal_shows_cargando_while_waiting() {
         "#issue-view:not([hidden])",
         "--expect-text",
         "cargando…",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-7/AC-9: the issue modal paints its comments as literal text with author
+/// links, ghost author, marks and truncation notes, both at 1280 and 390 px.
+#[test]
+fn home_issue_detail_shows_comments_with_caps() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let long_body = format!(
+        "<script>alert(9)</script>\n<img src=x onerror=alert(9)>\n{}",
+        "z".repeat(1200)
+    );
+    let issue = support::issue(
+        40,
+        "rompe el poll",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/40",
+        "o",
+        &[],
+        "cuerpo",
+    );
+    let comments = support::comments(
+        "issue",
+        12,
+        &[
+            (
+                Some("ana"),
+                &long_body,
+                false,
+                Some("https://github.com/o/r/issues/40#issuecomment-1"),
+            ),
+            (None, "", true, None),
+        ],
+    );
+    let (sandbox, bucket) = github_modal_sandbox_with_comments(
+        "github-comments-issue-ui",
+        &issue,
+        "0",
+        &comments,
+        "0",
+        "0",
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-body .comment",
+        "--expect-selector",
+        "#issue-view:not([hidden])",
+        "--expect-text",
+        "comentarios (2 de 12)",
+        "--expect-selector",
+        "#issue-body .comment a[target=_blank][rel='noopener noreferrer'][href='https://github.com/o/r/issues/40#issuecomment-1']",
+        "--expect-text",
+        "<script>alert(9)</script>",
+        "--expect-text",
+        "<img src=x onerror=alert(9)>",
+        "--expect-text",
+        "zzzzzzzzzz",
+        "--expect-text",
+        "ghost",
+        "--expect-text",
+        "sin texto",
+        "--expect-text",
+        " · minimizado",
+        "--expect-text",
+        " · recortado",
+        "--expect-text",
+        "comentarios recortados; abrir en GitHub para ver más",
+    ]);
+    assert_ok(&output);
+
+    // 390: modal and comment body stay rendered; the 1000-char body without
+    // spaces wraps via `.issue-body` (CSS unit test in serve/home.rs).
+    let output = sandbox.check(&[
+        "--viewport",
+        "390x844",
+        "--click",
+        "#tree",
+        "--press",
+        "3",
+        "--click-after",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-body .comment",
+        "--expect-selector",
+        "#issue-view:not([hidden])",
+        "--expect-visible",
+        "#issue-body .comment p.issue-body",
+        "--expect-text",
+        "comentarios (2 de 12)",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-7: an empty issue thread says `sin comentarios`, and a comments failure
+/// names its word without painting items.
+#[test]
+fn home_issue_detail_comments_empty_and_error() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let issue = support::issue(
+        40,
+        "sin comentarios",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/40",
+        "o",
+        &[],
+        "cuerpo",
+    );
+    let empty = support::comments("issue", 0, &[]);
+    let (sandbox, bucket) = github_modal_sandbox_with_comments(
+        "github-comments-issue-empty",
+        &issue,
+        "0",
+        &empty,
+        "0",
+        "0",
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-body p.line",
+        "--expect-text",
+        "sin comentarios",
+        "--expect-hidden",
+        "#issue-body .comment",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+
+    let rate =
+        serde_json::json!({"errors": [{"type": "RATE_LIMITED", "message": "no"}]}).to_string();
+    let (sandbox, bucket) = github_modal_sandbox_with_comments(
+        "github-comments-issue-rate",
+        &issue,
+        "0",
+        &rate,
+        "1",
+        "0",
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-issues li button.issue-open",
+        "--click",
+        "#github-issues li button.issue-open",
+        "--click-after",
+        "#issue-body p.line",
+        "--expect-text",
+        "comentarios: rate",
+        "--expect-hidden",
+        "#issue-body .comment",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+}
+
+/// AC-8: the PR modal's comment block: empty thread, comments failure and
+/// items with author link, ghost, marks and truncation note.
+#[test]
+fn home_pull_detail_comments_empty_error_and_with_items() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let issue = support::issue(
+        40,
+        "x",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/40",
+        "o",
+        &[],
+        "",
+    );
+    let empty = support::comments("pr", 0, &[]);
+    let (sandbox, bucket) = github_modal_sandbox_with_comments(
+        "github-comments-pr-empty",
+        &issue,
+        "0",
+        &empty,
+        "0",
+        "0",
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li button.pull-open",
+        "--click",
+        "#github-pulls li button.pull-open",
+        "--click-after",
+        "#pull-body p.line",
+        "--expect-text",
+        "sin comentarios de conversación",
+        "--expect-hidden",
+        "#pull-body .comment",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+
+    let rate =
+        serde_json::json!({"errors": [{"type": "RATE_LIMITED", "message": "no"}]}).to_string();
+    let (sandbox, bucket) =
+        github_modal_sandbox_with_comments("github-comments-pr-rate", &issue, "0", &rate, "1", "0");
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li button.pull-open",
+        "--click",
+        "#github-pulls li button.pull-open",
+        "--click-after",
+        "#pull-body p.line",
+        "--expect-text",
+        "comentarios: rate",
+        "--expect-hidden",
+        "#pull-body .comment",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+
+    let comments = support::comments(
+        "pr",
+        3,
+        &[
+            (
+                Some("beto"),
+                "primer comentario",
+                false,
+                Some("https://github.com/o/r/pull/12#issuecomment-2"),
+            ),
+            (None, "", true, None),
+        ],
+    );
+    let (sandbox, bucket) = github_modal_sandbox_with_comments(
+        "github-comments-pr-items",
+        &issue,
+        "0",
+        &comments,
+        "0",
+        "0",
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li button.pull-open",
+        "--click",
+        "#github-pulls li button.pull-open",
+        "--click-after",
+        "#pull-body .comment",
+        "--expect-text",
+        "comentarios (2 de 3)",
+        "--expect-selector",
+        "#pull-body .comment a[target=_blank][rel='noopener noreferrer'][href='https://github.com/o/r/pull/12#issuecomment-2']",
+        "--expect-text",
+        "primer comentario",
+        "--expect-text",
+        "ghost",
+        "--expect-text",
+        "sin texto",
+        "--expect-text",
+        " · minimizado",
+        "--expect-text",
+        "comentarios recortados; abrir en GitHub para ver más",
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);

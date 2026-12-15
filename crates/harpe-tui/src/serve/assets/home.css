@@ -437,6 +437,7 @@ body {
 button.pull-open, button.issue-open { padding: 0 6px; font-size: 0.75rem; }
 /* The issue body is literal text with its line breaks, wrapped at any point. */
 .issue-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment .receipt-head a { color: var(--accent); }
 #receipts button.receipt {
   width: 100%;
   display: flex;
