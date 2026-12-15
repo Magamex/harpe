@@ -3,6 +3,7 @@
 //! drives one page, so there is no need for a background dispatcher.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -11,6 +12,30 @@ use tokio::net::TcpStream;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+
+/// A CDP call that ran out of time, or one that failed for any other reason.
+/// `Display` keeps the exact text callers already print.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CdpError {
+    Timeout(String),
+    Other(String),
+}
+
+impl fmt::Display for CdpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CdpError::Timeout(text) | CdpError::Other(text) => f.write_str(text),
+        }
+    }
+}
+
+impl std::error::Error for CdpError {}
+
+impl From<CdpError> for String {
+    fn from(error: CdpError) -> Self {
+        error.to_string()
+    }
+}
 
 pub struct Cdp {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -57,29 +82,29 @@ impl Cdp {
         method: &str,
         params: Value,
         timeout: Duration,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, CdpError> {
         let id = self.next_id;
         self.next_id += 1;
         let request = json!({ "id": id, "method": method, "params": params });
         self.stream
             .send(Message::Text(request.to_string().into()))
             .await
-            .map_err(|error| format!("CDP {method}: {error}"))?;
+            .map_err(|error| CdpError::Other(format!("CDP {method}: {error}")))?;
         let deadline = Instant::now() + timeout;
         loop {
             let message = tokio::time::timeout_at(deadline, self.stream.next())
                 .await
-                .map_err(|_| format!("CDP {method}: timeout"))?
-                .ok_or_else(|| format!("CDP {method}: conexión cerrada"))?
-                .map_err(|error| format!("CDP {method}: {error}"))?;
+                .map_err(|_| CdpError::Timeout(format!("CDP {method}: timeout")))?
+                .ok_or_else(|| CdpError::Other(format!("CDP {method}: conexión cerrada")))?
+                .map_err(|error| CdpError::Other(format!("CDP {method}: {error}")))?;
             match message {
                 Message::Text(text) => {
                     let value: Value = serde_json::from_str(&text)
-                        .map_err(|error| format!("CDP {method}: JSON {error}"))?;
+                        .map_err(|error| CdpError::Other(format!("CDP {method}: JSON {error}")))?;
                     match classify(&value) {
                         Incoming::Response(response_id) if response_id == id => {
                             if let Some(error) = value.get("error") {
-                                return Err(format!("CDP {method}: {error}"));
+                                return Err(CdpError::Other(format!("CDP {method}: {error}")));
                             }
                             return Ok(value.get("result").cloned().unwrap_or(Value::Null));
                         }
@@ -91,7 +116,7 @@ impl Cdp {
                     let _ = self.stream.send(Message::Pong(payload)).await;
                 }
                 Message::Close(_) => {
-                    return Err(format!("CDP {method}: conexión cerrada"));
+                    return Err(CdpError::Other(format!("CDP {method}: conexión cerrada")));
                 }
                 _ => {}
             }
@@ -100,7 +125,7 @@ impl Cdp {
 
     /// Wait for one named event. Events already queued by an earlier call are
     /// considered first, so a fast page cannot lose its load event.
-    pub async fn wait_event(&mut self, method: &str, timeout: Duration) -> Result<Value, String> {
+    pub async fn wait_event(&mut self, method: &str, timeout: Duration) -> Result<Value, CdpError> {
         if let Some(position) = self
             .queue
             .iter()
@@ -112,13 +137,13 @@ impl Cdp {
         loop {
             let message = tokio::time::timeout_at(deadline, self.stream.next())
                 .await
-                .map_err(|_| format!("timeout esperando {method}"))?
-                .ok_or_else(|| "conexión CDP cerrada".to_owned())?
-                .map_err(|error| format!("CDP: {error}"))?;
+                .map_err(|_| CdpError::Timeout(format!("timeout esperando {method}")))?
+                .ok_or_else(|| CdpError::Other("conexión CDP cerrada".to_owned()))?
+                .map_err(|error| CdpError::Other(format!("CDP: {error}")))?;
             match message {
                 Message::Text(text) => {
                     let value: Value = serde_json::from_str(&text)
-                        .map_err(|error| format!("CDP: JSON {error}"))?;
+                        .map_err(|error| CdpError::Other(format!("CDP: JSON {error}")))?;
                     if value.get("method").and_then(Value::as_str) == Some(method) {
                         return Ok(value);
                     }
@@ -129,7 +154,9 @@ impl Cdp {
                 Message::Ping(payload) => {
                     let _ = self.stream.send(Message::Pong(payload)).await;
                 }
-                Message::Close(_) => return Err("conexión CDP cerrada".to_owned()),
+                Message::Close(_) => {
+                    return Err(CdpError::Other("conexión CDP cerrada".to_owned()))
+                }
                 _ => {}
             }
         }
@@ -184,5 +211,17 @@ mod tests {
             Incoming::Event
         );
         assert_eq!(classify(&json!({ "weird": true })), Incoming::Ignore);
+    }
+
+    #[test]
+    fn cdp_error_display_keeps_the_text() {
+        let timeout = CdpError::Timeout("CDP Page.navigate: timeout".to_owned());
+        assert_eq!(timeout.to_string(), "CDP Page.navigate: timeout");
+        assert_eq!(String::from(timeout.clone()), "CDP Page.navigate: timeout");
+        let other = CdpError::Other("CDP Page.navigate: conexión cerrada".to_owned());
+        assert_eq!(other.to_string(), "CDP Page.navigate: conexión cerrada");
+        assert_eq!(String::from(other), "CDP Page.navigate: conexión cerrada");
+        let wait = CdpError::Timeout("timeout esperando Page.loadEventFired".to_owned());
+        assert_eq!(wait.to_string(), "timeout esperando Page.loadEventFired");
     }
 }

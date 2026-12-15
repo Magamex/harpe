@@ -120,10 +120,17 @@ fn handle_connection(mut stream: TcpStream) {
         .next()
         .unwrap_or("/")
         .to_owned();
+    // A resource that accepts the connection and never answers: the page's
+    // load event never fires and `document.readyState` never reaches complete.
+    if path == "/never" {
+        std::thread::sleep(Duration::from_secs(60));
+        return;
+    }
     let (status, body) = match path.as_str() {
         "/" => (200, main_page()),
         "/clean" => (200, clean_page()),
         "/slow" => (200, slow_page()),
+        "/hang" => (200, hang_page()),
         "/keys" => (200, keys_page()),
         "/redirect" => (302, String::new()),
         "/final" => (200, clean_page()),
@@ -174,6 +181,13 @@ fn slow_page() -> String {
      <div id=\"start\">start</div>\
      <script>setTimeout(function(){var d=document.createElement('div');d.id='late';d.textContent='late';document.body.appendChild(d);},300);</script>\
      </body></html>"
+        .to_owned()
+}
+
+fn hang_page() -> String {
+    "<!doctype html><html><head><title>Hang</title></head><body>\
+     <div id=\"start\">start</div>\
+     <img src=\"/never\" alt=\"hung\"></body></html>"
         .to_owned()
 }
 
@@ -268,6 +282,59 @@ fn a_navigation_that_never_loads_fails_fast_and_leaves_no_profile() {
         .unwrap_or_default();
     assert!(left.is_empty(), "{left:?}");
 }
+
+/// AC-3: a page whose load event never fires because a resource is hung is
+/// still a failure: `readyState` never reaches complete, the check ends at its
+/// deadline and no profile is left behind.
+#[test]
+fn a_page_with_a_hung_resource_still_fails() {
+    let _guard = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if skip_without_browser() {
+        return;
+    }
+    let server = LocalServer::start();
+    let temp = TempDir::new("hang");
+    let profiles = temp.path.join("profiles");
+    let started = std::time::Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
+        .env("HARPE_PROFILE_ROOT", &profiles)
+        .args([
+            "browser",
+            "check",
+            "--url",
+            &server.url("/hang"),
+            "--dir",
+            temp.dir().to_str().expect("dir"),
+            "--json",
+            "--timeout",
+            "8",
+        ])
+        .output()
+        .expect("harpe");
+    let elapsed = started.elapsed();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(elapsed < Duration::from_secs(15), "{elapsed:?}");
+    let value = evidence(&output);
+    assert_eq!(value["ok"], false, "{value}");
+    let problems = value["problems"].to_string();
+    assert!(
+        problems.contains("carga: timeout esperando Page.loadEventFired"),
+        "{problems}"
+    );
+    let left: Vec<String> = fs::read_dir(&profiles)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("harpe-cdp-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 fn check(server: &LocalServer, dir: &Path, extra: &[&str]) -> Output {
     let url = server.url("/clean");
     let mut args = vec![
@@ -370,6 +437,7 @@ fn a_clean_page_is_ok_and_evidence_drops_query_and_headers() {
     );
     let value = evidence(&output);
     assert_eq!(value["ok"], true, "{value}");
+    assert_eq!(value["problems"], serde_json::json!([]), "{value}");
     assert!(!value["url"].as_str().unwrap().contains('?'), "{value}");
     assert!(!value["url"].as_str().unwrap().contains('#'), "{value}");
     assert!(!value["final_url"].as_str().unwrap().contains('?'));

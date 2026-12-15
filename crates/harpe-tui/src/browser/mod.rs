@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use cdp::Cdp;
+use cdp::{Cdp, CdpError};
 use evidence::{
     BrowserInfo, CheckRow, ConsoleRow, Evidence, NetworkRow, Viewport, MAX_CONSOLE, MAX_NETWORK,
     MAX_TEXT,
@@ -28,6 +28,14 @@ const DEVTOOLS_WAIT: Duration = Duration::from_secs(10);
 const PORT_POLL: Duration = Duration::from_millis(50);
 const WAIT_POLL: Duration = Duration::from_millis(100);
 const DRAIN: Duration = Duration::from_millis(120);
+/// One `Page.navigate` call; the retry and the load wait stay inside the
+/// check's own deadline.
+const NAVIGATE_TIMEOUT: Duration = Duration::from_secs(10);
+const NAVIGATE_ATTEMPTS: usize = 2;
+const MIN_NAVIGATE: Duration = Duration::from_secs(1);
+const LOAD_WINDOW: Duration = Duration::from_secs(30);
+const LOAD_SLICE: Duration = Duration::from_secs(2);
+const READY_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The PID of the browser currently owned by this process. It is only used by
 /// the Ctrl+C watcher, which cannot borrow the `Child` held by the check.
@@ -1024,7 +1032,45 @@ pub fn sanitize_network(url: &str) -> (String, String) {
     (bounded_text(&host, 120), bounded_text(path, 160))
 }
 
-async fn evaluate(cdp: &mut Cdp, expression: String, timeout: Duration) -> Result<Value, String> {
+/// The CDP operations the check needs; `Cdp` delegates to the real client and
+/// tests drive the navigation and load logic through a scripted fake.
+trait CdpDriver {
+    async fn call(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CdpError>;
+
+    async fn wait_event(&mut self, method: &str, timeout: Duration) -> Result<Value, CdpError>;
+
+    fn take_events(&mut self) -> Vec<Value>;
+}
+
+impl CdpDriver for Cdp {
+    async fn call(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CdpError> {
+        Cdp::call(self, method, params, timeout).await
+    }
+
+    async fn wait_event(&mut self, method: &str, timeout: Duration) -> Result<Value, CdpError> {
+        Cdp::wait_event(self, method, timeout).await
+    }
+
+    fn take_events(&mut self) -> Vec<Value> {
+        Cdp::take_events(self)
+    }
+}
+
+async fn evaluate<D: CdpDriver>(
+    cdp: &mut D,
+    expression: String,
+    timeout: Duration,
+) -> Result<Value, String> {
     let result = cdp
         .call(
             "Runtime.evaluate",
@@ -1033,6 +1079,122 @@ async fn evaluate(cdp: &mut Cdp, expression: String, timeout: Duration) -> Resul
         )
         .await?;
     Ok(result["result"]["value"].clone())
+}
+
+/// What the navigation and load phase decided: `loaded` is the page-ready
+/// signal and `failed` means the browser is hung and must be killed.
+struct Navigation {
+    loaded: bool,
+    failed: bool,
+}
+
+/// Navigates with at most one retry when `Page.navigate` itself times out, then
+/// waits for `Page.loadEventFired` in slices, falling back to
+/// `document.readyState === "complete"` when the event is late. Every call and
+/// wait is bounded by the check deadline.
+async fn navigate_and_load<D: CdpDriver>(
+    cdp: &mut D,
+    url: &str,
+    deadline: Instant,
+    ignore_console: bool,
+    collector: &mut Collector,
+) -> Navigation {
+    let mut attempt = 1usize;
+    let navigated = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let timeout = remaining.min(NAVIGATE_TIMEOUT);
+        match cdp
+            .call("Page.navigate", json!({ "url": url }), timeout)
+            .await
+        {
+            Ok(result) => break Some(result),
+            Err(CdpError::Timeout(error)) => {
+                let has_room = deadline.saturating_duration_since(Instant::now()) >= MIN_NAVIGATE;
+                if attempt < NAVIGATE_ATTEMPTS && has_room {
+                    collector.problem(format!(
+                        "CDP: {error} (intento {attempt} de {NAVIGATE_ATTEMPTS}; se reintenta)"
+                    ));
+                    // Events from the timed-out attempt go to the collector;
+                    // the retry must not take a load event from the old page.
+                    for event in cdp.take_events() {
+                        collector.handle(&event, ignore_console);
+                    }
+                    attempt += 1;
+                    continue;
+                }
+                collector.problem(format!("CDP: {error}"));
+                break None;
+            }
+            Err(error) => {
+                collector.problem(format!("CDP: {error}"));
+                break None;
+            }
+        }
+    };
+    let Some(result) = navigated else {
+        return Navigation {
+            loaded: false,
+            failed: true,
+        };
+    };
+    if let Some(error) = result["errorText"].as_str().filter(|text| !text.is_empty()) {
+        collector.problem(format!("carga: {error}"));
+        return Navigation {
+            loaded: false,
+            failed: true,
+        };
+    }
+    let now = Instant::now();
+    let window = now + deadline.saturating_duration_since(now).min(LOAD_WINDOW);
+    loop {
+        let window_remaining = window.saturating_duration_since(Instant::now());
+        if window_remaining.is_zero() {
+            collector.problem("carga: timeout esperando Page.loadEventFired".to_owned());
+            return Navigation {
+                loaded: false,
+                failed: false,
+            };
+        }
+        let slice = window_remaining.min(LOAD_SLICE);
+        match cdp.wait_event("Page.loadEventFired", slice).await {
+            Ok(_) => {
+                return Navigation {
+                    loaded: true,
+                    failed: false,
+                }
+            }
+            Err(CdpError::Timeout(_)) => {
+                let probe_remaining = window.saturating_duration_since(Instant::now());
+                if probe_remaining.is_zero() {
+                    continue;
+                }
+                let probe_timeout = probe_remaining.min(READY_PROBE_TIMEOUT);
+                if let Ok(value) =
+                    evaluate(cdp, "document.readyState".to_owned(), probe_timeout).await
+                {
+                    if value.as_str() == Some("complete") {
+                        collector.problem(
+                            "carga: loadEventFired no llegó; document.readyState=complete"
+                                .to_owned(),
+                        );
+                        return Navigation {
+                            loaded: true,
+                            failed: false,
+                        };
+                    }
+                }
+                // `loading`, `interactive` or a failed probe: keep waiting for
+                // the event until the window expires; the probe adds no problem.
+            }
+            Err(error) => {
+                collector.problem(format!("carga: {error}"));
+                return Navigation {
+                    loaded: false,
+                    failed: false,
+                };
+            }
+        }
+    }
 }
 
 fn selector_expression(selector: &str) -> String {
@@ -1239,10 +1401,10 @@ pub async fn check(options: CheckOptions) -> Outcome {
         }
     };
     let mut collector = Collector::new();
-    let mut loaded = false;
     // The navigation itself failed (timeout or `ERR_*`): the browser is hung and
     // is killed before anything else; a missing load event alone is not that.
-    let mut navigation_failed = false;
+    let loaded;
+    let navigation_failed;
     let mut checks: Vec<CheckRow> = Vec::new();
     let mut screenshot: Option<Vec<u8>> = None;
 
@@ -1266,34 +1428,24 @@ pub async fn check(options: CheckOptions) -> Outcome {
             Duration::from_secs(5),
         )
         .await?;
-        cdp.call(
-            "Page.navigate",
-            json!({ "url": options.url.navigate }),
-            Duration::from_secs(10),
-        )
-        .await
+        Ok::<(), CdpError>(())
     }
     .await;
     match setup {
-        Ok(result) => {
-            if let Some(error) = result["errorText"].as_str().filter(|text| !text.is_empty()) {
-                navigation_failed = true;
-                collector.problem(format!("carga: {error}"));
-            } else {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                match cdp
-                    .wait_event(
-                        "Page.loadEventFired",
-                        remaining.min(Duration::from_secs(30)),
-                    )
-                    .await
-                {
-                    Ok(_) => loaded = true,
-                    Err(error) => collector.problem(format!("carga: {error}")),
-                }
-            }
+        Ok(()) => {
+            let navigation = navigate_and_load(
+                &mut cdp,
+                &options.url.navigate,
+                deadline,
+                options.ignore_console,
+                &mut collector,
+            )
+            .await;
+            loaded = navigation.loaded;
+            navigation_failed = navigation.failed;
         }
         Err(error) => {
+            loaded = false;
             navigation_failed = true;
             collector.problem(format!("CDP: {error}"));
         }
@@ -1775,5 +1927,493 @@ mod tests {
     #[test]
     fn base64_round_trip_for_the_screenshot() {
         assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+    }
+
+    use cdp::CdpError;
+    use std::collections::VecDeque;
+
+    #[derive(Debug, Clone)]
+    enum FakeCall {
+        Call {
+            method: String,
+            params: Value,
+            timeout: Duration,
+        },
+        Wait {
+            method: String,
+            timeout: Duration,
+        },
+        TakeEvents,
+    }
+
+    /// A scripted [`CdpDriver`]: each method pops its next reply and every
+    /// call, wait and drain is recorded with the timeout it received.
+    #[derive(Default)]
+    struct FakeDriver {
+        navigate: VecDeque<Result<Value, CdpError>>,
+        waits: VecDeque<Result<Value, CdpError>>,
+        evaluates: VecDeque<Result<Value, CdpError>>,
+        events: VecDeque<Vec<Value>>,
+        log: Vec<FakeCall>,
+    }
+
+    impl FakeDriver {
+        fn new() -> Self {
+            Self::default()
+        }
+
+        fn navigate(mut self, replies: impl IntoIterator<Item = Result<Value, CdpError>>) -> Self {
+            self.navigate = replies.into_iter().collect();
+            self
+        }
+
+        fn waits(mut self, replies: impl IntoIterator<Item = Result<Value, CdpError>>) -> Self {
+            self.waits = replies.into_iter().collect();
+            self
+        }
+
+        fn evaluates(mut self, replies: impl IntoIterator<Item = Result<Value, CdpError>>) -> Self {
+            self.evaluates = replies.into_iter().collect();
+            self
+        }
+
+        fn events(mut self, batches: impl IntoIterator<Item = Vec<Value>>) -> Self {
+            self.events = batches.into_iter().collect();
+            self
+        }
+
+        fn methods(&self) -> Vec<&str> {
+            self.log
+                .iter()
+                .map(|call| match call {
+                    FakeCall::Call { method, .. } => method.as_str(),
+                    FakeCall::Wait { method, .. } => method.as_str(),
+                    FakeCall::TakeEvents => "take_events",
+                })
+                .collect()
+        }
+
+        fn timeouts(&self) -> Vec<Duration> {
+            self.log
+                .iter()
+                .filter_map(|call| match call {
+                    FakeCall::Call { timeout, .. } | FakeCall::Wait { timeout, .. } => {
+                        Some(*timeout)
+                    }
+                    FakeCall::TakeEvents => None,
+                })
+                .collect()
+        }
+    }
+
+    impl CdpDriver for FakeDriver {
+        async fn call(
+            &mut self,
+            method: &str,
+            params: Value,
+            timeout: Duration,
+        ) -> Result<Value, CdpError> {
+            self.log.push(FakeCall::Call {
+                method: method.to_owned(),
+                params: params.clone(),
+                timeout,
+            });
+            match method {
+                "Page.navigate" => self.navigate.pop_front().expect("guion de navigate"),
+                "Runtime.evaluate" => self.evaluates.pop_front().expect("guion de evaluate"),
+                other => panic!("llamada inesperada: {other}"),
+            }
+        }
+
+        async fn wait_event(&mut self, method: &str, timeout: Duration) -> Result<Value, CdpError> {
+            self.log.push(FakeCall::Wait {
+                method: method.to_owned(),
+                timeout,
+            });
+            assert_eq!(method, "Page.loadEventFired");
+            self.waits.pop_front().expect("guion de wait_event")
+        }
+
+        fn take_events(&mut self) -> Vec<Value> {
+            self.log.push(FakeCall::TakeEvents);
+            self.events.pop_front().unwrap_or_default()
+        }
+    }
+
+    fn nav_ok() -> Result<Value, CdpError> {
+        Ok(json!({}))
+    }
+
+    fn nav_timeout() -> Result<Value, CdpError> {
+        Err(CdpError::Timeout("CDP Page.navigate: timeout".to_owned()))
+    }
+
+    fn load_ok() -> Result<Value, CdpError> {
+        Ok(json!({"method": "Page.loadEventFired", "params": {}}))
+    }
+
+    fn wait_timeout() -> Result<Value, CdpError> {
+        Err(CdpError::Timeout(
+            "timeout esperando Page.loadEventFired".to_owned(),
+        ))
+    }
+
+    fn ready(state: &str) -> Result<Value, CdpError> {
+        Ok(json!({"result": {"value": state}}))
+    }
+
+    #[tokio::test]
+    async fn navigate_retries_once_on_timeout_and_keeps_the_first_problem() {
+        let old_event = json!({
+            "method": "Runtime.consoleAPICalled",
+            "params": {"type": "log", "args": [{"value": "intento viejo"}]}
+        });
+        let mut fake = FakeDriver::new()
+            .navigate([nav_timeout(), nav_ok()])
+            .waits([load_ok()])
+            .events([vec![old_event]]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(result.loaded);
+        assert!(!result.failed);
+        assert_eq!(
+            fake.methods(),
+            vec![
+                "Page.navigate",
+                "take_events",
+                "Page.navigate",
+                "Page.loadEventFired"
+            ]
+        );
+        assert_eq!(
+            collector.problems,
+            vec!["CDP: CDP Page.navigate: timeout (intento 1 de 2; se reintenta)"]
+        );
+        // The queued event of the timed-out attempt reached the collector
+        // before the retry, not the new attempt's load wait.
+        assert_eq!(collector.console.len(), 1);
+        assert_eq!(collector.console[0].text, "intento viejo");
+    }
+
+    #[tokio::test]
+    async fn navigate_gives_up_after_two_timeouts() {
+        let mut fake = FakeDriver::new().navigate([nav_timeout(), nav_timeout()]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(!result.loaded);
+        assert!(result.failed);
+        assert_eq!(
+            fake.methods(),
+            vec!["Page.navigate", "take_events", "Page.navigate"]
+        );
+        assert_eq!(
+            collector.problems,
+            vec![
+                "CDP: CDP Page.navigate: timeout (intento 1 de 2; se reintenta)",
+                "CDP: CDP Page.navigate: timeout",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn navigate_does_not_retry_real_errors_or_closed_connections() {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // A closed connection or protocol error on the call: no retry.
+        let mut fake = FakeDriver::new().navigate([Err(CdpError::Other(
+            "CDP Page.navigate: conexión cerrada".to_owned(),
+        ))]);
+        let mut collector = Collector::new();
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(!result.loaded);
+        assert!(result.failed);
+        assert_eq!(fake.methods(), vec!["Page.navigate"]);
+        assert_eq!(
+            collector.problems,
+            vec!["CDP: CDP Page.navigate: conexión cerrada"]
+        );
+
+        // `errorText` from the browser: no retry and no load wait.
+        let mut fake =
+            FakeDriver::new().navigate([Ok(json!({"errorText": "net::ERR_NAME_NOT_RESOLVED"}))]);
+        let mut collector = Collector::new();
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(!result.loaded);
+        assert!(result.failed);
+        assert_eq!(fake.methods(), vec!["Page.navigate"]);
+        assert_eq!(
+            collector.problems,
+            vec!["carga: net::ERR_NAME_NOT_RESOLVED"]
+        );
+
+        // A non-timeout wait error (closed connection) does not probe readyState.
+        let mut fake = FakeDriver::new()
+            .navigate([nav_ok()])
+            .waits([Err(CdpError::Other("conexión CDP cerrada".to_owned()))]);
+        let mut collector = Collector::new();
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(!result.loaded);
+        assert!(!result.failed);
+        assert_eq!(fake.methods(), vec!["Page.navigate", "Page.loadEventFired"]);
+        assert_eq!(collector.problems, vec!["carga: conexión CDP cerrada"]);
+    }
+
+    #[tokio::test]
+    async fn navigate_does_not_retry_without_room_in_the_deadline() {
+        let mut fake = FakeDriver::new().navigate([nav_timeout()]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_millis(400);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(!result.loaded);
+        assert!(result.failed);
+        assert_eq!(fake.methods(), vec!["Page.navigate"]);
+        assert_eq!(collector.problems, vec!["CDP: CDP Page.navigate: timeout"]);
+        let timeout = fake.timeouts()[0];
+        assert!(timeout <= Duration::from_millis(400), "{timeout:?}");
+        assert!(timeout < NAVIGATE_TIMEOUT, "{timeout:?}");
+    }
+
+    #[tokio::test]
+    async fn load_falls_back_to_complete_ready_state() {
+        let mut fake = FakeDriver::new()
+            .navigate([nav_ok()])
+            .waits([wait_timeout()])
+            .evaluates([ready("complete")]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(result.loaded);
+        assert!(!result.failed);
+        assert_eq!(
+            fake.methods(),
+            vec!["Page.navigate", "Page.loadEventFired", "Runtime.evaluate"]
+        );
+        assert_eq!(
+            collector.problems,
+            vec!["carga: loadEventFired no llegó; document.readyState=complete"]
+        );
+        match &fake.log[2] {
+            FakeCall::Call { params, .. } => {
+                assert_eq!(params["expression"], "document.readyState")
+            }
+            other => panic!("se esperaba Runtime.evaluate: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn ready_state_interactive_keeps_waiting_for_the_event() {
+        let mut fake = FakeDriver::new()
+            .navigate([nav_ok()])
+            .waits([wait_timeout(), wait_timeout(), load_ok()])
+            .evaluates([ready("interactive"), ready("loading")]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(result.loaded);
+        assert!(!result.failed);
+        assert_eq!(
+            fake.methods(),
+            vec![
+                "Page.navigate",
+                "Page.loadEventFired",
+                "Runtime.evaluate",
+                "Page.loadEventFired",
+                "Runtime.evaluate",
+                "Page.loadEventFired"
+            ]
+        );
+        assert!(collector.problems.is_empty(), "{:?}", collector.problems);
+    }
+
+    #[tokio::test]
+    async fn probe_failure_does_not_fail_the_load_by_itself() {
+        let mut fake = FakeDriver::new()
+            .navigate([nav_ok()])
+            .waits([wait_timeout(), wait_timeout(), load_ok()])
+            .evaluates([
+                Err(CdpError::Timeout(
+                    "CDP Runtime.evaluate: timeout".to_owned(),
+                )),
+                Err(CdpError::Other(
+                    "CDP Runtime.evaluate: conexión cerrada".to_owned(),
+                )),
+            ]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(result.loaded);
+        assert!(!result.failed);
+        assert_eq!(
+            fake.methods(),
+            vec![
+                "Page.navigate",
+                "Page.loadEventFired",
+                "Runtime.evaluate",
+                "Page.loadEventFired",
+                "Runtime.evaluate",
+                "Page.loadEventFired"
+            ]
+        );
+        assert!(collector.problems.is_empty(), "{:?}", collector.problems);
+    }
+
+    #[tokio::test]
+    async fn a_normal_load_makes_no_probe_calls() {
+        let mut fake = FakeDriver::new().navigate([nav_ok()]).waits([load_ok()]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(result.loaded);
+        assert!(!result.failed);
+        assert_eq!(fake.methods(), vec!["Page.navigate", "Page.loadEventFired"]);
+        assert!(
+            fake.log.iter().all(|call| !matches!(
+                call,
+                FakeCall::Call { method, .. } if method == "Runtime.evaluate"
+            )),
+            "camino verde sin sonda: {:?}",
+            fake.methods()
+        );
+        assert!(collector.problems.is_empty(), "{:?}", collector.problems);
+    }
+
+    #[tokio::test]
+    async fn every_wait_is_bounded_by_the_remaining_deadline() {
+        // Short deadline: every timeout is capped by what is left, and the
+        // retry drains queued events before its second Page.navigate.
+        let mut fake = FakeDriver::new()
+            .navigate([nav_timeout(), nav_ok()])
+            .waits([wait_timeout(), load_ok()])
+            .evaluates([ready("interactive")])
+            .events([vec![]]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(result.loaded);
+        let methods = fake.methods();
+        assert_eq!(
+            methods,
+            vec![
+                "Page.navigate",
+                "take_events",
+                "Page.navigate",
+                "Page.loadEventFired",
+                "Runtime.evaluate",
+                "Page.loadEventFired"
+            ]
+        );
+        let timeouts = fake.timeouts();
+        assert_eq!(timeouts.len(), 5);
+        for timeout in &timeouts {
+            assert!(
+                *timeout <= Duration::from_millis(1500),
+                "timeout {timeout:?} excede el deadline de 1,5 s"
+            );
+        }
+        assert!(timeouts[0] < NAVIGATE_TIMEOUT, "{:?}", timeouts[0]);
+        assert!(timeouts[2] < LOAD_SLICE, "{:?}", timeouts[2]);
+        assert!(timeouts[3] < READY_PROBE_TIMEOUT, "{:?}", timeouts[3]);
+
+        // Long deadline: each wait is capped by its own constant.
+        let mut fake = FakeDriver::new()
+            .navigate([nav_timeout(), nav_ok()])
+            .waits([wait_timeout(), load_ok()])
+            .evaluates([ready("interactive")])
+            .events([vec![]]);
+        let mut collector = Collector::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = navigate_and_load(
+            &mut fake,
+            "http://127.0.0.1/x",
+            deadline,
+            false,
+            &mut collector,
+        )
+        .await;
+        assert!(result.loaded);
+        let timeouts = fake.timeouts();
+        assert_eq!(timeouts[0], NAVIGATE_TIMEOUT, "{:?}", timeouts[0]);
+        assert_eq!(timeouts[1], NAVIGATE_TIMEOUT, "{:?}", timeouts[1]);
+        assert_eq!(timeouts[2], LOAD_SLICE, "{:?}", timeouts[2]);
+        assert_eq!(timeouts[3], READY_PROBE_TIMEOUT, "{:?}", timeouts[3]);
+        assert_eq!(timeouts[4], LOAD_SLICE, "{:?}", timeouts[4]);
     }
 }
