@@ -936,6 +936,11 @@ pub const MAX_HEAD_CHARS: usize = 80;
 const PULL_FIELDS: &str =
     "number,title,state,isDraft,mergeable,reviewDecision,headRefName,url,statusCheckRollup";
 const PULL_BUDGET: Duration = Duration::from_millis(PULL_BUDGET_MS);
+/// Comments travel with the issue and PR details: the last 5, one GraphQL
+/// query run in parallel with `gh <kind> view` under the same budget.
+pub const MAX_COMMENTS: usize = 5;
+pub const MAX_COMMENT_CHARS: usize = 1000;
+const MAX_AUTHOR_CHARS: usize = 40;
 
 /// The first PR of a project, as the modal shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -971,6 +976,41 @@ pub struct PullChecks {
     pub items: Vec<CheckItem>,
 }
 
+/// One comment of the last [`MAX_COMMENTS`] of an issue or PR.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommentItem {
+    pub author: Option<String>,
+    pub body: Option<String>,
+    #[serde(rename = "bodyTruncated")]
+    pub body_truncated: bool,
+    pub minimized: bool,
+    pub url: Option<String>,
+}
+
+/// The comments connection: `state` is `ok` or the failure word, and `items`
+/// stays empty on any failure. Present only on an `ok` detail; every other
+/// report carries `comments: null`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Comments {
+    /// `ok`, `sin gh`, `sin sesión`, `sin permiso`, `rate`, `deadline` or
+    /// `error`.
+    pub state: &'static str,
+    pub total: u64,
+    pub truncated: bool,
+    pub items: Vec<CommentItem>,
+}
+
+impl Comments {
+    fn failed(state: &'static str) -> Self {
+        Self {
+            state,
+            total: 0,
+            truncated: false,
+            items: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PullReport {
     pub schema: &'static str,
@@ -982,6 +1022,7 @@ pub struct PullReport {
     pub gated: bool,
     pub pull: Option<PullDetail>,
     pub checks: Option<PullChecks>,
+    pub comments: Option<Comments>,
 }
 
 /// A report with no pull: the gate, an unknown project or any failure.
@@ -994,6 +1035,7 @@ pub fn pull_empty(project: &str, number: u64, gated: bool, state: &'static str) 
         gated,
         pull: None,
         checks: None,
+        comments: None,
     }
 }
 
@@ -1258,7 +1300,8 @@ pub fn pull_report(
     number: u64,
     gated: bool,
     resolver: &dyn Fn(&Path, Duration) -> Remote,
-    runner: &dyn Fn(&str, &str, u64, Duration) -> GhPullRun,
+    runner: &(dyn Fn(&str, &str, u64, Duration) -> GhPullRun + Sync),
+    comments_runner: &(dyn Fn(&str, Duration) -> GhRun + Sync),
 ) -> PullReport {
     if gated {
         return pull_empty(&project.id, number, true, "gated");
@@ -1272,7 +1315,17 @@ pub fn pull_report(
         Remote::Url(remote) => match owner_repo(&remote) {
             Some((owner, repo)) => {
                 let left = PULL_BUDGET.saturating_sub(started.elapsed());
-                let run = runner(&owner, &repo, number, left);
+                let query = comments_query("pr", &owner, &repo, number);
+                let (run, comments_run) = std::thread::scope(|scope| {
+                    let comments = scope.spawn(|| comments_runner(&query, left));
+                    let run = runner(&owner, &repo, number, left);
+                    let comments_run = comments.join().unwrap_or(GhRun {
+                        code: Some(1),
+                        stdout: String::new(),
+                        deadline: false,
+                    });
+                    (run, comments_run)
+                });
                 if run.deadline {
                     return pull_empty(&project.id, number, false, "deadline");
                 }
@@ -1290,6 +1343,7 @@ pub fn pull_report(
                             gated: false,
                             pull: Some(pull),
                             checks: Some(checks),
+                            comments: Some(comments_from_run("pr", &comments_run)),
                         },
                         None => pull_empty(&project.id, number, false, "error"),
                     },
@@ -1361,7 +1415,6 @@ pub const ISSUE_SCHEMA: &str = "harpe-github-issue/v1";
 /// The issue detail shares the pull's 3 s budget.
 pub const ISSUE_BUDGET_MS: u64 = PULL_BUDGET_MS;
 const ISSUE_FIELDS: &str = "number,title,state,stateReason,url,author,labels,body";
-const MAX_AUTHOR_CHARS: usize = 40;
 const MAX_LABELS: usize = 10;
 const MAX_LABEL_CHARS: usize = 50;
 const MAX_BODY_CHARS: usize = 2000;
@@ -1393,6 +1446,7 @@ pub struct IssueReport {
     pub state: &'static str,
     pub gated: bool,
     pub issue: Option<IssueDetail>,
+    pub comments: Option<Comments>,
 }
 
 pub fn issue_empty(project: &str, number: u64, gated: bool, state: &'static str) -> IssueReport {
@@ -1403,6 +1457,7 @@ pub fn issue_empty(project: &str, number: u64, gated: bool, state: &'static str)
         state,
         gated,
         issue: None,
+        comments: None,
     }
 }
 
@@ -1429,6 +1484,121 @@ fn clean_text(raw: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+/// Plain-text body: `\r\n`/`\r` become `\n`, controls other than `\n` and `\t`
+/// become spaces, trim, and cap at `max` characters (`truncated` if cut). An
+/// empty result is `None` and never truncated. HTML and Markdown stay literal.
+fn clean_body(raw: &str, max: usize) -> (Option<String>, bool) {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let clean: String = normalized
+        .chars()
+        .map(|ch| {
+            if ch == '\n' || ch == '\t' || !ch.is_control() {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        return (None, false);
+    }
+    let count = trimmed.chars().count();
+    (Some(trimmed.chars().take(max).collect()), count > max)
+}
+
+/// The GraphQL query for the last [`MAX_COMMENTS`] comments of one issue or
+/// pull request (`kind` is `"issue"` or `"pr"`). Owner and repo were already
+/// validated by `owner_repo`; `number` is a `u64`.
+pub fn comments_query(kind: &str, owner: &str, repo: &str, number: u64) -> String {
+    let field = if kind == "pr" { "pullRequest" } else { "issue" };
+    format!(
+        "query {{ repository(owner: \"{owner}\", name: \"{repo}\") {{ {field}(number: {number}) {{ comments(last: {MAX_COMMENTS}) {{ totalCount nodes {{ author {{ login }} body url isMinimized }} }} }} }} }}"
+    )
+}
+
+fn comment_item(node: &serde_json::Value) -> CommentItem {
+    let author = node
+        .get("author")
+        .and_then(|author| author.get("login"))
+        .and_then(serde_json::Value::as_str)
+        .map(clean_text)
+        .filter(|login| !login.is_empty())
+        .map(|login| login.chars().take(MAX_AUTHOR_CHARS).collect::<String>());
+    let raw_body = node
+        .get("body")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let (body, body_truncated) = clean_body(raw_body, MAX_COMMENT_CHARS);
+    let minimized = node
+        .get("isMinimized")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    CommentItem {
+        author,
+        body,
+        body_truncated,
+        minimized,
+        url: github_url(node.get("url")),
+    }
+}
+
+/// Parses the `comments` connection for `kind` from one GraphQL answer.
+/// Returns the last [`MAX_COMMENTS`] items in chronological order and the
+/// total count (`totalCount`, or the node count when it is missing).
+pub fn parse_comments(kind: &str, value: &serde_json::Value) -> Option<(Vec<CommentItem>, u64)> {
+    let field = if kind == "pr" { "pullRequest" } else { "issue" };
+    let comments = value
+        .get("data")?
+        .get("repository")?
+        .get(field)?
+        .get("comments")?;
+    let raw = comments
+        .get("nodes")
+        .and_then(serde_json::Value::as_array)?;
+    let skip = raw.len().saturating_sub(MAX_COMMENTS);
+    let items: Vec<CommentItem> = raw[skip..].iter().map(comment_item).collect();
+    let total = total_of(comments, raw.len());
+    Some((items, total))
+}
+
+/// The comment block of one report, from its `gh api graphql` run: any failure
+/// keeps its word with no items; `ok` keeps the parsed last comments.
+pub fn comments_from_run(kind: &str, run: &GhRun) -> Comments {
+    if run.deadline {
+        return Comments::failed("deadline");
+    }
+    match run.code {
+        None => return Comments::failed("sin gh"),
+        Some(4) => return Comments::failed("sin sesión"),
+        _ => {}
+    }
+    let Some(value) = serde_json::from_str::<serde_json::Value>(&run.stdout).ok() else {
+        return Comments::failed("error");
+    };
+    if let Some(errors) = value.get("errors").and_then(serde_json::Value::as_array) {
+        if let Some(first) = errors.first() {
+            let kind = first
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            return Comments::failed(classify_error(kind));
+        }
+    }
+    match parse_comments(kind, &value) {
+        Some((items, total)) => {
+            let truncated = total > items.len() as u64;
+            Comments {
+                state: "ok",
+                total,
+                truncated,
+                items,
+            }
+        }
+        None => Comments::failed("error"),
+    }
 }
 
 /// A GitHub **pull request** URL, by its path segment: `/<owner>/<repo>/pull/<n>`.
@@ -1488,27 +1658,7 @@ pub fn issue_detail(value: &serde_json::Value) -> Result<IssueDetail, &'static s
         .get("body")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
-    let normalized = body_raw.replace("\r\n", "\n").replace('\r', "\n");
-    let clean: String = normalized
-        .chars()
-        .map(|ch| {
-            if ch == '\n' || ch == '\t' || !ch.is_control() {
-                ch
-            } else {
-                ' '
-            }
-        })
-        .collect();
-    let trimmed = clean.trim();
-    let (body, body_truncated) = if trimmed.is_empty() {
-        (None, false)
-    } else {
-        let count = trimmed.chars().count();
-        (
-            Some(trimmed.chars().take(MAX_BODY_CHARS).collect()),
-            count > MAX_BODY_CHARS,
-        )
-    };
+    let (body, body_truncated) = clean_body(body_raw, MAX_BODY_CHARS);
     Ok(IssueDetail {
         number,
         title: value.get("title").and_then(title_of),
@@ -1529,7 +1679,8 @@ pub fn issue_report(
     number: u64,
     gated: bool,
     resolver: &dyn Fn(&Path, Duration) -> Remote,
-    runner: &dyn Fn(&str, &str, u64, Duration) -> GhPullRun,
+    runner: &(dyn Fn(&str, &str, u64, Duration) -> GhPullRun + Sync),
+    comments_runner: &(dyn Fn(&str, Duration) -> GhRun + Sync),
 ) -> IssueReport {
     if gated {
         return issue_empty(&project.id, number, true, "gated");
@@ -1543,7 +1694,17 @@ pub fn issue_report(
         Remote::Url(remote) => match owner_repo(&remote) {
             Some((owner, repo)) => {
                 let left = PULL_BUDGET.saturating_sub(started.elapsed());
-                let run = runner(&owner, &repo, number, left);
+                let query = comments_query("issue", &owner, &repo, number);
+                let (run, comments_run) = std::thread::scope(|scope| {
+                    let comments = scope.spawn(|| comments_runner(&query, left));
+                    let run = runner(&owner, &repo, number, left);
+                    let comments_run = comments.join().unwrap_or(GhRun {
+                        code: Some(1),
+                        stdout: String::new(),
+                        deadline: false,
+                    });
+                    (run, comments_run)
+                });
                 if run.deadline {
                     return issue_empty(&project.id, number, false, "deadline");
                 }
@@ -1560,6 +1721,7 @@ pub fn issue_report(
                             state: "ok",
                             gated: false,
                             issue: Some(issue),
+                            comments: Some(comments_from_run("issue", &comments_run)),
                         },
                         Some(Err(word)) => issue_empty(&project.id, number, false, word),
                         None => issue_empty(&project.id, number, false, "error"),
@@ -1591,6 +1753,14 @@ mod tests {
             root: PathBuf::from(root),
             sources: vec!["project".to_owned()],
         }
+    }
+
+    fn empty_comments_json(kind: &str) -> String {
+        let field = if kind == "pr" { "pullRequest" } else { "issue" };
+        serde_json::json!({
+            "data": {"repository": {field: {"comments": {"totalCount": 0, "nodes": []}}}}
+        })
+        .to_string()
     }
 
     #[test]
@@ -1859,60 +2029,104 @@ mod tests {
         let project = project("a", root.to_str().expect("path"));
         let resolver =
             |_root: &Path, _budget: Duration| Remote::Url("https://github.com/o/r".to_owned());
-        let calls = std::cell::Cell::new(0u32);
-        let gated = pull_report(&project, 12, true, &resolver, &|_o, _r, _n, _b| {
-            calls.set(calls.get() + 1);
+        let calls = std::sync::atomic::AtomicU32::new(0);
+        let comment_calls = std::sync::atomic::AtomicU32::new(0);
+        let runner = |_o: &str, _r: &str, _n: u64, _b: Duration| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             GhPullRun {
                 code: Some(0),
                 stdout: String::new(),
                 stderr: String::new(),
                 deadline: false,
             }
-        });
+        };
+        let comments_runner = |_q: &str, _b: Duration| {
+            comment_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            GhRun {
+                code: Some(0),
+                stdout: empty_comments_json("pr"),
+                deadline: false,
+            }
+        };
+        let gated = pull_report(&project, 12, true, &resolver, &runner, &comments_runner);
         assert!(gated.gated);
         assert_eq!(gated.state, "gated");
         assert!(gated.pull.is_none());
-        assert_eq!(calls.get(), 0, "el gate no invoca gh");
+        assert!(gated.comments.is_none());
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "el gate no invoca gh"
+        );
+        assert_eq!(
+            comment_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "el gate no consulta comentarios"
+        );
 
-        let not_found = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
-            GhPullRun {
+        let not_found = pull_report(
+            &project,
+            12,
+            false,
+            &resolver,
+            &|_o, _r, _n, _b| GhPullRun {
                 code: Some(1),
                 stdout: String::new(),
                 stderr: "GraphQL: Could not resolve to a PullRequest with the number of 12."
                     .to_owned(),
                 deadline: false,
-            }
-        });
+            },
+            &comments_runner,
+        );
         assert_eq!(not_found.state, "sin PR");
-        let missing = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
-            GhPullRun {
+        assert!(not_found.comments.is_none());
+        let missing = pull_report(
+            &project,
+            12,
+            false,
+            &resolver,
+            &|_o, _r, _n, _b| GhPullRun {
                 code: None,
                 stdout: String::new(),
                 stderr: String::new(),
                 deadline: false,
-            }
-        });
+            },
+            &comments_runner,
+        );
         assert_eq!(missing.state, "sin gh");
-        let late = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
-            GhPullRun {
+        assert!(missing.comments.is_none());
+        let late = pull_report(
+            &project,
+            12,
+            false,
+            &resolver,
+            &|_o, _r, _n, _b| GhPullRun {
                 code: None,
                 stdout: String::new(),
                 stderr: String::new(),
                 deadline: true,
-            }
-        });
+            },
+            &comments_runner,
+        );
         assert_eq!(late.state, "deadline");
-        let ok = pull_report(&project, 12, false, &resolver, &|_o, _r, _n, _b| {
-            GhPullRun {
+        assert!(late.comments.is_none());
+        let ok = pull_report(
+            &project,
+            12,
+            false,
+            &resolver,
+            &|_o, _r, _n, _b| GhPullRun {
                 code: Some(0),
                 stdout: serde_json::json!({"number": 12, "title": "hola", "state": "MERGED"})
                     .to_string(),
                 stderr: "[tar] basura".to_owned(),
                 deadline: false,
-            }
-        });
+            },
+            &comments_runner,
+        );
         assert_eq!(ok.state, "ok");
         assert_eq!(ok.pull.as_ref().map(|pull| pull.state), Some("MERGED"));
+        assert_eq!(ok.comments.as_ref().map(|block| block.state), Some("ok"));
         assert!(!serde_json::to_string(&ok).unwrap().contains("basura"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2071,6 +2285,311 @@ mod tests {
         assert_eq!(cache.entries.len(), 1);
     }
 
+    /// AC-1: every report that is not `ok` carries `comments: null`.
+    #[test]
+    fn empty_reports_have_no_comments() {
+        let pull = pull_empty("p", 12, false, "sin PR");
+        assert!(pull.comments.is_none());
+        assert!(serde_json::to_string(&pull)
+            .unwrap()
+            .contains("\"comments\":null"));
+        let gated = pull_empty("p", 12, true, "gated");
+        assert!(gated.comments.is_none());
+        let issue = issue_empty("p", 7, false, "sin issue");
+        assert!(issue.comments.is_none());
+        assert!(serde_json::to_string(&issue)
+            .unwrap()
+            .contains("\"comments\":null"));
+        let gated_issue = issue_empty("p", 7, true, "gated");
+        assert!(gated_issue.comments.is_none());
+    }
+
+    /// AC-2: the GraphQL query asks for the last 5 comments and the full node
+    /// shape on `issue` or `pullRequest`.
+    #[test]
+    fn comments_query_asks_for_the_last_five_by_kind() {
+        let issue = comments_query("issue", "o", "r", 7);
+        assert!(
+            issue.contains("repository(owner: \"o\", name: \"r\")"),
+            "{issue}"
+        );
+        assert!(issue.contains("issue(number: 7)"), "{issue}");
+        assert!(!issue.contains("pullRequest"), "{issue}");
+        assert!(issue.contains("comments(last: 5)"), "{issue}");
+        assert!(issue.contains("totalCount"), "{issue}");
+        assert!(
+            issue.contains("nodes { author { login } body url isMinimized }"),
+            "{issue}"
+        );
+        let pull = comments_query("pr", "o", "r", 12);
+        assert!(pull.contains("pullRequest(number: 12)"), "{pull}");
+        assert!(!pull.contains("issue(number:"), "{pull}");
+    }
+
+    /// AC-2: only the last 5 nodes are kept, in order, with totalCount (or the
+    /// node count when missing) and truncated by count.
+    #[test]
+    fn comments_parse_last_five_total_and_truncated() {
+        let nodes: Vec<serde_json::Value> = (0..7)
+            .map(|index| {
+                serde_json::json!({
+                    "author": {"login": format!("u{index}")},
+                    "body": format!("c{index}"),
+                    "url": null,
+                    "isMinimized": false
+                })
+            })
+            .collect();
+        let value = serde_json::json!({
+            "data": {"repository": {"issue": {"comments": {"totalCount": 12, "nodes": nodes}}}}
+        });
+        let (items, total) = parse_comments("issue", &value).expect("comments");
+        assert_eq!(items.len(), 5);
+        assert_eq!(items[0].body.as_deref(), Some("c2"));
+        assert_eq!(items[4].body.as_deref(), Some("c6"));
+        assert_eq!(total, 12);
+        let block = comments_from_run(
+            "issue",
+            &GhRun {
+                code: Some(0),
+                stdout: value.to_string(),
+                deadline: false,
+            },
+        );
+        assert_eq!(block.state, "ok");
+        assert!(block.truncated);
+        assert_eq!(block.total, 12);
+        assert_eq!(block.items.len(), 5);
+
+        // Missing totalCount: total is the node count; two items, no cut.
+        let value = serde_json::json!({
+            "data": {"repository": {"pullRequest": {"comments": {"nodes": [
+                {"author": {"login": "a"}, "body": "uno", "url": null, "isMinimized": false},
+                {"author": {"login": "b"}, "body": "dos", "url": null, "isMinimized": false}
+            ]}}}}
+        });
+        let (items, total) = parse_comments("pr", &value).expect("comments");
+        assert_eq!((items.len(), total), (2, 2));
+        let block = comments_from_run(
+            "pr",
+            &GhRun {
+                code: Some(0),
+                stdout: value.to_string(),
+                deadline: false,
+            },
+        );
+        assert!(!block.truncated);
+        assert_eq!(block.total, 2);
+        assert!(parse_comments("issue", &value).is_none());
+    }
+
+    /// AC-3: author, body, url and minimized per comment; HTML stays literal.
+    #[test]
+    fn comment_items_sanitize_cap_and_mark_minimized() {
+        let long_body = format!(
+            "  <script>alert(1)</script>\r\n{}\u{7}\r  ",
+            "x".repeat(1200)
+        );
+        let node = serde_json::json!({
+            "author": {"login": format!("{}\u{1}", "a".repeat(60))},
+            "body": long_body,
+            "url": "https://github.com/o/r/issues/7#issuecomment-1",
+            "isMinimized": true
+        });
+        let item = comment_item(&node);
+        let author = item.author.as_deref().expect("author");
+        assert_eq!(author.chars().count(), 40);
+        assert!(!author.chars().any(char::is_control));
+        let body = item.body.as_deref().expect("body");
+        assert_eq!(body.chars().count(), 1000);
+        assert!(item.body_truncated);
+        assert!(!body.contains('\r'));
+        assert!(body.contains('\n'));
+        assert!(body.contains("<script>alert(1)</script>"));
+        assert!(!body
+            .chars()
+            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t'));
+        assert!(item.minimized);
+        assert_eq!(
+            item.url.as_deref(),
+            Some("https://github.com/o/r/issues/7#issuecomment-1")
+        );
+
+        // Missing author/login, null minimized, empty body and foreign URL.
+        let node = serde_json::json!({
+            "author": null,
+            "body": "   \r\n  ",
+            "url": "https://evil.example/x",
+            "isMinimized": null
+        });
+        let item = comment_item(&node);
+        assert_eq!(item.author, None);
+        assert_eq!(item.body, None);
+        assert!(!item.body_truncated);
+        assert!(!item.minimized);
+        assert_eq!(item.url, None);
+
+        let node = serde_json::json!({
+            "author": {"login": " \u{1} "},
+            "body": "hola",
+            "url": format!("https://github.com/{}", "u".repeat(600))
+        });
+        let item = comment_item(&node);
+        assert_eq!(item.author, None);
+        assert_eq!(item.body.as_deref(), Some("hola"));
+        assert!(!item.body_truncated);
+        assert!(!item.minimized);
+        assert_eq!(item.url, None);
+    }
+
+    /// AC-5: GraphQL errors, exit codes and unreadable answers map to the
+    /// comments state word, always with no items.
+    #[test]
+    fn comments_words_from_graphql_errors_and_exit_codes() {
+        let run = |code: Option<i32>, stdout: &str, deadline: bool| GhRun {
+            code,
+            stdout: stdout.to_owned(),
+            deadline,
+        };
+        assert_eq!(
+            comments_from_run("issue", &run(None, "", false)),
+            Comments::failed("sin gh")
+        );
+        assert_eq!(
+            comments_from_run("issue", &run(Some(4), "", false)),
+            Comments::failed("sin sesión")
+        );
+        assert_eq!(
+            comments_from_run("issue", &run(None, "", true)),
+            Comments::failed("deadline")
+        );
+        assert_eq!(
+            comments_from_run("issue", &run(Some(0), "", false)),
+            Comments::failed("error")
+        );
+        assert_eq!(
+            comments_from_run("issue", &run(Some(0), "no json", false)),
+            Comments::failed("error")
+        );
+        assert_eq!(
+            comments_from_run("issue", &run(Some(0), "{}", false)),
+            Comments::failed("error")
+        );
+        for (kind, word) in [
+            ("RATE_LIMITED", "rate"),
+            ("RATE_LIMIT", "rate"),
+            ("FORBIDDEN", "sin permiso"),
+            ("INSUFFICIENT_SCOPES", "sin permiso"),
+            ("UNAUTHORIZED", "sin permiso"),
+            ("NOT_FOUND", "sin permiso"),
+            ("SOMETHING_ELSE", "error"),
+        ] {
+            let stdout =
+                serde_json::json!({"errors": [{"type": kind, "message": "no"}]}).to_string();
+            let block = comments_from_run("issue", &run(Some(1), &stdout, false));
+            assert_eq!(block, Comments::failed(word), "{kind}");
+        }
+        let ok = comments_from_run("issue", &run(Some(0), &empty_comments_json("issue"), false));
+        assert_eq!(
+            ok,
+            Comments {
+                state: "ok",
+                total: 0,
+                truncated: false,
+                items: vec![],
+            }
+        );
+    }
+
+    /// AC-4: view and comments run on different threads with budgets bounded
+    /// by what is left of the 3 s budget, for both details.
+    #[test]
+    fn report_runs_view_and_comments_in_parallel_with_the_same_budget() {
+        let root =
+            std::env::temp_dir().join(format!("harpe-report-parallel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git")).expect("dir");
+        let project = project("p", root.to_str().expect("path"));
+        let resolver = |_: &Path, _: Duration| Remote::Url("https://github.com/o/r".to_owned());
+        let view_budget = std::sync::Mutex::new(None::<Duration>);
+        let comments_budget = std::sync::Mutex::new(None::<Duration>);
+        let view_thread = std::sync::Mutex::new(None::<std::thread::ThreadId>);
+        let comments_thread = std::sync::Mutex::new(None::<std::thread::ThreadId>);
+        let view = |_o: &str, _r: &str, _n: u64, budget: Duration| {
+            *view_budget.lock().unwrap() = Some(budget);
+            *view_thread.lock().unwrap() = Some(std::thread::current().id());
+            GhPullRun {
+                code: Some(0),
+                stdout: serde_json::json!({"number": 12, "title": "hola", "state": "OPEN"})
+                    .to_string(),
+                stderr: String::new(),
+                deadline: false,
+            }
+        };
+        let comments = |_q: &str, budget: Duration| {
+            *comments_budget.lock().unwrap() = Some(budget);
+            *comments_thread.lock().unwrap() = Some(std::thread::current().id());
+            GhRun {
+                code: Some(0),
+                stdout: empty_comments_json("pr"),
+                deadline: false,
+            }
+        };
+        let pull = pull_report(&project, 12, false, &resolver, &view, &comments);
+        assert_eq!(pull.state, "ok");
+        assert_eq!(pull.comments.as_ref().map(|block| block.state), Some("ok"));
+        let view_left = view_budget.lock().unwrap().expect("view budget");
+        let comments_left = comments_budget.lock().unwrap().expect("comments budget");
+        assert!(
+            view_left <= PULL_BUDGET && view_left > Duration::ZERO,
+            "{view_left:?}"
+        );
+        assert!(
+            comments_left <= PULL_BUDGET && comments_left > Duration::ZERO,
+            "{comments_left:?}"
+        );
+        assert_ne!(
+            *view_thread.lock().unwrap(),
+            *comments_thread.lock().unwrap(),
+            "view y comentarios corren en hilos distintos"
+        );
+
+        *view_budget.lock().unwrap() = None;
+        *comments_budget.lock().unwrap() = None;
+        let issue_view = |_o: &str, _r: &str, _n: u64, budget: Duration| {
+            *view_budget.lock().unwrap() = Some(budget);
+            GhPullRun {
+                code: Some(0),
+                stdout: serde_json::json!({"number": 7, "title": "hola", "state": "OPEN"})
+                    .to_string(),
+                stderr: String::new(),
+                deadline: false,
+            }
+        };
+        let issue_comments = |_q: &str, budget: Duration| {
+            *comments_budget.lock().unwrap() = Some(budget);
+            GhRun {
+                code: Some(0),
+                stdout: empty_comments_json("issue"),
+                deadline: false,
+            }
+        };
+        let issue = issue_report(&project, 7, false, &resolver, &issue_view, &issue_comments);
+        assert_eq!(issue.state, "ok");
+        assert_eq!(issue.comments.as_ref().map(|block| block.state), Some("ok"));
+        let view_left = view_budget.lock().unwrap().expect("view budget");
+        let comments_left = comments_budget.lock().unwrap().expect("comments budget");
+        assert!(
+            view_left <= PULL_BUDGET && view_left > Duration::ZERO,
+            "{view_left:?}"
+        );
+        assert!(
+            comments_left <= PULL_BUDGET && comments_left > Duration::ZERO,
+            "{comments_left:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// AC-4: `sin repo` (no `.git`, remote not consulted) and `sin remoto`
     /// (resolver None or a non-GitHub remote) for both details, with no `gh`.
     #[test]
@@ -2078,18 +2597,23 @@ mod tests {
         let runner = |_: &str, _: &str, _: u64, _: Duration| -> GhPullRun {
             panic!("no debe invocar gh");
         };
+        let comments_runner = |_: &str, _: Duration| -> GhRun {
+            panic!("no debe consultar comentarios");
+        };
         let no_repo = project("p", "C:/ruta-que-no-existe-harpe-038");
         let resolver_called = std::cell::Cell::new(false);
         let resolver = |_: &Path, _: Duration| {
             resolver_called.set(true);
             Remote::None
         };
-        let pull = pull_report(&no_repo, 12, false, &resolver, &runner);
+        let pull = pull_report(&no_repo, 12, false, &resolver, &runner, &comments_runner);
         assert_eq!(pull.state, "sin repo");
         assert!(pull.pull.is_none());
-        let issue = issue_report(&no_repo, 7, false, &resolver, &runner);
+        assert!(pull.comments.is_none());
+        let issue = issue_report(&no_repo, 7, false, &resolver, &runner, &comments_runner);
         assert_eq!(issue.state, "sin repo");
         assert!(issue.issue.is_none());
+        assert!(issue.comments.is_none());
         assert!(!resolver_called.get(), "sin repo no consulta el remoto");
 
         let root =
@@ -2107,12 +2631,14 @@ mod tests {
             Remote::Url("https://example.com/o/r.git".to_owned()),
         ] {
             let resolver = |_: &Path, _: Duration| remote.clone();
-            let pull = pull_report(&with_repo, 12, false, &resolver, &runner);
+            let pull = pull_report(&with_repo, 12, false, &resolver, &runner, &comments_runner);
             assert_eq!(pull.state, "sin remoto");
             assert!(pull.pull.is_none());
-            let issue = issue_report(&with_repo, 7, false, &resolver, &runner);
+            assert!(pull.comments.is_none());
+            let issue = issue_report(&with_repo, 7, false, &resolver, &runner, &comments_runner);
             assert_eq!(issue.state, "sin remoto");
             assert!(issue.issue.is_none());
+            assert!(issue.comments.is_none());
         }
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -38,10 +38,17 @@ fn main() {
     // and sleep; the batch keeps the HARPE_GH_* ones.
     let command = args.get(1).map(String::as_str).unwrap_or("");
     let view = args.get(2).map(String::as_str) == Some("view");
-    let prefix = match (command, view) {
-        ("pr", true) => "HARPE_GH_PULL",
-        ("issue", true) => "HARPE_GH_ISSUE",
-        _ => "HARPE_GH",
+    let prefix = if command == "api"
+        && args.get(2).map(String::as_str) == Some("graphql")
+        && line.contains("comments(last:")
+    {
+        "HARPE_GH_COMMENTS"
+    } else {
+        match (command, view) {
+            ("pr", true) => "HARPE_GH_PULL",
+            ("issue", true) => "HARPE_GH_ISSUE",
+            _ => "HARPE_GH",
+        }
     };
     let sleep = var(prefix, "SLEEP_MS")
         .and_then(|text| text.parse::<u64>().ok())
@@ -50,10 +57,16 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_millis(sleep));
     }
     // A marker written after the sleep: a run that was killed at its deadline
-    // never leaves it, so a test can tell "reaped" from "leaked".
+    // never leaves it, so a test can tell "reaped" from "leaked". The comments
+    // query runs in parallel with the view, so it gets its own marker.
     if let Ok(log) = std::env::var("HARPE_GH_LOG") {
         if !log.is_empty() {
-            let _ = std::fs::write(format!("{log}.after"), b"late");
+            let suffix = if prefix == "HARPE_GH_COMMENTS" {
+                ".comments.after"
+            } else {
+                ".after"
+            };
+            let _ = std::fs::write(format!("{log}{suffix}"), b"late");
         }
     }
     let raw = var(prefix, "FIXTURE").unwrap_or_default();
@@ -231,15 +244,24 @@ pub fn log_for(label: &str) -> PathBuf {
     let path = dir.join(format!("{label}.log"));
     let _ = fs::write(&path, "");
     let _ = fs::remove_file(format!("{}.after", path.display()));
+    let _ = fs::remove_file(format!("{}.comments.after", path.display()));
     path
 }
 
-/// How many times the stub ran: the query spans several lines, so counting
-/// lines would overcount.
+/// How many batch `gh api graphql` runs the stub logged: the comments query
+/// also goes through `gh api graphql`, so it is excluded here.
 pub fn calls(path: &Path) -> usize {
     invocations_at(path)
         .iter()
-        .filter(|line| line.starts_with("gh api"))
+        .filter(|line| line.starts_with("gh api") && !line.contains("comments(last:"))
+        .count()
+}
+
+/// How many comments GraphQL runs the stub logged.
+pub fn comment_calls(path: &Path) -> usize {
+    invocations_at(path)
+        .iter()
+        .filter(|line| line.starts_with("gh api graphql") && line.contains("comments(last:"))
         .count()
 }
 
@@ -439,6 +461,45 @@ pub fn issue_with_url(number: u64, url: &str, state: &str) -> String {
         "author": {"login": "o"},
         "labels": [],
         "body": ""
+    })
+    .to_string()
+}
+
+/// A `comments(last: 5)` GraphQL answer for one issue (`"issue"`) or pull
+/// request (`"pr"`/`"pullRequest"`): `totalCount` plus nodes in order. Each
+/// item is `(author, body, minimized, url)`; `None` emits `null`.
+pub fn comments(
+    kind: &str,
+    total: u64,
+    items: &[(Option<&str>, &str, bool, Option<&str>)],
+) -> String {
+    let nodes: Vec<serde_json::Value> = items
+        .iter()
+        .map(|(author, body, minimized, url)| {
+            serde_json::json!({
+                "author": author.map(|login| serde_json::json!({"login": login})),
+                "body": body,
+                "url": url,
+                "isMinimized": minimized
+            })
+        })
+        .collect();
+    let field = if kind == "pr" || kind == "pullRequest" {
+        "pullRequest"
+    } else {
+        "issue"
+    };
+    serde_json::json!({
+        "data": {
+            "repository": {
+                field: {
+                    "comments": {
+                        "totalCount": total,
+                        "nodes": nodes
+                    }
+                }
+            }
+        }
     })
     .to_string()
 }

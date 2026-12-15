@@ -2958,14 +2958,20 @@ fn github_reports_missing_gh_and_missing_session() {
     );
 }
 
-/// A harness with the batch fixture unused and one `gh pr view` fixture: the
-/// pull detail has its own env names on the stub.
-fn github_pull_harness(
+/// A harness with independent fixtures for `gh <kind> view` (`"pull"` or
+/// `"issue"`) and the comments `gh api graphql` query.
+#[allow(clippy::too_many_arguments)]
+fn github_comments_harness(
     label: &str,
-    pull_fixture: &str,
-    exit: &str,
-    sleep_ms: &str,
-    stderr: &str,
+    kind: &str,
+    view_fixture: &str,
+    view_exit: &str,
+    view_sleep: &str,
+    view_stderr: &str,
+    comments_fixture: &str,
+    comments_exit: &str,
+    comments_sleep: &str,
+    comments_stderr: &str,
     allow: bool,
 ) -> (Harness, PathBuf) {
     let log = support::log_for(label);
@@ -2976,24 +2982,67 @@ fn github_pull_harness(
     let repo = dir.join("uno");
     support::repo_with_remote(&repo, "https://github.com/o/a.git");
     let repo_arg = repo.to_string_lossy().into_owned();
-    let fixture = support::fixture(&format!("{label}-pull.json"), pull_fixture);
+    let fixture = support::fixture(&format!("{label}-{kind}.json"), view_fixture);
+    let comments = support::fixture(&format!("{label}-comments.json"), comments_fixture);
     let mut extra: Vec<&str> = vec!["--project", &repo_arg];
     if allow {
         extra.insert(0, "--allow-github");
     }
+    let prefix = if kind == "pull" {
+        "HARPE_GH_PULL"
+    } else {
+        "HARPE_GH_ISSUE"
+    };
+    let fixture_var = format!("{prefix}_FIXTURE");
+    let exit_var = format!("{prefix}_EXIT");
+    let sleep_var = format!("{prefix}_SLEEP_MS");
+    let stderr_var = format!("{prefix}_STDERR");
     let harness = Harness::start_env(
         label,
         &extra,
         &[
             ("PATH", &path),
             ("HARPE_GH_LOG", log.to_str().expect("log")),
-            ("HARPE_GH_PULL_FIXTURE", fixture.to_str().expect("fixture")),
-            ("HARPE_GH_PULL_EXIT", exit),
-            ("HARPE_GH_PULL_SLEEP_MS", sleep_ms),
-            ("HARPE_GH_PULL_STDERR", stderr),
+            (fixture_var.as_str(), fixture.to_str().expect("fixture")),
+            (exit_var.as_str(), view_exit),
+            (sleep_var.as_str(), view_sleep),
+            (stderr_var.as_str(), view_stderr),
+            (
+                "HARPE_GH_COMMENTS_FIXTURE",
+                comments.to_str().expect("comments"),
+            ),
+            ("HARPE_GH_COMMENTS_EXIT", comments_exit),
+            ("HARPE_GH_COMMENTS_SLEEP_MS", comments_sleep),
+            ("HARPE_GH_COMMENTS_STDERR", comments_stderr),
         ],
     );
     (harness, log)
+}
+
+/// A harness with the batch fixture unused and one `gh pr view` fixture: the
+/// pull detail has its own env names on the stub, with an empty comments thread.
+fn github_pull_harness(
+    label: &str,
+    pull_fixture: &str,
+    exit: &str,
+    sleep_ms: &str,
+    stderr: &str,
+    allow: bool,
+) -> (Harness, PathBuf) {
+    let empty = support::comments("pr", 0, &[]);
+    github_comments_harness(
+        label,
+        "pull",
+        pull_fixture,
+        exit,
+        sleep_ms,
+        stderr,
+        &empty,
+        "0",
+        "0",
+        "",
+        allow,
+    )
 }
 
 /// The id of the project row that is not the `--dir` parent.
@@ -3046,14 +3095,21 @@ fn github_pull_detail_is_on_demand_and_cached() {
         Some(2),
         "{value}"
     );
+    assert_eq!(
+        value["comments"],
+        serde_json::json!({"state": "ok", "total": 0, "truncated": false, "items": []}),
+        "{value}"
+    );
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("git@"), "{text}");
     assert!(!text.contains("test-token"), "{text}");
     assert_eq!(support::pull_calls(&log), 1);
+    assert_eq!(support::comment_calls(&log), 1);
     // The second click is the cache: no second process.
     let (status, _) = harness.get(&url, Some("test-token"));
     assert_eq!(status, 200);
     assert_eq!(support::pull_calls(&log), 1, "caché de 30 s");
+    assert_eq!(support::comment_calls(&log), 1, "caché de 30 s");
 }
 
 /// AC-1/AC-3/AC-4: the words, the gate and the invalid inputs.
@@ -3074,7 +3130,9 @@ fn github_pull_words_gate_and_invalid_input() {
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["state"], "sin PR", "{value}");
     assert!(value["pull"].is_null());
+    assert!(value["comments"].is_null(), "{value}");
     let calls = support::pull_calls(&log);
+    let comment_calls = support::comment_calls(&log);
     for url in [
         "/api/github/pull?project=nope&number=3".to_owned(),
         format!("/api/github/pull?project={id}&number=0"),
@@ -3085,10 +3143,16 @@ fn github_pull_words_gate_and_invalid_input() {
         assert_eq!(status, 200, "{url}");
         let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
         assert_eq!(value["state"], "error", "{url}: {value}");
+        assert!(value["comments"].is_null(), "{url}: {value}");
     }
     assert_eq!(support::pull_calls(&log), calls, "sin invocar gh");
+    assert_eq!(
+        support::comment_calls(&log),
+        comment_calls,
+        "sin invocar comentarios"
+    );
 
-    // No flag: gated, no pull and no process at all.
+    // No flag: gated, no pull, no comments and no process at all.
     let (gated, gated_log) =
         github_pull_harness("github-pull-gated", &fixture, "0", "0", "", false);
     let (status, body) = gated.get("/api/github/pull?project=x&number=12", Some("test-token"));
@@ -3096,7 +3160,9 @@ fn github_pull_words_gate_and_invalid_input() {
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["gated"], true, "{value}");
     assert!(value["pull"].is_null());
+    assert!(value["comments"].is_null(), "{value}");
     assert_eq!(support::pull_calls(&gated_log), 0);
+    assert_eq!(support::comment_calls(&gated_log), 0);
 
     // Exit 4 keeps its own word.
     let (session, _) = github_pull_harness("github-pull-session", &fixture, "4", "0", "", true);
@@ -3107,6 +3173,7 @@ fn github_pull_words_gate_and_invalid_input() {
     );
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["state"], "sin sesión", "{value}");
+    assert!(value["comments"].is_null(), "{value}");
 }
 
 /// AC-3/AC-4: a slow `gh pr view` is cut at its own 3 s and reaped.
@@ -3143,7 +3210,8 @@ fn github_pull_times_out_and_is_reaped() {
     assert_eq!(before, later, "se mata y se reapea");
 }
 
-/// A harness with one `gh issue view` fixture (the batch stays unused).
+/// A harness with one `gh issue view` fixture (the batch stays unused) and an
+/// empty comments thread.
 fn github_issue_harness(
     label: &str,
     issue_fixture: &str,
@@ -3152,32 +3220,20 @@ fn github_issue_harness(
     stderr: &str,
     allow: bool,
 ) -> (Harness, PathBuf) {
-    let log = support::log_for(label);
-    let path = support::path_with_stub();
-    let dir = std::env::temp_dir().join(format!("harpe-gh-{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
-    let repo = dir.join("uno");
-    support::repo_with_remote(&repo, "https://github.com/o/a.git");
-    let repo_arg = repo.to_string_lossy().into_owned();
-    let fixture = support::fixture(&format!("{label}-issue.json"), issue_fixture);
-    let mut extra: Vec<&str> = vec!["--project", &repo_arg];
-    if allow {
-        extra.insert(0, "--allow-github");
-    }
-    let harness = Harness::start_env(
+    let empty = support::comments("issue", 0, &[]);
+    github_comments_harness(
         label,
-        &extra,
-        &[
-            ("PATH", &path),
-            ("HARPE_GH_LOG", log.to_str().expect("log")),
-            ("HARPE_GH_ISSUE_FIXTURE", fixture.to_str().expect("fixture")),
-            ("HARPE_GH_ISSUE_EXIT", exit),
-            ("HARPE_GH_ISSUE_SLEEP_MS", sleep_ms),
-            ("HARPE_GH_ISSUE_STDERR", stderr),
-        ],
-    );
-    (harness, log)
+        "issue",
+        issue_fixture,
+        exit,
+        sleep_ms,
+        stderr,
+        &empty,
+        "0",
+        "0",
+        "",
+        allow,
+    )
 }
 
 /// AC-1/AC-2: one issue per click, cached 30 s (also failures), 401/405.
@@ -3221,16 +3277,23 @@ fn github_issue_detail_is_on_demand_and_cached() {
     assert_eq!(issue["labelsTruncated"], false);
     assert_eq!(issue["body"], "cuerpo\nlinea");
     assert_eq!(issue["bodyTruncated"], false);
+    assert_eq!(
+        value["comments"],
+        serde_json::json!({"state": "ok", "total": 0, "truncated": false, "items": []}),
+        "{value}"
+    );
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("git@"), "{text}");
     assert!(!text.contains(".git"), "{text}");
     assert!(!text.contains("test-token"), "{text}");
     assert!(!text.contains("harpe-gh-"), "{text}");
     assert_eq!(support::issue_calls(&log), 1);
+    assert_eq!(support::comment_calls(&log), 1);
     // The second click is the cache: no second process.
     let (status, _) = harness.get(&url, Some("test-token"));
     assert_eq!(status, 200);
     assert_eq!(support::issue_calls(&log), 1, "caché de 30 s");
+    assert_eq!(support::comment_calls(&log), 1, "caché de 30 s");
 
     // A failure is cached too: `sin issue` does not spawn `gh` again either.
     let missing = "GraphQL: Could not resolve to an issue or pull request with the number of 9.";
@@ -3244,6 +3307,7 @@ fn github_issue_detail_is_on_demand_and_cached() {
         let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
         assert_eq!(value["state"], "sin issue", "{value}");
         assert!(value["issue"].is_null());
+        assert!(value["comments"].is_null(), "{value}");
     }
     assert_eq!(support::issue_calls(&log), 1, "el fallo también se cachea");
 }
@@ -3274,7 +3338,9 @@ fn github_issue_words_gate_and_invalid_input() {
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["state"], "sin issue", "{value}");
     assert!(value["issue"].is_null());
+    assert!(value["comments"].is_null(), "{value}");
     let calls = support::issue_calls(&log);
+    let comment_calls = support::comment_calls(&log);
     for url in [
         "/api/github/issue?project=nope&number=3".to_owned(),
         format!("/api/github/issue?project={id}&number=0"),
@@ -3287,10 +3353,16 @@ fn github_issue_words_gate_and_invalid_input() {
         let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
         assert_eq!(value["state"], "error", "{url}: {value}");
         assert!(value["issue"].is_null());
+        assert!(value["comments"].is_null(), "{url}: {value}");
     }
     assert_eq!(support::issue_calls(&log), calls, "sin invocar gh");
+    assert_eq!(
+        support::comment_calls(&log),
+        comment_calls,
+        "sin invocar comentarios"
+    );
 
-    // Gate: 200 gated, no issue, no process.
+    // Gate: 200 gated, no issue, no comments, no process.
     let (gated, gated_log) =
         github_issue_harness("github-issue-gated", &fixture, "0", "0", "", false);
     let (status, body) = gated.get("/api/github/issue?project=x&number=3", Some("test-token"));
@@ -3299,7 +3371,9 @@ fn github_issue_words_gate_and_invalid_input() {
     assert_eq!(value["gated"], true, "{value}");
     assert_eq!(value["state"], "gated", "{value}");
     assert!(value["issue"].is_null());
+    assert!(value["comments"].is_null(), "{value}");
     assert_eq!(support::issue_calls(&gated_log), 0);
+    assert_eq!(support::comment_calls(&gated_log), 0);
 
     // A disguised PR (gh issue view resolves it with exit 0) is `sin issue`.
     let disguised = support::issue_with_url(12, "https://github.com/o/r/pull/12", "MERGED");
@@ -3313,6 +3387,7 @@ fn github_issue_words_gate_and_invalid_input() {
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["state"], "sin issue", "{value}");
     assert!(value["issue"].is_null());
+    assert!(value["comments"].is_null(), "{value}");
 
     // Exit 4 keeps its own word; 403 and rate keep theirs.
     let (session, _) = github_issue_harness("github-issue-session", &fixture, "4", "0", "", true);
@@ -3323,6 +3398,7 @@ fn github_issue_words_gate_and_invalid_input() {
     );
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["state"], "sin sesión", "{value}");
+    assert!(value["comments"].is_null(), "{value}");
     for (label, stderr, word) in [
         (
             "github-issue-forbidden",
@@ -3339,6 +3415,7 @@ fn github_issue_words_gate_and_invalid_input() {
         );
         let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
         assert_eq!(value["state"], word, "{label}: {value}");
+        assert!(value["comments"].is_null(), "{label}: {value}");
     }
 
     // No gh on PATH is `sin gh`.
@@ -3360,6 +3437,459 @@ fn github_issue_words_gate_and_invalid_input() {
     );
     let value = github_until_resolved_issue(&harness);
     assert_eq!(value["state"], "sin gh", "{value}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AC-2/AC-4: one issue detail runs its view and one comments query, and the
+/// 30 s cache covers both; the comments arrive as the report's comments object.
+#[test]
+fn github_issue_comments_are_fetched_and_cached() {
+    let _guard = github_guard();
+    let detail = support::issue(
+        7,
+        "arregla el issue",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/7",
+        "vilmibm",
+        &[],
+        "cuerpo",
+    );
+    let comments = support::comments(
+        "issue",
+        2,
+        &[
+            (
+                Some("ana"),
+                "uno",
+                false,
+                Some("https://github.com/o/r/issues/7#issuecomment-1"),
+            ),
+            (Some("beto"), "dos", true, None),
+        ],
+    );
+    let (harness, log) = github_comments_harness(
+        "github-issue-comments",
+        "issue",
+        &detail,
+        "0",
+        "0",
+        "",
+        &comments,
+        "0",
+        "0",
+        "",
+        true,
+    );
+    let id = github_project_id(&harness);
+    let url = format!("/api/github/issue?project={id}&number=7");
+    let (status, body) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "ok", "{value}");
+    assert_eq!(value["issue"]["title"], "arregla el issue");
+    let block = &value["comments"];
+    assert_eq!(block["state"], "ok", "{value}");
+    assert_eq!(block["total"], 2, "{value}");
+    assert_eq!(block["truncated"], false, "{value}");
+    let items = block["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["author"], "ana");
+    assert_eq!(items[0]["body"], "uno");
+    assert_eq!(items[0]["bodyTruncated"], false);
+    assert_eq!(items[0]["minimized"], false);
+    assert_eq!(
+        items[0]["url"],
+        "https://github.com/o/r/issues/7#issuecomment-1"
+    );
+    assert_eq!(items[1]["author"], "beto");
+    assert_eq!(items[1]["body"], "dos");
+    assert_eq!(items[1]["minimized"], true);
+    assert!(items[1]["url"].is_null(), "{value}");
+    assert_eq!(support::issue_calls(&log), 1);
+    assert_eq!(support::comment_calls(&log), 1);
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("git@"), "{text}");
+    assert!(!text.contains("test-token"), "{text}");
+    // Second GET inside 30 s: neither the view nor the comments run again.
+    let (status, _) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    assert_eq!(support::issue_calls(&log), 1, "caché de 30 s");
+    assert_eq!(support::comment_calls(&log), 1, "caché de 30 s");
+}
+
+/// AC-2/AC-4: the PR detail runs one comments query on pullRequest and caches
+/// both together.
+#[test]
+fn github_pr_comments_are_fetched_and_cached() {
+    let _guard = github_guard();
+    let detail = support::pull(
+        12,
+        "arregla el poll",
+        "OPEN",
+        false,
+        "MERGEABLE",
+        "",
+        "main",
+        &[],
+    );
+    let comments = support::comments(
+        "pr",
+        4,
+        &[
+            (
+                Some("ana"),
+                "primer comentario",
+                false,
+                Some("https://github.com/o/r/pull/12#issuecomment-1"),
+            ),
+            (None, "", true, None),
+        ],
+    );
+    let (harness, log) = github_comments_harness(
+        "github-pr-comments",
+        "pull",
+        &detail,
+        "0",
+        "0",
+        "",
+        &comments,
+        "0",
+        "0",
+        "",
+        true,
+    );
+    let id = github_project_id(&harness);
+    let url = format!("/api/github/pull?project={id}&number=12");
+    let (status, body) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "ok", "{value}");
+    assert_eq!(value["pull"]["title"], "arregla el poll");
+    let block = &value["comments"];
+    assert_eq!(block["state"], "ok", "{value}");
+    assert_eq!(block["total"], 4, "{value}");
+    assert_eq!(block["truncated"], true, "{value}");
+    let items = block["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["author"], "ana");
+    assert_eq!(items[0]["body"], "primer comentario");
+    assert!(items[1]["author"].is_null(), "{value}");
+    assert!(items[1]["body"].is_null(), "{value}");
+    assert_eq!(items[1]["bodyTruncated"], false);
+    assert_eq!(items[1]["minimized"], true);
+    let lines = support::invocations_at(&log).join("\n");
+    assert!(lines.contains("comments(last: 5)"), "{lines}");
+    assert!(lines.contains("pullRequest(number: 12)"), "{lines}");
+    assert_eq!(support::pull_calls(&log), 1);
+    assert_eq!(support::comment_calls(&log), 1);
+    let (status, _) = harness.get(&url, Some("test-token"));
+    assert_eq!(status, 200);
+    assert_eq!(support::pull_calls(&log), 1, "caché de 30 s");
+    assert_eq!(support::comment_calls(&log), 1, "caché de 30 s");
+}
+
+/// AC-4: view and comments run in parallel with the same remaining budget:
+/// two 1500 ms runs return together in under the 3 s sequential time.
+#[test]
+fn github_comments_run_in_parallel_with_the_detail() {
+    let _guard = github_guard();
+    let detail = support::issue(
+        7,
+        "en paralelo",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/7",
+        "o",
+        &[],
+        "cuerpo",
+    );
+    let comments = support::comments("issue", 0, &[]);
+    let (harness, log) = github_comments_harness(
+        "github-comments-parallel",
+        "issue",
+        &detail,
+        "0",
+        "1500",
+        "",
+        &comments,
+        "0",
+        "1500",
+        "",
+        true,
+    );
+    let id = github_project_id(&harness);
+    let started = Instant::now();
+    let (status, body) = harness.get(
+        &format!("/api/github/issue?project={id}&number=7"),
+        Some("test-token"),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(status, 200);
+    assert!(elapsed >= Duration::from_millis(1500), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "ok", "{value}");
+    assert_eq!(value["issue"]["title"], "en paralelo");
+    assert_eq!(value["comments"]["state"], "ok", "{value}");
+    assert_eq!(support::issue_calls(&log), 1);
+    assert_eq!(support::comment_calls(&log), 1);
+}
+
+/// AC-5: comments failures keep their word without losing an ok detail; a
+/// failed detail discards the comments and returns `comments: null`.
+#[test]
+fn github_comments_degrade_without_losing_the_detail() {
+    let _guard = github_guard();
+    let detail = support::issue(
+        7,
+        "el detalle sobrevive",
+        "OPEN",
+        "",
+        "https://github.com/o/r/issues/7",
+        "o",
+        &[],
+        "cuerpo",
+    );
+
+    // GraphQL rate limit: comments state rate, empty total/items, detail ok.
+    let rate_fixture = serde_json::json!({
+        "errors": [{"type": "RATE_LIMITED", "message": "no"}]
+    })
+    .to_string();
+    let (harness, log) = github_comments_harness(
+        "github-comments-rate",
+        "issue",
+        &detail,
+        "0",
+        "0",
+        "",
+        &rate_fixture,
+        "1",
+        "0",
+        "",
+        true,
+    );
+    let id = github_project_id(&harness);
+    let url = format!("/api/github/issue?project={id}&number=7");
+    for _ in 0..2 {
+        let (status, body) = harness.get(&url, Some("test-token"));
+        assert_eq!(status, 200);
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(value["state"], "ok", "{value}");
+        assert_eq!(value["issue"]["title"], "el detalle sobrevive");
+        assert_eq!(
+            value["comments"],
+            serde_json::json!({"state": "rate", "total": 0, "truncated": false, "items": []}),
+            "{value}"
+        );
+    }
+    // The failed comments come from the same 30 s cache entry: no new process.
+    assert_eq!(support::issue_calls(&log), 1);
+    assert_eq!(
+        support::comment_calls(&log),
+        1,
+        "el fallo también se cachea"
+    );
+
+    // `gh` logged out: comments say sin sesión, the detail stays.
+    let ok_comments = support::comments("issue", 0, &[]);
+    let (session, _) = github_comments_harness(
+        "github-comments-session",
+        "issue",
+        &detail,
+        "0",
+        "0",
+        "",
+        &ok_comments,
+        "4",
+        "0",
+        "",
+        true,
+    );
+    let id = github_project_id(&session);
+    let (_, body) = session.get(
+        &format!("/api/github/issue?project={id}&number=7"),
+        Some("test-token"),
+    );
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "ok", "{value}");
+    assert_eq!(value["issue"]["title"], "el detalle sobrevive");
+    assert_eq!(
+        value["comments"],
+        serde_json::json!({"state": "sin sesión", "total": 0, "truncated": false, "items": []}),
+        "{value}"
+    );
+
+    // Slow comments: cut at the 3 s budget (killed and reaped), detail stays.
+    let (late, late_log) = github_comments_harness(
+        "github-comments-late",
+        "issue",
+        &detail,
+        "0",
+        "0",
+        "",
+        &ok_comments,
+        "0",
+        "3600",
+        "",
+        true,
+    );
+    let id = github_project_id(&late);
+    let after = format!("{}.comments.after", late_log.display());
+    let before = std::fs::metadata(&after)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let started = Instant::now();
+    let (status, body) = late.get(
+        &format!("/api/github/issue?project={id}&number=7"),
+        Some("test-token"),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(status, 200);
+    assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "ok", "{value}");
+    assert_eq!(value["issue"]["title"], "el detalle sobrevive");
+    assert_eq!(
+        value["comments"],
+        serde_json::json!({"state": "deadline", "total": 0, "truncated": false, "items": []}),
+        "{value}"
+    );
+    // The stub writes its marker after its sleep; a killed child never does.
+    std::thread::sleep(Duration::from_millis(700));
+    let later = std::fs::metadata(&after)
+        .and_then(|meta| meta.modified())
+        .ok();
+    assert_eq!(before, later, "comentarios lentos: se mata y se reapea");
+
+    // A failed issue detail discards comments and returns comments: null.
+    let stale = "GraphQL: Could not resolve to an issue or pull request with the number of 7.";
+    let (missing, _) = github_comments_harness(
+        "github-comments-sin-issue",
+        "issue",
+        &detail,
+        "1",
+        "0",
+        stale,
+        &ok_comments,
+        "0",
+        "0",
+        "",
+        true,
+    );
+    let id = github_project_id(&missing);
+    let (_, body) = missing.get(
+        &format!("/api/github/issue?project={id}&number=7"),
+        Some("test-token"),
+    );
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "sin issue", "{value}");
+    assert!(value["issue"].is_null());
+    assert!(value["comments"].is_null(), "{value}");
+
+    // Same for a failed PR detail.
+    let pull = support::pull(12, "x", "OPEN", false, "MERGEABLE", "", "main", &[]);
+    let pr_comments = support::comments("pr", 1, &[(Some("ana"), "ignorado", false, None)]);
+    let stale_pr = "GraphQL: Could not resolve to a PullRequest with the number of 12.";
+    let (missing_pr, _) = github_comments_harness(
+        "github-comments-sin-pr",
+        "pull",
+        &pull,
+        "1",
+        "0",
+        stale_pr,
+        &pr_comments,
+        "0",
+        "0",
+        "",
+        true,
+    );
+    let id = github_project_id(&missing_pr);
+    let (_, body) = missing_pr.get(
+        &format!("/api/github/pull?project={id}&number=12"),
+        Some("test-token"),
+    );
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["state"], "sin PR", "{value}");
+    assert!(value["pull"].is_null());
+    assert!(value["comments"].is_null(), "{value}");
+}
+
+/// AC-6: a project with no repo or no remote returns its word with
+/// `comments: null` and spawns neither the view nor the comments query.
+#[test]
+fn github_comments_are_not_fetched_for_sin_repo_or_sin_remoto() {
+    let _guard = github_guard();
+    let path = support::path_with_stub();
+    let dir = std::env::temp_dir().join(format!("harpe-gh-comments-skip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let no_repo = dir.join("sinrepo");
+    let no_remote = dir.join("sinremoto");
+    std::fs::create_dir_all(&no_repo).expect("sinrepo");
+    std::fs::create_dir_all(no_remote.join(".git")).expect("sinremoto");
+    let comments_fixture = support::fixture(
+        "github-comments-skip.json",
+        &support::comments("issue", 0, &[]),
+    );
+    let detail_fixture = support::fixture("github-comments-skip-detail.json", "{}");
+    let no_repo_arg = no_repo.to_string_lossy().into_owned();
+    let no_remote_arg = no_remote.to_string_lossy().into_owned();
+    for (label, repo_arg, word) in [
+        ("github-comments-sinrepo", no_repo_arg.as_str(), "sin repo"),
+        (
+            "github-comments-sinremoto",
+            no_remote_arg.as_str(),
+            "sin remoto",
+        ),
+    ] {
+        let log = support::log_for(label);
+        let harness = Harness::start_env(
+            label,
+            &["--allow-github", "--project", repo_arg],
+            &[
+                ("PATH", &path),
+                ("HARPE_GH_LOG", log.to_str().expect("log")),
+                ("HARPE_GH_FIXTURE", detail_fixture.to_str().expect("batch")),
+                (
+                    "HARPE_GH_ISSUE_FIXTURE",
+                    detail_fixture.to_str().expect("detail"),
+                ),
+                (
+                    "HARPE_GH_PULL_FIXTURE",
+                    detail_fixture.to_str().expect("detail"),
+                ),
+                (
+                    "HARPE_GH_COMMENTS_FIXTURE",
+                    comments_fixture.to_str().expect("comments"),
+                ),
+            ],
+        );
+        let (status, body) = harness.get("/api/github", Some("test-token"));
+        assert_eq!(status, 200);
+        let rows: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        let id = rows["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|row| row["state"] == word)
+            .and_then(|row| row["id"].as_str())
+            .expect("project id")
+            .to_owned();
+        for (kind, url) in [
+            ("issue", format!("/api/github/issue?project={id}&number=1")),
+            ("pull", format!("/api/github/pull?project={id}&number=1")),
+        ] {
+            let (status, body) = harness.get(&url, Some("test-token"));
+            assert_eq!(status, 200, "{kind}");
+            let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+            assert_eq!(value["state"], word, "{value}");
+            assert!(value["comments"].is_null(), "{value}");
+        }
+        assert_eq!(support::issue_calls(&log), 0, "{label}");
+        assert_eq!(support::pull_calls(&log), 0, "{label}");
+        assert_eq!(support::comment_calls(&log), 0, "{label}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

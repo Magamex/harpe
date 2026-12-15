@@ -687,6 +687,7 @@ async fn api_github_pull(State(app): State<Arc<App>>, request: Request) -> Respo
                 false,
                 &github::remote_of,
                 &github::run_pr_view,
+                &github::run_gh,
             )
         })
     })
@@ -747,6 +748,7 @@ async fn api_github_issue(State(app): State<Arc<App>>, request: Request) -> Resp
                 false,
                 &github::remote_of,
                 &github::run_issue_view,
+                &github::run_gh,
             )
         })
     })
