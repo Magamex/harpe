@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.40.0` (2026-12-15), **publicada**: el instalador per-user y el
+Versión `v0.41.0` (2026-12-15), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.40.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.41.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.40.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.41.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.40.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.40.0](https://github.com/Magamex/harpe/releases/tag/v0.40.0).
+`harpe-v0.41.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.41.0](https://github.com/Magamex/harpe/releases/tag/v0.41.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.40.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.41.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.40.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.41.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.39.0 · última 0.40.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.40.0 · última 0.41.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -659,12 +659,19 @@ harpe browser list
 - Un navegador por check, en un perfil temporal; se cierra siempre.
 - Recoge consola, excepciones, red y expectativas (`--expect-selector`,
   `--expect-text`, `--expect-visible`, `--expect-hidden`, `--expect-title`,
-  `--status`); también interactúa con `--click`, `--press` y `--click-after`.
+  `--status`); también interactúa con `--click`, `--press`, `--click-after` y
+  `--click-at <x,y>`.
   Las esperas `--wait-selector`/`--wait-text` corren antes de interactuar;
   `--wait-after-selector`/`--wait-after-text` corren después de las teclas y
   antes de `--click-after` (un resultado que sólo existe tras tipear). Cada
   espera deja su fila (`wait-selector`, `wait-text`, `wait-after-selector`,
   `wait-after-text`) y un fallo se reporta.
+  `--click-at` es repetible y hace un clic con puntero real en coordenadas del
+  viewport (`x,y`, dos números finitos ≥0 separados por coma; espacios tolerados;
+  uno inválido sale con código 2 y `click-at inválido: …`). Corre después de
+  `--click-after` y antes de `--wait-ms`, deja la fila `click-at` (`value`
+  `"x,y"`, `ok`) y, si falla, anota `click-at: no se pudo pulsar x,y` sin abortar
+  el resto; sirve, por ejemplo, para clicar el overlay de un modal.
   La navegación es interna: si `Page.navigate` vence su timeout de 10 s se
   reintenta una vez (con al menos 1 s de presupuesto), y si
   `Page.loadEventFired` tarda se espera en tramos de 2 s con un fallback a

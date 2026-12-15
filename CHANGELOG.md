@@ -5,6 +5,63 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.41.0] - 2026-12-15
+
+### Añadido
+
+- **`harpe browser check --click-at <x,y>`.** Flag repetible para hacer clic con
+  puntero real en coordenadas del viewport, después de `--click-after` y antes de
+  `--wait-ms`: `x,y` son dos números finitos ≥0 separados por coma (espacios
+  tolerados) y un valor inválido sale con código 2 y `click-at inválido: …`. Deja
+  la fila aditiva `{kind:"click-at", value:"x,y", ok}` y, si falla, el problema
+  `click-at: no se pudo pulsar x,y` sin abortar el resto. `--click` y
+  `--click-after` no cambian.
+
+### Corregido
+
+- **Fixtures de `home_ui` que se vencían solos (AC-1).**
+  `home_bandeja_keeps_the_row_when_the_freeze_candidate_changed` escribía
+  `OTRO.md` después de capturar el candidato y guardar su recibo: pasados los
+  5 s de la caché de review, la home recalculaba otro candidato y la regla
+  `evidence-missing` dejaba la bandeja sin la fila esperada (el check esperaba
+  2×60 s y fallaba en Windows lento). Ahora no escribe `OTRO.md`, manda un
+  candidato falso en `post_freeze` (409 `el candidato cambió: recargá y congelá
+  de nuevo`) y antes del check afirma en `/api/state` que hay fila de bandeja con
+  motivo `acuse`: un fixture roto falla en milisegundos. El comportamiento de
+  producto (recibo viejo ⇒ evidencia stale) no cambia.
+- **Clic sobre un modal que crece (AC-2).** El test de cerrar el issue espera
+  `--wait-after-selector "#issue-body p.issue-body"` antes de `--click-after
+  "#issue-close"`: antes calculaba el centro del botón con el modal en
+  «cargando…» y, si el cuerpo se pintaba entre el cálculo y el clic, el botón se
+  corría y el clic caía en el cuerpo. No se tocó `click_point` ni el CSS.
+- **Paralelo determinista en el test de comentarios (AC-4).** El stub `gh` gana
+  un handshake opcional con `HARPE_GH_BARRIER`: view y comments escriben su
+  marcador y esperan el del otro (2500 ms; si vence, exit 97), activo sólo cuando
+  la variable está presente. El test de paralelo baja los sleeps a 0 y una
+  ejecución serie falla de forma determinista; el handshake queda activo en todos
+  los tests de `github_comments_harness` y el unitario afirma la misma espera
+  restante y un `ThreadId` distinto en PR e issue.
+- **Tests de `home_ui` más estables (AC-6/AC-7).** El clic afuera de los modales
+  de issue y PR se automatiza con `--click-at 4,4` a 1280×800 (cae en el overlay,
+  fuera de la caja centrada), y los tests de comentarios que hacían
+  `--click-after .comment` pasan a esperar con `--wait-after-selector` para no
+  clicar contenido que podía caer en un enlace.
+
+### Notas
+
+- Slice de deuda de tests y harness: **sin cambios de producto web ni servidor**
+  (`home.js`, CSS y `serve/` no cambian); sin dependencias nuevas y la única
+  herramienta nueva es `--click-at`.
+- El conteo queda en `lib` 450/450 (suma el unitario de `parse_click_at`),
+  `serve` 79/79, `home_ui` 60/60, `browser` 13/13 (suma el test real de
+  `--click-at`), `layout_store` 7/7 y `verify-all` 160/160; `fmt`, clippy
+  `-D warnings` y `build --release` en 0.
+- `HARPE_GH_BARRIER` es interno de tests: no se documenta en el README de usuario
+  y el stub queda inerte cuando la variable no está.
+- Quedan fuera, como observaciones Bajas: aislar `HARPE_GH_BARRIER` sólo al test
+  de paralelismo y mover el bloque de inválidos de `--click-at` fuera de
+  `skip_without_browser` para poder correrlo sin navegador.
+
 ## [0.40.0] - 2026-12-15
 
 ### Añadido
