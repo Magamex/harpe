@@ -5,6 +5,69 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.42.0] - 2026-12-16
+
+### Añadido
+
+- **Avisos de escritorio de issues.** Con `avisos` encendido, un issue reciente
+  que aparece, se cierra o se reabre avisa `proyecto · issue #n · nuevo|cerró|
+  reabrió`, con el mismo cooldown de 10 s compartido entre bandeja, PR e issues
+  (un solo aviso por cooldown con los textos unidos). La fuente es la ventana de
+  cinco issues recientes por proyecto del batch; un proyecto nuevo siembra sin
+  avisar, y los avisos de PR y de issues conviven sobre el mismo switch opt-in.
+- **`issues_recent` aditivo en `/api/github`.** `harpe-github/v1` suma por
+  proyecto `issues_recent`: hasta cinco issues recientes
+  (`issues(first: 5, orderBy: UPDATED_AT DESC)`) con `number`, `state`
+  (`OPEN`/`CLOSED`), `createdAt`, `closedAt` y `updatedAt` saneados (timestamps
+  de 1 a 32 ASCII alfanuméricos o `- : + .`, si no `null`; nodos inválidos
+  descartados; sin títulos). `[]` en un reporte que no es `ok` o sin el alias; un
+  error bajo `issuesRecent` degrada igual que `issues` (`issues_error`,
+  `issues`/`issues_recent` vacíos, `partial:true`, conserva `pull`/`pulls`).
+  Misma llamada GraphQL batcheada, mismo presupuesto (4,2 s/4,0 s/500 ms/50 ms)
+  y tope de ocho proyectos.
+- **Detalles en las listas (D-small).** Las filas de PR en borrador dicen
+  `PR #n (borrador) título`. El bloque anota `issues N de total` o
+  `PRs N de total` cuando esa lista está recortada (notas independientes: con
+  fallo de issues no se anota el recorte de issues, pero el de PRs sí) y
+  `issues <estado>` si falló la conexión de issues. La firma de repintado incluye
+  borrador, totales y `truncated`.
+
+### Corregido
+
+- **Piso inicial de los avisos de issues (vuelta 1).** Un proyecto que arranca
+  con la ventana vacía (`issues_recent: []`, `max: null`) no tiene piso temporal:
+  el primer issue nuevo o cerrado con timestamp avisa. Antes el `max` nulo no se
+  trataba como “sin piso”. Con `max` fijado, un timestamp prueba el evento sólo
+  si es estrictamente mayor.
+- **Estados y transitorios de los avisos de issues.** Un proyecto con
+  `state != "ok"`, `issues_error` o `issues_recent` que no sea array no toca el
+  estado ni avisa. `gated:true` resetea la línea base y descarta lo pendiente; un
+  proyecto nuevo siembra; uno ausente se olvida; con el switch apagado los
+  eventos se consumen sin encolar y `clearPending` descarta lo pendiente.
+- **Fixes Baja del harness de 0.41.** `HARPE_GH_BARRIER` queda sólo en el test de
+  paralelismo (`github_comments_barrier_harness`), y los inválidos de `--click-at`
+  corren fuera de `skip_without_browser` (probados con `HARPE_BROWSER` apuntando
+  a un ejecutable inexistente).
+
+### Notas
+
+- Límites aceptados: la ventana trae cinco issues por `UPDATED_AT`; más de cinco
+  cambios entre snapshots pueden perder eventos; la reapertura de un issue nunca
+  visto no se puede probar; memoria LRU de 200 vistos; sin títulos ni fechas
+  legibles en los avisos; un issue sin timestamp no dispara el aviso de ventana
+  vacía.
+- No cambian `serve/mod.rs`, `main.rs`, `browser/`, `home.html`, `home.css`,
+  `tests/support/mod.rs`, `Cargo.*`, `PROTOCOL` ni el daemon. `verify-all` sigue
+  en 160 y `home_ui` en 60; `lib` suma 3 unitarios (453) y `serve` 2 (81).
+- `node scripts/avisos-queue.mjs` pasa a **54 casos**: 28 previos, 22 de issues y
+  4 de la vuelta 1 (`open-sin-piso`, `closed-sin-piso`, `sin-fecha`,
+  `max-fijado`).
+- Preexistente del batch: con ocho proyectos reales y carga fuerte, 2 de 6
+  consultas dieron 1–2 filas `deadline` por la elegibilidad de 500 ms; en reposo
+  3/3 ok (1907/1643/1794 ms).
+- `scrollWidth` a 390 sigue manual y `--click-at` no espera a que haya un
+  elemento en el punto.
+
 ## [0.41.0] - 2026-12-15
 
 ### Añadido

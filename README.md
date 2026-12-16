@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.41.0` (2026-12-15), **publicada**: el instalador per-user y el
+Versión `v0.42.0` (2026-12-16), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.41.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.42.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.41.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.42.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.41.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.41.0](https://github.com/Magamex/harpe/releases/tag/v0.41.0).
+`harpe-v0.42.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.42.0](https://github.com/Magamex/harpe/releases/tag/v0.42.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.41.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.42.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.41.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.42.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.40.0 · última 0.41.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.41.0 · última 0.42.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -560,8 +560,9 @@ el daemon no está, la página carga igual y avisa `daemon no responde`.
   guardada). Sin el flag esos controles quedan deshabilitados y el POST responde
   403.
 - `--allow-github` habilita `GET /api/github` (`harpe-github/v1`): por proyecto,
-  el PR abierto más reciente con sus checks y revisión, y las listas cortas de
-  PRs e issues, en una sola llamada `gh api graphql` batcheada. También habilita
+  el PR abierto más reciente con sus checks y revisión, las listas cortas de PRs
+  e issues y la ventana `issues_recent` de hasta cinco issues recientes (para los
+  avisos), en una sola llamada `gh api graphql` batcheada. También habilita
   `GET /api/github/pull` (`harpe-github-pull/v1`) y `GET /api/github/issue`
   (`harpe-github-issue/v1`), los detalles bajo demanda de un PR y de un issue:
   por clic, un `gh pr view` / `gh issue view` y una consulta GraphQL acotada de
@@ -699,11 +700,14 @@ cuenta los pendientes y se adapta a móvil:
 - **bandeja** lista permiso, error y cierre de delegados con `hace Ns`, calculado
   desde que el servidor lo vio; no incluye las colas del mux.
 - **avisos** de escritorio opt-in (botón `avisos` en la cabecera, apagado por
-  defecto): filas nuevas de la bandeja y cambios en el PR del proyecto —checks,
-  conteo, revisión, PR que aparece o se cierra—, con un cooldown de 10 s
-  compartido entre bandeja y PR, y avisos del tipo
-  `proyecto · PR #n · checks · revisión`. La cola vive en `/avisos.js` y se
-  prueba sin navegador con `node scripts/avisos-queue.mjs` (28 casos).
+  defecto): filas nuevas de la bandeja, cambios en el PR del proyecto —checks,
+  conteo, revisión, PR que aparece o se cierra— e issues recientes —alta, cierre
+  y reapertura—, con un cooldown de 10 s compartido entre bandeja, PR e issues.
+  Los de PR dicen `proyecto · PR #n · checks · revisión` y los de issue
+  `proyecto · issue #n · nuevo|cerró|reabrió`; la ventana es de cinco issues
+  recientes por proyecto, con memoria de 200 vistos y sin títulos ni fechas. La
+  cola vive en `/avisos.js` y se prueba sin navegador con
+  `node scripts/avisos-queue.mjs` (54 casos).
 - **GitHub** muestra `PR #n · checks · revisión` en la cabecera y en cada
   proyecto, o `sin PR`/`(borrador)`, y en la columna derecha las listas de PRs e
   issues con enlace y un botón `detalle` por PR y por issue; requiere
@@ -728,15 +732,27 @@ resultados. Ver `docs/decisions/0199`.
 Con `--allow-github` y una sesión de `gh`, la columna derecha (pestaña
 evidencia) suma un bloque «PRs e issues» con lo abierto del proyecto activo —si
 no hay activo y hay uno solo, ése; si no, de todos—: primero hasta cinco PRs y
-después hasta cinco issues, como `PR #12 título` e `issue #40 título`. El enlace
+después hasta cinco issues, como `PR #12 título` e `issue #40 título`; un PR en
+borrador dice `PR #9 (borrador) título`. El enlace
 abre GitHub en otra pestaña (`target="_blank"` y `rel="noopener noreferrer"`) y
 sólo se crea si la URL es `https://github.com/…`; una URL de otro host o ausente
 se muestra como texto. Con las listas vacías dice `sin PRs ni issues abiertos`.
 
 Los totales `pulls_total`/`issues_total` y los `*_truncated` dicen cuánto queda
-fuera de las cinco filas. Los títulos se recortan a 120 caracteres y las URLs a
-512. Si falla sólo la conexión de issues, la fila conserva el PR y el bloque
-anota `<proyecto>: issues <estado>`; el reporte queda `partial`.
+fuera de las cinco filas: el bloque anota `<proyecto>: issues <n> de <total>` o
+`<proyecto>: PRs <n> de <total>` sólo para la lista recortada, como notas
+independientes (si falla la conexión de issues no se anota su recorte, pero el
+de PRs sí) y unidas con ` · `. Si falla sólo la conexión de issues, la fila
+conserva el PR y el bloque anota `<proyecto>: issues <estado>` con `issues`
+vacío; el reporte queda `partial`. Los títulos se recortan a 120 caracteres y
+las URLs a 512; sin notas, la nota del bloque queda oculta.
+
+Cada fila `ok` suma `issues_recent`: hasta cinco issues recientes del proyecto
+(los más nuevos por `UPDATED_AT`) con `number`, `state` (`OPEN`/`CLOSED`),
+`createdAt`, `closedAt` y `updatedAt` saneados —sin títulos—, que es la ventana
+de los avisos de issue. Es aditivo: en un reporte que no es `ok` o si el alias
+falta es `[]`, y un error bajo `issuesRecent` degrada igual que uno de `issues`
+(`issues_error`, `issues` e `issues_recent` vacíos, `partial`).
 
 El bloque no se repinta en el poll de 5 s: se actualiza con `r` (que fuerza
 `?refresh=1`) y al cambiar de proyecto, con guarda de firma para no perder el
@@ -1493,10 +1509,10 @@ sin reescribir: no hay migración automática. Ver `docs/decisions/0148`.
 
 Todo lo anterior se puede hacer con `scripts/*.ps1` (compilan release si falta el
 binario; `-Rebuild` fuerza la compilación). `scripts/check.ps1` corre además
-`node scripts/avisos-queue.mjs`, el harness de 28 casos de la cola de avisos
-de `/home` (vive en `crates/harpe-tui/src/serve/assets/avisos.js` y se sirve
-como `/avisos.js`), así que necesita `node` en el PATH; en CI ya corre en los
-tres runners.
+`node scripts/avisos-queue.mjs`, el harness de 54 casos de la cola de avisos
+de `/home` (bandeja, PR e issues; vive en
+`crates/harpe-tui/src/serve/assets/avisos.js` y se sirve como `/avisos.js`),
+así que necesita `node` en el PATH; en CI ya corre en los tres runners.
 
 ```powershell
 .\scripts\check.ps1                         # tests + clippy + avisos + build release
