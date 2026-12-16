@@ -40,8 +40,10 @@ contextos y el rollup a mano, y a tocar la query del batch. El proceso va con
 `GH_PROMPT_DISABLED`, sin pager, `NO_COLOR` y `GH_HOST=github.com`, `GH_REPO`
 removido y `stdin` nulo.
 
-No se pide `detailsUrl`: el modal no linkea los logs de cada check y la respuesta
-queda más chica.
+En 0.34 no se pedía `detailsUrl`: el modal no linkeaba los logs de cada check y
+la respuesta quedaba más chica. Desde 0.43 cada check de `items` expone su URL
+de GitHub en `url`, leída de `detailsUrl` o `targetUrl`; ver
+`docs/decisions/0205`.
 
 ### 3. Siempre 200 con el desenlace
 
@@ -106,8 +108,9 @@ página.
 - `checks.total` y los cuatro conteos se calculan sobre **todos** los checks del
   PR; `items` recorta la visualización y `truncated` avisa.
 - `url` sólo `https://github.com/` y ≤512; otra cosa es `null`.
-- Sin `detailsUrl`, sin stderr, sin token, sin rutas y sin remoto en la
-  respuesta.
+- Sin `detailsUrl` como campo del PR (la URL de cada check va en
+  `checks.items[].url` desde 0.43; ver `docs/decisions/0205`), sin stderr, sin
+  token, sin rutas y sin remoto en la respuesta.
 
 ## Alcance
 
@@ -149,8 +152,10 @@ página.
   ofrece reintentar.
 - **Checks ≤20.** Los conteos son completos, pero la lista no: no hay paginado ni
   logs de cada check.
-- **Sin `detailsUrl`.** No hay enlaces a los detalles de los checks y la
-  respuesta no lleva stderr ni datos del remoto.
+- **Enlaces de checks (actualizado en 0.43).** Cada check de `items` puede traer
+  su `url` de `https://github.com/`; el PR sigue sin `detailsUrl` propio, y la
+  respuesta no lleva logs ni stderr ni datos del remoto. Ver
+  `docs/decisions/0205`.
 - **Sólo `github.com`.** Un remoto de otro host es `sin remoto`; una URL que no
   sea de GitHub no se devuelve.
 - **Un `gh` lento es `deadline`.** El presupuesto de 3 s corta y reapea; no se

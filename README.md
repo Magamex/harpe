@@ -27,9 +27,9 @@ detector, notificaciones y recursos acotados, y el multiplexor con paneles,
 pestañas, workspaces, prefijo, mouse y ciclo de layouts. Todo se ejecuta con
 un único binario, `harpe`. No apto para uso en producción.
 
-Versión `v0.42.0` (2026-12-16), **publicada**: el instalador per-user y el
+Versión `v0.43.0` (2026-12-16), **publicada**: el instalador per-user y el
 zip portable están en el
-[release](https://github.com/Magamex/harpe/releases/tag/v0.42.0), junto con el
+[release](https://github.com/Magamex/harpe/releases/tag/v0.43.0), junto con el
 [CHANGELOG](CHANGELOG.md) y la [Guía de inicio](docs/guia-inicio.md).
 
 ## Inicio rápido (Windows)
@@ -38,25 +38,25 @@ zip portable están en el
 
 ### Instalar en Windows (sin compilar)
 
-Hay dos formas. La 0.42.0 publica un instalador per-user y el zip portable.
+Hay dos formas. La 0.43.0 publica un instalador per-user y el zip portable.
 
 **Instalador per-user (recomendado).** Descargá
-`harpe-v0.42.0-windows-x86_64-setup.exe` y su `.sha256` desde el
-[release 0.42.0](https://github.com/Magamex/harpe/releases/tag/v0.42.0).
+`harpe-v0.43.0-windows-x86_64-setup.exe` y su `.sha256` desde el
+[release 0.43.0](https://github.com/Magamex/harpe/releases/tag/v0.43.0).
 Verificá el hash y ejecutá el EXE. No pide administrador: instala en
 `%LOCALAPPDATA%\Programs\Harpe`, agrega esa carpeta al PATH del usuario y deja
 una entrada para desinstalar desde "Aplicaciones instaladas". No toca los
 `.harpe/` de tus proyectos.
 
 ```powershell
-Get-FileHash .\harpe-v0.42.0-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\harpe-v0.43.0-windows-x86_64-setup.exe -Algorithm SHA256
 # comparar con la línea del .sha256
 ```
 
 Windows puede mostrar SmartScreen porque el instalador no está firmado: el
 checksum protege la integridad, no la autenticidad.
 
-**Zip portable.** El zip `harpe-v0.42.0-windows-x86_64.zip` mantiene la vía sin
+**Zip portable.** El zip `harpe-v0.43.0-windows-x86_64.zip` mantiene la vía sin
 instalación. Descomprimí y ejecutá `harpe.exe`; si querés usarlo desde cualquier
 terminal, agregá esa carpeta al PATH del usuario a mano. Para desinstalar, borrá
 la carpeta.
@@ -71,7 +71,7 @@ compilar desde el repo, seguí el resto de esta sección. Ver
 versión más nueva:
 
 ```powershell
-harpe update --check          # p. ej. harpe 0.41.0 · última 0.42.0 · actualización disponible
+harpe update --check          # p. ej. harpe 0.42.0 · última 0.43.0 · actualización disponible
 harpe update --check --json   # harpe-update-check/v1
 ```
 
@@ -771,20 +771,29 @@ visible. Ver `docs/decisions/0196`.
 Cada PR del bloque tiene un botón `detalle` además del enlace a GitHub. El botón
 pide `GET /api/github/pull?project=<id>&number=<n>` (`harpe-github-pull/v1`) y
 abre un modal con «cargando…», el estado, la revisión, el borrador, el
-`mergeable`, la rama, los checks (hasta 20, con nombre y estado) y una nota si
-están recortados. Se cierra con `cerrar`, `Esc` o un clic afuera; el poll de 5 s
-no lo pisa y a 390 px el texto largo envuelve y la caja scrollea. Al final suma
-los comentarios de conversación (ver «Comentarios en los modales»).
+`mergeable`, la rama, los checks (hasta 20, con nombre, estado y, si es de
+GitHub, el nombre como enlace a sus detalles) y una nota si están recortados.
+Se cierra con `cerrar`, `Esc` o un clic afuera; el poll de 5 s no lo pisa y a
+390 px el texto largo envuelve y la caja scrollea. Al final suma los comentarios
+de conversación (ver «Comentarios en los modales»).
+
+Cada ítem de `checks.items` es `{name, state, url}`: `url` es string o `null` y
+sale de `detailsUrl` (CheckRun) o `targetUrl` (StatusContext, como fallback),
+sólo si es `https://github.com/` de hasta 512 bytes y sin controles. El nombre
+del check es un enlace (`target="_blank"` y `rel="noopener noreferrer"`, color
+accent) cuando `url` empieza con `https://github.com/`; una URL externa, `http`,
+demasiado larga, con controles o ausente queda texto plano. Sin `workflowName`,
+fechas ni logs dentro de Harpe. Ver `docs/decisions/0205`.
 
 El detalle es bajo demanda: un `gh pr view` por clic (~700 ms medido), con
 presupuesto propio de 3 s (se mata y se reap) y caché de 30 s por PR, que también
 guarda los fallos. `project` sale de los proyectos del `serve` y `number` va de 1
 a 1.000.000. Necesita el token del panel y `--allow-github`: sin el flag responde
 `gated:true` y no invoca a `gh`. Los estados incluyen `sin PR` para un PR que se
-cerró o renombró entre la lista y el clic. Sólo `github.com`; sin `detailsUrl` ni
-stderr. Dos clics seguidos dejan ganar al último: una respuesta que llega tarde no
-pisa el modal abierto ni el que se cerró. Ver `docs/decisions/0197` y
-`docs/decisions/0200`.
+cerró o renombró entre la lista y el clic. Sólo `github.com`; sin `detailsUrl`
+del PR ni stderr. Dos clics seguidos dejan ganar al último: una respuesta que
+llega tarde no pisa el modal abierto ni el que se cerró. Ver
+`docs/decisions/0197` y `docs/decisions/0200`.
 
 ### Detalle de un issue
 

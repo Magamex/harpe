@@ -5,6 +5,51 @@ Todos los cambios notables de Harpe se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.43.0] - 2026-12-16
+
+### Añadido
+
+- **Enlace a los detalles de cada check en el modal de PR.** El nombre de cada
+  check es un enlace (`target="_blank" rel="noopener noreferrer"`, color accent)
+  cuando su URL empieza con `https://github.com/`; si no, queda texto plano. El
+  prefijo `<estado> · ` sigue siendo texto y el modal no interpreta HTML.
+- **`url` aditivo en `checks.items`.** `GET /api/github/pull`
+  (`harpe-github-pull/v1`) suma `url` (string o `null`) por cada uno de los hasta
+  20 checks de `items`, leída de `detailsUrl` (CheckRun) o de `targetUrl`
+  (StatusContext, como fallback si falta `detailsUrl`). Se acepta sólo
+  `https://github.com/` de hasta 512 bytes y sin controles, con el mismo
+  `github_url` del resto; una URL `http`, de otro host, larga, con controles o
+  ausente queda `null`. `name`, `state`, los conteos, `truncated` y `checks: null`
+  en error no cambian.
+
+### Corregido
+
+- **Flake de foco en `home_ui` (sólo test).**
+  `home_search_esc_clears_and_the_terminal_keeps_the_slash` espera
+  `--wait-text "conectado"` tras los `--wait-selector` y antes de
+  `--click "#tree"`, como su segundo bloque: el `onopen` del WebSocket del
+  terminal hace `term.focus()` y podía robarle el foco a `#search-input` si la
+  conexión abría tarde en Windows CI. Conserva `/`, `Escape`,
+  `#search-input:focus` y `#search-results[hidden]`; no cambia el producto.
+
+### Notas
+
+- `PULL_FIELDS`, `gh pr view`, la caché de 30 s, el presupuesto de 3 s y los
+  comentarios no cambian: `detailsUrl`/`targetUrl` ya venían dentro de
+  `statusCheckRollup`, así que no hay proceso, query ni campo nuevo de `gh`.
+- Sin `workflowName` ni fechas de los checks y sin logs dentro de Harpe: el
+  enlace abre GitHub en otra pestaña. Las URLs externas quedan sin enlace.
+- `github_url` no rechaza espacios interiores (igual que en el resto del repo):
+  una URL que empieza con `https://github.com/`, mide ≤512 y no tiene controles
+  pasa el filtro.
+- No cambian `serve/mod.rs`, `main.rs`, `browser/`, `home.html`, `Cargo.*`,
+  `PROTOCOL` ni el daemon; sin `#[test]` nuevos y sin cambios en los conteos
+  (`lib` 453, `serve` 81, `home_ui` 60, `browser` 13, `layout_store` 7,
+  `verify-all` 160; `node scripts/avisos-queue.mjs` sigue en 54 casos).
+- Borde anotado: si un nodo trajera `"detailsUrl": null` y un `targetUrl` válido,
+  `.or_else` no cae a `targetUrl` porque la clave existe; hoy `gh` omite
+  `detailsUrl` en StatusContext y lo trae en CheckRun.
+
 ## [0.42.0] - 2026-12-16
 
 ### Añadido
