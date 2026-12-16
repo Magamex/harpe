@@ -3280,7 +3280,7 @@ fn github_project_id(harness: &Harness) -> String {
 #[test]
 fn github_pull_detail_is_on_demand_and_cached() {
     let _guard = github_guard();
-    let fixture = support::pull(
+    let fixture = support::pull_with_checks(
         12,
         "arregla el poll",
         "OPEN",
@@ -3288,7 +3288,18 @@ fn github_pull_detail_is_on_demand_and_cached() {
         "MERGEABLE",
         "APPROVED",
         "topic",
-        &[("lint", "SUCCESS"), ("test", "PENDING")],
+        &[
+            serde_json::json!({
+                "name": "lint",
+                "conclusion": "SUCCESS",
+                "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2"
+            }),
+            serde_json::json!({
+                "context": "test",
+                "state": "PENDING",
+                "targetUrl": "https://circleci.com/pipeline/2"
+            }),
+        ],
     );
     let (harness, log) = github_pull_harness("github-pull", &fixture, "0", "0", "", true);
     let id = github_project_id(&harness);
@@ -3311,6 +3322,16 @@ fn github_pull_detail_is_on_demand_and_cached() {
         Some(2),
         "{value}"
     );
+    assert_eq!(
+        value["checks"]["items"][0]["url"], "https://github.com/o/r/actions/runs/1/job/2",
+        "{value}"
+    );
+    assert_eq!(value["checks"]["items"][0]["name"], "lint", "{value}");
+    assert!(
+        value["checks"]["items"][1]["url"].is_null(),
+        "host ajeno queda null: {value}"
+    );
+    assert_eq!(value["checks"]["items"][1]["name"], "test", "{value}");
     assert_eq!(
         value["comments"],
         serde_json::json!({"state": "ok", "total": 0, "truncated": false, "items": []}),

@@ -455,6 +455,34 @@ pub fn pull(
     .to_string()
 }
 
+/// A `gh pr view --json …` answer whose `statusCheckRollup` is built from raw
+/// check nodes (CheckRun/StatusContext JSON), so tests can give each one a
+/// `detailsUrl`/`targetUrl`.
+#[allow(clippy::too_many_arguments)]
+pub fn pull_with_checks(
+    number: u64,
+    title: &str,
+    state: &str,
+    draft: bool,
+    mergeable: &str,
+    review: &str,
+    head: &str,
+    checks: &[serde_json::Value],
+) -> String {
+    serde_json::json!({
+        "number": number,
+        "title": title,
+        "state": state,
+        "isDraft": draft,
+        "mergeable": mergeable,
+        "reviewDecision": review,
+        "headRefName": head,
+        "url": format!("https://github.com/o/r/pull/{number}"),
+        "statusCheckRollup": checks
+    })
+    .to_string()
+}
+
 /// A `gh issue view --json …` answer: one issue with author, labels and body.
 #[allow(clippy::too_many_arguments)]
 pub fn issue(

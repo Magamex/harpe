@@ -1020,7 +1020,8 @@ pub const PULL_BUDGET_MS: u64 = 3_000;
 pub const PULL_REFRESH: Duration = Duration::from_secs(30);
 pub const MAX_CHECK_ITEMS: usize = 20;
 pub const MAX_HEAD_CHARS: usize = 80;
-/// What `gh pr view` is asked for: one flat JSON, no `detailsUrl`.
+/// What `gh pr view` is asked for: one flat JSON; `statusCheckRollup` carries
+/// `detailsUrl`/`targetUrl` per check, read into each item's `url`.
 const PULL_FIELDS: &str =
     "number,title,state,isDraft,mergeable,reviewDecision,headRefName,url,statusCheckRollup";
 const PULL_BUDGET: Duration = Duration::from_millis(PULL_BUDGET_MS);
@@ -1050,6 +1051,9 @@ pub struct CheckItem {
     pub name: String,
     /// `ok`, `fail`, `pending` or `skip`.
     pub state: &'static str,
+    /// The check's GitHub URL (`detailsUrl`/`targetUrl`), or null when absent
+    /// or not a `https://github.com/` URL within 512 chars without controls.
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1203,7 +1207,8 @@ pub fn pull_checks(rollup: Option<&serde_json::Value>) -> PullChecks {
             .filter(|name| !name.is_empty())
             .map(|name| name.chars().take(MAX_HEAD_CHARS).collect())
             .unwrap_or_else(|| "check".to_owned());
-        items.push(CheckItem { name, state });
+        let url = github_url(item.get("detailsUrl").or_else(|| item.get("targetUrl")));
+        items.push(CheckItem { name, state, url });
     }
     let total = all.len();
     let state = if total == 0 {
@@ -2205,13 +2210,47 @@ mod tests {
 
     #[test]
     fn pull_detail_parses_and_caps_the_checks() {
+        let long_url = format!("https://github.com/{}", "a".repeat(520));
         let mut items: Vec<serde_json::Value> = vec![
-            serde_json::json!({"name": "ok uno", "conclusion": "SUCCESS"}),
-            serde_json::json!({"name": "falla", "conclusion": "FAILURE"}),
-            serde_json::json!({"context": "espera", "state": "PENDING"}),
+            serde_json::json!({
+                "name": "ok uno",
+                "conclusion": "SUCCESS",
+                "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2"
+            }),
+            serde_json::json!({
+                "name": "falla",
+                "conclusion": "FAILURE",
+                "detailsUrl": "https://circleci.com/pipeline/1"
+            }),
+            serde_json::json!({
+                "context": "espera",
+                "state": "PENDING",
+                "targetUrl": "https://github.com/o/r/status/3"
+            }),
             serde_json::json!({"name": "salteado", "conclusion": "SKIPPED"}),
+            serde_json::json!({
+                "name": "ambos",
+                "conclusion": "SUCCESS",
+                "detailsUrl": "https://github.com/o/r/details/4",
+                "targetUrl": "https://github.com/o/r/target/4"
+            }),
+            serde_json::json!({
+                "name": "http",
+                "conclusion": "SUCCESS",
+                "detailsUrl": "http://github.com/o/r/actions/runs/5"
+            }),
+            serde_json::json!({
+                "name": "largo",
+                "conclusion": "SUCCESS",
+                "detailsUrl": long_url
+            }),
+            serde_json::json!({
+                "name": "control",
+                "conclusion": "SUCCESS",
+                "detailsUrl": "https://github.com/o/r/actions/\u{1}"
+            }),
         ];
-        for index in 0..24 {
+        for index in 0..20 {
             items.push(serde_json::json!({
                 "name": format!("extra {index}\u{1}"),
                 "state": "SUCCESS"
@@ -2247,6 +2286,26 @@ mod tests {
         assert_eq!(checks.items[2].state, "pending");
         assert_eq!(checks.items[2].name, "espera");
         assert_eq!(checks.items[3].state, "skip");
+        assert_eq!(
+            checks.items[0].url.as_deref(),
+            Some("https://github.com/o/r/actions/runs/1/job/2")
+        );
+        assert_eq!(checks.items[1].url, None, "host ajeno");
+        assert_eq!(
+            checks.items[2].url.as_deref(),
+            Some("https://github.com/o/r/status/3"),
+            "targetUrl de StatusContext"
+        );
+        assert_eq!(checks.items[3].url, None, "sin URL");
+        assert_eq!(
+            checks.items[4].url.as_deref(),
+            Some("https://github.com/o/r/details/4"),
+            "detailsUrl gana sobre targetUrl"
+        );
+        assert_eq!(checks.items[5].url, None, "http no se acepta");
+        assert_eq!(checks.items[6].url, None, "más de 512 chars");
+        assert_eq!(checks.items[7].url, None, "control en la URL");
+        assert!(checks.items[8..].iter().all(|item| item.url.is_none()));
         assert_eq!(checks.state, "fail");
         assert!(!checks
             .items
