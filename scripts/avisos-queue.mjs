@@ -1198,6 +1198,104 @@ function issueHarness(start = 1_000) {
   );
 }
 
+// (i12) Un baseline sin issues (`max: null`) avisa el primer issue nuevo o
+// cerrado con timestamp; sin timestamp no avisa, y al fijar `max` vuelve la
+// comparación estricta.
+{
+  const firstOpen = issueHarness(1_000);
+  firstOpen.issue.feed(issueAnswer([issueRow("p", [])]));
+  firstOpen.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i12-open-sin-piso",
+    firstOpen.notifs.length === 1 && firstOpen.notifs[0] === "p · issue #1 · nuevo",
+    firstOpen.notifs.join(" | ") || "sin avisos",
+  );
+
+  const firstClosed = issueHarness(1_000);
+  firstClosed.issue.feed(issueAnswer([issueRow("p", [])]));
+  firstClosed.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          closedAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i12-closed-sin-piso",
+    firstClosed.notifs.length === 1 &&
+      firstClosed.notifs[0] === "p · issue #1 · cerró",
+    firstClosed.notifs.join(" | ") || "sin avisos",
+  );
+
+  const undated = issueHarness(1_000);
+  undated.issue.feed(issueAnswer([issueRow("p", [])]));
+  undated.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: null,
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+        issueNode(2, "CLOSED", { updatedAt: "2026-12-15T10:00:00Z" }),
+      ]),
+    ]),
+  );
+  check(
+    "i12-sin-fecha",
+    undated.notifs.length === 0,
+    undated.notifs.join(" | ") || "sin avisos",
+  );
+
+  const strict = issueHarness(1_000);
+  strict.issue.feed(issueAnswer([issueRow("p", [])]));
+  strict.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  strict.at(22_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+        issueNode(3, "OPEN", {
+          createdAt: "2026-12-15T09:30:00Z",
+          updatedAt: "2026-12-15T10:30:00Z",
+        }),
+        issueNode(4, "CLOSED", {
+          closedAt: "2026-12-15T09:45:00Z",
+          updatedAt: "2026-12-15T10:30:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i12-max-fijado",
+    strict.notifs.length === 1 &&
+      strict.notifs[0] === "p · issue #1 · nuevo",
+    strict.notifs.join(" | ") || "sin avisos",
+  );
+}
+
 if (failures > 0) {
   console.log(`AVISOS FALLÓ: ${failures} caso(s)`);
   process.exit(1);

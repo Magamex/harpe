@@ -751,17 +751,13 @@ function paintLists() {
     });
     if (row.issues_error) {
       notes.push(`${name}: issues ${row.issues_error}`);
-    } else {
-      if (row.issues_truncated) {
-        notes.push(
-          `${name}: issues ${(row.issues || []).length} de ${row.issues_total}`,
-        );
-      }
-      if (row.pulls_truncated) {
-        notes.push(
-          `${name}: PRs ${(row.pulls || []).length} de ${row.pulls_total}`,
-        );
-      }
+    } else if (row.issues_truncated) {
+      notes.push(
+        `${name}: issues ${(row.issues || []).length} de ${row.issues_total}`,
+      );
+    }
+    if (row.pulls_truncated) {
+      notes.push(`${name}: PRs ${(row.pulls || []).length} de ${row.pulls_total}`);
     }
   });
   githubPulls.hidden = pulls === 0;

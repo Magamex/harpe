@@ -3569,6 +3569,54 @@ fn home_github_lists_say_when_there_is_nothing() {
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);
+
+    // A row `ok` with `issues_error` keeps its `pulls_truncated` note too:
+    // the issues note and the PRs note are computed independently.
+    let mut lists: serde_json::Value = serde_json::from_str(&support::lists(
+        "p0",
+        &[(12, "uno", false), (9, "otro", true)],
+        12,
+        &[(40, "tres")],
+        3,
+    ))
+    .expect("lists");
+    lists["errors"] = serde_json::json!([
+        {"type": "RATE_LIMITED", "path": ["p0", "issues"], "message": "tarde"}
+    ]);
+    let fixture = support::fixture("home-lists-error-note.json", &lists.to_string());
+    let bucket = git_bucket("github-lists-error-note");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let path = support::path_with_stub();
+    let log = support::log_for("home-lists-error-note");
+    let sandbox = Sandbox::start_env(
+        "github-lists-error-note-ui",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li a",
+        "--expect-visible",
+        "#github-lists-note",
+        "--expect-text",
+        "PR #12 uno",
+        "--expect-text",
+        "PR #9 (borrador) otro",
+        "--expect-text",
+        "issues rate · ",
+        "--expect-text",
+        "PRs 2 de 12",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
 }
 
 /// AC-13: a failed run is one bounded line (`sin dato`), an install or permission

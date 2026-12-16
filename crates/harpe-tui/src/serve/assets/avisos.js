@@ -273,8 +273,13 @@
       return { max: windowMax(nodes), known };
     }
 
-    function after(a, b) {
-      return typeof a === "string" && typeof b === "string" && a > b;
+    /// A timestamp proves an unknown node's edge when there is no initial
+    /// floor (`max === null`, e.g. a project whose baseline had no issues) or
+    /// when it is strictly newer than the last good window's max.
+    function reached(timestamp, max) {
+      if (typeof timestamp !== "string") return false;
+      if (max === null) return true;
+      return timestamp > max;
     }
 
     function eventsFor(state, nodes) {
@@ -284,14 +289,14 @@
       for (const node of open) {
         const prev = state.known.get(node.number);
         if (prev === "CLOSED") events.push([node.number, VERBS.reabrio]);
-        else if (prev === undefined && after(node.createdAt, state.max)) {
+        else if (prev === undefined && reached(node.createdAt, state.max)) {
           events.push([node.number, VERBS.nuevo]);
         }
       }
       for (const node of closed) {
         const prev = state.known.get(node.number);
         if (prev === "OPEN") events.push([node.number, VERBS.cerro]);
-        else if (prev === undefined && after(node.closedAt, state.max)) {
+        else if (prev === undefined && reached(node.closedAt, state.max)) {
           events.push([node.number, VERBS.cerro]);
         }
       }
