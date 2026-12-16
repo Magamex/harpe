@@ -77,6 +77,18 @@ pub struct IssueRef {
     pub url: Option<String>,
 }
 
+/// One recent issue (open or closed) for the desktop notices: no title, only
+/// its number, state and the three timestamps (sanitized, nullable).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueRecent {
+    pub number: u64,
+    pub state: &'static str,
+    pub created_at: Option<String>,
+    pub closed_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
 /// The short lists of one project plus their totals and nested error.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lists {
@@ -86,8 +98,10 @@ pub struct Lists {
     pub issues: Vec<IssueRef>,
     pub issues_total: u64,
     pub issues_truncated: bool,
-    /// A GraphQL error under `<alias>.issues` degrades only that list.
+    /// A GraphQL error under `<alias>.issues` or `<alias>.issuesRecent`
+    /// degrades only the issue lists.
     pub issues_error: Option<&'static str>,
+    pub issues_recent: Vec<IssueRecent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -104,6 +118,7 @@ pub struct Row {
     pub issues_total: u64,
     pub issues_truncated: bool,
     pub issues_error: Option<&'static str>,
+    pub issues_recent: Vec<IssueRecent>,
 }
 
 /// A row that carries no lists, for every state but `ok`.
@@ -119,6 +134,7 @@ fn row(id: &str, state: &'static str) -> Row {
         issues_total: 0,
         issues_truncated: false,
         issues_error: None,
+        issues_recent: Vec::new(),
     }
 }
 
@@ -134,6 +150,7 @@ fn ok_row(id: &str, pull: Option<Pull>, lists: Lists) -> Row {
         issues_total: lists.issues_total,
         issues_truncated: lists.issues_truncated,
         issues_error: lists.issues_error,
+        issues_recent: lists.issues_recent,
     }
 }
 
@@ -248,6 +265,9 @@ pub fn query_for(entries: &[(String, String)]) -> String {
              \x20     totalCount\n\
              \x20     nodes {{ number title url }}\n\
              \x20   }}\n\
+             \x20   issuesRecent: issues(first: 5, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{\n\
+             \x20     nodes {{ number state createdAt closedAt updatedAt }}\n\
+             \x20   }}\n\
              \x20 }}\n"
         ));
     }
@@ -357,6 +377,57 @@ fn issues_of(node: Option<&serde_json::Value>) -> (Vec<IssueRef>, u64, bool) {
     (issues, total, truncated)
 }
 
+/// A timestamp string kept only when it is short (1..=32 chars) and made of
+/// ASCII alphanumerics or `- : + .`; anything else is `None`.
+fn timestamp_of(value: Option<&serde_json::Value>) -> Option<String> {
+    let raw = value?.as_str()?;
+    if raw.is_empty() || raw.len() > 32 {
+        return None;
+    }
+    raw.chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | ':' | '+' | '.'))
+        .then(|| raw.to_owned())
+}
+
+fn issue_recent_of(node: &serde_json::Value) -> Option<IssueRecent> {
+    let number = node.get("number").and_then(serde_json::Value::as_u64)?;
+    let state = match node.get("state").and_then(serde_json::Value::as_str) {
+        Some("OPEN") => "OPEN",
+        Some("CLOSED") => "CLOSED",
+        _ => return None,
+    };
+    Some(IssueRecent {
+        number,
+        state,
+        created_at: timestamp_of(node.get("createdAt")),
+        closed_at: timestamp_of(node.get("closedAt")),
+        updated_at: timestamp_of(node.get("updatedAt")),
+    })
+}
+
+/// The recent issues window: the GraphQL alias `issuesRecent` (or an already
+/// normalized `issues_recent` array in an old fixture), at most five nodes.
+fn recent_issues_of(node: Option<&serde_json::Value>) -> Vec<IssueRecent> {
+    let Some(node) = node else {
+        return Vec::new();
+    };
+    let nodes: Vec<serde_json::Value> = if let Some(recent) = node.get("issuesRecent") {
+        recent
+            .get("nodes")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    } else if let Some(recent) = node
+        .get("issues_recent")
+        .and_then(serde_json::Value::as_array)
+    {
+        recent.clone()
+    } else {
+        return Vec::new();
+    };
+    nodes.iter().filter_map(issue_recent_of).take(5).collect()
+}
+
 /// Counts the contexts of one rollup, capped at `MAX_CONTEXTS`.
 pub fn checks(rollup: Option<&serde_json::Value>) -> Checks {
     let mut counts = [0usize; 4]; // ok, fail, pending, skip
@@ -453,7 +524,10 @@ pub fn pull_of(node: &serde_json::Value) -> Option<Pull> {
 
 /// What the batch says about one alias: its row data or a failure state.
 pub enum Slot {
-    Row { pull: Option<Pull>, lists: Lists },
+    Row {
+        pull: Option<Pull>,
+        lists: Box<Lists>,
+    },
     Failed(&'static str),
 }
 
@@ -510,14 +584,16 @@ pub fn parse_batch(text: &str, aliases: &[String]) -> Option<HashMap<String, Slo
                 .and_then(|kind| kind.as_str())
                 .unwrap_or("");
             let state = classify_error(kind);
-            let under_issues = error
-                .get("path")
-                .and_then(|path| path.as_array())
-                .and_then(|path| path.get(1))
-                .and_then(|second| second.as_str())
-                == Some("issues");
+            let under_issues = matches!(
+                error
+                    .get("path")
+                    .and_then(|path| path.as_array())
+                    .and_then(|path| path.get(1))
+                    .and_then(|second| second.as_str()),
+                Some("issues" | "issuesRecent")
+            );
             if under_issues {
-                // Only the issue list is degraded; `pull`/`pulls` stay.
+                // Only the issue lists are degraded; `pull`/`pulls` stay.
                 issues_error = Some(state);
             } else if row_error.is_none() {
                 row_error = Some(state);
@@ -530,7 +606,18 @@ pub fn parse_batch(text: &str, aliases: &[String]) -> Option<HashMap<String, Slo
         match data.get(alias) {
             Some(node) if !node.is_null() => {
                 let (pulls, pulls_total, pulls_truncated) = pulls_of(Some(node));
-                let (issues, issues_total, issues_truncated) = issues_of(Some(node));
+                let (issues, issues_total, issues_truncated, issues_recent) =
+                    if issues_error.is_some() {
+                        (Vec::new(), 0, false, Vec::new())
+                    } else {
+                        let (issues, issues_total, issues_truncated) = issues_of(Some(node));
+                        (
+                            issues,
+                            issues_total,
+                            issues_truncated,
+                            recent_issues_of(Some(node)),
+                        )
+                    };
                 let lists = Lists {
                     pulls,
                     pulls_total,
@@ -539,12 +626,13 @@ pub fn parse_batch(text: &str, aliases: &[String]) -> Option<HashMap<String, Slo
                     issues_total,
                     issues_truncated,
                     issues_error,
+                    issues_recent,
                 };
                 slots.insert(
                     alias.clone(),
                     Slot::Row {
                         pull: pull_of(node),
-                        lists,
+                        lists: Box::new(lists),
                     },
                 );
             }
@@ -865,7 +953,7 @@ pub fn report_at(
                     let alias = format!("p{index}");
                     match slots.get(&alias) {
                         Some(Slot::Row { pull, lists }) => {
-                            rows.push(ok_row(&target.id, pull.clone(), lists.clone()))
+                            rows.push(ok_row(&target.id, pull.clone(), lists.as_ref().clone()))
                         }
                         Some(Slot::Failed(reason)) => rows.push(row(&target.id, reason)),
                         None => rows.push(row(&target.id, "error")),
@@ -1880,6 +1968,166 @@ mod tests {
             "{query}"
         );
         assert_eq!(query.matches("totalCount").count(), 2, "{query}");
+    }
+
+    /// AC-1/AC-2: one `issuesRecent` alias per project (up to eight) with the
+    /// exact window query; existing `list`/`detail`/`issues` stay.
+    #[test]
+    fn query_asks_for_recent_issues_per_project() {
+        let entries: Vec<(String, String)> = (0..8)
+            .map(|index| ("o".to_owned(), format!("r{index}")))
+            .collect();
+        let query = query_for(&entries);
+        let alias = "issuesRecent: issues(first: 5, orderBy: {field: UPDATED_AT, direction: DESC})";
+        let nodes = "nodes { number state createdAt closedAt updatedAt }";
+        assert_eq!(query.matches(alias).count(), 8, "{query}");
+        assert_eq!(query.matches(nodes).count(), 8, "{query}");
+        for index in 0..8 {
+            assert!(query.contains(&format!("p{index}: repository")), "{query}");
+        }
+        assert!(query.contains("issues(states: OPEN, first: 5"), "{query}");
+        assert!(query.contains("totalCount"), "{query}");
+        // A ninth project is still outside the eight aliases.
+        let mut nine = entries;
+        nine.push(("o".to_owned(), "r8".to_owned()));
+        assert_eq!(query_for(&nine).matches(alias).count(), 8);
+        assert!(!query_for(&nine).contains("p8: repository"));
+    }
+
+    /// AC-2: recent issues keep OPEN/CLOSED only, sanitize timestamps, keep at
+    /// most five nodes and accept the normalized array fallback; missing alias
+    /// is an empty list.
+    #[test]
+    fn issue_recent_parses_states_and_timestamps() {
+        let nodes: Vec<serde_json::Value> = (0..6)
+            .map(|index| {
+                serde_json::json!({
+                    "number": 40 + index,
+                    "state": if index % 2 == 0 { "OPEN" } else { "CLOSED" },
+                    "createdAt": "2026-12-15T10:00:00Z",
+                    "closedAt": null,
+                    "updatedAt": format!("2026-12-15T10:00:0{index}+03:00")
+                })
+            })
+            .collect();
+        let node = serde_json::json!({"issuesRecent": {"nodes": nodes}});
+        let recent = recent_issues_of(Some(&node));
+        assert_eq!(recent.len(), 5, "máximo cinco nodos");
+        assert_eq!(recent[0].number, 40);
+        assert_eq!(recent[0].state, "OPEN");
+        assert_eq!(
+            recent[0].created_at.as_deref(),
+            Some("2026-12-15T10:00:00Z")
+        );
+        assert_eq!(recent[0].closed_at, None);
+        assert_eq!(
+            recent[4].updated_at.as_deref(),
+            Some("2026-12-15T10:00:04+03:00")
+        );
+
+        let node = serde_json::json!({"issuesRecent": {"nodes": [
+            {"number": 1, "state": "MERGED"},
+            {"number": 2, "state": "OPEN", "createdAt": "2026-12-15T10:00:00Z\n"},
+            {"number": 3, "state": "CLOSED", "closedAt": "2026-12-15T10:00:00Z_extra"},
+            {"number": 4, "state": "OPEN", "createdAt": "2026-12-15T10:00:00Z", "closedAt": 7, "updatedAt": "x".repeat(33)},
+            {"state": "CLOSED"},
+            {"number": 5, "state": "CLOSED", "closedAt": "2026-12-15T10:00:00Z"}
+        ]}});
+        let recent = recent_issues_of(Some(&node));
+        assert_eq!(recent.len(), 4, "{recent:?}");
+        assert_eq!(recent[0].number, 2);
+        assert_eq!(recent[0].created_at, None, "control en el timestamp");
+        assert_eq!(recent[1].number, 3);
+        assert_eq!(recent[1].closed_at, None, "carácter no permitido");
+        assert_eq!(recent[2].number, 4);
+        assert_eq!(
+            recent[2].created_at.as_deref(),
+            Some("2026-12-15T10:00:00Z")
+        );
+        assert_eq!(recent[2].closed_at, None, "no es string");
+        assert_eq!(recent[2].updated_at, None, "más de 32 chars");
+        assert_eq!(recent[3].number, 5);
+        assert_eq!(recent[3].closed_at.as_deref(), Some("2026-12-15T10:00:00Z"));
+
+        // Missing alias: empty. Normalized `issues_recent` array: parsed too.
+        assert!(recent_issues_of(Some(&serde_json::json!({"issues": null}))).is_empty());
+        assert!(recent_issues_of(None).is_empty());
+        let fallback = serde_json::json!({"issues_recent": [
+            {"number": 9, "state": "CLOSED", "createdAt": null, "closedAt": "2026-12-15T09:00:00Z", "updatedAt": null}
+        ]});
+        let recent = recent_issues_of(Some(&fallback));
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].number, 9);
+        assert_eq!(recent[0].state, "CLOSED");
+    }
+
+    /// AC-2: an error under `issuesRecent` degrades only the issue aliases like
+    /// one under `issues`; pull, pulls and their totals stay intact.
+    #[test]
+    fn parse_batch_degrades_only_the_issue_aliases() {
+        let base = serde_json::json!({
+            "data": {"p0": {
+                "list": {"totalCount": 12, "nodes": [
+                    {"number": 9, "title": "nueve", "url": "https://github.com/o/r/pull/9", "isDraft": true}
+                ]},
+                "detail": {"nodes": [
+                    {"number": 9, "title": "nueve", "url": "https://github.com/o/r/pull/9", "isDraft": true, "reviewDecision": null}
+                ]},
+                "issues": {"totalCount": 3, "nodes": [
+                    {"number": 40, "title": "cuarenta", "url": "https://github.com/o/r/issues/40"}
+                ]},
+                "issuesRecent": {"nodes": [
+                    {"number": 40, "state": "OPEN", "createdAt": "2026-12-15T10:00:00Z", "closedAt": null, "updatedAt": "2026-12-15T10:00:00Z"}
+                ]}
+            }},
+            "errors": [
+                {"type": "RATE_LIMITED", "path": ["p0", "issuesRecent"], "message": "tarde"}
+            ]
+        });
+        let aliases = vec!["p0".to_owned()];
+        let slots = parse_batch(&base.to_string(), &aliases).expect("batch");
+        match slots.get("p0") {
+            Some(Slot::Row { pull, lists }) => {
+                assert_eq!(pull.as_ref().map(|pull| pull.number), Some(9));
+                assert_eq!(lists.pulls.len(), 1);
+                assert_eq!(lists.pulls_total, 12);
+                assert!(lists.pulls_truncated);
+                assert_eq!(lists.issues_error, Some("rate"));
+                assert!(lists.issues.is_empty());
+                assert_eq!(lists.issues_total, 0);
+                assert!(!lists.issues_truncated);
+                assert!(lists.issues_recent.is_empty());
+            }
+            _ => panic!("p0 conserva pull/pulls aunque falle issuesRecent"),
+        }
+        // `issuesRecent: null` with the error also yields an empty window.
+        let mut nulled = base.clone();
+        nulled["data"]["p0"]["issuesRecent"] = serde_json::Value::Null;
+        let slots = parse_batch(&nulled.to_string(), &aliases).expect("batch");
+        match slots.get("p0") {
+            Some(Slot::Row { lists, .. }) => {
+                assert_eq!(lists.issues_error, Some("rate"));
+                assert!(lists.issues_recent.is_empty());
+                assert!(lists.issues.is_empty());
+            }
+            _ => panic!("p0 conserva la fila"),
+        }
+        // An error under `issues` behaves the same way as before.
+        let mut old = base;
+        old["data"]["p0"]["issues"] = serde_json::Value::Null;
+        old["errors"] = serde_json::json!([
+            {"type": "FORBIDDEN", "path": ["p0", "issues", "nodes"], "message": "no"}
+        ]);
+        let slots = parse_batch(&old.to_string(), &aliases).expect("batch");
+        match slots.get("p0") {
+            Some(Slot::Row { pull, lists }) => {
+                assert_eq!(pull.as_ref().map(|pull| pull.number), Some(9));
+                assert_eq!(lists.issues_error, Some("sin permiso"));
+                assert!(lists.issues.is_empty());
+                assert!(lists.issues_recent.is_empty());
+            }
+            _ => panic!("p0 conserva la fila con error en issues"),
+        }
     }
 
     #[test]

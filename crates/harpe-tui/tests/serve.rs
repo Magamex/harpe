@@ -2743,6 +2743,7 @@ fn github_lists_pulls_and_issues_and_degrades_only_issues() {
     assert_eq!(row["issues_total"], 3);
     assert_eq!(row["issues_truncated"], true);
     assert!(row["issues_error"].is_null());
+    assert_eq!(row["issues_recent"], serde_json::json!([]), "{value}");
     for key in ["pulls", "issues"] {
         for item in row[key].as_array().expect(key) {
             assert!(
@@ -2784,6 +2785,105 @@ fn github_lists_pulls_and_issues_and_degrades_only_issues() {
     assert_eq!(row["pulls"].as_array().map(Vec::len), Some(2));
     assert_eq!(row["issues"].as_array().map(Vec::is_empty), Some(true));
     assert_eq!(row["issues_error"], "rate");
+    assert_eq!(row["issues_recent"], serde_json::json!([]), "{value}");
+
+    // An error under `issuesRecent` degrades the same two issue aliases and
+    // keeps the PR and its list.
+    let mut recent_nested: serde_json::Value = serde_json::from_str(&fixture).expect("fixture");
+    recent_nested["data"]["p0"]["issuesRecent"] = serde_json::Value::Null;
+    recent_nested["errors"] = serde_json::json!([
+        {"type": "RATE_LIMITED", "path": ["p0", "issuesRecent"], "message": "tarde"}
+    ]);
+    let (recent, _log) = github_repo(
+        "github-lists-recent-nested",
+        &[("uno", "https://github.com/o/a.git")],
+        &recent_nested.to_string(),
+        "1",
+        "0",
+    );
+    let (status, body) = recent.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["partial"], true, "{value}");
+    let row = value["projects"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["pull"]["number"] == 12)
+        .expect("fila del PR");
+    assert_eq!(row["state"], "ok", "{value}");
+    assert_eq!(row["pull"]["number"], 12);
+    assert_eq!(row["pulls"].as_array().map(Vec::len), Some(2));
+    assert_eq!(row["issues_error"], "rate");
+    assert_eq!(row["issues"], serde_json::json!([]), "{value}");
+    assert_eq!(row["issues_recent"], serde_json::json!([]), "{value}");
+}
+
+/// AC-1/AC-2: `issues_recent` is additive on every ok row with the window's
+/// state and camelCase timestamps; it caps at five nodes, drops bad states and
+/// sanitizes timestamps, while pull/pulls/issues keep their shape.
+#[test]
+fn github_lists_recent_issues_additive_fields() {
+    let _guard = github_guard();
+    let mut fixture: serde_json::Value = serde_json::from_str(&support::lists(
+        "p0",
+        &[(12, "arregla el poll", false), (9, "otra cosa", true)],
+        12,
+        &[(40, "rompe el poll")],
+        3,
+    ))
+    .expect("fixture");
+    fixture["data"]["p0"]["issuesRecent"] = serde_json::json!({"nodes": [
+        {"number": 40, "state": "OPEN", "createdAt": "2026-12-15T10:00:00Z", "closedAt": null, "updatedAt": "2026-12-15T10:05:00Z"},
+        {"number": 39, "state": "CLOSED", "createdAt": "2026-12-14T10:00:00Z", "closedAt": "2026-12-15T09:00:00Z", "updatedAt": "2026-12-15T09:00:00Z"},
+        {"number": 38, "state": "MERGED", "createdAt": "2026-12-14T10:00:00Z"},
+        {"number": 37, "state": "OPEN", "createdAt": "2026-12-15T10:00:00Z\n", "updatedAt": "x".repeat(40)},
+        {"number": 36, "state": "OPEN"},
+        {"number": 35, "state": "OPEN"},
+        {"number": 34, "state": "OPEN"}
+    ]});
+    let (harness, _log) = github_repo(
+        "github-lists-recent",
+        &[("uno", "https://github.com/o/a.git")],
+        &fixture.to_string(),
+        "0",
+        "0",
+    );
+    let (status, body) = harness.get("/api/github", Some("test-token"));
+    assert_eq!(status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["partial"], false, "{value}");
+    let row = value["projects"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["pull"]["number"] == 12)
+        .expect("fila del PR");
+    assert_eq!(row["state"], "ok", "{value}");
+    assert_eq!(row["pull"]["number"], 12, "pull intacto");
+    assert_eq!(row["pulls"].as_array().map(Vec::len), Some(2), "{value}");
+    assert_eq!(row["pulls_total"], 12);
+    assert_eq!(row["issues"].as_array().map(Vec::len), Some(1), "{value}");
+    assert_eq!(row["issues_total"], 3);
+    let recent = row["issues_recent"].as_array().expect("issues_recent");
+    assert_eq!(recent.len(), 5, "máximo 5 nodos: {value}");
+    assert_eq!(
+        recent[0],
+        serde_json::json!({
+            "number": 40, "state": "OPEN",
+            "createdAt": "2026-12-15T10:00:00Z", "closedAt": null,
+            "updatedAt": "2026-12-15T10:05:00Z"
+        })
+    );
+    assert_eq!(recent[1]["number"], 39);
+    assert_eq!(recent[1]["state"], "CLOSED");
+    assert_eq!(recent[1]["closedAt"], "2026-12-15T09:00:00Z");
+    assert_eq!(recent[2]["number"], 37);
+    assert!(recent[2]["createdAt"].is_null(), "timestamp con control");
+    assert!(recent[2]["updatedAt"].is_null(), "timestamp largo");
+    assert!(recent
+        .iter()
+        .all(|node| node["state"] == "OPEN" || node["state"] == "CLOSED"));
 }
 
 /// AC-4: a project with no repo or no GitHub remote is skipped, not batched.
@@ -2808,6 +2908,9 @@ fn github_skips_projects_without_a_github_remote() {
         "{value}"
     );
     assert!(rows.iter().any(|row| row["state"] == "sin repo"), "{value}");
+    for row in rows {
+        assert_eq!(row["issues_recent"], serde_json::json!([]), "{value}");
+    }
     let lines = support::invocations_at(&log);
     let query = lines.join("\n");
     assert_eq!(support::calls(&log), 1, "{query}");
