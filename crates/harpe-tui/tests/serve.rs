@@ -1779,6 +1779,49 @@ fn home_carries_the_shortcuts_help_and_the_boot_table() {
     harness.stop();
 }
 
+/// AC-4: home.js wires the issue notices next to the PR ones: the
+/// `createIssueAvisos` instance, `feed` before `githubRows` is overwritten, and
+/// `clearPending` when the switch goes off.
+#[test]
+fn home_js_wires_issue_notices_in_order() {
+    let mut harness = Harness::start("home-issue-notices");
+    let (status, js) = harness.get("/home.js", Some("test-token"));
+    assert_eq!(status, 200);
+    let js = String::from_utf8_lossy(&js);
+    assert!(
+        js.contains("const issueAvisos = window.HarpeAvisos.createIssueAvisos({"),
+        "falta la instancia issueAvisos"
+    );
+    assert!(
+        js.contains("issueAvisos.feed(data)"),
+        "falta issueAvisos.feed"
+    );
+    assert!(
+        js.contains("issueAvisos.clearPending()"),
+        "falta issueAvisos.clearPending"
+    );
+    let pr_feed = js.find("prAvisos.feed(data)").expect("prAvisos.feed");
+    let issue_feed = js.find("issueAvisos.feed(data)").expect("issueAvisos.feed");
+    let rows_at = js
+        .find("githubRows = data.projects || []")
+        .expect("githubRows");
+    assert!(
+        pr_feed < issue_feed && issue_feed < rows_at,
+        "issueAvisos.feed va después de prAvisos.feed y antes de githubRows"
+    );
+    let clear_pr = js
+        .find("prAvisos.clearPending()")
+        .expect("prAvisos.clearPending");
+    let clear_issue = js
+        .find("issueAvisos.clearPending()")
+        .expect("issueAvisos.clearPending");
+    assert!(
+        clear_pr < clear_issue,
+        "clearPending de issue junto al de PR"
+    );
+    harness.stop();
+}
+
 #[test]
 fn without_a_token_the_shell_is_unauthorized() {
     let mut harness = Harness::start("auth");
@@ -3062,7 +3105,75 @@ fn github_reports_missing_gh_and_missing_session() {
 }
 
 /// A harness with independent fixtures for `gh <kind> view` (`"pull"` or
-/// `"issue"`) and the comments `gh api graphql` query.
+/// `"issue"`) and the comments `gh api graphql` query. `with_barrier` enables
+/// the stub's parallel handshake only for the parallelism test.
+#[allow(clippy::too_many_arguments)]
+fn github_comments_harness_inner(
+    label: &str,
+    kind: &str,
+    view_fixture: &str,
+    view_exit: &str,
+    view_sleep: &str,
+    view_stderr: &str,
+    comments_fixture: &str,
+    comments_exit: &str,
+    comments_sleep: &str,
+    comments_stderr: &str,
+    allow: bool,
+    with_barrier: bool,
+) -> (Harness, PathBuf) {
+    let log = support::log_for(label);
+    let path = support::path_with_stub();
+    let dir = std::env::temp_dir().join(format!("harpe-gh-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let repo = dir.join("uno");
+    support::repo_with_remote(&repo, "https://github.com/o/a.git");
+    let repo_arg = repo.to_string_lossy().into_owned();
+    let fixture = support::fixture(&format!("{label}-{kind}.json"), view_fixture);
+    let comments = support::fixture(&format!("{label}-comments.json"), comments_fixture);
+    let barrier = dir.join("barrier");
+    let barrier_text = barrier.to_string_lossy().into_owned();
+    if with_barrier {
+        let _ = std::fs::remove_file(format!("{}.view", barrier.display()));
+        let _ = std::fs::remove_file(format!("{}.comments", barrier.display()));
+    }
+    let mut extra: Vec<&str> = vec!["--project", &repo_arg];
+    if allow {
+        extra.insert(0, "--allow-github");
+    }
+    let prefix = if kind == "pull" {
+        "HARPE_GH_PULL"
+    } else {
+        "HARPE_GH_ISSUE"
+    };
+    let fixture_var = format!("{prefix}_FIXTURE");
+    let exit_var = format!("{prefix}_EXIT");
+    let sleep_var = format!("{prefix}_SLEEP_MS");
+    let stderr_var = format!("{prefix}_STDERR");
+    let mut env: Vec<(&str, &str)> = vec![
+        ("PATH", path.as_str()),
+        ("HARPE_GH_LOG", log.to_str().expect("log")),
+        (fixture_var.as_str(), fixture.to_str().expect("fixture")),
+        (exit_var.as_str(), view_exit),
+        (sleep_var.as_str(), view_sleep),
+        (stderr_var.as_str(), view_stderr),
+        (
+            "HARPE_GH_COMMENTS_FIXTURE",
+            comments.to_str().expect("comments"),
+        ),
+        ("HARPE_GH_COMMENTS_EXIT", comments_exit),
+        ("HARPE_GH_COMMENTS_SLEEP_MS", comments_sleep),
+        ("HARPE_GH_COMMENTS_STDERR", comments_stderr),
+    ];
+    if with_barrier {
+        env.push(("HARPE_GH_BARRIER", barrier_text.as_str()));
+    }
+    let harness = Harness::start_env(label, &extra, &env);
+    (harness, log)
+}
+
+/// The normal detail harness: no parallel handshake in the stub.
 #[allow(clippy::too_many_arguments)]
 fn github_comments_harness(
     label: &str,
@@ -3077,54 +3188,51 @@ fn github_comments_harness(
     comments_stderr: &str,
     allow: bool,
 ) -> (Harness, PathBuf) {
-    let log = support::log_for(label);
-    let path = support::path_with_stub();
-    let dir = std::env::temp_dir().join(format!("harpe-gh-{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
-    let repo = dir.join("uno");
-    support::repo_with_remote(&repo, "https://github.com/o/a.git");
-    let repo_arg = repo.to_string_lossy().into_owned();
-    let fixture = support::fixture(&format!("{label}-{kind}.json"), view_fixture);
-    let comments = support::fixture(&format!("{label}-comments.json"), comments_fixture);
-    let barrier = dir.join("barrier");
-    let barrier_text = barrier.to_string_lossy().into_owned();
-    let _ = std::fs::remove_file(format!("{}.view", barrier.display()));
-    let _ = std::fs::remove_file(format!("{}.comments", barrier.display()));
-    let mut extra: Vec<&str> = vec!["--project", &repo_arg];
-    if allow {
-        extra.insert(0, "--allow-github");
-    }
-    let prefix = if kind == "pull" {
-        "HARPE_GH_PULL"
-    } else {
-        "HARPE_GH_ISSUE"
-    };
-    let fixture_var = format!("{prefix}_FIXTURE");
-    let exit_var = format!("{prefix}_EXIT");
-    let sleep_var = format!("{prefix}_SLEEP_MS");
-    let stderr_var = format!("{prefix}_STDERR");
-    let harness = Harness::start_env(
+    github_comments_harness_inner(
         label,
-        &extra,
-        &[
-            ("PATH", &path),
-            ("HARPE_GH_LOG", log.to_str().expect("log")),
-            (fixture_var.as_str(), fixture.to_str().expect("fixture")),
-            (exit_var.as_str(), view_exit),
-            (sleep_var.as_str(), view_sleep),
-            (stderr_var.as_str(), view_stderr),
-            (
-                "HARPE_GH_COMMENTS_FIXTURE",
-                comments.to_str().expect("comments"),
-            ),
-            ("HARPE_GH_COMMENTS_EXIT", comments_exit),
-            ("HARPE_GH_COMMENTS_SLEEP_MS", comments_sleep),
-            ("HARPE_GH_COMMENTS_STDERR", comments_stderr),
-            ("HARPE_GH_BARRIER", barrier_text.as_str()),
-        ],
-    );
-    (harness, log)
+        kind,
+        view_fixture,
+        view_exit,
+        view_sleep,
+        view_stderr,
+        comments_fixture,
+        comments_exit,
+        comments_sleep,
+        comments_stderr,
+        allow,
+        false,
+    )
+}
+
+/// The parallelism test's harness: `HARPE_GH_BARRIER` is passed only here.
+#[allow(clippy::too_many_arguments)]
+fn github_comments_barrier_harness(
+    label: &str,
+    kind: &str,
+    view_fixture: &str,
+    view_exit: &str,
+    view_sleep: &str,
+    view_stderr: &str,
+    comments_fixture: &str,
+    comments_exit: &str,
+    comments_sleep: &str,
+    comments_stderr: &str,
+    allow: bool,
+) -> (Harness, PathBuf) {
+    github_comments_harness_inner(
+        label,
+        kind,
+        view_fixture,
+        view_exit,
+        view_sleep,
+        view_stderr,
+        comments_fixture,
+        comments_exit,
+        comments_sleep,
+        comments_stderr,
+        allow,
+        true,
+    )
 }
 
 /// A harness with the batch fixture unused and one `gh pr view` fixture: the
@@ -3714,7 +3822,7 @@ fn github_comments_run_in_parallel_with_the_detail() {
         "cuerpo",
     );
     let comments = support::comments("issue", 0, &[]);
-    let (harness, log) = github_comments_harness(
+    let (harness, log) = github_comments_barrier_harness(
         "github-comments-parallel",
         "issue",
         &detail,

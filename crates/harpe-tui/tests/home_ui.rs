@@ -2524,9 +2524,15 @@ fn home_lists_prs_and_issues_with_github_links() {
         "--expect-text",
         "PR #12 arregla el poll",
         "--expect-text",
-        "PR #9 otra cosa",
+        "PR #9 (borrador) otra cosa",
         "--expect-text",
         "issue #40 rompe el poll",
+        "--expect-visible",
+        "#github-lists-note",
+        "--expect-text",
+        "PRs 2 de 12",
+        "--expect-text",
+        "issues 1 de 3",
         "--expect-selector",
         "#github-pulls li a[target=_blank][rel='noopener noreferrer']",
         "--expect-selector",
@@ -3523,6 +3529,43 @@ fn home_github_lists_say_when_there_is_nothing() {
         "#github-pulls",
         "--expect-hidden",
         "#github-issues",
+        "--expect-hidden",
+        "#github-lists-note",
+    ]);
+    assert_ok(&output);
+    let _ = fs::remove_dir_all(&bucket);
+
+    // Without truncation the note stays hidden, even with both lists shown.
+    let bucket = git_bucket("github-lists-no-note");
+    let repo = bucket.join("repo");
+    git_init(&repo);
+    add_remote(&repo, "https://github.com/o/r.git");
+    let repo_arg = repo.to_string_lossy().to_string();
+    let fixture = support::fixture(
+        "home-lists-no-note.json",
+        &support::lists("p0", &[(12, "uno", false)], 1, &[(40, "dos")], 1),
+    );
+    let path = support::path_with_stub();
+    let log = support::log_for("home-lists-no-note");
+    let sandbox = Sandbox::start_env(
+        "github-lists-no-note-ui",
+        false,
+        &["--allow-github", "--project", &repo_arg],
+        &[
+            ("PATH", &path),
+            ("HARPE_GH_FIXTURE", fixture.to_str().expect("fixture")),
+            ("HARPE_GH_LOG", log.to_str().expect("log")),
+        ],
+    );
+    let output = sandbox.check(&[
+        "--wait-selector",
+        "#github-pulls li a",
+        "--expect-text",
+        "PR #12 uno",
+        "--expect-text",
+        "issue #40 dos",
+        "--expect-hidden",
+        "#github-lists-note",
     ]);
     assert_ok(&output);
     let _ = fs::remove_dir_all(&bucket);

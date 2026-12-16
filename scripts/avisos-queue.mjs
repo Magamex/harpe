@@ -35,7 +35,7 @@ const require = createRequire(import.meta.url);
 const modulo = require(
   path.join(REPO, "crates", "harpe-tui", "src", "serve", "assets", "avisos.js"),
 );
-const { createAvisos, createPrAvisos, rowKey } = modulo;
+const { createAvisos, createIssueAvisos, createPrAvisos, rowKey } = modulo;
 
 let failures = 0;
 let cases = 0;
@@ -408,6 +408,794 @@ function prHarness(start = 1_000) {
   );
   h.at(22_000).pr.feed(answer([prRow(long, 13, "ok")]));
   check("p9-nada-pendiente", h.notifs.length === 1, `${h.notifs.length} aviso(s)`);
+}
+
+// ---------------------------------------------------------------------------
+// Issues del proyecto
+// ---------------------------------------------------------------------------
+
+function issueNode(number, state, times = {}) {
+  return {
+    number,
+    state,
+    createdAt: times.createdAt ?? null,
+    closedAt: times.closedAt ?? null,
+    updatedAt: times.updatedAt ?? null,
+  };
+}
+
+function issueRow(id, recent, options = {}) {
+  return {
+    id,
+    state: options.state || "ok",
+    issues_error: options.issuesError ?? null,
+    issues_recent: recent,
+  };
+}
+
+function issueAnswer(projects, gated = false) {
+  return { gated, projects };
+}
+
+/// The issue queue with a fake clock and a shared-cooldown slot.
+function issueHarness(start = 1_000) {
+  let clock = start;
+  let enabled = true;
+  const notifs = [];
+  const cooldown = { at: Number.NEGATIVE_INFINITY };
+  const issue = createIssueAvisos({
+    now: () => clock,
+    notify: (text) => {
+      notifs.push(text);
+      return true;
+    },
+    getEnabled: () => enabled,
+    projectName: (id) => id,
+    cooldown,
+  });
+  return {
+    notifs,
+    issue,
+    cooldown,
+    at(t) {
+      clock = t;
+      return this;
+    },
+    setEnabled(value) {
+      enabled = value;
+      return this;
+    },
+  };
+}
+
+// (i1) La primera respuesta siembra sin avisar; un issue nuevo después del
+// máximo de la ventana avisa con el número y la palabra `nuevo`.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check("i1-prime", h.notifs.length === 0, `${h.notifs.length} aviso(s) tras prime`);
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(41, "OPEN", {
+          createdAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+        issueNode(40, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i1-nuevo",
+    h.notifs.length === 1 && h.notifs[0] === "p · issue #41 · nuevo",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i2) Un cierre conocido (previo OPEN) avisa; un issue desconocido avisa
+// sólo si su closedAt es posterior al máximo del último snapshot bueno.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "CLOSED", {
+          createdAt: "2026-12-15T09:00:00Z",
+          closedAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i2-conocido",
+    h.notifs.length === 1 && h.notifs[0] === "p · issue #40 · cerró",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+  h.at(22_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "CLOSED", {
+          createdAt: "2026-12-15T09:00:00Z",
+          closedAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+        issueNode(50, "CLOSED", {
+          createdAt: "2026-12-15T10:30:00Z",
+          closedAt: "2026-12-15T11:30:00Z",
+          updatedAt: "2026-12-15T11:30:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i2-desconocido",
+    h.notifs.length === 2 && h.notifs[1] === "p · issue #50 · cerró",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i3) Un issue que estaba CLOSED y vuelve OPEN avisa `reabrió`.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "CLOSED", {
+          createdAt: "2026-12-15T09:00:00Z",
+          closedAt: "2026-12-15T10:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check("i3-prime", h.notifs.length === 0, `${h.notifs.length} aviso(s) tras prime`);
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i3-reabrio",
+    h.notifs.length === 1 && h.notifs[0] === "p · issue #40 · reabrió",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i4) Ruido: un OPEN conocido actualizado, un CLOSED conocido actualizado y
+// un OPEN desconocido con createdAt <= max no avisan.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+        issueNode(41, "CLOSED", {
+          createdAt: "2026-12-15T08:00:00Z",
+          closedAt: "2026-12-15T09:30:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+        issueNode(41, "CLOSED", {
+          createdAt: "2026-12-15T08:00:00Z",
+          closedAt: "2026-12-15T09:30:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+        issueNode(43, "OPEN", {
+          createdAt: "2026-12-15T08:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check("i4-conocidos", h.notifs.length === 0, h.notifs.join(" | ") || "sin avisos");
+  h.at(22_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(40, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+        issueNode(41, "CLOSED", {
+          createdAt: "2026-12-15T08:00:00Z",
+          closedAt: "2026-12-15T09:30:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+        issueNode(44, "OPEN", {
+          createdAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T22:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check("i4-viejo", h.notifs.length === 0, h.notifs.join(" | ") || "sin avisos");
+}
+
+// (i5) Varios eventos en un snapshot: un solo notify con líneas únicas, OPEN
+// primero (nuevo/reabrió en orden de nodos) y luego CLOSED (cerró), sin
+// repetirse en el feed siguiente.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+        issueNode(2, "CLOSED", {
+          createdAt: "2026-12-15T08:00:00Z",
+          closedAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  const snapshot = issueAnswer([
+    issueRow("p", [
+      issueNode(1, "CLOSED", {
+        createdAt: "2026-12-15T09:00:00Z",
+        closedAt: "2026-12-15T11:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      }),
+      issueNode(4, "OPEN", {
+        createdAt: "2026-12-15T11:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      }),
+      issueNode(5, "CLOSED", {
+        createdAt: "2026-12-15T10:00:00Z",
+        closedAt: "2026-12-15T11:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      }),
+      issueNode(2, "OPEN", {
+        createdAt: "2026-12-15T08:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      }),
+    ]),
+  ]);
+  h.at(11_000).issue.feed(snapshot);
+  const expected = [
+    "p · issue #4 · nuevo",
+    "p · issue #2 · reabrió",
+    "p · issue #1 · cerró",
+    "p · issue #5 · cerró",
+  ].join("\n");
+  check(
+    "i5-un-snapshot",
+    h.notifs.length === 1 && h.notifs[0] === expected,
+    h.notifs.join(" | ") || "sin avisos",
+  );
+  h.at(22_000).issue.feed(snapshot);
+  check(
+    "i5-sin-repetir",
+    h.notifs.length === 1,
+    `${h.notifs.length} aviso(s) en el feed siguiente`,
+  );
+}
+
+// (i6) Un issue que sale de la ventana no avisa; issues_error o un transitorio
+// no pisan el estado, y al recuperar el delta real se avisa una sola vez.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+        issueNode(2, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(12_000).issue.feed(
+    issueAnswer([issueRow("p", [], { issuesError: "rate" })]),
+  );
+  h.at(13_000).issue.feed(
+    issueAnswer([
+      issueRow(
+        "p",
+        [
+          issueNode(99, "CLOSED", {
+            closedAt: "2026-12-15T12:00:00Z",
+            updatedAt: "2026-12-15T12:00:00Z",
+          }),
+        ],
+        { state: "rate" },
+      ),
+    ]),
+  );
+  check(
+    "i6-ventana-transitorio",
+    h.notifs.length === 0,
+    h.notifs.join(" | ") || "sin avisos",
+  );
+  const recovered = issueAnswer([
+    issueRow("p", [
+      issueNode(2, "CLOSED", {
+        createdAt: "2026-12-15T09:00:00Z",
+        closedAt: "2026-12-15T14:00:00Z",
+        updatedAt: "2026-12-15T14:00:00Z",
+      }),
+      issueNode(1, "OPEN", {
+        createdAt: "2026-12-15T09:00:00Z",
+        updatedAt: "2026-12-15T14:00:00Z",
+      }),
+    ]),
+  ]);
+  h.at(14_000).issue.feed(recovered);
+  h.at(25_000).issue.feed(recovered);
+  check(
+    "i6-recupera",
+    h.notifs.length === 1 && h.notifs[0] === "p · issue #2 · cerró",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i7) Todos los transitorios de PR_UNAVAILABLE (y row.state != ok) no avisan
+// ni pisan el baseline; gated:true re-baseline, descarta pendientes y el
+// primer feed habilitado no avisa.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  const unavailable = [
+    "deadline",
+    "rate",
+    "sin gh",
+    "sin sesión",
+    "sin permiso",
+    "error",
+    "sin repo",
+    "sin remoto",
+  ];
+  let at = 2_000;
+  for (const state of unavailable) {
+    at += 100;
+    h.at(at).issue.feed(
+      issueAnswer([
+        issueRow(
+          "p",
+          [
+            issueNode(99, "CLOSED", {
+              closedAt: "2026-12-15T12:00:00Z",
+              updatedAt: "2026-12-15T12:00:00Z",
+            }),
+          ],
+          { state },
+        ),
+      ]),
+    );
+  }
+  h.at(5_000).issue.feed(
+    issueAnswer([issueRow("p", [], { issuesError: "rate" })]),
+  );
+  h.at(6_000).issue.feed(issueAnswer([issueRow("p", null)]));
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          createdAt: "2026-12-15T09:00:00Z",
+          closedAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i7-transitorios",
+    h.notifs.length === 1 && h.notifs[0] === "p · issue #1 · cerró",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+
+  const g = issueHarness(1_000);
+  g.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+        issueNode(2, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  g.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+        issueNode(2, "OPEN", {
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  g.at(12_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          updatedAt: "2026-12-15T12:00:00Z",
+        }),
+        issueNode(2, "CLOSED", {
+          updatedAt: "2026-12-15T12:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  g.at(13_000).issue.feed(issueAnswer([], true));
+  g.at(14_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T14:00:00Z",
+        }),
+        issueNode(2, "CLOSED", {
+          createdAt: "2026-12-15T09:00:00Z",
+          closedAt: "2026-12-15T14:00:00Z",
+          updatedAt: "2026-12-15T14:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  g.at(25_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T25:00:00Z",
+        }),
+        issueNode(2, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T25:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i7-gate-pendiente",
+    g.notifs.length === 2 &&
+      g.notifs[0] === "p · issue #1 · cerró" &&
+      g.notifs[1] === "p · issue #2 · reabrió",
+    g.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i8) Un proyecto nuevo se siembra sin avisar; uno que desaparece de
+// data.projects se olvida y al volver se siembra de nuevo.
+{
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+      issueRow("q", [
+        issueNode(2, "CLOSED", {
+          createdAt: "2026-12-15T09:00:00Z",
+          closedAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check("i8-nuevo", h.notifs.length === 0, h.notifs.join(" | ") || "sin avisos");
+
+  const qRow = issueRow("q", [
+    issueNode(2, "CLOSED", {
+      createdAt: "2026-12-15T09:00:00Z",
+      closedAt: "2026-12-15T11:00:00Z",
+      updatedAt: "2026-12-15T11:00:00Z",
+    }),
+  ]);
+  h.at(12_000).issue.feed(issueAnswer([qRow]));
+  h.at(13_000).issue.feed(
+    issueAnswer([
+      qRow,
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          createdAt: "2026-12-15T09:00:00Z",
+          closedAt: "2026-12-15T13:00:00Z",
+          updatedAt: "2026-12-15T13:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  const recienSembrado = h.notifs.length === 0;
+  h.at(24_000).issue.feed(
+    issueAnswer([
+      qRow,
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T24:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i8-olvidado",
+    recienSembrado &&
+      h.notifs.length === 1 &&
+      h.notifs[0] === "p · issue #1 · reabrió",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i9) Cooldown compartido con la bandeja: un evento de issue dentro de los
+// 10 s queda pendiente y sale en el feed siguiente cuando el cooldown vence.
+{
+  let clock = 1_000;
+  const notifs = [];
+  const cooldown = { at: Number.NEGATIVE_INFINITY };
+  const notify = (text) => {
+    notifs.push(text);
+    return true;
+  };
+  const inbox = createAvisos({
+    now: () => clock,
+    notify,
+    getEnabled: () => true,
+    keyOf: rowKey,
+    textOf: (_row, rows) => `bandeja · ${(rows[0].reasons || []).join(", ")}`,
+    cooldown,
+  });
+  const issue = createIssueAvisos({
+    now: () => clock,
+    notify,
+    getEnabled: () => true,
+    projectName: (id) => id,
+    cooldown,
+  });
+  inbox.update([row("s1")]);
+  clock = 1_500;
+  issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  clock = 2_000;
+  issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(2, "OPEN", {
+          createdAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i9-cooldown-compartido",
+    notifs.length === 1,
+    notifs.join(" | ") || "sin avisos",
+  );
+  clock = 12_000;
+  issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(2, "OPEN", {
+          createdAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i9-pendiente-siguiente",
+    notifs.length === 2 && notifs[1] === "p · issue #2 · nuevo",
+    notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i10) Apagado: el evento se consume sin encolarlo y no suena al prender;
+// clearPending descarta lo encolado.
+{
+  const off = issueHarness(1_000);
+  off.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  off.at(2_000).setEnabled(false);
+  off.at(3_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  off.at(6_000).setEnabled(true);
+  off.at(7_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check("i10-apagado", off.notifs.length === 0, off.notifs.join(" | ") || "sin avisos");
+
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "CLOSED", {
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(12_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          updatedAt: "2026-12-15T12:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.issue.clearPending();
+  h.at(22_000).issue.feed(
+    issueAnswer([
+      issueRow("p", [
+        issueNode(1, "OPEN", {
+          updatedAt: "2026-12-15T12:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i10-clearPending",
+    h.notifs.length === 1 && h.notifs[0] === "p · issue #1 · cerró",
+    h.notifs.join(" | ") || "sin avisos",
+  );
+}
+
+// (i11) Un texto de más de 120 se corta con `…` y no queda nada pendiente.
+{
+  const long = "p".repeat(100);
+  const h = issueHarness(1_000);
+  h.issue.feed(
+    issueAnswer([
+      issueRow(long, [
+        issueNode(12345, "OPEN", {
+          createdAt: "2026-12-15T09:00:00Z",
+          updatedAt: "2026-12-15T10:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  h.at(11_000).issue.feed(
+    issueAnswer([
+      issueRow(long, [
+        issueNode(12345, "CLOSED", {
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  const text = h.notifs[0] || "";
+  check(
+    "i11-recorte",
+    h.notifs.length === 1 && text.length <= 120 && text.endsWith("…"),
+    `${text.length} caracteres`,
+  );
+  h.at(22_000).issue.feed(
+    issueAnswer([
+      issueRow(long, [
+        issueNode(12345, "CLOSED", {
+          updatedAt: "2026-12-15T11:00:00Z",
+        }),
+      ]),
+    ]),
+  );
+  check(
+    "i11-nada-pendiente",
+    h.notifs.length === 1,
+    `${h.notifs.length} aviso(s)`,
+  );
 }
 
 if (failures > 0) {

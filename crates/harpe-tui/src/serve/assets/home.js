@@ -638,6 +638,7 @@ async function loadGithub(refresh, withLists) {
     const data = await getJSON(refresh ? "/api/github?refresh=1" : "/api/github");
     // Before overwriting the rows: the answer feeds the change notices.
     prAvisos.feed(data);
+    issueAvisos.feed(data);
     githubRows = data.projects || [];
     githubGated = data.gated === true;
     applyGithub();
@@ -658,7 +659,8 @@ function listsTarget() {
 
 function listRow(kind, ref, projectName, projectId) {
   const item = el("li");
-  const text = `${kind} #${ref.number} ${ref.title || ""}`.trim();
+  const draft = kind === "PR" && ref.draft ? " (borrador)" : "";
+  const text = `${kind} #${ref.number}${draft} ${ref.title || ""}`.trim();
   const url = typeof ref.url === "string" ? ref.url : "";
   let body;
   if (url.startsWith("https://github.com/")) {
@@ -709,7 +711,13 @@ function paintLists() {
           row.id,
           row.state,
           row.issues_error || "",
-          (row.pulls || []).map((pull) => `${pull.number}:${pull.title}:${pull.url}`).join(","),
+          row.pulls_total ?? "",
+          row.pulls_truncated ? 1 : 0,
+          row.issues_total ?? "",
+          row.issues_truncated ? 1 : 0,
+          (row.pulls || [])
+            .map((pull) => `${pull.number}:${pull.title}:${pull.url}:${pull.draft ? 1 : 0}`)
+            .join(","),
           (row.issues || []).map((issue) => `${issue.number}:${issue.title}:${issue.url}`).join(","),
         ].join("~"),
       )
@@ -728,7 +736,7 @@ function paintLists() {
   }
   let pulls = 0;
   let issues = 0;
-  const degraded = [];
+  const notes = [];
   rows.forEach((row) => {
     const project = projects.find((entry) => entry.id === row.id);
     const name = project ? project.name : row.id;
@@ -741,13 +749,26 @@ function paintLists() {
       githubIssues.appendChild(listRow("issue", ref, label, row.id));
       issues += 1;
     });
-    if (row.issues_error) degraded.push(`${name}: issues ${row.issues_error}`);
+    if (row.issues_error) {
+      notes.push(`${name}: issues ${row.issues_error}`);
+    } else {
+      if (row.issues_truncated) {
+        notes.push(
+          `${name}: issues ${(row.issues || []).length} de ${row.issues_total}`,
+        );
+      }
+      if (row.pulls_truncated) {
+        notes.push(
+          `${name}: PRs ${(row.pulls || []).length} de ${row.pulls_total}`,
+        );
+      }
+    }
   });
   githubPulls.hidden = pulls === 0;
   githubIssues.hidden = issues === 0;
   githubListsEmpty.hidden = pulls + issues > 0;
-  githubListsNote.hidden = degraded.length === 0;
-  githubListsNote.textContent = degraded.join(" · ");
+  githubListsNote.hidden = notes.length === 0;
+  githubListsNote.textContent = notes.join(" · ");
 }
 
 async function loadGit() {
@@ -1889,6 +1910,16 @@ const prAvisos = window.HarpeAvisos.createPrAvisos({
   projectName,
   cooldown: noticeCooldown,
 });
+
+/// The issue queue: recent issue changes (new, closed, reopened) of each
+/// project, fed with the same `/api/github` answer and shared cooldown.
+const issueAvisos = window.HarpeAvisos.createIssueAvisos({
+  now: () => Date.now(),
+  notify: showNotice,
+  getEnabled: canNotify,
+  projectName,
+  cooldown: noticeCooldown,
+});
 /// The permission can be revoked after the switch was turned on, and a prompt
 /// can be dismissed: the label follows what the browser actually allows.
 let notifyBlocked = false;
@@ -1917,6 +1948,7 @@ async function toggleNotify() {
     // Whatever was queued is dropped with the switch: it must not sound later.
     avisos.clearPending();
     prAvisos.clearPending();
+    issueAvisos.clearPending();
     saveStore();
     paintNotify();
     return;

@@ -822,6 +822,18 @@ fn a_missing_browser_is_exit_two_and_list_skips_broken_files() {
 /// pointer input and leaves a `click-at` evidence row; bad values exit 2.
 #[test]
 fn click_at_clicks_at_coordinates_and_rejects_bad_values() {
+    // Bad values are rejected by the parser before any browser is launched,
+    // so they run even on a machine without Edge.
+    for bad in ["abc", "1;2", "-1,2", "1,2,3", "NaN,3"] {
+        let flag = format!("--click-at={bad}");
+        let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
+            .args(["browser", "check", "--url", "http://127.0.0.1:1/", &flag])
+            .output()
+            .expect("harpe");
+        assert_eq!(output.status.code(), Some(2), "{bad}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("click-at"), "{bad}: {stderr}");
+    }
     let _guard = SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -854,17 +866,6 @@ fn click_at_clicks_at_coordinates_and_rejects_bad_values() {
         .expect("fila click-at");
     assert_eq!(row["value"], "50,60", "{value}");
     assert_eq!(row["ok"], true, "{value}");
-
-    for bad in ["abc", "1;2", "-1,2", "1,2,3", "NaN,3"] {
-        let flag = format!("--click-at={bad}");
-        let output = Command::new(env!("CARGO_BIN_EXE_harpe"))
-            .args(["browser", "check", "--url", "http://127.0.0.1:1/", &flag])
-            .output()
-            .expect("harpe");
-        assert_eq!(output.status.code(), Some(2), "{bad}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("click-at"), "{bad}: {stderr}");
-    }
 }
 
 #[test]

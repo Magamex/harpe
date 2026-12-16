@@ -223,9 +223,179 @@
     };
   }
 
+  /// The issue notices: one per project, fed with each `/api/github` answer.
+  /// The recent window is a small delta (new / closed / reopened) against the
+  /// last good snapshot; transients keep the baseline and never announce.
+  function createIssueAvisos({ now, notify, getEnabled, projectName, cooldown }) {
+    const shared = cooldown || { at: Number.NEGATIVE_INFINITY };
+    const last = new Map();
+    const pending = new Map();
+    let primed = false;
+
+    const KNOWN_LIMIT = 200;
+    const VERBS = { nuevo: "nuevo", cerro: "cerró", reabrio: "reabrió" };
+
+    function windowNodes(row) {
+      if (!Array.isArray(row.issues_recent)) return null;
+      return row.issues_recent.filter(
+        (node) =>
+          node &&
+          typeof node === "object" &&
+          (node.state === "OPEN" || node.state === "CLOSED") &&
+          typeof node.number === "number",
+      );
+    }
+
+    function windowMax(nodes) {
+      let max = null;
+      for (const node of nodes) {
+        if (
+          typeof node.updatedAt === "string" &&
+          (max === null || node.updatedAt > max)
+        ) {
+          max = node.updatedAt;
+        }
+      }
+      return max;
+    }
+
+    function touch(known, number, state) {
+      known.delete(number);
+      known.set(number, state);
+      while (known.size > KNOWN_LIMIT) {
+        known.delete(known.keys().next().value);
+      }
+    }
+
+    function baseline(nodes) {
+      const known = new Map();
+      for (const node of nodes) touch(known, node.number, node.state);
+      return { max: windowMax(nodes), known };
+    }
+
+    function after(a, b) {
+      return typeof a === "string" && typeof b === "string" && a > b;
+    }
+
+    function eventsFor(state, nodes) {
+      const events = [];
+      const open = nodes.filter((node) => node.state === "OPEN");
+      const closed = nodes.filter((node) => node.state === "CLOSED");
+      for (const node of open) {
+        const prev = state.known.get(node.number);
+        if (prev === "CLOSED") events.push([node.number, VERBS.reabrio]);
+        else if (prev === undefined && after(node.createdAt, state.max)) {
+          events.push([node.number, VERBS.nuevo]);
+        }
+      }
+      for (const node of closed) {
+        const prev = state.known.get(node.number);
+        if (prev === "OPEN") events.push([node.number, VERBS.cerro]);
+        else if (prev === undefined && after(node.closedAt, state.max)) {
+          events.push([node.number, VERBS.cerro]);
+        }
+      }
+      return events;
+    }
+
+    function advance(state, nodes) {
+      for (const node of nodes) touch(state.known, node.number, node.state);
+      const max = windowMax(nodes);
+      if (max !== null) state.max = max;
+    }
+
+    function record(projectId, number, verb) {
+      return { projectId, text: `${projectName(projectId)} · issue #${number} · ${verb}` };
+    }
+
+    function flush() {
+      if (!pending.size) return;
+      if (!getEnabled()) return;
+      const at = now();
+      if (at - shared.at < COOLDOWN_MS) return;
+      const lines = [];
+      for (const item of pending.values()) {
+        if (item.text && !lines.includes(item.text)) lines.push(item.text);
+      }
+      if (!lines.length) return;
+      let text = lines.join("\n");
+      if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT - 1)}…`;
+      let sent = false;
+      try {
+        sent = notify(text) !== false;
+      } catch (_) {
+        sent = false;
+      }
+      if (sent) {
+        shared.at = at;
+        pending.clear();
+      }
+    }
+
+    return {
+      feed(data) {
+        if (!data) return;
+        if (data.gated === true) {
+          primed = false;
+          last.clear();
+          pending.clear();
+          return;
+        }
+        if (!Array.isArray(data.projects)) return;
+        const rows = data.projects.filter(
+          (row) => row && typeof row.id === "string",
+        );
+        const ids = new Set(rows.map((row) => row.id));
+        for (const id of [...last.keys()]) {
+          if (!ids.has(id)) last.delete(id);
+        }
+        for (const [key, item] of [...pending.entries()]) {
+          if (!ids.has(item.projectId)) pending.delete(key);
+        }
+        if (!primed) {
+          for (const row of rows) {
+            if (row.state !== "ok" || row.issues_error != null) continue;
+            const nodes = windowNodes(row);
+            if (!nodes) continue;
+            last.set(row.id, baseline(nodes));
+          }
+          primed = true;
+          return;
+        }
+        const fresh = [];
+        for (const row of rows) {
+          if (row.state !== "ok" || row.issues_error != null) continue;
+          const nodes = windowNodes(row);
+          if (!nodes) continue;
+          const state = last.get(row.id);
+          if (!state) {
+            last.set(row.id, baseline(nodes));
+            continue;
+          }
+          const events = eventsFor(state, nodes);
+          advance(state, nodes);
+          for (const [number, verb] of events) {
+            fresh.push(record(row.id, number, verb));
+          }
+        }
+        if (getEnabled() && fresh.length) {
+          for (const item of fresh) {
+            const key = `${item.projectId}|${item.text}`;
+            if (!pending.has(key)) pending.set(key, item);
+          }
+        }
+        flush();
+      },
+      clearPending() {
+        pending.clear();
+      },
+    };
+  }
+
   const api = {
     COOLDOWN_MS,
     createAvisos,
+    createIssueAvisos,
     createPrAvisos,
     prNotice,
     prSignature,
