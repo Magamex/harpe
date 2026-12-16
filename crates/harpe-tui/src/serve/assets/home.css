@@ -451,6 +451,7 @@ button.pull-open, button.issue-open { padding: 0 6px; font-size: 0.75rem; }
 .receipt-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .receipt-check { border-top: 1px solid var(--line); padding-top: 8px; min-width: 0; }
 .receipt-head { margin: 0 0 4px; font-size: 0.82rem; }
+.receipt-check .receipt-head a { color: var(--accent); }
 .receipt-check.fallo .receipt-head { color: #f08a8a; }
 .receipt-check.ok .receipt-head { color: #7ee2a8; }
 .receipt-command {

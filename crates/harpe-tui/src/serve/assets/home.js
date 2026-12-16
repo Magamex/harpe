@@ -1470,7 +1470,18 @@ function paintPull(data) {
   items.forEach((check) => {
     const tone = check.state === "ok" ? "ok" : check.state === "fail" ? "fallo" : "";
     const block = el("div", null, `receipt-check ${tone}`.trim());
-    block.appendChild(el("p", `${check.state} · ${check.name}`, "receipt-head"));
+    const head = el("p", null, "receipt-head");
+    head.appendChild(document.createTextNode(`${check.state} · `));
+    if (check.url && String(check.url).startsWith("https://github.com/")) {
+      const link = el("a", check.name);
+      link.href = check.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      head.appendChild(link);
+    } else {
+      head.appendChild(document.createTextNode(check.name));
+    }
+    block.appendChild(head);
     pullBody.appendChild(block);
   });
   if (checks.truncated) {

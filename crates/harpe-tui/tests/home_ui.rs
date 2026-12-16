@@ -2067,6 +2067,10 @@ fn home_search_esc_clears_and_the_terminal_keeps_the_slash() {
         "#tree",
         "--wait-selector",
         "#search-input",
+        // The terminal WebSocket autofocuses on open; wait for it to connect
+        // before typing so a late onopen cannot steal focus from the search box.
+        "--wait-text",
+        "conectado",
         "--click",
         "#tree",
         "--press",
@@ -2597,9 +2601,28 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
         "home-pull-batch.json",
         &support::lists("p0", &[(12, "arregla el poll", false)], 1, &[], 0),
     );
+    let mut checks = vec![
+        serde_json::json!({"name": "lint", "conclusion": "SUCCESS"}),
+        serde_json::json!({
+            "name": "test",
+            "conclusion": "FAILURE",
+            "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2"
+        }),
+        serde_json::json!({
+            "name": "check 03",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://circleci.com/pipeline/9"
+        }),
+    ];
+    for index in 4..=22 {
+        checks.push(serde_json::json!({
+            "name": format!("check {index:02}"),
+            "conclusion": "SUCCESS"
+        }));
+    }
     let pull = support::fixture(
         "home-pull.json",
-        &support::pull(
+        &support::pull_with_checks(
             12,
             "arreglaelpollarreglaelpollarreglaelpollarreglaelpollarreglaelpollx",
             "OPEN",
@@ -2607,30 +2630,7 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
             "MERGEABLE",
             "APPROVED",
             "rama-sin-espacios-rama-sin-espacios-rama-sin-espacios-rama-sin-espacios",
-            &[
-                ("lint", "SUCCESS"),
-                ("test", "FAILURE"),
-                ("check 03", "SUCCESS"),
-                ("check 04", "SUCCESS"),
-                ("check 05", "SUCCESS"),
-                ("check 06", "SUCCESS"),
-                ("check 07", "SUCCESS"),
-                ("check 08", "SUCCESS"),
-                ("check 09", "SUCCESS"),
-                ("check 10", "SUCCESS"),
-                ("check 11", "SUCCESS"),
-                ("check 12", "SUCCESS"),
-                ("check 13", "SUCCESS"),
-                ("check 14", "SUCCESS"),
-                ("check 15", "SUCCESS"),
-                ("check 16", "SUCCESS"),
-                ("check 17", "SUCCESS"),
-                ("check 18", "SUCCESS"),
-                ("check 19", "SUCCESS"),
-                ("check 20", "SUCCESS"),
-                ("check 21", "SUCCESS"),
-                ("check 22", "SUCCESS"),
-            ],
+            &checks,
         ),
     );
     let comments = support::fixture("home-pull-comments.json", &support::comments("pr", 0, &[]));
@@ -2670,6 +2670,18 @@ fn home_opens_the_pull_detail_and_closes_with_escape() {
         "#pull-view .receipt-check.fallo",
         "--expect-text",
         "test",
+        // The check with a GitHub URL renders its name as a link; the foreign
+        // one (dropped to url:null) and the ones without URL stay text only.
+        "--expect-selector",
+        "#pull-body .receipt-check.fallo .receipt-head a[target=_blank][rel='noopener noreferrer'][href='https://github.com/o/r/actions/runs/1/job/2']",
+        "--expect-text",
+        "fail · test",
+        "--expect-text",
+        "ok · check 03",
+        "--expect-hidden",
+        "#pull-body .receipt-check.ok .receipt-head a",
+        "--expect-selector",
+        "#pull-body a[href='https://github.com/o/r/pull/12'][target=_blank][rel='noopener noreferrer']",
         // The 20-check cap fills the 90vh box: the last one must exist and be
         // laid out (the box scrolls it into reach; see the CSS unit test).
         "--expect-selector",
